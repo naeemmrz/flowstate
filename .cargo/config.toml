@@ -1,0 +1,13 @@
+[build]
+# CARGO_TARGET_DIR from env.sh overrides this; kept for laptops.
+target-dir = "target"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory", "--cfg", "getrandom_backend=\"wasm_js\""]
+
+[target.x86_64-unknown-linux-gnu]
+# Determinism: no FMA contraction so native == wasm bit-for-bit on f64 reductions.
+rustflags = ["-C", "target-feature=-fma"]
+
+[alias]
+xtest = "nextest run"

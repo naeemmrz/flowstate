@@ -1,0 +1,15 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+allowBuilds:
+  esbuild: true
+  "@tailwindcss/oxide": true
+  "@biomejs/biome": true
+onlyBuiltDependencies:
+  - esbuild
+  - "@tailwindcss/oxide"
+  - "@biomejs/biome"
+supportedArchitectures:
+  os: [current]
+  cpu: [current]
+  libc: [glibc, musl]

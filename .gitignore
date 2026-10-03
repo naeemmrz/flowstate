@@ -1,0 +1,37 @@
+# project-local toolchain and caches
+.tools/
+target/
+node_modules/
+dist/
+logs/
+*.log
+.pnpm-store/
+.vite/
+.turbo/
+
+# large / fetched fixtures (small ones under fixtures/fcs/small are committed)
+fixtures/fcs/large/
+fixtures/**/*.tmp
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# playwright
+packages/e2e/test-results/
+packages/e2e/playwright-report/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# wasm-pack output (rebuilt by pnpm build:wasm)
+packages/engine/wasm/

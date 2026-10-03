@@ -1,0 +1,25 @@
+{
+  "name": "flowstate",
+  "private": true,
+  "version": "0.0.1",
+  "packageManager": "pnpm@12.4.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @flowstate/web dev",
+    "build": "pnpm -r --filter './packages/*' --filter './apps/web' build",
+    "build:wasm": "wasm-pack build crates/wasm --target web --out-dir ../../packages/engine/wasm --out-name flowstate --release",
+    "build:wasm:dev": "wasm-pack build crates/wasm --target web --out-dir ../../packages/engine/wasm --out-name flowstate --dev",
+    "test": "vitest run",
+    "test:e2e": "pnpm --filter @flowstate/e2e test",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.0.0"
+  }
+}

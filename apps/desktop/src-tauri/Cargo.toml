@@ -1,0 +1,23 @@
+[package]
+name = "flowstate-desktop"
+description = "FlowState desktop app (Tauri v2). Built in CI only; needs webkit2gtk on Linux."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "flowstate_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+flowstate-core.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+serde.workspace = true
+serde_json.workspace = true

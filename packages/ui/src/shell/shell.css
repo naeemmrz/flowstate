@@ -1,0 +1,311 @@
+.fs-shell {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  grid-template-rows: 1fr 26px;
+  grid-template-areas: "rail stage inspector" "status status status";
+  height: 100%;
+  overflow: hidden;
+}
+.fs-rail {
+  grid-area: rail;
+  background: var(--fs-bg-rail);
+  border-right: 1px solid var(--fs-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+}
+.fs-rail ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fs-rail-bottom {
+  margin-top: auto;
+}
+.fs-rail-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  border-radius: var(--fs-radius);
+  cursor: pointer;
+  transition:
+    background var(--fs-motion),
+    color var(--fs-motion);
+}
+.fs-rail-btn:hover {
+  background: var(--fs-bg-sunken);
+  color: var(--fs-fg);
+}
+.fs-rail-btn[aria-current="page"] {
+  background: var(--fs-accent-soft);
+  color: var(--fs-accent);
+}
+.fs-stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fs-stage-tabs {
+  height: 36px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--fs-border);
+  background: var(--fs-bg);
+}
+.fs-tab {
+  padding: 6px 12px;
+  border-radius: var(--fs-radius) var(--fs-radius) 0 0;
+  color: var(--fs-fg-muted);
+  font-weight: 500;
+}
+.fs-tab-active {
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border);
+  border-bottom-color: var(--fs-bg-elev);
+  margin-bottom: -1px;
+}
+.fs-stage-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--fs-bg-elev);
+}
+.fs-inspector {
+  grid-area: inspector;
+  width: 280px;
+  border-left: 1px solid var(--fs-border);
+  background: var(--fs-bg);
+  padding: 0 12px 12px;
+  overflow: auto;
+}
+.fs-panel-header {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  color: var(--fs-fg-muted);
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.fs-props {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+.fs-props dt {
+  color: var(--fs-fg-muted);
+}
+.fs-props dd {
+  margin: 0;
+}
+.fs-hint {
+  color: var(--fs-fg-faint);
+  margin-top: 16px;
+}
+.fs-status {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  border-top: 1px solid var(--fs-border);
+  background: var(--fs-bg);
+  color: var(--fs-fg-muted);
+  font-size: 12px;
+}
+.fs-status-spacer {
+  flex: 1;
+}
+.fs-status-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fs-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.fs-dot-ok {
+  background: var(--fs-success);
+}
+.fs-dot-busy {
+  background: var(--fs-warning);
+  animation: fs-pulse 1s infinite alternate;
+}
+@keyframes fs-pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+.fs-toast {
+  background: var(--fs-accent-soft);
+  color: var(--fs-fg);
+  padding: 2px 10px;
+  border-radius: 999px;
+  animation: fs-fade var(--fs-motion) ease-out;
+}
+@keyframes fs-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.fs-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fs-fg-muted);
+  text-align: center;
+  padding: 24px;
+}
+.fs-empty h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fs-fg);
+}
+.fs-empty p {
+  margin: 0;
+}
+.fs-link {
+  color: var(--fs-accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.fs-dropzone {
+  height: 100%;
+  transition: background var(--fs-motion);
+}
+.fs-dropzone-active {
+  background: var(--fs-accent-soft);
+  outline: 2px dashed var(--fs-accent);
+  outline-offset: -8px;
+}
+.fs-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.fs-table th,
+.fs-table td {
+  text-align: left;
+  padding: 0 12px;
+  height: var(--fs-row);
+  border-bottom: 1px solid var(--fs-border);
+  white-space: nowrap;
+}
+.fs-table th {
+  position: sticky;
+  top: 0;
+  background: var(--fs-bg);
+  font-weight: 600;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.fs-table th.fs-num,
+.fs-table td.fs-num {
+  text-align: right;
+}
+.fs-kbd {
+  font: 11px var(--fs-mono);
+  color: var(--fs-fg-muted);
+  background: var(--fs-bg-sunken);
+  border: 1px solid var(--fs-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.fs-tooltip {
+  background: var(--fs-fg);
+  color: var(--fs-bg);
+  padding: 4px 8px;
+  border-radius: var(--fs-radius);
+  font-size: 12px;
+  box-shadow: var(--fs-shadow);
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.fs-tooltip .fs-kbd {
+  background: transparent;
+  color: inherit;
+  border-color: color-mix(in srgb, var(--fs-bg) 40%, transparent);
+}
+
+/* command palette (cmdk) */
+.fs-palette-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.35);
+}
+.fs-palette-content {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 32px));
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+  overflow: hidden;
+}
+.fs-palette [cmdk-input] {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid var(--fs-border);
+  background: transparent;
+  color: var(--fs-fg);
+  font: inherit;
+  font-size: 15px;
+  padding: 14px 16px;
+  outline: none;
+}
+.fs-palette [cmdk-list] {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 6px;
+}
+.fs-palette [cmdk-group-heading] {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fs-fg-faint);
+}
+.fs-palette [cmdk-item] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--fs-radius);
+  cursor: pointer;
+}
+.fs-palette [cmdk-item][data-selected="true"] {
+  background: var(--fs-accent-soft);
+}
+.fs-palette [cmdk-empty] {
+  padding: 16px;
+  color: var(--fs-fg-muted);
+  text-align: center;
+}

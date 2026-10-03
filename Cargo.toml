@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/desktop/src-tauri"]
+# The Tauri app needs webkit2gtk headers and is built only in CI.
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.98"
+repository = "https://github.com/naeemmrz/flowstate"
+
+[workspace.dependencies]
+# internal
+flowstate-fcs = { path = "crates/fcs" }
+flowstate-frame = { path = "crates/frame" }
+flowstate-transform = { path = "crates/transform" }
+flowstate-core = { path = "crates/core" }
+# external
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+uuid = { version = "1", features = ["v7", "serde", "js"] }
+rand = "0.9"
+rand_chacha = "0.9"
+proptest = "1"
+criterion = { version = "0.5", default-features = false }
+wasm-bindgen = "0.2.129"
+js-sys = "0.3"
+web-sys = "0.3"
+serde-wasm-bindgen = "0.6"
+console_error_panic_hook = "0.1"
+
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1            # numerical crates are unusable at opt-level 0
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"

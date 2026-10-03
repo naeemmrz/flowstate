@@ -1,0 +1,108 @@
+/* FlowState design tokens. Light palette on :root; dark overrides under both the explicit
+   data-theme switch and the system preference. body always gets an explicit background. */
+:root {
+  color-scheme: light;
+  --fs-bg: #f7f7f8;
+  --fs-bg-elev: #ffffff;
+  --fs-bg-sunken: #eeeef0;
+  --fs-bg-rail: #f0f0f2;
+  --fs-fg: #1b1c1f;
+  --fs-fg-muted: #5e616b;
+  --fs-fg-faint: #9a9da6;
+  --fs-border: #e2e3e7;
+  --fs-border-strong: #c9cbd2;
+  --fs-accent: #2563eb;
+  --fs-accent-fg: #ffffff;
+  --fs-accent-soft: #e4ecfd;
+  --fs-success: #15803d;
+  --fs-warning: #b45309;
+  --fs-danger: #b91c1c;
+  --fs-plot-bg: #ffffff;
+  --fs-focus: 0 0 0 2px var(--fs-bg), 0 0 0 4px var(--fs-accent);
+  --fs-radius: 6px;
+  --fs-radius-lg: 10px;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.08);
+  --fs-font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --fs-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-row: 28px; /* density: compact 24 / default 28 / comfortable 32 */
+  --fs-motion: 120ms;
+}
+:root[data-density="compact"] {
+  --fs-row: 24px;
+}
+:root[data-density="comfortable"] {
+  --fs-row: 32px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --fs-bg: #141518;
+    --fs-bg-elev: #1c1d21;
+    --fs-bg-sunken: #0f1012;
+    --fs-bg-rail: #18191d;
+    --fs-fg: #e8e9ec;
+    --fs-fg-muted: #a2a5ad;
+    --fs-fg-faint: #6b6e78;
+    --fs-border: #2a2c32;
+    --fs-border-strong: #3a3d45;
+    --fs-accent: #60a5fa;
+    --fs-accent-fg: #0b1020;
+    --fs-accent-soft: #1b2a4a;
+    --fs-success: #4ade80;
+    --fs-warning: #fbbf24;
+    --fs-danger: #f87171;
+    --fs-plot-bg: #0f1012;
+    --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fs-bg: #141518;
+  --fs-bg-elev: #1c1d21;
+  --fs-bg-sunken: #0f1012;
+  --fs-bg-rail: #18191d;
+  --fs-fg: #e8e9ec;
+  --fs-fg-muted: #a2a5ad;
+  --fs-fg-faint: #6b6e78;
+  --fs-border: #2a2c32;
+  --fs-border-strong: #3a3d45;
+  --fs-accent: #60a5fa;
+  --fs-accent-fg: #0b1020;
+  --fs-accent-soft: #1b2a4a;
+  --fs-success: #4ade80;
+  --fs-warning: #fbbf24;
+  --fs-danger: #f87171;
+  --fs-plot-bg: #0f1012;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fs-motion: 0ms;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--fs-bg);
+  color: var(--fs-fg);
+  font-family: var(--fs-font);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+.fs-num {
+  font-variant-numeric: tabular-nums;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--fs-focus);
+  border-radius: var(--fs-radius);
+}

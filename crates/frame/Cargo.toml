@@ -1,0 +1,14 @@
+[package]
+name = "flowstate-frame"
+description = "Column-major event storage, membership bitsets and Arrow-compatible buffers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

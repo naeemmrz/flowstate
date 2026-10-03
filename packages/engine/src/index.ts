@@ -1,0 +1,30 @@
+import { FakeEngine } from './fake-engine'
+import { TauriEngine } from './tauri-engine'
+import type { Engine, EngineCapabilities } from './types'
+import { WasmEngine } from './wasm-engine'
+
+export type { Engine, EngineCapabilities }
+export { FakeEngine, TauriEngine, WasmEngine }
+
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+export function detectCapabilities(): EngineCapabilities {
+  const g = globalThis as unknown as { crossOriginIsolated?: boolean; navigator?: Navigator }
+  return {
+    crossOriginIsolated: Boolean(g.crossOriginIsolated),
+    hardwareConcurrency: g.navigator?.hardwareConcurrency ?? 1,
+    webgpu: typeof navigator !== 'undefined' && 'gpu' in navigator,
+    opfs:
+      typeof navigator !== 'undefined' &&
+      'storage' in navigator &&
+      'getDirectory' in navigator.storage,
+  }
+}
+
+/** Pick the transport for this runtime: Tauri when embedded in the desktop app, else WASM in a worker. */
+export async function createEngine(): Promise<Engine> {
+  if (isTauri()) return TauriEngine.create()
+  return new WasmEngine()
+}

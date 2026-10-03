@@ -1,0 +1,21 @@
+[package]
+name = "flowstate-wasm"
+description = "wasm-bindgen surface over flowstate-core for the browser build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+flowstate-core.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+serde-wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
+serde.workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Os", "--enable-simd", "--enable-bulk-memory"]
