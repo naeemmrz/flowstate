@@ -16,12 +16,9 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         cache-on-failure: true
-    - name: Install wasm-pack and nextest
-      if: runner.os == 'Linux'
-      shell: bash
-      run: |
-        curl -LsSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
-        curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: wasm-pack,cargo-nextest
     - name: pnpm install
       shell: bash
       run: pnpm install --frozen-lockfile
