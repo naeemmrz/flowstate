@@ -17,6 +17,7 @@ runs:
       with:
         cache-on-failure: true
     - name: Install wasm-pack and nextest
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         curl -LsSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
