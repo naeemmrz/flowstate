@@ -35,3 +35,5 @@ packages/e2e/playwright-report/
 
 # wasm-pack output (rebuilt by pnpm build:wasm)
 packages/engine/wasm/
+*.tsbuildinfo
+dist-types/
