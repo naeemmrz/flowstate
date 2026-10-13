@@ -122,8 +122,23 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const yDim: Dim = view.y ?? defaultView(doc, sample, pop).y ?? view.x
 
   const paramRange = (name: string) => sample.params.find((p) => p.name === name)?.range ?? 262144
-  const xAxis = useAxis(engine, view.x, paramRange(view.x.param), view.xRange)
-  const yAxisReal = useAxis(engine, isHist ? null : yDim, paramRange(yDim.param), view.yRange)
+  /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
+  const fitted = (d: Dim): [number, number] | null => {
+    const p = sample.params.find((q) => q.name === d.param)
+    if (!p || d.transform.type !== 'linear') return null
+    const range = p.range > 0 ? p.range : 262144
+    if (!(p.p99 > 0) || p.p99 >= range * 0.5) return null
+    const hi = p.p99 * 1.25
+    const mag = 10 ** Math.floor(Math.log10(hi))
+    return [Math.min(0, Math.floor((p.p01 * 1.1) / mag) * mag), Math.ceil(hi / mag) * mag]
+  }
+  const xAxis = useAxis(engine, view.x, paramRange(view.x.param), view.xRange ?? fitted(view.x))
+  const yAxisReal = useAxis(
+    engine,
+    isHist ? null : yDim,
+    paramRange(yDim.param),
+    view.yRange ?? fitted(yDim),
+  )
   const yAxis = isHist ? HIST_AXIS : yAxisReal
 
   const [box, setBox] = useState({ w: 480, h: 360 })

@@ -37,8 +37,16 @@ export function CompensationView() {
   const comp = selectedComp ? doc.compensations[selectedComp] : undefined
 
   useEffect(() => {
-    if (selectedComp && !doc.compensations[selectedComp]) setSelectedComp(null)
-  }, [doc.compensations, selectedComp, setSelectedComp])
+    if (selectedComp && !doc.compensations[selectedComp]) {
+      setSelectedComp(null)
+      return
+    }
+    if (!selectedComp) {
+      const own = sample?.compensationId && doc.compensations[sample.compensationId]
+      const first = own ? own.id : doc.compensationOrder[0]
+      if (first) setSelectedComp(first)
+    }
+  }, [doc.compensations, doc.compensationOrder, sample, selectedComp, setSelectedComp])
 
   const add = (
     name: string,
@@ -165,7 +173,7 @@ export function CompensationView() {
               className="fsx-btn"
               onClick={() => add(`${sample?.name} (acquisition)`, acquisition, 'acquisition')}
             >
-              Add acquisition matrix ($SPILLOVER)
+              Add acquisition matrix
             </button>
           )}
           <button type="button" className="fsx-btn" onClick={() => setPasteOpen((o) => !o)}>
