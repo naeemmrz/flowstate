@@ -38,3 +38,4 @@ packages/engine/wasm/
 *.tsbuildinfo
 dist-types/
 demo/out/
+demo/tour/
