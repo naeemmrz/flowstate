@@ -135,7 +135,7 @@ export function AppShell() {
           side="right"
           width={inspectorW}
           onChange={setInspectorW}
-          label="Resize inspector"
+          label="Resize right panel"
           style={{ right: inspectorW - 3 }}
         />
       )}

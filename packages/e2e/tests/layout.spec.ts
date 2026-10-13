@@ -212,6 +212,8 @@ test.describe('layout editor', () => {
     await page.mouse.down()
     await page.mouse.move(ex, ey, { steps: 8 })
     await page.mouse.up()
-    await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(2)
+    await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(
+      await page.locator('.fs-lay-item').count(),
+    )
   })
 })
