@@ -11,9 +11,11 @@
   },
   "dependencies": {
     "@flowstate/schemas": "workspace:*",
+    "fflate": "^0.8.3",
+    "idb": "^8.0.4",
     "immer": "^10.1.1",
-    "zustand": "^5.0.0",
-    "uuid": "^11.0.0"
+    "uuid": "^11.0.0",
+    "zustand": "^5.0.0"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

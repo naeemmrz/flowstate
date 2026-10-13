@@ -1,9 +1,9 @@
-import { FcsSummary } from '@flowstate/schemas'
 import * as Comlink from 'comlink'
-import type { Engine } from './types'
+import { RpcEngine } from './rpc-engine'
+import type { RpcOut, Transport } from './types'
 import type { WorkerApi } from './worker'
 
-export class WasmEngine implements Engine {
+export class WasmTransport implements Transport {
   readonly kind = 'wasm' as const
   private worker: Worker
   private api: Comlink.Remote<WorkerApi>
@@ -18,14 +18,18 @@ export class WasmEngine implements Engine {
   engineVersion() {
     return this.api.engineVersion()
   }
-  hello(name: string) {
-    return this.api.hello(name)
-  }
-  async summarizeFcs(bytes: Uint8Array) {
-    const raw = await this.api.summarizeFcs(Comlink.transfer(bytes, [bytes.buffer]))
-    return FcsSummary.parse(raw)
+  async rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut> {
+    const payload = bin ?? new Uint8Array(0)
+    const arg = bin && bin.byteLength > 0 ? Comlink.transfer(payload, [payload.buffer]) : payload
+    return this.api.rpc(method, json, arg)
   }
   dispose() {
     this.worker.terminate()
+  }
+}
+
+export class WasmEngine extends RpcEngine {
+  constructor() {
+    super(new WasmTransport())
   }
 }

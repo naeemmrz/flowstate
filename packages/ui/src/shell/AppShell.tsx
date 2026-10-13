@@ -16,6 +16,8 @@ import { Inspector } from './Inspector'
 import { Rail } from './Rail'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
+import { useRuntimeSync } from '../runtime'
+import { useAutosave } from './useAutosave'
 import { useShortcuts } from './useShortcuts'
 
 const views: [View, string, string][] = [
@@ -37,6 +39,8 @@ export function AppShell() {
   const setToast = useSetAtom(toastAtom)
   const ws = useWorkspace()
   useShortcuts()
+  useAutosave()
+  useRuntimeSync()
 
   useEffect(() => {
     const root = document.documentElement

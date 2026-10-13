@@ -30,3 +30,5 @@ export type FcsSummary = z.infer<typeof FcsSummary>
 /** UUIDv7 string: time-ordered, CRDT-ready. */
 export const Id = z.uuid()
 export type Id = z.infer<typeof Id>
+
+export * from './engine'

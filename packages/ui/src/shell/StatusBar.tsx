@@ -18,7 +18,7 @@ export function StatusBar() {
     }
   }, [engine])
   const nSamples = doc.sampleOrder.length
-  const nEvents = doc.sampleOrder.reduce((n, id) => n + (doc.samples[id]?.eventCount ?? 0), 0)
+  const nEvents = doc.sampleOrder.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
   return (
     <footer className="fs-status" aria-live="polite">
       <span className="fs-num">

@@ -1,0 +1,42 @@
+{
+ "flowio": "1.4.0",
+ "fcsparser": "0.2.4",
+ "files": {
+  "cyflow_cube_8.fcs": {
+   "total": 725,
+   "n": 725,
+   "par": 10,
+   "time_index": 8
+  },
+  "facscalibur_hts.fcs": {
+   "total": 37395,
+   "n": 1000,
+   "par": 8,
+   "time_index": 7
+  },
+  "fortessa_fcs30.fcs": {
+   "total": 11585,
+   "n": 1000,
+   "par": 11,
+   "time_index": 10
+  },
+  "miltenyi_fcs20.fcs": {
+   "total": 10000,
+   "n": 1000,
+   "par": 16,
+   "time_index": null
+  },
+  "test_comp_example.fcs": {
+   "total": 10703,
+   "n": 1000,
+   "par": 18,
+   "time_index": 17
+  },
+  "variable_int_example.fcs": {
+   "total": 2,
+   "n": 2,
+   "par": 26,
+   "time_index": 25
+  }
+ }
+}

@@ -1,9 +1,11 @@
 import { FakeEngine } from './fake-engine'
 import { TauriEngine } from './tauri-engine'
-import type { Engine, EngineCapabilities } from './types'
+import { RpcEngine } from './rpc-engine'
+import type { Engine, EngineCapabilities, Transport } from './types'
 import { WasmEngine } from './wasm-engine'
 
-export type { Engine, EngineCapabilities }
+export type { Engine, EngineCapabilities, Transport }
+export { RpcEngine }
 export { FakeEngine, TauriEngine, WasmEngine }
 
 export function isTauri(): boolean {

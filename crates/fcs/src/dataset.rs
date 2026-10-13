@@ -1,0 +1,480 @@
+//! Full-file reader: HEADER + TEXT + DATA -> `Dataset` (column-major f32 frame).
+//!
+//! Decoding policy (see docs/engineering/correctness-traps.md):
+//! * integers are masked to `$PnR` (next power of two) before any other step;
+//! * `$PnE` log decode (`10^(f1*v/range)*f2`, `f2 == 0 -> 1`) applies to integer data only;
+//! * `$PnG` gain divides integer channels whose `$PnE` is `0,0`;
+//! * float/double channels are taken verbatim (a non-zero `$PnE` or `$PnG` on F/D data is ignored with a warning);
+//! * only the first dataset is read (`$NEXTDATA` is ignored).
+
+use crate::{FcsError, FcsMeta, Keywords, Version};
+use flowstate_frame::{ColumnMeta, EventFrame};
+use serde::{Deserialize, Serialize};
+
+/// Largest parameter count we accept; guards allocation on corrupt `$PAR`.
+const MAX_PARAMS: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParamKind {
+    Scatter,
+    Fluor,
+    Time,
+    Mass,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParamMeta {
+    /// 1-based `$Pn` index.
+    pub index: usize,
+    /// `$PnN` (made unique within the file if the file repeats a name).
+    pub name: String,
+    pub stain: Option<String>,
+    /// `$PnR`; 0 when absent or unparseable.
+    pub range: f64,
+    pub kind: ParamKind,
+    /// True when `$PnE` log decoding was applied to this channel.
+    pub log_decoded: bool,
+}
+
+/// Spillover matrix as stored in the file. Row = fluorochrome (source), column = detector;
+/// `values` is row-major `n*n`; compensated = observed * inverse(S).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spillover {
+    pub detectors: Vec<String>,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Dataset {
+    pub version: String,
+    pub keywords: Keywords,
+    pub frame: EventFrame,
+    pub params: Vec<ParamMeta>,
+    pub spillover: Option<Spillover>,
+    /// Non-fatal oddities encountered while reading (offset discrepancies, ignored `$PnE` ...).
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Codec {
+    F32,
+    F64,
+    Uint { bits: u32, mask: Option<u64> },
+}
+
+struct Channel {
+    codec: Codec,
+    width: usize,
+    offset: usize,
+    perm: [usize; 8],
+    log: Option<(f64, f64)>, // (f1/range, f2)
+    gain: Option<f64>,
+}
+
+fn parse_f64(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_usize_lenient(s: &str) -> Option<usize> {
+    let t = s.trim();
+    t.parse::<usize>()
+        .ok()
+        .or_else(|| parse_f64(t).filter(|v| *v >= 0.0 && v.fract() == 0.0).map(|v| v as usize))
+}
+
+fn parse_byteord(s: &str) -> Result<Vec<usize>, FcsError> {
+    let bad = || FcsError::BadByteOrder(s.to_string());
+    let list: Result<Vec<usize>, _> = s.split(',').map(|p| p.trim().parse::<usize>()).collect();
+    let list = list.map_err(|_| bad())?;
+    if list.is_empty() || list.len() > 8 || list.iter().any(|v| *v == 0 || *v > list.len()) {
+        return Err(bad());
+    }
+    Ok(list)
+}
+
+/// Significance (0 = least significant) of the k-th byte read from the file, for a value of `width` bytes.
+fn byte_perm(order: &[usize], width: usize) -> [usize; 8] {
+    let mut perm = [0usize; 8];
+    let mut seen = [false; 9];
+    let is_perm = order.len() == width && order.iter().all(|&v| {
+        let fresh = !seen[v];
+        seen[v] = true;
+        fresh
+    });
+    if is_perm {
+        for k in 0..width {
+            perm[k] = order[k] - 1;
+        }
+    } else {
+        let little = order.first() <= order.last();
+        for k in 0..width {
+            perm[k] = if little { k } else { width - 1 - k };
+        }
+    }
+    perm
+}
+
+fn assemble(bytes: &[u8], perm: &[usize; 8]) -> u64 {
+    let mut v = 0u64;
+    for (k, b) in bytes.iter().enumerate() {
+        v |= (*b as u64) << (8 * perm[k]);
+    }
+    v
+}
+
+/// Offsets of the DATA segment: first byte and (if known) last byte, both inclusive.
+fn locate_data(
+    meta: &FcsMeta,
+    file_len: usize,
+    needed: Option<usize>,
+    warnings: &mut Vec<String>,
+) -> Result<usize, FcsError> {
+    let h = &meta.header;
+    let kw_begin = meta.keywords.get("$BEGINDATA").and_then(parse_usize_lenient);
+    let fits = |b: usize| needed.is_none_or(|n| b.checked_add(n).is_some_and(|e| e <= file_len));
+    let hdr_begin = (h.data_begin > 0 || h.data_end > 0).then_some(h.data_begin);
+    match (hdr_begin, kw_begin) {
+        (Some(hb), Some(kb)) if hb != kb => {
+            warnings.push(format!("DATA start differs: HEADER {hb} vs $BEGINDATA {kb}"));
+            // TEXT is authoritative for 3.x and the only source for large files; fall back if it cannot fit.
+            let prefer_text = h.version != Version::Fcs2_0 || h.data_begin == 0;
+            let (first, second) = if prefer_text { (kb, hb) } else { (hb, kb) };
+            Ok(if fits(first) { first } else { second })
+        }
+        (Some(b), _) => Ok(b),
+        (None, Some(b)) => Ok(b),
+        (None, None) => Err(FcsError::MissingKeyword("$BEGINDATA")),
+    }
+}
+
+fn classify(name: &str) -> ParamKind {
+    let up = name.to_ascii_uppercase();
+    if up.starts_with("FSC")
+        || up.starts_with("SSC")
+        || up.starts_with("FORWARD SCATTER")
+        || up.starts_with("SIDE SCATTER")
+        || up == "FS"
+        || up == "SS"
+        || up == "FS LIN"
+        || up == "SS LIN"
+    {
+        return ParamKind::Scatter;
+    }
+    if up == "TIME" || up.starts_with("TIME ") {
+        return ParamKind::Time;
+    }
+    if matches!(
+        up.as_str(),
+        "EVENT_LENGTH" | "CELL_LENGTH" | "CENTER" | "OFFSET" | "WIDTH" | "RESIDUAL" | "EVENT #" | "EVENT"
+    ) {
+        return ParamKind::Other;
+    }
+    if is_mass_like(name) {
+        return ParamKind::Mass;
+    }
+    ParamKind::Fluor
+}
+
+/// `Eu151Di`, `Ir191Di`, `Pt195`, `Gd155` ... element symbol, mass number, optional `Di`.
+fn is_mass_like(name: &str) -> bool {
+    let b = name.as_bytes();
+    let mut i = 0;
+    if i < b.len() && b[i].is_ascii_uppercase() {
+        i += 1;
+    } else {
+        return false;
+    }
+    if i < b.len() && b[i].is_ascii_lowercase() {
+        i += 1;
+    }
+    let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+    if !(2..=3).contains(&digits) {
+        return false;
+    }
+    i += digits;
+    matches!(&name[i..], "" | "Di" | "Dd")
+}
+
+fn parse_spillover(kw: &Keywords, names: &[String], warnings: &mut Vec<String>) -> Option<Spillover> {
+    for key in ["$SPILLOVER", "$SPILL", "SPILL", "SPILLOVER"] {
+        let Some(raw) = kw.get(key) else { continue };
+        let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+        let n = parts.first().and_then(|p| p.parse::<usize>().ok())?;
+        if n == 0 || parts.len() != 1 + n + n * n {
+            warnings.push(format!("{key} malformed (n={n}, tokens={})", parts.len()));
+            return None;
+        }
+        let detectors: Vec<String> = parts[1..=n].iter().map(|s| s.to_string()).collect();
+        let values: Option<Vec<f64>> = parts[n + 1..].iter().map(|s| parse_f64(s)).collect();
+        return match values {
+            Some(values) => Some(Spillover { detectors, values }),
+            None => {
+                warnings.push(format!("{key} has non-numeric values"));
+                None
+            }
+        };
+    }
+    if let Some(raw) = kw.get("$COMP") {
+        // FCS 3.0: n, then n*n values; applies to the first n parameters in file order.
+        let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+        let n = parts.first().and_then(|p| p.parse::<usize>().ok())?;
+        if n == 0 || parts.len() != 1 + n * n || names.len() < n {
+            warnings.push("$COMP malformed".to_string());
+            return None;
+        }
+        let values: Option<Vec<f64>> = parts[1..].iter().map(|s| parse_f64(s)).collect();
+        return values.map(|values| Spillover {
+            detectors: names[..n].to_vec(),
+            values,
+        });
+    }
+    None
+}
+
+/// Read one FCS file completely.
+pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
+    let meta = FcsMeta::parse(bytes)?;
+    let kw = &meta.keywords;
+    let mut warnings = Vec::new();
+
+    if let Some(mode) = kw.get("$MODE") {
+        if !mode.trim().eq_ignore_ascii_case("L") {
+            return Err(FcsError::UnsupportedMode(mode.trim().to_string()));
+        }
+    }
+    let n_params = meta.n_params()?;
+    if n_params == 0 || n_params > MAX_PARAMS {
+        return Err(FcsError::BadKeyword {
+            key: "$PAR".into(),
+            value: n_params.to_string(),
+        });
+    }
+    let datatype = kw.required("$DATATYPE")?.trim().to_ascii_uppercase();
+    let byteord = parse_byteord(kw.required("$BYTEORD")?)?;
+    let tot_kw = kw.get("$TOT").and_then(parse_usize_lenient);
+
+    // Per-parameter descriptors.
+    let mut params = Vec::with_capacity(n_params);
+    let mut channels = Vec::with_capacity(n_params);
+    let mut seen_names: Vec<String> = Vec::new();
+    let mut stride = 0usize;
+    for n in 1..=n_params {
+        let raw_name = kw.get(&format!("$P{n}N")).map(str::trim).filter(|s| !s.is_empty());
+        let mut name = raw_name.map_or_else(|| format!("P{n}"), str::to_string);
+        if seen_names.contains(&name) {
+            let mut k = 2;
+            while seen_names.contains(&format!("{name}_{k}")) {
+                k += 1;
+            }
+            warnings.push(format!("duplicate $PnN {name:?} at parameter {n}; renamed {name}_{k}"));
+            name = format!("{name}_{k}");
+        }
+        seen_names.push(name.clone());
+        let range = kw.get(&format!("$P{n}R")).and_then(parse_f64).unwrap_or(0.0);
+        let bits_kw = kw.get(&format!("$P{n}B")).and_then(parse_usize_lenient);
+        let (codec, width) = match datatype.as_str() {
+            "F" => {
+                if bits_kw.is_some_and(|b| b != 32) {
+                    warnings.push(format!("$P{n}B disagrees with $DATATYPE=F; using 32"));
+                }
+                (Codec::F32, 4)
+            }
+            "D" => {
+                if bits_kw.is_some_and(|b| b != 64) {
+                    warnings.push(format!("$P{n}B disagrees with $DATATYPE=D; using 64"));
+                }
+                (Codec::F64, 8)
+            }
+            "I" => {
+                let bits = bits_kw.ok_or_else(|| FcsError::BadKeyword {
+                    key: format!("$P{n}B"),
+                    value: "missing".into(),
+                })?;
+                if !matches!(bits, 8 | 16 | 32 | 64) {
+                    return Err(FcsError::UnsupportedBits { param: n, bits });
+                }
+                let mask = (range >= 2.0 && range < 2f64.powi(bits as i32))
+                    .then(|| (range.ceil() as u64).next_power_of_two() - 1)
+                    .filter(|m| *m != 0);
+                (Codec::Uint { bits: bits as u32, mask }, bits / 8)
+            }
+            other => return Err(FcsError::UnsupportedDatatype(other.to_string())),
+        };
+        let is_int = matches!(codec, Codec::Uint { .. });
+        let amp = kw.get(&format!("$P{n}E")).map(|s| {
+            let mut it = s.split(',').map(|p| parse_f64(p).unwrap_or(0.0));
+            (it.next().unwrap_or(0.0), it.next().unwrap_or(0.0))
+        });
+        let (f1, f2) = amp.unwrap_or((0.0, 0.0));
+        let mut log = None;
+        if f1 > 0.0 {
+            if !is_int {
+                warnings.push(format!("$P{n}E={f1},{f2} on float data ignored"));
+            } else if range > 0.0 {
+                log = Some((f1 / range, if f2 == 0.0 { 1.0 } else { f2 }));
+            } else {
+                return Err(FcsError::BadKeyword {
+                    key: format!("$P{n}R"),
+                    value: "missing (needed for $PnE log decode)".into(),
+                });
+            }
+        }
+        let mut gain = None;
+        if let Some(g) = kw.get(&format!("$P{n}G")).and_then(parse_f64) {
+            if g > 0.0 && (g - 1.0).abs() > f64::EPSILON {
+                if is_int && f1 == 0.0 {
+                    gain = Some(g);
+                } else {
+                    warnings.push(format!("$P{n}G={g} ignored (float data or log channel)"));
+                }
+            }
+        }
+        channels.push(Channel {
+            codec,
+            width,
+            offset: stride,
+            perm: byte_perm(&byteord, width),
+            log,
+            gain,
+        });
+        stride += width;
+        params.push(ParamMeta {
+            index: n,
+            name: name.clone(),
+            stain: kw.get(&format!("$P{n}S")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            range,
+            kind: classify(&name),
+            log_decoded: log.is_some(),
+        });
+    }
+
+    // Locate DATA.
+    let needed = tot_kw.and_then(|t| t.checked_mul(stride));
+    let begin = locate_data(&meta, bytes.len(), needed, &mut warnings)?;
+    let n_events = match tot_kw {
+        Some(t) => t,
+        None => {
+            let end = [
+                meta.header.data_end,
+                kw.get("$ENDDATA").and_then(parse_usize_lenient).unwrap_or(0),
+            ]
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+            if end < begin {
+                return Err(FcsError::MissingKeyword("$TOT"));
+            }
+            (end - begin + 1) / stride
+        }
+    };
+    let total = n_events
+        .checked_mul(stride)
+        .ok_or(FcsError::DataOutOfRange { begin, needed: usize::MAX, file_len: bytes.len() })?;
+    let end = begin
+        .checked_add(total)
+        .filter(|e| *e <= bytes.len())
+        .ok_or(FcsError::DataOutOfRange { begin, needed: total, file_len: bytes.len() })?;
+    let data = &bytes[begin..end];
+
+    let mut frame = EventFrame::new(n_events);
+    for (p, ch) in params.iter().zip(&channels) {
+        let col = decode_column(data, stride, n_events, ch);
+        frame.push_column(
+            ColumnMeta {
+                name: p.name.clone(),
+                stain: p.stain.clone(),
+                range: (p.range > 0.0).then_some(p.range),
+            },
+            col,
+        )?;
+    }
+    let spillover = parse_spillover(kw, &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), &mut warnings);
+    Ok(Dataset {
+        version: meta.header.version_str.clone(),
+        keywords: meta.keywords.clone(),
+        frame,
+        params,
+        spillover,
+        warnings,
+    })
+}
+
+fn decode_column(data: &[u8], stride: usize, n: usize, ch: &Channel) -> Vec<f32> {
+    let mut out = Vec::with_capacity(n);
+    let le = (0..ch.width).all(|k| ch.perm[k] == k);
+    let be = (0..ch.width).all(|k| ch.perm[k] == ch.width - 1 - k);
+    for i in 0..n {
+        let o = i * stride + ch.offset;
+        let raw = &data[o..o + ch.width];
+        let v: f32 = match ch.codec {
+            Codec::F32 => {
+                let a = [raw[0], raw[1], raw[2], raw[3]];
+                if le {
+                    f32::from_le_bytes(a)
+                } else if be {
+                    f32::from_be_bytes(a)
+                } else {
+                    f32::from_bits(assemble(raw, &ch.perm) as u32)
+                }
+            }
+            Codec::F64 => {
+                let bits = if le {
+                    u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
+                } else if be {
+                    u64::from_be_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
+                } else {
+                    assemble(raw, &ch.perm)
+                };
+                f64::from_bits(bits) as f32
+            }
+            Codec::Uint { bits, mask } => {
+                let mut u = assemble(raw, &ch.perm);
+                if bits < 64 {
+                    u &= (1u64 << bits) - 1;
+                }
+                if let Some(m) = mask {
+                    u &= m;
+                }
+                let mut x = u as f64;
+                if let Some((f1_over_r, f2)) = ch.log {
+                    x = 10f64.powf(f1_over_r * x) * f2;
+                } else if let Some(g) = ch.gain {
+                    x /= g;
+                }
+                x as f32
+            }
+        };
+        out.push(v);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mass_names() {
+        for n in ["Eu151Di", "Ir191Di", "Pt195", "Gd155Di", "Y89Di"] {
+            assert_eq!(classify(n), ParamKind::Mass, "{n}");
+        }
+        for n in ["CD3", "FITC-A", "PE", "Alexa 488", "CD45RA", "B220"] {
+            assert_eq!(classify(n), ParamKind::Fluor, "{n}");
+        }
+        assert_eq!(classify("FSC-A"), ParamKind::Scatter);
+        assert_eq!(classify("Time"), ParamKind::Time);
+        assert_eq!(classify("Event_length"), ParamKind::Other);
+        assert_eq!(classify("Center"), ParamKind::Other);
+    }
+
+    #[test]
+    fn byte_orders() {
+        assert_eq!(byte_perm(&[1, 2, 3, 4], 4)[..4], [0, 1, 2, 3]);
+        assert_eq!(byte_perm(&[4, 3, 2, 1], 4)[..4], [3, 2, 1, 0]);
+        assert_eq!(byte_perm(&[3, 4, 1, 2], 4)[..4], [2, 3, 0, 1]);
+        assert_eq!(byte_perm(&[1, 2, 3, 4], 2)[..2], [0, 1]);
+        assert_eq!(byte_perm(&[4, 3, 2, 1], 2)[..2], [1, 0]);
+    }
+}

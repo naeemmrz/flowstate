@@ -1,14 +1,96 @@
-import type { FcsSummary } from '@flowstate/schemas'
+import type {
+  AxisInfo,
+  CompSpec,
+  Dim,
+  Gate,
+  Hist1D,
+  Hist2D,
+  PointsResult,
+  SampleInfo,
+  StatName,
+  StatsResult,
+  Tick,
+  TransformSpec,
+} from '@flowstate/schemas'
+
+export interface RpcOut {
+  json: string
+  bin: Uint8Array
+}
+
+/** Raw transport: every engine call is `method + json + optional binary`. */
+export interface Transport {
+  readonly kind: 'wasm' | 'tauri' | 'fake'
+  rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut>
+  engineVersion(): Promise<string>
+  dispose(): void
+}
+
+export interface Hist2DRequest {
+  sample: string
+  x: Dim
+  y: Dim
+  x_range: [number, number]
+  y_range: [number, number]
+  bins: [number, number]
+  gates: Gate[]
+  population: string | null
+}
+export interface Hist1DRequest {
+  sample: string
+  x: Dim
+  range: [number, number]
+  bins: number
+  gates: Gate[]
+  population: string | null
+}
+export interface PointsRequest {
+  sample: string
+  x: Dim
+  y: Dim
+  gates: Gate[]
+  population: string | null
+  max_points: number
+  seed: number
+}
+export interface StatsRequest {
+  sample: string
+  gates: Gate[]
+  populations: (string | null)[]
+  params: Dim[]
+  stats: StatName[]
+  space: 'raw' | 'scale'
+}
 
 /**
- * The one interface the UI talks to. `WasmEngine` (browser, runs in a Worker) and
- * `TauriEngine` (desktop, native) both implement it; the UI never knows which it has.
+ * The one interface the UI talks to. `WasmEngine` (browser, Worker) and `TauriEngine` (desktop,
+ * native) both implement the same `Transport`; the UI never knows which it has.
  */
 export interface Engine {
   readonly kind: 'wasm' | 'tauri' | 'fake'
   engineVersion(): Promise<string>
   hello(name: string): Promise<string>
-  summarizeFcs(bytes: Uint8Array): Promise<FcsSummary>
+  loadFcs(name: string, bytes: Uint8Array): Promise<SampleInfo>
+  unloadSample(sample: string): Promise<void>
+  setCompensation(sample: string, comp: CompSpec | null): Promise<void>
+  evaluate(
+    sample: string,
+    gates: Gate[],
+  ): Promise<{ total: number; counts: Record<string, number> }>
+  hist2d(req: Hist2DRequest): Promise<Hist2D>
+  hist1d(req: Hist1DRequest): Promise<Hist1D>
+  points(req: PointsRequest): Promise<PointsResult>
+  stats(req: StatsRequest): Promise<StatsResult>
+  axisInfo(transform: TransformSpec, paramRange: number): Promise<AxisInfo>
+  axisTicks(transform: TransformSpec, range: [number, number]): Promise<Tick[]>
+  convert(transform: TransformSpec, values: number[], inverse: boolean): Promise<number[]>
+  exportEvents(req: {
+    sample: string
+    gates: Gate[]
+    population: string | null
+    format: 'fcs' | 'csv'
+    compensated: boolean
+  }): Promise<Uint8Array>
   dispose(): void
 }
 

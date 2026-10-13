@@ -1,5 +1,6 @@
 import type { Engine } from '@flowstate/engine'
-import { createContext, type ReactNode, useContext } from 'react'
+import { createContext, type ReactNode, useContext, useEffect } from 'react'
+import { setRuntimeEngine } from '../runtime'
 
 const EngineCtx = createContext<Engine | null>(null)
 
@@ -10,6 +11,9 @@ export function EngineProvider({
   engine: Engine | null
   children: ReactNode
 }) {
+  useEffect(() => {
+    setRuntimeEngine(engine)
+  }, [engine])
   return <EngineCtx.Provider value={engine}>{children}</EngineCtx.Provider>
 }
 

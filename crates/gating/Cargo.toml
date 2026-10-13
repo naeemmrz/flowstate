@@ -1,0 +1,16 @@
+[package]
+name = "flowstate-gating"
+description = "Gate shapes, hierarchy resolution and membership evaluation over scale-space columns"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flowstate-frame.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

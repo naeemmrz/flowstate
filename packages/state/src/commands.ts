@@ -1,5 +1,16 @@
 import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
-import type { SampleDoc, WorkspaceDoc } from './document'
+import type { CompSpec, Dim, Shape, TransformSpec } from '@flowstate/schemas'
+import {
+  type CompDoc,
+  DEFAULT_GROUP_ID,
+  type GateDoc,
+  newGroup,
+  type PlotView,
+  type SampleDoc,
+  type TableDoc,
+  type WorkspaceDoc,
+} from './document'
+import { descendants } from './selectors'
 
 enablePatches()
 
@@ -9,6 +20,31 @@ export type Command =
   | { type: 'addSample'; sample: SampleDoc }
   | { type: 'removeSample'; id: string }
   | { type: 'renameSample'; id: string; name: string }
+  | { type: 'setSampleTag'; id: string; key: string; value: string | null }
+  | { type: 'addGroup'; id: string; name: string }
+  | { type: 'renameGroup'; id: string; name: string }
+  | { type: 'removeGroup'; id: string }
+  | { type: 'moveSamples'; sampleIds: string[]; groupId: string }
+  | { type: 'addGate'; groupId: string; gate: GateDoc; view?: { popKey: string; view: PlotView } }
+  | { type: 'addGates'; groupId: string; gates: GateDoc[] }
+  | {
+      type: 'updateGate'
+      groupId: string
+      gateId: string
+      patch: { name?: string; shape?: Shape; color?: string; dims?: Dim[] }
+    }
+  | { type: 'removeGate'; groupId: string; gateId: string }
+  | { type: 'tailorGate'; groupId: string; sampleId: string; gateId: string; shape: Shape | null }
+  | { type: 'setView'; groupId: string; popKey: string; view: PlotView }
+  | { type: 'setTransformDefault'; param: string; spec: TransformSpec | null }
+  | { type: 'setSampleTransform'; sampleId: string; param: string; spec: TransformSpec | null }
+  | { type: 'addCompensation'; comp: CompDoc }
+  | { type: 'updateCompensation'; id: string; spec?: CompSpec; name?: string }
+  | { type: 'removeCompensation'; id: string }
+  | { type: 'assignCompensation'; sampleIds: string[]; compensationId: string | null }
+  | { type: 'addTable'; table: TableDoc }
+  | { type: 'updateTable'; table: TableDoc }
+  | { type: 'removeTable'; id: string }
 
 export function reduce(doc: WorkspaceDoc, cmd: Command): void {
   switch (cmd.type) {
@@ -18,16 +54,160 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'addSample':
       doc.samples[cmd.sample.id] = cmd.sample
       doc.sampleOrder.push(cmd.sample.id)
+      if (!doc.groups[cmd.sample.groupId]) {
+        doc.groups[cmd.sample.groupId] = newGroup(cmd.sample.groupId, 'Group')
+        doc.groupOrder.push(cmd.sample.groupId)
+      }
       break
-    case 'removeSample':
+    case 'removeSample': {
       delete doc.samples[cmd.id]
       doc.sampleOrder = doc.sampleOrder.filter((s) => s !== cmd.id)
+      for (const g of Object.values(doc.groups)) delete g.tailored[cmd.id]
       break
+    }
     case 'renameSample': {
       const s = doc.samples[cmd.id]
       if (s) s.name = cmd.name
       break
     }
+    case 'setSampleTag': {
+      const s = doc.samples[cmd.id]
+      if (!s) break
+      if (cmd.value === null) delete s.tags[cmd.key]
+      else s.tags[cmd.key] = cmd.value
+      break
+    }
+    case 'addGroup':
+      doc.groups[cmd.id] = newGroup(cmd.id, cmd.name)
+      doc.groupOrder.push(cmd.id)
+      break
+    case 'renameGroup': {
+      const g = doc.groups[cmd.id]
+      if (g) g.name = cmd.name
+      break
+    }
+    case 'removeGroup': {
+      if (cmd.id === DEFAULT_GROUP_ID) break
+      for (const s of Object.values(doc.samples)) if (s.groupId === cmd.id) s.groupId = DEFAULT_GROUP_ID
+      delete doc.groups[cmd.id]
+      doc.groupOrder = doc.groupOrder.filter((g) => g !== cmd.id)
+      break
+    }
+    case 'moveSamples':
+      for (const id of cmd.sampleIds) {
+        const s = doc.samples[id]
+        if (s && doc.groups[cmd.groupId]) s.groupId = cmd.groupId
+      }
+      break
+    case 'addGate': {
+      const g = doc.groups[cmd.groupId]
+      if (!g) break
+      g.gates[cmd.gate.id] = cmd.gate
+      g.gateOrder.push(cmd.gate.id)
+      if (cmd.view) g.views[cmd.view.popKey] = cmd.view.view
+      break
+    }
+    case 'addGates': {
+      const g = doc.groups[cmd.groupId]
+      if (!g) break
+      for (const gate of cmd.gates) {
+        g.gates[gate.id] = gate
+        g.gateOrder.push(gate.id)
+      }
+      break
+    }
+    case 'updateGate': {
+      const gate = doc.groups[cmd.groupId]?.gates[cmd.gateId]
+      if (!gate) break
+      if (cmd.patch.name !== undefined) gate.name = cmd.patch.name
+      if (cmd.patch.shape !== undefined) gate.shape = cmd.patch.shape
+      if (cmd.patch.color !== undefined) gate.color = cmd.patch.color
+      if (cmd.patch.dims !== undefined) gate.dims = cmd.patch.dims
+      break
+    }
+    case 'removeGate': {
+      const g = doc.groups[cmd.groupId]
+      if (!g) break
+      const gone = new Set([cmd.gateId, ...descendants(g.gates, cmd.gateId)])
+      // Boolean gates that reference a removed gate would dangle, so they go too.
+      for (const gate of Object.values(g.gates)) {
+        if (gate.shape.kind === 'boolean' && gate.shape.operands.some((o) => gone.has(o))) {
+          gone.add(gate.id)
+          for (const d of descendants(g.gates, gate.id)) gone.add(d)
+        }
+      }
+      for (const id of gone) {
+        delete g.gates[id]
+        delete g.views[id]
+        for (const t of Object.values(g.tailored)) delete t[id]
+      }
+      g.gateOrder = g.gateOrder.filter((id) => !gone.has(id))
+      for (const t of Object.values(doc.tables)) {
+        t.columns = t.columns.filter((c) => c.population === null || !gone.has(c.population))
+      }
+      break
+    }
+    case 'tailorGate': {
+      const g = doc.groups[cmd.groupId]
+      if (!g) break
+      if (cmd.shape === null) {
+        delete g.tailored[cmd.sampleId]?.[cmd.gateId]
+      } else {
+        g.tailored[cmd.sampleId] ??= {}
+        const t = g.tailored[cmd.sampleId]
+        if (t) t[cmd.gateId] = cmd.shape
+      }
+      break
+    }
+    case 'setView': {
+      const g = doc.groups[cmd.groupId]
+      if (g) g.views[cmd.popKey] = cmd.view
+      break
+    }
+    case 'setTransformDefault':
+      if (cmd.spec === null) delete doc.transformDefaults[cmd.param]
+      else doc.transformDefaults[cmd.param] = cmd.spec
+      break
+    case 'setSampleTransform': {
+      const s = doc.samples[cmd.sampleId]
+      if (!s) break
+      if (cmd.spec === null) delete s.transforms[cmd.param]
+      else s.transforms[cmd.param] = cmd.spec
+      break
+    }
+    case 'addCompensation':
+      doc.compensations[cmd.comp.id] = cmd.comp
+      doc.compensationOrder.push(cmd.comp.id)
+      break
+    case 'updateCompensation': {
+      const c = doc.compensations[cmd.id]
+      if (!c) break
+      if (cmd.spec) c.spec = cmd.spec
+      if (cmd.name !== undefined) c.name = cmd.name
+      break
+    }
+    case 'removeCompensation':
+      delete doc.compensations[cmd.id]
+      doc.compensationOrder = doc.compensationOrder.filter((c) => c !== cmd.id)
+      for (const s of Object.values(doc.samples)) if (s.compensationId === cmd.id) s.compensationId = null
+      break
+    case 'assignCompensation':
+      for (const id of cmd.sampleIds) {
+        const s = doc.samples[id]
+        if (s) s.compensationId = cmd.compensationId
+      }
+      break
+    case 'addTable':
+      doc.tables[cmd.table.id] = cmd.table
+      doc.tableOrder.push(cmd.table.id)
+      break
+    case 'updateTable':
+      doc.tables[cmd.table.id] = cmd.table
+      break
+    case 'removeTable':
+      delete doc.tables[cmd.id]
+      doc.tableOrder = doc.tableOrder.filter((t) => t !== cmd.id)
+      break
   }
   doc.rev += 1
 }
@@ -37,6 +217,8 @@ export interface HistoryEntry {
   patches: Patch[]
   inversePatches: Patch[]
   at: number
+  /** Consecutive commands with the same non-empty coalesce key merge into one undo step (e.g. a drag). */
+  coalesce?: string | undefined
 }
 
 export interface History {
@@ -44,9 +226,13 @@ export interface History {
   future: HistoryEntry[]
 }
 
-export function apply(doc: WorkspaceDoc, cmd: Command): { doc: WorkspaceDoc; entry: HistoryEntry } {
+export function apply(
+  doc: WorkspaceDoc,
+  cmd: Command,
+  coalesce?: string,
+): { doc: WorkspaceDoc; entry: HistoryEntry } {
   const [next, patches, inversePatches] = produceWithPatches(doc, (d) => reduce(d, cmd))
-  return { doc: next, entry: { command: cmd, patches, inversePatches, at: Date.now() } }
+  return { doc: next, entry: { command: cmd, patches, inversePatches, at: Date.now(), coalesce } }
 }
 
 export function undo(doc: WorkspaceDoc, history: History): { doc: WorkspaceDoc; history: History } {

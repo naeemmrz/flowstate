@@ -1,13 +1,16 @@
-//! FCS file reader. M0 parses HEADER and TEXT (keywords); DATA decoding for
-//! `$DATATYPE` I/F/D/A with all byte orders lands in M1 alongside golden tests.
+//! FCS 2.0/3.0/3.1 reader and writer: HEADER, TEXT keywords, DATA decoding (`read`) and export (`write_fcs`).
 
 #![forbid(unsafe_code)]
 
+pub mod dataset;
 pub mod header;
 pub mod text;
+pub mod write;
 
+pub use dataset::{Dataset, ParamKind, ParamMeta, Spillover, read};
 pub use header::{Header, Version};
 pub use text::Keywords;
+pub use write::{write_csv, write_fcs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FcsError {
@@ -31,6 +34,22 @@ pub enum FcsError {
     MissingKeyword(&'static str),
     #[error("keyword {key} has unparseable value {value:?}")]
     BadKeyword { key: String, value: String },
+    #[error("unsupported $DATATYPE {0:?} (only I, F and D are supported)")]
+    UnsupportedDatatype(String),
+    #[error("unsupported $MODE {0:?} (only list mode L is supported)")]
+    UnsupportedMode(String),
+    #[error("parameter {param} has unsupported bit width {bits} (supported: 8, 16, 32, 64)")]
+    UnsupportedBits { param: usize, bits: usize },
+    #[error("invalid $BYTEORD {0:?}")]
+    BadByteOrder(String),
+    #[error("DATA segment needs {needed} bytes from offset {begin} but the file has {file_len}")]
+    DataOutOfRange {
+        begin: usize,
+        needed: usize,
+        file_len: usize,
+    },
+    #[error(transparent)]
+    Frame(#[from] flowstate_frame::FrameError),
 }
 
 /// Parsed HEADER + TEXT of one dataset (DATA is not decoded).
