@@ -159,7 +159,7 @@ function ParamPicker({
             onMouseEnter={() => setHi(i)}
           >
             <span>{p.name}</span>
-            {p.stain && p.stain !== p.name && <span className="fs-g-dim">{p.stain}</span>}
+            {p.stain && p.stain !== p.name && <span className="fs-g-dim">· {p.stain}</span>}
             <span className="fs-g-dim fs-g-kind">{p.kind}</span>
           </div>
         ))}

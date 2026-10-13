@@ -52,6 +52,8 @@ export interface PlotSurfaceProps {
   children: (m: Mapper, host: HTMLElement | null) => ReactNode
   onBox?: (box: PlotBox) => void
   label?: string
+  /** Dot size (CSS px) for dot plots. */
+  dotSize?: number
 }
 
 /** Canvas density/dots/contours/histogram plus SVG axes; gate overlays plug in as children. */
@@ -189,12 +191,12 @@ export function PlotSurface(p: PlotSurfaceProps) {
       ctx.globalAlpha = p.kind === 'dot' ? 0.55 : 0.5
       dots(
         d.points,
-        p.kind === 'dot' ? ink : cssVar(w, '--fs-fg-faint', '#999'),
-        p.kind === 'dot' ? 1.6 : 1.4,
+        p.kind === 'dot' ? cssVar(w, '--fs-plot-dot', ink) : cssVar(w, '--fs-fg-faint', '#999'),
+        p.kind === 'dot' ? (p.dotSize ?? 1.6) : 1.4,
       )
       ctx.globalAlpha = 1
     }
-  }, [p.data, p.kind, mapper, box, axesKey, theme])
+  }, [p.data, p.kind, p.dotSize, mapper, box, axesKey, theme])
 
   const xt = p.xAxis
   const yt = p.yAxis

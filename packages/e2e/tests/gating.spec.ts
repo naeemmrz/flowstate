@@ -185,4 +185,35 @@ test.describe('gating', () => {
       .toBeGreaterThan(before * 0.98)
     expect(await treeCount(page, 'Gate 2')).toBeLessThan(before * 1.02)
   })
+
+  test('context menu converts a rectangle to a polygon; magnetic tool wraps a population', async ({
+    page,
+  }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await loadDemo(page)
+    await expect(page.getByLabel('Maximum events per plot')).toHaveValue('1000000')
+
+    await page.getByTestId('tool-rect').click()
+    const a = await at(page, 0.27, 0.1)
+    const b = await at(page, 0.52, 0.26)
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+
+    const body = await at(page, 0.395, 0.18)
+    await page.mouse.click(body.x, body.y, { button: 'right' })
+    await page.getByRole('menuitem', { name: 'Convert to polygon' }).click()
+    await expect(page.locator('circle.fs-g-handle')).toHaveCount(4)
+
+    await page.getByTestId('tool-magnetic').click()
+    const c = await at(page, 0.7, 0.5)
+    await page.mouse.click(c.x, c.y)
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    expect(await page.locator('circle.fs-g-handle').count()).toBeGreaterThan(30)
+    expect(errors).toEqual([])
+  })
 })

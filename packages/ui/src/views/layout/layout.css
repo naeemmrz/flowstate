@@ -402,3 +402,10 @@ fieldset.fs-lay-swatches {
   -webkit-user-select: none;
   pointer-events: none;
 }
+
+.fs-lay-marquee {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--fs-accent);
+  background: color-mix(in srgb, var(--fs-accent) 12%, transparent);
+}

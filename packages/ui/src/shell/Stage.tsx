@@ -7,6 +7,7 @@ import { QcView } from '../views/qc/QcView'
 import { TablesView } from '../views/tables/TablesView'
 import { WorkspaceView } from '../views/workspace/WorkspaceView'
 import { type View, viewAtom } from './atoms'
+import { SettingsView } from './SettingsView'
 
 export const viewTitles: Record<View, string> = {
   workspace: 'Workspace',
@@ -36,12 +37,7 @@ function Body({ view }: { view: View }) {
     case 'qc':
       return <QcView />
     default:
-      return (
-        <div className="fs-empty">
-          <h2>{viewTitles[view]}</h2>
-          <p>Coming in a later milestone.</p>
-        </div>
-      )
+      return <SettingsView />
   }
 }
 

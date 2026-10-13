@@ -4,15 +4,18 @@ import {
   Circle,
   Crosshair,
   Link2Off,
+  Magnet,
   Maximize2,
+  Minus,
   MousePointer2,
   Pentagon,
+  Plus,
   Ruler,
   Square,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { formatShortcut } from '../../commands/registry'
-import type { GateTool } from './atoms'
+import { DOT_SIZE_RANGE, type GateTool } from './atoms'
 import type { PlotKindLite } from './usePlotData'
 
 const TOOLS: {
@@ -27,6 +30,12 @@ const TOOLS: {
   { tool: 'ellipse', label: 'Ellipse gate', key: 'e', Icon: Circle },
   { tool: 'quadrant', label: 'Quadrant gate', key: 'q', Icon: Crosshair },
   { tool: 'range', label: 'Range gate', key: 'g', Icon: Ruler },
+  {
+    tool: 'magnetic',
+    label: 'Magnetic gate: click a population to wrap it',
+    key: 'm',
+    Icon: Magnet,
+  },
 ]
 
 const KINDS: { kind: PlotKindLite; label: string }[] = [
@@ -50,6 +59,17 @@ interface Props {
   sampleIndex: number
   sampleCount: number
   disabled: boolean
+  /** Grow / shrink the selected gate (disabled when nothing resizable is selected). */
+  canResize: boolean
+  onGrow: () => void
+  onShrink: () => void
+  maxPoints: number
+  onMaxPoints: (n: number) => void
+  /** Events actually drawn and the population size they were drawn from. */
+  shown: number | null
+  populationTotal: number | null
+  dotSize: number
+  onDotSize: (n: number) => void
 }
 
 export function Toolbar(p: Props) {
@@ -86,6 +106,28 @@ export function Toolbar(p: Props) {
           </button>
         ))}
       </fieldset>
+      <fieldset className="fs-g-seg" aria-label="Resize gate">
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Shrink selected gate"
+          title="Shrink the selected gate"
+          disabled={p.disabled || !p.canResize}
+          onClick={p.onShrink}
+        >
+          <Minus size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Grow selected gate"
+          title="Grow the selected gate"
+          disabled={p.disabled || !p.canResize}
+          onClick={p.onGrow}
+        >
+          <Plus size={15} />
+        </button>
+      </fieldset>
       <button
         type="button"
         className="fs-g-textbtn"
@@ -106,6 +148,50 @@ export function Toolbar(p: Props) {
         <Maximize2 size={13} /> Fit
       </button>
       <span className="fs-g-spacer" />
+      <label
+        className="fs-g-events"
+        title="Most events drawn per dot plot. Density plots and all statistics always use every event."
+      >
+        <span className="fs-g-dim fs-num">
+          {p.shown === null || p.populationTotal === null
+            ? 'Events'
+            : `${p.shown.toLocaleString()} of ${p.populationTotal.toLocaleString()}`}
+        </span>
+        <input
+          type="number"
+          aria-label="Maximum events per plot"
+          min={1000}
+          step={100000}
+          value={p.maxPoints}
+          onChange={(e) => {
+            const v = Math.round(Number(e.target.value))
+            if (Number.isFinite(v) && v >= 1000) p.onMaxPoints(v)
+          }}
+        />
+      </label>
+      <fieldset className="fs-g-seg" aria-label="Dot size" title="Dot size (dot plots)">
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Smaller dots"
+          title="Smaller dots"
+          disabled={p.disabled || p.kind !== 'dot' || p.dotSize <= DOT_SIZE_RANGE.min}
+          onClick={() => p.onDotSize(Math.max(DOT_SIZE_RANGE.min, p.dotSize - DOT_SIZE_RANGE.step))}
+        >
+          <Minus size={13} />
+        </button>
+        <span className="fs-g-samplename fs-num">{p.dotSize.toFixed(1)}</span>
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Larger dots"
+          title="Larger dots"
+          disabled={p.disabled || p.kind !== 'dot' || p.dotSize >= DOT_SIZE_RANGE.max}
+          onClick={() => p.onDotSize(Math.min(DOT_SIZE_RANGE.max, p.dotSize + DOT_SIZE_RANGE.step))}
+        >
+          <Plus size={13} />
+        </button>
+      </fieldset>
       <fieldset className="fs-g-seg" aria-label="Sample">
         <button
           type="button"

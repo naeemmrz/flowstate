@@ -103,6 +103,7 @@ export function LayoutToolbar({
         </button>
         <select
           aria-label="Sample"
+          title="Sample this layout is drawn for"
           value={iter}
           onChange={(e) => setIter(e.target.value)}
           data-testid="layout-sample"
@@ -130,6 +131,7 @@ export function LayoutToolbar({
       <fieldset className="fs-lay-group" aria-label="Page">
         <select
           aria-label="Page size"
+          title="Page size"
           value={layout.page.size}
           onChange={(e) => setPage({ size: e.target.value as PageSizeName })}
         >
@@ -141,6 +143,7 @@ export function LayoutToolbar({
         </select>
         <select
           aria-label="Orientation"
+          title="Page orientation"
           value={layout.page.orientation}
           onChange={(e) => setPage({ orientation: e.target.value as 'landscape' | 'portrait' })}
           disabled={layout.page.size === 'custom'}
@@ -233,27 +236,36 @@ export function LayoutToolbar({
         <button
           type="button"
           className="fs-lay-iconbtn"
+          title="Zoom out (Ctrl -)"
           aria-label="Zoom out"
-          onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.1).toFixed(2)))}
+          onClick={() => setZoom((z) => Math.max(0.2, +(z - 0.1).toFixed(2)))}
         >
           <ZoomOut size={15} />
         </button>
         <button
           type="button"
           className="fs-lay-btn fs-num"
+          title="Reset to 100%"
           aria-label="Reset zoom"
           onClick={() => setZoom(1)}
         >
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" className="fs-lay-btn" aria-label="Fit page to width" onClick={onFit}>
+        <button
+          type="button"
+          className="fs-lay-btn"
+          title="Fit page to width (Ctrl 0)"
+          aria-label="Fit page to width"
+          onClick={onFit}
+        >
           Fit
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
+          title="Zoom in (Ctrl +)"
           aria-label="Zoom in"
-          onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.1).toFixed(2)))}
+          onClick={() => setZoom((z) => Math.min(4, +(z + 0.1).toFixed(2)))}
         >
           <ZoomIn size={15} />
         </button>
@@ -264,6 +276,7 @@ export function LayoutToolbar({
           type="button"
           className="fs-lay-btn fs-lay-primary"
           data-testid="layout-export"
+          title="Export the page or all samples as PDF, SVG or PNG"
           aria-haspopup="menu"
           aria-expanded={menu}
           disabled={!env}
@@ -315,6 +328,7 @@ export function LayoutToolbar({
             <button
               type="button"
               className="fs-lay-iconbtn"
+              title="Dismiss"
               aria-label="Dismiss"
               onClick={() => setExp({ busy: false, label: '', done: 0, total: 0, error: null })}
             >

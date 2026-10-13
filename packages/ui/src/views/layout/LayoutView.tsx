@@ -54,6 +54,34 @@ export function LayoutView() {
     if (layoutId) fitToWidth()
   }, [layoutId])
 
+  // Ctrl/Cmd + / - / 0 and Ctrl+wheel zoom the page instead of the browser.
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  // biome-ignore lint/correctness/useExhaustiveDependencies: zoom handlers read the live value through a ref
+  useEffect(() => {
+    const clamp = (z: number) => Math.min(4, Math.max(0.2, +z.toFixed(2)))
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      if (e.key === '+' || e.key === '=') setZoom(clamp(zoomRef.current * 1.15))
+      else if (e.key === '-' || e.key === '_') setZoom(clamp(zoomRef.current / 1.15))
+      else if (e.key === '0') fitToWidth()
+      else return
+      e.preventDefault()
+    }
+    const el = scroller.current
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      setZoom(clamp(zoomRef.current * Math.exp(-e.deltaY / 400)))
+    }
+    window.addEventListener('keydown', onKey, true)
+    el?.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      el?.removeEventListener('wheel', onWheel)
+    }
+  }, [layoutId, setZoom, fitToWidth])
+
   // Selection never outlives the items it points at.
   useEffect(() => {
     if (!layout) return
@@ -232,6 +260,8 @@ export function LayoutView() {
             <div
               ref={scroller}
               className="fs-lay-scroll"
+              data-zoom={zoom}
+              data-testid="layout-scroll"
               onPointerDown={(e) => {
                 if (e.target === e.currentTarget) setSelection([])
               }}

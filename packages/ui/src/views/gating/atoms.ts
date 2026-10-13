@@ -1,6 +1,6 @@
 import { atom } from 'jotai'
 
-export type GateTool = 'select' | 'rect' | 'polygon' | 'ellipse' | 'quadrant' | 'range'
+export type GateTool = 'select' | 'rect' | 'polygon' | 'ellipse' | 'quadrant' | 'range' | 'magnetic'
 
 export const toolAtom = atom<GateTool>('select')
 /** When on, geometry edits create a per-sample override instead of changing the group gate. */
@@ -11,3 +11,8 @@ export const renamingGateAtom = atom<string | null>(null)
 export const axisPickerAtom = atom<'x' | 'y' | null>(null)
 /** Session-only label nudges (pixels) per gate. */
 export const labelOffsetsAtom = atom<Record<string, [number, number]>>({})
+/** Most events drawn in a dot plot (default one million); density rasters always bin every event. */
+export const maxPointsAtom = atom(1_000_000)
+/** Dot size in CSS pixels for dot plots. */
+export const dotSizeAtom = atom(1.6)
+export const DOT_SIZE_RANGE = { min: 0.6, max: 6, step: 0.4 } as const

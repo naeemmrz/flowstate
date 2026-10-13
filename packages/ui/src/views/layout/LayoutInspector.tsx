@@ -250,6 +250,15 @@ function PlotEditor({
           ))}
         </select>
       </Field>
+      {item.y_dim !== null && item.plotKind === 'dot' && (
+        <Num
+          label="Dot size"
+          value={item.dotSize ?? layout.style.dotSize}
+          min={0.2}
+          step={0.2}
+          onChange={(v) => patch({ dotSize: Math.max(0.2, v) })}
+        />
+      )}
       <Field label="Title">
         <input
           type="text"

@@ -82,6 +82,7 @@ export function PageCanvas({
   const engine = useEngine()
   const [selection, setSelection] = useAtom(layoutSelectionAtom)
   const [guides, setGuides] = useState<Guide[]>([])
+  const [marquee, setMarquee] = useState<Box | null>(null)
   const drag = useRef<DragState | null>(null)
   const pending = useRef<number | null>(null)
   const last = useRef<{ boxes: Record<string, Box>; token: string } | null>(null)
@@ -111,7 +112,7 @@ export function PageCanvas({
     e.stopPropagation()
     let sel = selection
     if (mode === 'move') {
-      if (e.shiftKey) {
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
         sel = selection.includes(item.id)
           ? selection.filter((i) => i !== item.id)
           : [...selection, item.id]
@@ -197,6 +198,51 @@ export function PageCanvas({
     setGuides([])
   }
 
+  /** Rubber-band selection on empty page; Ctrl/Cmd/Shift adds to the current selection. */
+  const beginMarquee = (e: RPointerEvent) => {
+    if (e.button !== 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const add = e.ctrlKey || e.metaKey || e.shiftKey
+    const base = add ? selection : []
+    if (!add) setSelection([])
+    const z = viewRef.current.zoom
+    const x0 = (e.clientX - rect.left) / z
+    const y0 = (e.clientY - rect.top) / z
+    let moved = false
+    const move = (ev: PointerEvent) => {
+      const x1 = (ev.clientX - rect.left) / z
+      const y1 = (ev.clientY - rect.top) / z
+      if (!moved && Math.hypot(x1 - x0, y1 - y0) * z < 4) return
+      moved = true
+      const box: Box = {
+        x: Math.min(x0, x1),
+        y: Math.min(y0, y1),
+        w: Math.abs(x1 - x0),
+        h: Math.abs(y1 - y0),
+      }
+      setMarquee(box)
+      const hit = layoutRef.current.items
+        .filter(
+          (it) =>
+            it.x < box.x + box.w &&
+            it.x + it.w > box.x &&
+            it.y < box.y + box.h &&
+            it.y + it.h > box.y,
+        )
+        .map((it) => it.id)
+      setSelection([...new Set([...base, ...hit])])
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      setMarquee(null)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
+
   const onDrop = (e: DragEvent) => {
     const raw = e.dataTransfer.getData(POP_DRAG_MIME)
     if (!raw || !engine || !sample) return
@@ -224,7 +270,7 @@ export function PageCanvas({
       ref={surface}
       style={{ width: page.width * zoom, height: page.height * zoom }}
       data-testid="layout-page"
-      onPointerDown={() => setSelection([])}
+      onPointerDown={beginMarquee}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(POP_DRAG_MIME)) e.preventDefault()
       }}
@@ -286,6 +332,18 @@ export function PageCanvas({
               aria-hidden="true"
             />
           ))}
+        {marquee && (
+          <div
+            className="fs-lay-marquee"
+            data-testid="layout-marquee"
+            style={{
+              left: marquee.x * zoom,
+              top: marquee.y * zoom,
+              width: marquee.w * zoom,
+              height: marquee.h * zoom,
+            }}
+          />
+        )}
         {guides.map((g) => (
           <div
             key={`${g.axis}${g.pos}`}

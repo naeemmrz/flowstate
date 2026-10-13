@@ -1,3 +1,4 @@
+import type { Shape } from '@flowstate/schemas'
 import { describe, expect, it } from 'vitest'
 import {
   contourLevels,
@@ -8,10 +9,12 @@ import {
   ellipseFromDrag,
   ellipsePolygon,
   gateColor,
+  gridFromPoints,
   hitTestQuad,
   hitTestShape,
   insertVertex,
   layoutTicks,
+  magneticPolygon,
   makeLut,
   makeMapper,
   OKABE_ITO,
@@ -22,6 +25,7 @@ import {
   quadSplit,
   rectFromDrag,
   removeVertex,
+  scaleShape,
   smooth1d,
   toPolygon,
   VIRIDIS_LUT,
@@ -246,5 +250,73 @@ describe('re-expression', () => {
     expect(toPolygon(rectFromDrag([0, 0], [1, 1]))?.points).toHaveLength(4)
     expect(toPolygon(ellipseFromDrag([0, 0], [1, 1]))?.points).toHaveLength(48)
     expect(toPolygon(quadShapes(0.5, 0.5)[0] as never)).toBeNull()
+  })
+})
+
+describe('magnetic selection', () => {
+  const blobGrid = () => {
+    const nx = 100
+    const ny = 100
+    const data = new Float32Array(nx * ny)
+    for (const [cx, cy, s] of [
+      [30, 30, 8],
+      [75, 70, 6],
+    ] as const)
+      for (let y = 0; y < ny; y++)
+        for (let x = 0; x < nx; x++)
+          data[y * nx + x] =
+            (data[y * nx + x] ?? 0) + 100 * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * s * s))
+    return { data, nx, ny, xr: [0, 100] as [number, number], yr: [0, 100] as [number, number] }
+  }
+
+  it('wraps the blob under the seed with ~64 vertices and excludes the other blob', () => {
+    const poly = magneticPolygon(blobGrid(), [32, 28])
+    expect(poly).not.toBeNull()
+    const pts = poly?.points ?? []
+    expect(pts.length).toBeGreaterThanOrEqual(40)
+    expect(pts.length).toBeLessThanOrEqual(80)
+    expect(pointInPolygon([30, 30], pts)).toBe(true)
+    expect(pointInPolygon([75, 70], pts)).toBe(false)
+    const xs = pts.map((p) => p[0])
+    expect(Math.min(...xs)).toBeLessThan(22)
+    expect(Math.max(...xs)).toBeLessThan(55)
+  })
+
+  it('returns null on empty data', () => {
+    const g = blobGrid()
+    g.data.fill(0)
+    expect(magneticPolygon(g, [10, 10])).toBeNull()
+  })
+
+  it('bins points into a grid', () => {
+    const g = gridFromPoints(new Float32Array([1, 1, 1, 1, 9, 9]), [0, 10], [0, 10], 10, 10)
+    expect(g.data[1 * 10 + 1]).toBe(2)
+    expect(g.data[9 * 10 + 9]).toBe(1)
+  })
+})
+
+describe('scaleShape', () => {
+  it('scales polygons about their centroid, ellipses by axes and finite rects about centre', () => {
+    const sq: Shape = {
+      kind: 'polygon',
+      points: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+        [0, 2],
+      ],
+    }
+    const big = scaleShape(sq, 2) as Extract<Shape, { kind: 'polygon' }>
+    expect(big.points[0]).toEqual([-1, -1])
+    expect(big.points[2]).toEqual([3, 3])
+    expect(scaleShape({ kind: 'ellipse', cx: 0, cy: 0, a: 2, b: 1, angle: 0 }, 0.5)).toMatchObject({
+      a: 1,
+      b: 0.5,
+    })
+    expect(scaleShape({ kind: 'rect', x: [0, 4], y: [null, 2] }, 2)).toEqual({
+      kind: 'rect',
+      x: [-2, 6],
+      y: [null, 2],
+    })
   })
 })

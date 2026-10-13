@@ -155,7 +155,7 @@ async function renderPlot(
       yr: yInfo.range,
       outW,
       outH,
-      size: style.dotSize * sc,
+      size: (it.dotSize ?? style.dotSize) * sc,
       color: dotColor(style.colorMap),
     })
   } else {

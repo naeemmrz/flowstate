@@ -16,6 +16,8 @@ export interface PlotRequest {
   population: string | null
   compVersion: number
   bins: [number, number]
+  /** Cap on events drawn as dots. */
+  maxPoints: number
 }
 
 export interface PlotData {
@@ -55,6 +57,7 @@ export function usePlotData(req: PlotRequest | null): {
         req.gates,
         req.population,
         req.bins,
+        req.maxPoints,
       ])
     : ''
   const reqRef = useRef(req)
@@ -87,7 +90,7 @@ export function usePlotData(req: PlotRequest | null): {
             y: r.y,
             gates: r.gates,
             population: r.population,
-            max_points: r.kind === 'dot' ? 60000 : 25000,
+            max_points: r.kind === 'dot' ? r.maxPoints : 25000,
             seed: 42,
           })
           if (!alive()) return

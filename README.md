@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/logo.svg" alt="FlowState by TRIG" width="320"></p>
+
 # FlowState
 
 A flow cytometry analysis application in the spirit of FlowJo and OMIQ. It runs in the browser

@@ -135,6 +135,8 @@ export interface LayoutPlotItem extends LayoutItemBase {
   xRange: [number, number] | null
   yRange: [number, number] | null
   title: string | null
+  /** Dot size override in points for dot plots; unset uses the layout style. */
+  dotSize?: number | null
 }
 
 export interface OverlaySeries {

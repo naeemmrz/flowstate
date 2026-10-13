@@ -2,10 +2,10 @@
    data-theme switch and the system preference. body always gets an explicit background. */
 :root {
   color-scheme: light;
-  --fs-bg: #f7f7f8;
-  --fs-bg-elev: #ffffff;
-  --fs-bg-sunken: #eeeef0;
-  --fs-bg-rail: #f0f0f2;
+  --fs-bg: #f1f1ef;
+  --fs-bg-elev: #fafaf8;
+  --fs-bg-sunken: #e8e8e4;
+  --fs-bg-rail: #e9e9e6;
   --fs-fg: #1b1c1f;
   --fs-fg-muted: #5e616b;
   --fs-fg-faint: #9a9da6;
@@ -17,7 +17,9 @@
   --fs-success: #15803d;
   --fs-warning: #b45309;
   --fs-danger: #b91c1c;
-  --fs-plot-bg: #ffffff;
+  --fs-plot-bg: #fbfbf9;
+  --fs-plot-dot: #1f2937;
+  --fs-plot-grid: #e5e7eb;
   --fs-focus: 0 0 0 2px var(--fs-bg), 0 0 0 4px var(--fs-accent);
   --fs-radius: 6px;
   --fs-radius-lg: 10px;
@@ -52,7 +54,9 @@
     --fs-success: #4ade80;
     --fs-warning: #fbbf24;
     --fs-danger: #f87171;
-    --fs-plot-bg: #0f1012;
+    --fs-plot-bg: #0b0c0e;
+    --fs-plot-dot: #7dd3fc;
+    --fs-plot-grid: #2a2c32;
     --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
   }
 }
@@ -73,8 +77,77 @@
   --fs-success: #4ade80;
   --fs-warning: #fbbf24;
   --fs-danger: #f87171;
-  --fs-plot-bg: #0f1012;
+  --fs-plot-bg: #0b0c0e;
+  --fs-plot-dot: #7dd3fc;
+  --fs-plot-grid: #2a2c32;
   --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+/* Extra presets (data-theme = midnight | paper | contrast). dark and light are defined above. */
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --fs-bg: #0d1424;
+  --fs-bg-elev: #131c31;
+  --fs-bg-sunken: #090e1a;
+  --fs-bg-rail: #101830;
+  --fs-fg: #e6ecf8;
+  --fs-fg-muted: #9fb0cf;
+  --fs-fg-faint: #62739a;
+  --fs-border: #223052;
+  --fs-border-strong: #33456f;
+  --fs-accent: #5eead4;
+  --fs-accent-fg: #04201c;
+  --fs-accent-soft: #123a45;
+  --fs-success: #4ade80;
+  --fs-warning: #fbbf24;
+  --fs-danger: #fb7185;
+  --fs-plot-bg: #080c18;
+  --fs-plot-dot: #fde047;
+  --fs-plot-grid: #1e2a47;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+}
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --fs-bg: #f4ecd8;
+  --fs-bg-elev: #fbf5e6;
+  --fs-bg-sunken: #ebe2c9;
+  --fs-bg-rail: #eee5cc;
+  --fs-fg: #3b3a33;
+  --fs-fg-muted: #6b6a5c;
+  --fs-fg-faint: #9c9a86;
+  --fs-border: #ddd3b8;
+  --fs-border-strong: #c7bb9a;
+  --fs-accent: #b45309;
+  --fs-accent-fg: #fffaf0;
+  --fs-accent-soft: #f5e1c0;
+  --fs-success: #4d7c0f;
+  --fs-warning: #b45309;
+  --fs-danger: #b91c1c;
+  --fs-plot-bg: #fdf8ea;
+  --fs-plot-dot: #1e3a5f;
+  --fs-plot-grid: #e6dcc0;
+}
+:root[data-theme="contrast"] {
+  color-scheme: dark;
+  --fs-bg: #000000;
+  --fs-bg-elev: #0a0a0a;
+  --fs-bg-sunken: #000000;
+  --fs-bg-rail: #050505;
+  --fs-fg: #ffffff;
+  --fs-fg-muted: #d4d4d4;
+  --fs-fg-faint: #a3a3a3;
+  --fs-border: #6b6b6b;
+  --fs-border-strong: #a8a8a8;
+  --fs-accent: #ffd400;
+  --fs-accent-fg: #000000;
+  --fs-accent-soft: #3a3000;
+  --fs-success: #5cff7a;
+  --fs-warning: #ffd400;
+  --fs-danger: #ff6b6b;
+  --fs-plot-bg: #000000;
+  --fs-plot-dot: #ffffff;
+  --fs-plot-grid: #4a4a4a;
+  --fs-shadow: 0 0 0 1px #6b6b6b;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -72,6 +72,10 @@ export interface GateLayerProps {
   /** `null` cancels. */
   onRename: (id: string, name: string | null) => void
   onCancelTool: () => void
+  /** Right-click on a gate (or empty plot area: `null`). */
+  onContextMenu: (id: string | null, clientX: number, clientY: number) => void
+  /** Polygon that wraps the population around a scale-space point, or `null` when there is none. */
+  magnetic: (at: Pt) => Extract<Shape, { kind: 'polygon' }> | null
 }
 
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
@@ -90,6 +94,8 @@ export function GateLayer(props: GateLayerProps) {
   const [poly, setPoly] = useState<{ pts: Pt[]; hover: Pt | null }>({ pts: [], hover: null })
   const [offsets, setOffsets] = useAtom(labelOffsetsAtom)
   const [hoverCursor, setHoverCursor] = useState('default')
+  const [magnet, setMagnet] = useState<Extract<Shape, { kind: 'polygon' }> | null>(null)
+  const magnetRaf = useRef(0)
 
   const { onEdit } = props
   const flush = () => {
@@ -105,6 +111,7 @@ export function GateLayer(props: GateLayerProps) {
   useEffect(
     () => () => {
       if (raf.current) cancelAnimationFrame(raf.current)
+      cancelAnimationFrame(magnetRaf.current)
     },
     [],
   )
@@ -112,6 +119,7 @@ export function GateLayer(props: GateLayerProps) {
   // Leaving the polygon tool (or pressing Esc) discards a half-drawn polygon.
   useEffect(() => {
     if (tool !== 'polygon') setPoly({ pts: [], hover: null })
+    if (tool !== 'magnetic') setMagnet(null)
   }, [tool])
 
   const closePoly = useCallback((pts: Pt[], sticky: boolean) => {
@@ -231,6 +239,13 @@ export function GateLayer(props: GateLayerProps) {
       gesture.current = { kind: 'move', gateId: gate.id, hit: h, start, from: val, key }
       return
     }
+    if (tool === 'magnetic') {
+      if (props.histogram) return
+      const shape = props.magnetic(val)
+      setMagnet(null)
+      if (shape) props.onCreate(shape, e.shiftKey)
+      return
+    }
     if (tool === 'quadrant') {
       if (!props.histogram) props.onCreateQuad(val[0], val[1], e.shiftKey)
       return
@@ -258,6 +273,11 @@ export function GateLayer(props: GateLayerProps) {
     const g = gesture.current
     if (!g) {
       if (tool === 'polygon' && poly.pts.length > 0) setPoly((s) => ({ ...s, hover: val }))
+      if (tool === 'magnetic' && !props.histogram) {
+        // Preview the snapped outline under the cursor, at most once per frame.
+        cancelAnimationFrame(magnetRaf.current)
+        magnetRaf.current = requestAnimationFrame(() => setMagnet(P.current.magnetic(val)))
+      }
       if (tool === 'select') {
         const q = pickQuad(px, py)
         if (q)
@@ -332,6 +352,20 @@ export function GateLayer(props: GateLayerProps) {
             : rangeFromDrag(g.p0, p1)
       props.onCreate(shape, e.shiftKey)
     }
+  }
+
+  const onContextMenu = (e: RME) => {
+    e.preventDefault()
+    if (tool !== 'select') return
+    const svg = rectRef.current?.ownerSVGElement
+    const r = svg?.getBoundingClientRect()
+    const px = e.clientX - (r?.left ?? 0)
+    const py = e.clientY - (r?.top ?? 0)
+    const q = pickQuad(px, py)
+    const picked = q ? null : pickGate(px, py)
+    const id = q ? (q.list[0]?.id ?? null) : (picked?.gate.id ?? null)
+    if (id) props.onSelect(id)
+    props.onContextMenu(id, e.clientX, e.clientY)
   }
 
   const onDoubleClick = (e: RME) => {
@@ -545,6 +579,14 @@ export function GateLayer(props: GateLayerProps) {
         <rect x={x} y={y} width={w} height={h} className="fs-g-draft" />
       )
     }
+    if (tool === 'magnetic' && magnet) {
+      return (
+        <polygon
+          points={magnet.points.map((p) => m.toPx(p).join(',')).join(' ')}
+          className="fs-g-magnet"
+        />
+      )
+    }
     if (tool === 'polygon' && poly.pts.length > 0) {
       const pts = poly.pts.map((p) => m.toPx(p))
       const hv = poly.hover ? m.toPx(poly.hover) : null
@@ -595,6 +637,7 @@ export function GateLayer(props: GateLayerProps) {
           setDraw(null)
         }}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
       />
       <g style={{ pointerEvents: 'none' }}>
         {plain.filter((g) => !selected(g)).map(drawGate)}

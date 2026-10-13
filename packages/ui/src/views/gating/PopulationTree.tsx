@@ -18,6 +18,7 @@ interface Props {
   onDrill: (id: string) => void
   onRename: (id: string, name: string) => void
   onDelete: (id: string) => void
+  onContextMenu: (id: string, x: number, y: number) => void
   pending: boolean
 }
 
@@ -158,6 +159,12 @@ export function PopulationTree(p: Props) {
               p.onSelectGate(g.id)
             }}
             onDoubleClick={() => p.onDrill(g.id)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setFocusId(g.id)
+              p.onSelectGate(g.id)
+              p.onContextMenu(g.id, e.clientX, e.clientY)
+            }}
           >
             <button
               type="button"

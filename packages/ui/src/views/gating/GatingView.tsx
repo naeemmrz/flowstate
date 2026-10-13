@@ -1,5 +1,13 @@
 import type { Engine } from '@flowstate/engine'
-import { gateColor, QUAD_NAMES, quadShapes } from '@flowstate/plot-engine'
+import {
+  type Grid,
+  gateColor,
+  gridFromPoints,
+  magneticPolygon,
+  QUAD_NAMES,
+  quadShapes,
+  scaleShape,
+} from '@flowstate/plot-engine'
 import type { Dim, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   descendants,
@@ -15,6 +23,7 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useSetAtom, useStore } from 'jotai'
+import { Copy, Hexagon, Maximize, Minimize, Pencil, Trash2, Undo2, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
 import { useGateCounts, useRuntime } from '../../runtime'
@@ -29,11 +38,14 @@ import { useEngine } from '../../shell/EngineProvider'
 import { AxisControl } from './AxisControl'
 import {
   axisPickerAtom,
+  dotSizeAtom,
   editForSampleAtom,
   type GateTool,
+  maxPointsAtom,
   renamingGateAtom,
   toolAtom,
 } from './atoms'
+import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { axisIndexOf, reexpressShape } from './convert'
 import { GateLayer } from './GateLayer'
 import {
@@ -50,7 +62,7 @@ import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
-import { HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
+import { axesKeyOf, HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
 import './gating.css'
 
 export function GatingView() {
@@ -87,6 +99,8 @@ export function GatingView() {
   return <GatingBody key={sample.groupId} engine={engine} sample={sample} />
 }
 
+const GROW = 1.08
+
 const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) * 32))
 
 function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
@@ -101,6 +115,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const [editSample, setEditSample] = useAtom(editForSampleAtom)
   const [renaming, setRenaming] = useAtom(renamingGateAtom)
   const setAxisPicker = useSetAtom(axisPickerAtom)
+  const [maxPoints, setMaxPoints] = useAtom(maxPointsAtom)
+  const [dotSize, setDotSize] = useAtom(dotSizeAtom)
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
 
   const group = doc.groups[sample.groupId] as GroupDoc
   const engineId = useRuntime((s) => s.engineIds[sample.id])
@@ -166,6 +183,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           population: pop,
           compVersion,
           bins,
+          maxPoints,
         }
       : null,
   )
@@ -322,6 +340,139 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     if (selPop && gone.has(selPop)) setSelPop(g.parent)
   }
 
+  /** Rectangle, polygon, ellipse and range gates can be grown / shrunk; quadrants and booleans cannot. */
+  const resizable = (g: GateDoc | undefined): g is GateDoc =>
+    !!g && !g.quadId && ['rect', 'polygon', 'ellipse', 'range'].includes(g.shape.kind)
+  const effectiveShape = (id: string): Shape | undefined => allGates.find((g) => g.id === id)?.shape
+  const scaleGate = (id: string, factor: number) => {
+    const shape = effectiveShape(id)
+    const next = shape && scaleShape(shape, factor)
+    if (next) editGates([{ id, shape: next }], `scale-${id}-${Date.now()}`)
+  }
+  const duplicateGate = (id: string) => {
+    const g = group.gates[id]
+    const shape = effectiveShape(id)
+    if (!g || !shape) return
+    const nid = newId()
+    dispatch({
+      type: 'addGate',
+      groupId: group.id,
+      gate: {
+        ...g,
+        id: nid,
+        name: `${g.name} copy`,
+        shape,
+        color: gateColor(Object.keys(group.gates).length),
+      },
+    })
+    setSelGate(nid)
+  }
+
+  /** Grid the magnetic tool snaps against: the density raster, or a binning of the drawn events. */
+  const magnetGrid = useMemo((): Grid | null => {
+    if (!data || !xAxis || !yAxis || isHist) return null
+    if (
+      data.axesKey !==
+      axesKeyOf({ x: view.x, y: yDim, kind: plotKind, xr: xAxis.range, yr: yAxis.range })
+    )
+      return null
+    if (data.hist2d)
+      return {
+        data: data.hist2d.data,
+        nx: data.hist2d.nx,
+        ny: data.hist2d.ny,
+        xr: xAxis.range,
+        yr: yAxis.range,
+      }
+    return data.points ? gridFromPoints(data.points, xAxis.range, yAxis.range, 160, 160) : null
+  }, [data, xAxis, yAxis, isHist, view.x, yDim, plotKind])
+  const magnetic = useCallback(
+    (at: [number, number]) => (magnetGrid ? magneticPolygon(magnetGrid, at) : null),
+    [magnetGrid],
+  )
+
+  const menuItems = (id: string): MenuEntry[] => {
+    const g = group.gates[id]
+    if (!g) return []
+    const eff = effectiveShape(id)
+    const canPoly =
+      !g.quadId &&
+      eff?.kind === 'rect' &&
+      eff.x.every((v) => v !== null) &&
+      eff.y.every((v) => v !== null)
+    const isTailored = tailored.has(id)
+    return [
+      {
+        label: 'Rename',
+        hint: 'Rename this population (F2)',
+        icon: <Pencil size={13} />,
+        onSelect: () => setRenaming(id),
+      },
+      {
+        label: 'Duplicate',
+        hint: 'Copy this gate next to the original',
+        icon: <Copy size={13} />,
+        onSelect: () => duplicateGate(id),
+      },
+      ...(canPoly
+        ? [
+            {
+              label: 'Convert to polygon',
+              hint: 'Keep the same area but make every corner draggable',
+              icon: <Hexagon size={13} />,
+              onSelect: () =>
+                dispatch({ type: 'convertGateToPolygon', groupId: group.id, gateId: id }),
+            },
+          ]
+        : []),
+      ...(resizable(g)
+        ? [
+            {
+              label: 'Grow',
+              hint: 'Enlarge the gate around its centre',
+              icon: <Maximize size={13} />,
+              onSelect: () => scaleGate(id, GROW),
+            },
+            {
+              label: 'Shrink',
+              hint: 'Shrink the gate around its centre',
+              icon: <Minimize size={13} />,
+              onSelect: () => scaleGate(id, 1 / GROW),
+            },
+          ]
+        : []),
+      null,
+      isTailored
+        ? {
+            label: 'Apply group gate to this sample',
+            hint: 'Discard this sample’s own version of the gate',
+            icon: <Undo2 size={13} />,
+            onSelect: () =>
+              dispatch({
+                type: 'tailorGate',
+                groupId: group.id,
+                sampleId: sample.id,
+                gateId: id,
+                shape: null,
+              }),
+          }
+        : {
+            label: 'Edit for this sample only',
+            hint: 'Further edits change only this sample',
+            icon: <Users size={13} />,
+            onSelect: () => setEditSample(true),
+          },
+      null,
+      {
+        label: 'Delete',
+        hint: 'Delete this gate and everything inside it',
+        icon: <Trash2 size={13} />,
+        danger: true,
+        onSelect: () => deleteGate(id),
+      },
+    ]
+  }
+
   // ---------- axes ----------
   const setAxisParam = (axis: 'x' | 'y', name: string) => {
     const dim: Dim = { param: name, transform: transformFor(doc, sample.id, name) }
@@ -447,6 +598,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       ['ellipse', 'Ellipse gate tool', 'e'],
       ['quadrant', 'Quadrant gate tool', 'q'],
       ['range', 'Range gate tool', 'g'],
+      ['magnetic', 'Magnetic gate tool', 'm'],
     ]
     return commands.registerAll([
       ...tools.map(([t, title, key]) => ({
@@ -606,6 +758,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               })
           }}
           onDelete={deleteGate}
+          onContextMenu={(id, x, y) => setMenu({ id, x, y })}
         />
         {counts.error && <p className="fs-g-error fs-g-sideerr">{counts.error}</p>}
       </aside>
@@ -624,6 +777,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           sampleIndex={sampleIdx}
           sampleCount={doc.sampleOrder.length}
           disabled={!ready}
+          canResize={resizable(selGate ? group.gates[selGate] : undefined)}
+          onGrow={() => selGate && scaleGate(selGate, GROW)}
+          onShrink={() => selGate && scaleGate(selGate, 1 / GROW)}
+          maxPoints={maxPoints}
+          onMaxPoints={setMaxPoints}
+          shown={data?.points ? data.points.length / 2 : null}
+          populationTotal={data ? data.total : null}
+          dotSize={dotSize}
+          onDotSize={setDotSize}
         />
         <div className="fs-g-plotwrap">
           {!engineId ? (
@@ -642,6 +804,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               error={error}
               label={`${path} plot`}
               onBox={onBox}
+              dotSize={dotSize}
               xControl={
                 <AxisControl
                   axis="x"
@@ -683,6 +846,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                   onStartRename={(id) => setRenaming(id)}
                   onRename={renameGate}
                   onCancelTool={() => setTool('select')}
+                  onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
+                  magnetic={magnetic}
                 />
               )}
             </PlotSurface>
@@ -701,6 +866,14 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           dims={isHist ? [view.x] : [view.x, yDim]}
         />
       </section>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.id)}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   )
 }

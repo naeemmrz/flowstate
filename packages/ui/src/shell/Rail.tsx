@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { type View, viewAtom } from './atoms'
+import { Logo } from './Logo'
 
 const items: { view: View; label: string; key: string; Icon: ComponentType<{ size?: number }> }[] =
   [
@@ -29,6 +30,9 @@ export function Rail() {
   return (
     <Tooltip.Provider delayDuration={300}>
       <nav className="fs-rail" aria-label="Primary">
+        <div className="fs-brand" data-tip="FlowState · TRIG">
+          <Logo size={30} />
+        </div>
         <ul>
           {items.map(({ view: v, label, key, Icon }) => (
             <li key={v}>

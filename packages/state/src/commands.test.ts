@@ -94,6 +94,43 @@ describe('command log', () => {
   })
 })
 
+describe('convertGateToPolygon', () => {
+  it('turns a finite rect (and its tailored overrides) into a 4-vertex polygon, undoably', () => {
+    const d = newWorkspace()
+    const g = DEFAULT_GROUP_ID
+    const r = (c: Parameters<typeof reduce>[1]) => reduce(d, c)
+    r({ type: 'addSample', sample: sample('s') })
+    r({ type: 'addGate', groupId: g, gate: rect('a', null) })
+    r({
+      type: 'tailorGate',
+      groupId: g,
+      sampleId: 's',
+      gateId: 'a',
+      shape: rect('a', null, 2).shape,
+    })
+    r({ type: 'convertGateToPolygon', groupId: g, gateId: 'a' })
+    expect(d.groups[g]?.gates.a?.shape).toEqual({
+      kind: 'polygon',
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    })
+    expect(d.groups[g]?.tailored.s?.a?.kind).toBe('polygon')
+  })
+
+  it('leaves open-ended rects (quadrants, half-planes) alone', () => {
+    const d = newWorkspace()
+    const g = DEFAULT_GROUP_ID
+    const open: GateDoc = { ...rect('q', null), shape: { kind: 'rect', x: [null, 5], y: [0, 10] } }
+    reduce(d, { type: 'addGate', groupId: g, gate: open })
+    reduce(d, { type: 'convertGateToPolygon', groupId: g, gateId: 'q' })
+    expect(d.groups[g]?.gates.q?.shape.kind).toBe('rect')
+  })
+})
+
 describe('layouts', () => {
   it('add, update and remove with undo', () => {
     const d0 = newWorkspace()

@@ -161,6 +161,7 @@ fn classify(name: &str) -> ParamKind {
     let up = name.to_ascii_uppercase();
     if up.starts_with("FSC")
         || up.starts_with("SSC")
+        || up.starts_with("BSC")
         || up.starts_with("FORWARD SCATTER")
         || up.starts_with("SIDE SCATTER")
         || up == "FS"

@@ -1,10 +1,12 @@
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { useEffect } from 'react'
+import { type CSSProperties, useEffect } from 'react'
 import { commands } from '../commands/registry'
+import { applyTheme, THEMES } from '../design-system/themes'
 import { useRuntimeSync, useStepSync } from '../runtime'
 import {
   inspectorOpenAtom,
+  inspectorWidthAtom,
   paletteOpenAtom,
   themeAtom,
   toastAtom,
@@ -14,9 +16,11 @@ import {
 import { CommandPalette } from './CommandPalette'
 import { useEngine } from './EngineProvider'
 import { Inspector } from './Inspector'
+import { PanelResizer } from './PanelResizer'
 import { Rail } from './Rail'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
+import { TooltipLayer } from './TooltipLayer'
 import { useAutosave } from './useAutosave'
 import { useShortcuts } from './useShortcuts'
 
@@ -34,7 +38,8 @@ export function AppShell() {
   const engine = useEngine()
   const setView = useSetAtom(viewAtom)
   const setPalette = useSetAtom(paletteOpenAtom)
-  const setInspector = useSetAtom(inspectorOpenAtom)
+  const [inspectorOpen, setInspector] = useAtom(inspectorOpenAtom)
+  const [inspectorW, setInspectorW] = useAtom(inspectorWidthAtom)
   const [theme, setTheme] = useAtom(themeAtom)
   const setToast = useSetAtom(toastAtom)
   const ws = useWorkspace()
@@ -44,9 +49,7 @@ export function AppShell() {
   useStepSync()
 
   useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'system') root.removeAttribute('data-theme')
-    else root.setAttribute('data-theme', theme)
+    applyTheme(theme)
   }, [theme])
 
   useEffect(() => {
@@ -82,10 +85,20 @@ export function AppShell() {
       },
       {
         id: 'view.theme',
-        title: 'Cycle theme (system → light → dark)',
+        title: 'Cycle theme',
         group: 'View',
-        run: () => setTheme((t) => (t === 'system' ? 'light' : t === 'light' ? 'dark' : 'system')),
+        run: () =>
+          setTheme((t) => {
+            const ids = [...THEMES.map((x) => x.id), 'system' as const]
+            return ids[(ids.indexOf(t) + 1) % ids.length] ?? 'dark'
+          }),
       },
+      ...THEMES.map((t) => ({
+        id: `view.theme.${t.id}`,
+        title: `Theme: ${t.label}`,
+        group: 'View' as const,
+        run: () => setTheme(t.id),
+      })),
       {
         id: 'edit.undo',
         title: 'Undo',
@@ -112,10 +125,20 @@ export function AppShell() {
   }, [engine, setPalette, setView, setInspector, setTheme, setToast, ws])
 
   return (
-    <div className="fs-shell">
+    <div className="fs-shell" style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}>
+      <TooltipLayer />
       <Rail />
       <Stage />
       <Inspector />
+      {inspectorOpen && (
+        <PanelResizer
+          side="right"
+          width={inspectorW}
+          onChange={setInspectorW}
+          label="Resize inspector"
+          style={{ right: inspectorW - 3 }}
+        />
+      )}
       <StatusBar />
       <CommandPalette />
     </div>

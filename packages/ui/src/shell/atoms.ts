@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { loadTheme, type ThemeId } from '../design-system/themes'
 
 export type View =
   | 'workspace'
@@ -12,7 +13,8 @@ export type View =
 export const viewAtom = atom<View>('workspace')
 export const paletteOpenAtom = atom(false)
 export const inspectorOpenAtom = atom(true)
-export const themeAtom = atom<'system' | 'light' | 'dark'>('system')
+export const themeAtom = atom<ThemeId>(loadTheme())
+export const inspectorWidthAtom = atom<number>(280)
 export const toastAtom = atom<{ id: number; text: string } | null>(null)
 
 /** Ephemeral selection (not saved in the document). */

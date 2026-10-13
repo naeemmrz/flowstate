@@ -178,4 +178,37 @@ test.describe('layout editor', () => {
       .poll(async () => (await pageSvg(page).innerHTML()).includes('FSC-A'), { timeout: 30_000 })
       .toBe(true)
   })
+  test('zoom shortcuts, ctrl+click and marquee selection', async ({ page }) => {
+    await loadDemo(page)
+    await openLayout(page)
+    const scroll = page.getByTestId('layout-scroll')
+    const z0 = Number(await scroll.getAttribute('data-zoom'))
+    await page.keyboard.press('Control+=')
+    await expect
+      .poll(async () => Number(await scroll.getAttribute('data-zoom')))
+      .toBeGreaterThan(z0)
+    await page.keyboard.press('Control+-')
+    await page.keyboard.press('Control+-')
+    await expect.poll(async () => Number(await scroll.getAttribute('data-zoom'))).toBeLessThan(z0)
+
+    // Add a second item, then ctrl+click both.
+    await page.getByTestId('layout-add-plot').click()
+    const items = page.getByTestId('layout-item-plot')
+    await expect(items).toHaveCount(2)
+    await page.getByTestId('layout-page').click({ position: { x: 2, y: 2 } })
+    await items.nth(0).click({ modifiers: ['Control'] })
+    await items.nth(1).click({ modifiers: ['Control'] })
+    await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(2)
+    await items.nth(1).click({ modifiers: ['Control'] })
+    await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(1)
+
+    // Marquee over the whole page selects everything.
+    const box = await page.getByTestId('layout-page').boundingBox()
+    if (!box) throw new Error('no page')
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 3, box.y + 3, { steps: 6 })
+    await page.mouse.up()
+    await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(2)
+  })
 })

@@ -16,6 +16,23 @@ import { descendants } from './selectors'
 
 enablePatches()
 
+/** A rectangle with all four bounds finite as an equivalent 4-vertex polygon; `null` for anything else. */
+export function rectToPolygon(shape: Shape): Shape | null {
+  if (shape.kind !== 'rect') return null
+  const [x0, x1] = shape.x
+  const [y0, y1] = shape.y
+  if (x0 === null || x1 === null || y0 === null || y1 === null) return null
+  return {
+    kind: 'polygon',
+    points: [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ],
+  }
+}
+
 /** Every mutation of the document is one of these. Serialisable, so the same log is undo, autosave, and later a CRDT op stream. */
 export type Command =
   | { type: 'renameWorkspace'; name: string }
@@ -36,6 +53,7 @@ export type Command =
       patch: { name?: string; shape?: Shape; color?: string; dims?: Dim[] }
     }
   | { type: 'removeGate'; groupId: string; gateId: string }
+  | { type: 'convertGateToPolygon'; groupId: string; gateId: string }
   | { type: 'tailorGate'; groupId: string; sampleId: string; gateId: string; shape: Shape | null }
   | { type: 'setView'; groupId: string; popKey: string; view: PlotView }
   | { type: 'setTransformDefault'; param: string; spec: TransformSpec | null }
@@ -133,6 +151,21 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (cmd.patch.shape !== undefined) gate.shape = cmd.patch.shape
       if (cmd.patch.color !== undefined) gate.color = cmd.patch.color
       if (cmd.patch.dims !== undefined) gate.dims = cmd.patch.dims
+      break
+    }
+    case 'convertGateToPolygon': {
+      const g = doc.groups[cmd.groupId]
+      const gate = g?.gates[cmd.gateId]
+      if (!g || !gate || gate.quadId) break
+      const poly = rectToPolygon(gate.shape)
+      if (!poly) break
+      gate.shape = poly
+      // Per-sample overrides of this gate must keep the same kind as the group gate.
+      for (const t of Object.values(g.tailored)) {
+        const o = t[cmd.gateId]
+        const op = o && rectToPolygon(o)
+        if (op) t[cmd.gateId] = op
+      }
       break
     }
     case 'removeGate': {

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 40" width="736" height="160"><title>FlowState</title>
+  <path d="M3 20V14h3v-4l1.5-3L9 10v4h3V9l2.5-6L17 9v5h3v-3h2V6l1.5-2L25 6v5h2V9l2-3 2 3v11z" fill="#1b1c1f"/>
+  <path d="M3 27C9 22 13 22 19 27S29 32 37 25" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+  <path d="M3 34C9 29 13 29 19 34S29 39 37 32" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" opacity=".5"/>
+  <g fill="#1b1c1f" font-family="Inter, Helvetica, Arial, sans-serif">
+    <text x="48" y="19" font-size="17" font-weight="800" letter-spacing="3">TRIG</text>
+    <rect x="48" y="23" width="132" height="2"/>
+    <text x="48" y="37" font-size="13" font-weight="500" letter-spacing="1">Flow<tspan font-weight="800">State</tspan></text>
+  </g>
+</svg>
