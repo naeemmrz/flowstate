@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased (M0 bootstrap)
+## 0.1.0
 
-- Monorepo: Cargo workspace (`fcs`, `frame`, `transform`, `core`, `wasm`, Tauri app) and pnpm workspace (`engine`, `state`, `schemas`, `ui`, `plot-engine`, `e2e`, `web`).
-- FCS HEADER + TEXT parser with escaped-delimiter handling; `EventFrame` and `Bitset`; linear and arcsinh transforms with GatingML reference tests; job cancellation/progress; deterministic RNG.
-- App shell: rail, stage, inspector, status bar, ⌘K command palette over a single command registry, light/dark tokens, FCS drop zone that summarises files through the Rust engine (WASM in a worker, or native in Tauri).
-- Undo/redo command log (Immer patches) with tests.
-- CI: Rust fmt/clippy/nextest, wasm build with size budget, web lint/typecheck/unit/build, Playwright e2e, Tauri matrix (Windows, macOS universal, Linux), Pages deploy, tagged releases, Dependabot.
-- Linux: project-local toolchain under `.tools/`, `env.sh`, `scripts/bootstrap.sh`, Slurm batch template.
+First functional release.
+
+- FCS reading (2.0/3.0/3.1; integer, float, double; all byte orders; `$PnE`/`$PnG`) and writing; CSV export.
+- Transforms: linear, log, logicle, FlowJo biexponential, arcsinh.
+- Compensation: matrix editor, CSV import/export, auto-compensation from single stains.
+- Gating: rectangle, polygon, ellipse, quadrant, range and boolean gates; population tree with live counts;
+  group gates with per-sample tailoring; undo/redo; density, contour, dot and histogram plots.
+- Statistics and table editor with CSV/Excel export.
+- Layout editor with SVG, PNG and PDF export, including one page per sample.
+- Analysis: PCA, t-SNE, UMAP, k-means, FlowSOM, PhenoGraph; heat maps, MEM, clusters to gates.
+- QC (flow rate, signal drift, margins, doublets) and CyTOF tools (bead normalisation, debarcoding, Gaussian filter).
+- FlowJo `.wsp` and Gating-ML import with a per-population count verification table.
+- Projects: autosave, `.flowstate` bundles, sample data for first run.
+- Browser (WebAssembly) and desktop (Tauri) builds for Windows, macOS and Linux.
+
+Known issues are listed in `docs/engineering/known-issues.md`.
