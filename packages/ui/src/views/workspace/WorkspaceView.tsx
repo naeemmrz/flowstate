@@ -75,6 +75,17 @@ export function WorkspaceView() {
     [groupId, setReport],
   )
 
+  const loadSamples = useCallback(async () => {
+    const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/'
+    const names = ['fortessa_fcs30.fcs', 'test_comp_example.fcs']
+    const files = await Promise.all(
+      names.map(
+        async (n) => new File([await (await fetch(`${base}samples/${n}`)).arrayBuffer()], n),
+      ),
+    )
+    await doImport(files)
+  }, [doImport])
+
   const onDropFiles = async (e: DragEvent) => {
     e.preventDefault()
     setDropping(false)
@@ -270,6 +281,14 @@ export function WorkspaceView() {
               onClick={() => fileInput.current?.click()}
             >
               Choose files…
+            </button>
+            <button
+              type="button"
+              className="fsx-btn"
+              data-testid="load-samples"
+              onClick={() => void loadSamples()}
+            >
+              Try with sample data
             </button>
           </div>
         ) : (

@@ -138,6 +138,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   }
 
   const run = async () => {
+    console.log('DBG run called', JSON.stringify(problems))
     setError(null)
     if (problems.length) return setError(problems[0] ?? 'Check the form.')
     setRunning(true)
