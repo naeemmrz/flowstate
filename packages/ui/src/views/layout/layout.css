@@ -392,3 +392,13 @@ fieldset.fs-lay-swatches {
   -webkit-user-select: none;
   touch-action: none;
 }
+
+/* Safari starts a native image drag on mousedown, which cancels the pointer gesture that moves an item. */
+.fs-lay-item image,
+.fs-lay-item img,
+.fs-lay-item canvas {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
