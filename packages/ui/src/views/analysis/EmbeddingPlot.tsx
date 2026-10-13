@@ -78,6 +78,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
     setSampleChoice('all')
     setSel(null)
     setDraft([])
+    setCreated(null)
   }, [runId])
 
   const dimOf = (param: string): Dim => ({

@@ -3,7 +3,7 @@ import type { Dim, TransformSpec } from '@flowstate/schemas'
 import { transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runAnalysis } from '../../runtime/steps'
 import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
 import { launcherKindAtom, runSelectedAtom, runTimingsAtom } from './atoms'
@@ -138,7 +138,6 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   }
 
   const run = async () => {
-    console.log('DBG run called', JSON.stringify(problems))
     setError(null)
     if (problems.length) return setError(problems[0] ?? 'Check the form.')
     setRunning(true)
@@ -160,6 +159,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   return (
     <form
       className="fs-an-form"
+      noValidate
       aria-label={`${meta.title} settings`}
       onSubmit={(e) => {
         e.preventDefault()
@@ -323,7 +323,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                 className="fs-an-input fs-num"
                 type="number"
                 min={100}
-                step={1000}
+                step={100}
                 aria-label="Events per sample"
                 disabled={allEvents}
                 value={maxEvents}
@@ -346,18 +346,21 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               usually enough.
             </p>
           )}
-          <label className="fs-an-field">
-            <span>Seed</span>
+          <div className="fs-an-field">
+            <label htmlFor="an-seed">Seed</label>
             <input
+              id="an-seed"
               className="fs-an-input fs-num"
               type="number"
               step={1}
-              aria-label="Seed"
+              aria-describedby="an-seed-help"
               value={seed}
               onChange={(e) => setSeed(Number(e.target.value))}
             />
-            <small className="fs-hint">Same seed and inputs always give the same result.</small>
-          </label>
+            <small id="an-seed-help" className="fs-hint">
+              Same seed and inputs always give the same result.
+            </small>
+          </div>
           {meta.fields.map((f) => (
             <OptionInput
               key={f.key}
@@ -424,27 +427,35 @@ function OptionInput({
   value: number | string | boolean | undefined
   onChange: (v: number | string | boolean | undefined) => void
 }) {
+  const id = useId()
+  const help = `${id}-help`
   if (field.kind === 'bool') {
     return (
       <div className="fs-an-field">
-        <label className="fs-an-check">
+        <label className="fs-an-check" htmlFor={id}>
           <input
+            id={id}
             type="checkbox"
+            aria-describedby={help}
             checked={Boolean(value)}
             onChange={(e) => onChange(e.target.checked)}
           />
           <span>{field.label}</span>
         </label>
-        <small className="fs-hint">{field.help}</small>
+        <small id={help} className="fs-hint">
+          {field.help}
+        </small>
       </div>
     )
   }
   if (field.kind === 'select') {
     return (
-      <label className="fs-an-field">
-        <span>{field.label}</span>
+      <div className="fs-an-field">
+        <label htmlFor={id}>{field.label}</label>
         <select
+          id={id}
           className="fs-an-select"
+          aria-describedby={help}
           value={String(value ?? field.default ?? '')}
           onChange={(e) => onChange(e.target.value)}
         >
@@ -454,24 +465,30 @@ function OptionInput({
             </option>
           ))}
         </select>
-        <small className="fs-hint">{field.help}</small>
-      </label>
+        <small id={help} className="fs-hint">
+          {field.help}
+        </small>
+      </div>
     )
   }
   return (
-    <label className="fs-an-field">
-      <span>{field.label}</span>
+    <div className="fs-an-field">
+      <label htmlFor={id}>{field.label}</label>
       <input
+        id={id}
         className="fs-an-input fs-num"
         type="number"
         min={field.min}
         max={field.max}
         step={field.step}
+        aria-describedby={help}
         placeholder={field.default === undefined ? 'auto' : undefined}
         value={value === undefined ? '' : String(value)}
         onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
       />
-      <small className="fs-hint">{field.help}</small>
-    </label>
+      <small id={help} className="fs-hint">
+        {field.help}
+      </small>
+    </div>
   )
 }

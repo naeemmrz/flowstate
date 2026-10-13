@@ -9,7 +9,7 @@ async function loadDemo(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Advanced analysis' }).click()
+  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 
@@ -46,7 +46,7 @@ test.describe('advanced analysis', () => {
     await expect(results).toBeVisible({ timeout: 120_000 })
     await expect(page.getByTestId('embedding-canvas')).toBeVisible()
     await expect(results.getByText(/events shown/)).toContainText(/3,000 of/, { timeout: 30_000 })
-    await expect(page.getByRole('table', { name: '' }).first()).toBeVisible()
+    await expect(page.getByRole('table').first()).toBeVisible()
     await expect(page.getByText('Done').first()).toBeVisible()
 
     // Rectangle selection on the embedding creates a normal gate.
@@ -88,7 +88,7 @@ test.describe('advanced analysis', () => {
     // Cluster gates show up in the Gating view.
     await somResults.getByRole('button', { name: 'Make gates from clusters' }).click()
     await expect(somResults.getByText(/6 gates added/)).toBeVisible()
-    await page.getByRole('button', { name: 'Gating' }).click()
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
     await expect(page.getByTestId('tree-Cluster 1')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('tree-Selection 1')).toBeVisible()
 
@@ -101,13 +101,13 @@ test.describe('advanced analysis', () => {
     test.setTimeout(180_000)
     await page.goto('/')
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis' }).click()
+    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
     await expect(page.getByText(/Import samples in the Workspace/)).toBeVisible()
 
-    await page.getByRole('button', { name: 'Workspace' }).click()
+    await page.getByRole('button', { name: 'Workspace', exact: true }).click()
     await page.locator('input[type=file]').first().setInputFiles(DEMO)
     await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis' }).click()
+    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
     await page.getByRole('button', { name: /^k-means/ }).click()
     await chooseParams(page)
     const form = page.getByRole('form', { name: /k-means settings/ })

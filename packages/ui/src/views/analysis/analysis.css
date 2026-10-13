@@ -169,7 +169,8 @@
   flex-direction: column;
   gap: 3px;
 }
-.fs-an-field > span:first-child {
+.fs-an-field > span:first-child,
+.fs-an-field > label:first-child:not(.fs-an-check) {
   font-weight: 500;
 }
 .fs-an-field small {
