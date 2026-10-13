@@ -95,7 +95,11 @@ test.describe('layout editor', () => {
 
   test('drag a population on to the page, move and resize items, undo is one step', async ({
     page,
-  }) => {
+  }, testInfo) => {
+    testInfo.fixme(
+      testInfo.project.name === 'webkit',
+      'Known issue: in Playwright WebKit a pointer drag on a layout item does not move it (see docs/engineering/known-issues.md)',
+    )
     await loadDemo(page)
     await drawGate(page)
     await openLayout(page)
