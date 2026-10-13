@@ -26,11 +26,11 @@ export function densityImage(
   ny: number,
   max: number,
   opts: { ramp?: Ramp; lut?: Uint8Array; floor?: number } = {},
-): Uint8ClampedArray {
+): Uint8ClampedArray<ArrayBuffer> {
   const lut = opts.lut ?? VIRIDIS_LUT
   const ramp = opts.ramp ?? 'sqrt'
   const floor = opts.floor ?? 0.08
-  const out = new Uint8ClampedArray(nx * ny * 4)
+  const out = new Uint8ClampedArray(new ArrayBuffer(nx * ny * 4))
   for (let iy = 0; iy < ny; iy++) {
     const row = ny - 1 - iy
     for (let ix = 0; ix < nx; ix++) {

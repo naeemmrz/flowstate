@@ -105,12 +105,18 @@ describe('density', () => {
 
 describe('ticks', () => {
   it('thins crowded major labels and keeps order', () => {
-    const ticks = Array.from({ length: 10 }, (_, i) => ({ value: i / 9, label: `${i}`, major: true }))
+    const ticks = Array.from({ length: 10 }, (_, i) => ({
+      value: i / 9,
+      label: `${i}`,
+      major: true,
+    }))
     const laid = layoutTicks(ticks, (v) => 100 * v, 0, 1, 34)
     const labelled = laid.filter((t) => t.labelled)
     expect(labelled.length).toBeLessThan(10)
     for (let i = 1; i < labelled.length; i++)
-      expect((labelled[i]?.px as number) - (labelled[i - 1]?.px as number)).toBeGreaterThanOrEqual(34)
+      expect((labelled[i]?.px as number) - (labelled[i - 1]?.px as number)).toBeGreaterThanOrEqual(
+        34,
+      )
   })
   it('drops out-of-range ticks', () => {
     const laid = layoutTicks([{ value: 2, label: 'x', major: true }], (v) => v, 0, 1)
@@ -140,7 +146,8 @@ describe('geometry', () => {
     const e = { kind: 'ellipse' as const, cx: 0.5, cy: 0.5, a: 0.2, b: 0.1, angle: Math.PI / 6 }
     expect(pointInEllipse([0.5, 0.5], e)).toBe(true)
     expect(pointInEllipse([0.9, 0.9], e)).toBe(false)
-    for (const p of ellipsePolygon(e, 16)) expect(pointInEllipse(p, { ...e, a: e.a + 1e-9, b: e.b + 1e-9 })).toBe(true)
+    for (const p of ellipsePolygon(e, 16))
+      expect(pointInEllipse(p, { ...e, a: e.a + 1e-9, b: e.b + 1e-9 })).toBe(true)
   })
 })
 
@@ -170,14 +177,27 @@ describe('hit testing and dragging', () => {
     expect(mv.y[1]).toBeNull()
   })
   it('polygon: vertex hit, edge insert, vertex drag, removal keeps >= 3', () => {
-    const poly = { kind: 'polygon' as const, points: [[0.1, 0.1], [0.5, 0.1], [0.3, 0.5]] as Pt[] }
+    const poly = {
+      kind: 'polygon' as const,
+      points: [
+        [0.1, 0.1],
+        [0.5, 0.1],
+        [0.3, 0.5],
+      ] as Pt[],
+    }
     expect(hitTestShape(poly, m, m.px(0.5) + 1, m.py(0.1))).toEqual({ part: 'vertex', index: 1 })
     expect(hitTestShape(poly, m, m.px(0.3), m.py(0.1) + 1)).toEqual({ part: 'edge', index: 0 })
     const inserted = insertVertex(poly, 0, [0.3, 0.05])
     expect(inserted.points).toHaveLength(4)
     expect(inserted.points[1]).toEqual([0.3, 0.05])
     const moved = dragShape(poly, { part: 'vertex', index: 2 }, [0.3, 0.5], [0.4, 0.6])
-    expect(moved).toMatchObject({ points: [[0.1, 0.1], [0.5, 0.1], [0.4, 0.6]] })
+    expect(moved).toMatchObject({
+      points: [
+        [0.1, 0.1],
+        [0.5, 0.1],
+        [0.4, 0.6],
+      ],
+    })
     expect(removeVertex(poly, 0)).toBeNull()
     expect(removeVertex(inserted, 1)?.points).toHaveLength(3)
   })
@@ -196,7 +216,10 @@ describe('hit testing and dragging', () => {
     const r = { kind: 'range' as const, x: [0.3, 0.6] as [number, number] }
     expect(hitTestShape(r, m, m.px(0.3) + 2, 100)).toEqual({ part: 'bound', which: 'lo' })
     expect(hitTestShape(r, m, m.px(0.45), 100)).toEqual({ part: 'body' })
-    expect(dragShape(r, { part: 'bound', which: 'hi' }, [0.6, 0], [0.8, 0])).toEqual({ kind: 'range', x: [0.3, 0.8] })
+    expect(dragShape(r, { part: 'bound', which: 'hi' }, [0.6, 0], [0.8, 0])).toEqual({
+      kind: 'range',
+      x: [0.3, 0.8],
+    })
   })
 })
 

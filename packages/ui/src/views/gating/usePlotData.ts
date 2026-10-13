@@ -134,21 +134,21 @@ export function useAxis(
 ): AxisState | null {
   const [state, setState] = useState<{ key: string; axis: AxisState } | null>(null)
   const key = dim ? JSON.stringify([dim.transform, paramRange, override]) : ''
+  const latest = useRef({ dim, paramRange, override })
+  latest.current = { dim, paramRange, override }
   useEffect(() => {
-    if (!engine || !dim) return
+    const { dim: d, paramRange: pr, override: ov } = latest.current
+    if (!engine || !d || key === '') return
     let live = true
-    const p = override
-      ? engine
-          .axisTicks(dim.transform, override)
-          .then((ticks): AxisState => ({ range: override, ticks }))
+    const p = ov
+      ? engine.axisTicks(d.transform, ov).then((ticks): AxisState => ({ range: ov, ticks }))
       : engine
-          .axisInfo(dim.transform, paramRange)
+          .axisInfo(d.transform, pr)
           .then((i): AxisState => ({ range: i.default_range, ticks: i.ticks }))
     void p.then((axis) => live && setState({ key, axis })).catch(() => undefined)
     return () => {
       live = false
     }
-    // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes dim/paramRange/override
   }, [engine, key])
   return state && state.key === key ? state.axis : null
 }

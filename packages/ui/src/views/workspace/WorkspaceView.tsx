@@ -553,7 +553,7 @@ function GroupsPane(props: {
         </button>
       </div>
       <div role="listbox" aria-label="Groups">
-        {row(null, 'All samples')}
+        {row(null, 'All groups')}
         {doc.groupOrder.map((gid) => row(gid, doc.groups[gid]?.name ?? gid))}
         {adding && (
           <div className="fsx-ws-group">

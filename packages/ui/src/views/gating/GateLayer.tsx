@@ -26,6 +26,7 @@ import {
   type ReactNode,
   type MouseEvent as RME,
   type PointerEvent as RP,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -74,7 +75,6 @@ export interface GateLayerProps {
 }
 
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
-const SELECT_COLOR = 'var(--fs-accent)'
 
 export function GateLayer(props: GateLayerProps) {
   const { m, gates, tool, selectedId, host } = props
@@ -114,10 +114,10 @@ export function GateLayer(props: GateLayerProps) {
     if (tool !== 'polygon') setPoly({ pts: [], hover: null })
   }, [tool])
 
-  const closePoly = (pts: Pt[], sticky: boolean) => {
+  const closePoly = useCallback((pts: Pt[], sticky: boolean) => {
     if (pts.length >= 3) P.current.onCreate({ kind: 'polygon', points: pts }, sticky)
     setPoly({ pts: [], hover: null })
-  }
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -142,8 +142,7 @@ export function GateLayer(props: GateLayerProps) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-    // biome-ignore lint/correctness/useExhaustiveDependencies: handlers read the latest props through a ref
-  }, [tool, poly.pts])
+  }, [tool, poly.pts, closePoly])
 
   const local = (e: RP): Pt => {
     const svg = rectRef.current?.ownerSVGElement
@@ -289,7 +288,7 @@ export function GateLayer(props: GateLayerProps) {
       const ys = g.part === 'vline' ? g.start.y : g.start.y + dy
       const updates = g.ids.flatMap((id) => {
         const gd = gates.find((x) => x.id === id)
-        if (!gd || gd.shape.kind !== 'rect') return []
+        if (gd?.shape.kind !== 'rect') return []
         const s = gd.shape
         const shape: Shape = {
           kind: 'rect',
@@ -354,6 +353,7 @@ export function GateLayer(props: GateLayerProps) {
     const x = anchor[0] + off[0]
     const y = anchor[1] + off[1]
     return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven label nudge on a canvas overlay; keyboard rename is F2
       <text
         key={`l-${g.id}`}
         x={x}
@@ -557,6 +557,7 @@ export function GateLayer(props: GateLayerProps) {
           />
           {pts.map((p, i) => (
             <circle
+              // biome-ignore lint/suspicious/noArrayIndexKey: draft vertices are positional
               key={`${p[0]}-${p[1]}-${i}`}
               cx={p[0]}
               cy={p[1]}
@@ -575,6 +576,7 @@ export function GateLayer(props: GateLayerProps) {
 
   return (
     <g>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven plot surface; gates are also reachable from the population tree and inspector */}
       <rect
         ref={rectRef}
         x={m.box.x}

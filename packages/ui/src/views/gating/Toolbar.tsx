@@ -15,7 +15,12 @@ import { formatShortcut } from '../../commands/registry'
 import type { GateTool } from './atoms'
 import type { PlotKindLite } from './usePlotData'
 
-const TOOLS: { tool: GateTool; label: string; key: string; Icon: ComponentType<{ size?: number }> }[] = [
+const TOOLS: {
+  tool: GateTool
+  label: string
+  key: string
+  Icon: ComponentType<{ size?: number }>
+}[] = [
   { tool: 'select', label: 'Select and edit', key: 'v', Icon: MousePointer2 },
   { tool: 'rect', label: 'Rectangle gate', key: 'r', Icon: Square },
   { tool: 'polygon', label: 'Polygon gate', key: 'p', Icon: Pentagon },
@@ -50,7 +55,7 @@ interface Props {
 export function Toolbar(p: Props) {
   return (
     <div className="fs-g-toolbar" role="toolbar" aria-label="Gating tools">
-      <div className="fs-g-seg" role="group" aria-label="Gate tools">
+      <fieldset className="fs-g-seg" aria-label="Gate tools">
         {TOOLS.map(({ tool, label, key, Icon }) => (
           <button
             type="button"
@@ -66,8 +71,8 @@ export function Toolbar(p: Props) {
             <Icon size={15} />
           </button>
         ))}
-      </div>
-      <div className="fs-g-seg" role="group" aria-label="Plot type">
+      </fieldset>
+      <fieldset className="fs-g-seg" aria-label="Plot type">
         {KINDS.map(({ kind, label }) => (
           <button
             type="button"
@@ -80,7 +85,7 @@ export function Toolbar(p: Props) {
             {label}
           </button>
         ))}
-      </div>
+      </fieldset>
       <button
         type="button"
         className="fs-g-textbtn"
@@ -91,11 +96,17 @@ export function Toolbar(p: Props) {
       >
         <Link2Off size={13} /> This sample only
       </button>
-      <button type="button" className="fs-g-textbtn" title="Fit axes to data (F)" disabled={p.disabled} onClick={p.onFit}>
+      <button
+        type="button"
+        className="fs-g-textbtn"
+        title="Fit axes to data (F)"
+        disabled={p.disabled}
+        onClick={p.onFit}
+      >
         <Maximize2 size={13} /> Fit
       </button>
       <span className="fs-g-spacer" />
-      <div className="fs-g-seg" role="group" aria-label="Sample">
+      <fieldset className="fs-g-seg" aria-label="Sample">
         <button
           type="button"
           className="fs-g-toolbtn"
@@ -107,7 +118,10 @@ export function Toolbar(p: Props) {
           <ChevronLeft size={15} />
         </button>
         <span className="fs-g-samplename" title={p.sampleName}>
-          {p.sampleName} <span className="fs-g-dim fs-num">{p.sampleIndex + 1}/{p.sampleCount}</span>
+          {p.sampleName}{' '}
+          <span className="fs-g-dim fs-num">
+            {p.sampleIndex + 1}/{p.sampleCount}
+          </span>
         </span>
         <button
           type="button"
@@ -119,7 +133,7 @@ export function Toolbar(p: Props) {
         >
           <ChevronRight size={15} />
         </button>
-      </div>
+      </fieldset>
     </div>
   )
 }

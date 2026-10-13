@@ -10,7 +10,7 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
 
   await page.getByTestId('fcs-input').setInputFiles(demo)
-  const row = page.getByRole('row', { name: /demo_pbmc/ })
+  const row = page.getByRole('row', { name: /^Select demo_pbmc/ })
   await expect(row).toBeVisible({ timeout: 30_000 })
   await expect(row).toContainText('50,000')
   await expect(page.getByTestId('import-report')).toContainText('Imported 1 file')
@@ -20,6 +20,7 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await page.getByLabel('New group name').fill('Treated')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('option', { name: /Treated/ })).toBeVisible()
+  await page.getByRole('option', { name: /All groups/ }).click()
 
   // tag column + value
   await page.getByRole('button', { name: /Tag column/ }).click()
@@ -33,11 +34,11 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await expect(page.getByLabel('Inspector')).toContainText('50,000')
 
   // remove + undo
-  await page.getByRole('region', { name: 'Samples' }).focus()
+  await page.getByRole('region', { name: 'Samples', exact: true }).focus()
   await page.keyboard.press('Delete')
-  await expect(page.getByRole('row', { name: /demo_pbmc/ })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toHaveCount(0)
   await page.keyboard.press('Control+z')
-  await expect(page.getByRole('row', { name: /demo_pbmc/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -45,7 +46,9 @@ test('compensation and transforms views render for an imported sample', async ({
   await page.goto('/')
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.getByTestId('fcs-input').setInputFiles(demo)
-  await expect(page.getByRole('row', { name: /demo_pbmc/ })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
+    timeout: 30_000,
+  })
 
   await page.keyboard.press('5')
   await page.getByRole('button', { name: /New blank matrix/ }).click()
@@ -61,8 +64,51 @@ test('tables view builds a counts table', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.getByTestId('fcs-input').setInputFiles(demo)
-  await expect(page.getByRole('row', { name: /demo_pbmc/ })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
+    timeout: 30_000,
+  })
   await page.keyboard.press('4')
   await page.getByRole('button', { name: /Create counts/ }).click()
-  await expect(page.getByRole('table', { name: /Counts and % parent/ })).toContainText('50,000', { timeout: 30_000 })
+  await expect(page.getByRole('table', { name: /Counts and % parent/ })).toContainText('50,000', {
+    timeout: 30_000,
+  })
+})
+
+const compFile = path.resolve(
+  import.meta.dirname,
+  '../../../fixtures/fcs/small/test_comp_example.fcs',
+)
+
+test('acquisition matrix is applied; editing a cell recompensates without errors; table exports CSV', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles(compFile)
+  const row = page.getByRole('row', { name: /^Select test_comp_example/ })
+  await expect(row).toBeVisible({ timeout: 30_000 })
+  await expect(row).toContainText('acquisition')
+
+  await page.keyboard.press('5')
+  await page.getByRole('option', { name: /acquisition/ }).click()
+  const matrix = page.getByRole('table', { name: 'Spillover matrix' })
+  await expect(matrix).toBeVisible()
+  const cell = matrix.getByRole('textbox').nth(1)
+  await cell.fill('7.5')
+  await expect(cell).toHaveValue('7.5')
+  await expect(page.getByText(/changed/)).toContainText('1 changed')
+  await expect(page.getByRole('img').first()).toBeVisible({ timeout: 20_000 })
+
+  await page.getByRole('button', { name: 'Table editor' }).click()
+  await page.getByRole('button', { name: /Create counts/ }).click()
+  await expect(page.getByRole('table', { name: /Counts and % parent/ })).toContainText(/\d/, {
+    timeout: 30_000,
+  })
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: /^CSV$/ }).click()
+  const d = await download
+  expect(d.suggestedFilename()).toBe('Counts and % parent.csv')
+  expect(errors).toEqual([])
 })

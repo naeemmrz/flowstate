@@ -143,10 +143,11 @@ function ParamPicker({
           e.stopPropagation()
         }}
       />
-      <ul className="fs-g-list" id={id} role="listbox">
+      <div className="fs-g-list" id={id} role="listbox">
         {list.map((p, i) => (
-          <li
+          <div
             key={p.index}
+            tabIndex={-1}
             id={`${id}-${p.index}`}
             role="option"
             aria-selected={p.name === current}
@@ -160,10 +161,10 @@ function ParamPicker({
             <span>{p.name}</span>
             {p.stain && p.stain !== p.name && <span className="fs-g-dim">{p.stain}</span>}
             <span className="fs-g-dim fs-g-kind">{p.kind}</span>
-          </li>
+          </div>
         ))}
-        {list.length === 0 && <li className="fs-g-dim fs-g-none">No matching parameter</li>}
-      </ul>
+        {list.length === 0 && <div className="fs-g-dim fs-g-none">No matching parameter</div>}
+      </div>
     </div>
   )
 }

@@ -202,7 +202,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const yTicks = mapper && yt ? layoutTicks(yt.ticks, mapper.py, yt.range[0], yt.range[1], 22) : []
 
   return (
-    <div className="fs-g-plot" ref={wrap} aria-label={p.label ?? 'Plot'}>
+    <figure className="fs-g-plot" ref={wrap} aria-label={p.label ?? 'Plot'}>
       {p.busy && <div className="fs-g-progress" role="progressbar" aria-label="Updating plot" />}
       <canvas
         ref={canvas}
@@ -279,6 +279,6 @@ export function PlotSurface(p: PlotSurfaceProps) {
       {ready && p.data && p.data.axesKey === axesKey && p.data.total === 0 && !p.busy && (
         <div className="fs-g-overlay-msg">No events in this population</div>
       )}
-    </div>
+    </figure>
   )
 }

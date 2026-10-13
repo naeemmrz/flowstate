@@ -111,7 +111,13 @@ export function ellipseHandles(s: EllipseShape, m: Mapper, rotOffsetPx = 22) {
 
 // ---------- hit testing (all tolerances in pixels) ----------
 
-export function hitTestShape(shape: Shape, m: Mapper, px: number, py: number, tol = HIT_TOLERANCE): Hit | null {
+export function hitTestShape(
+  shape: Shape,
+  m: Mapper,
+  px: number,
+  py: number,
+  tol = HIT_TOLERANCE,
+): Hit | null {
   const p: Pt = [px, py]
   switch (shape.kind) {
     case 'rect': {
@@ -134,7 +140,12 @@ export function hitTestShape(shape: Shape, m: Mapper, px: number, py: number, to
         [{ part: 'side', which: 'w' }, [L, T], [L, B], !r.open.w],
       ]
       for (const [h, a, b, ok] of sides) if (ok && distToSegment(p, a, b).d <= tol) return h
-      if (px >= Math.min(L, R) && px <= Math.max(L, R) && py >= Math.min(T, B) && py <= Math.max(T, B))
+      if (
+        px >= Math.min(L, R) &&
+        px <= Math.max(L, R) &&
+        py >= Math.min(T, B) &&
+        py <= Math.max(T, B)
+      )
         return { part: 'body' }
       return null
     }
@@ -150,7 +161,8 @@ export function hitTestShape(shape: Shape, m: Mapper, px: number, py: number, to
     }
     case 'polygon': {
       const pts = shape.points.map((q) => m.toPx(q))
-      for (let i = 0; i < pts.length; i++) if (dist(p, pts[i] as Pt) <= tol + 2) return { part: 'vertex', index: i }
+      for (let i = 0; i < pts.length; i++)
+        if (dist(p, pts[i] as Pt) <= tol + 2) return { part: 'vertex', index: i }
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i] as Pt
         const b = pts[(i + 1) % pts.length] as Pt
@@ -166,7 +178,8 @@ export function hitTestShape(shape: Shape, m: Mapper, px: number, py: number, to
         if (dist(p, m.toPx(h[which])) <= tol + 2) return { part: 'handle', which }
       const poly = ellipsePolygon(shape).map((q) => m.toPx(q))
       for (let i = 0; i < poly.length; i++) {
-        if (distToSegment(p, poly[i] as Pt, poly[(i + 1) % poly.length] as Pt).d <= tol) return { part: 'body' }
+        if (distToSegment(p, poly[i] as Pt, poly[(i + 1) % poly.length] as Pt).d <= tol)
+          return { part: 'body' }
       }
       if (pointInPolygon(p, poly)) return { part: 'body' }
       return null
@@ -243,7 +256,9 @@ export function dragShape(start: Shape, hit: Hit, from: Pt, to: Pt): Shape {
     }
     case 'polygon': {
       if (hit.part === 'vertex') {
-        const points = start.points.map((p, i): Pt => (i === hit.index ? [p[0] + dx, p[1] + dy] : p))
+        const points = start.points.map(
+          (p, i): Pt => (i === hit.index ? [p[0] + dx, p[1] + dy] : p),
+        )
         return { kind: 'polygon', points }
       }
       if (hit.part === 'body') {

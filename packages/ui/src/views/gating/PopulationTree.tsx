@@ -107,6 +107,7 @@ export function PopulationTree(p: Props) {
       aria-busy={p.pending}
       onKeyDown={onKeyDown}
     >
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handling lives on the tree container (roving focus) */}
       <div
         role="treeitem"
         aria-level={1}
@@ -134,6 +135,7 @@ export function PopulationTree(p: Props) {
         const isSel = p.selectedGate === g.id
         const color = g.color ?? gateColor(k)
         return (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handling lives on the tree container (roving focus)
           <div
             key={g.id}
             role="treeitem"
@@ -201,7 +203,12 @@ export function PopulationTree(p: Props) {
               <span className="fs-g-rowname" title={g.name}>
                 {g.name}
                 {p.tailored.has(g.id) && (
-                  <span className="fs-g-tailored" title="Edited for this sample only" aria-label="tailored" />
+                  <span
+                    className="fs-g-tailored"
+                    role="img"
+                    title="Edited for this sample only"
+                    aria-label="tailored"
+                  />
                 )}
               </span>
             )}

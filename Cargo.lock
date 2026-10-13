@@ -994,6 +994,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowstate-algos-dr"
+version = "0.0.1"
+dependencies = [
+ "flowstate-knn",
+ "rand",
+ "rand_chacha",
+]
+
+[[package]]
 name = "flowstate-compensation"
 version = "0.0.1"
 dependencies = [
@@ -1067,6 +1076,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "flowstate-knn"
+version = "0.0.1"
+dependencies = [
+ "rand",
+ "rand_chacha",
 ]
 
 [[package]]

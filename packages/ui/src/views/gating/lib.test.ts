@@ -1,4 +1,4 @@
-import type { ParamInfo } from '@flowstate/schemas'
+import type { ParamInfo, Shape } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
   type GateDoc,
@@ -79,7 +79,7 @@ describe('views', () => {
 })
 
 describe('gate selection helpers', () => {
-  const rect = { kind: 'rect', x: [0, 1], y: [0, 1] } as const
+  const rect: Shape = { kind: 'rect', x: [0, 1], y: [0, 1] }
   const all = [
     g('a', null, rect),
     g('b', 'a', rect),
@@ -121,14 +121,14 @@ describe('gate selection helpers', () => {
 
 describe('axis re-expression', () => {
   it('reads and rewrites one axis of a polygon without touching the other', () => {
-    const poly = {
+    const poly: Shape = {
       kind: 'polygon',
       points: [
         [1, 10],
         [2, 20],
         [3, 30],
       ],
-    } as const
+    }
     expect(axisValues(poly, 0)).toEqual([1, 2, 3])
     expect(withAxisValues(poly, 1, [100, 200, 300])).toEqual({
       kind: 'polygon',
@@ -140,7 +140,7 @@ describe('axis re-expression', () => {
     })
   })
   it('keeps open rect ends open and re-sorts crossed bounds', () => {
-    const r = { kind: 'rect', x: [null, 5], y: [1, 2] } as const
+    const r: Shape = { kind: 'rect', x: [null, 5], y: [1, 2] }
     expect(axisValues(r, 0)).toEqual([5])
     expect(withAxisValues(r, 0, [7])).toEqual({ kind: 'rect', x: [null, 7], y: [1, 2] })
     expect(withAxisValues({ kind: 'rect', x: [1, 2], y: [0, 1] }, 0, [9, 3])).toEqual({

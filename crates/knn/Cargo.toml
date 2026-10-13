@@ -1,0 +1,13 @@
+[package]
+name = "flowstate-knn"
+description = "Deterministic k-nearest-neighbour graphs: exact blocked brute force and NN-descent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rand_chacha.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
