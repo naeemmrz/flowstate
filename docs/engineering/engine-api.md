@@ -1,0 +1,54 @@
+# Engine RPC contract (v1)
+
+One entry point: `core::rpc::dispatch(&mut Session, method, json: &str, bin: &[u8]) -> Result<RpcOut, RpcError>`
+where `RpcOut { json: String, bin: Vec<u8> }`. All requests and responses are camelCase-free snake_case JSON.
+Bulk numeric data returns in `bin` as little-endian f32 unless stated. wasm exposes `rpc(method, json, bin)`;
+Tauri exposes the same as one command. The TypeScript `Engine` wraps it in typed methods.
+
+## Shared types
+
+```
+TransformSpec =
+  {type:"linear"}                                           scale = raw
+| {type:"log", decades:number=4.5, top:number}              scale = (log10(max(x,top*10^-decades)) - log10(top) + decades)/decades  in [0,1]
+| {type:"logicle", t:number, w:number, m:number, a:number}  Parks logicle, scale in [0,1] (bit-compatible with flowCore/flowutils)
+| {type:"biex", max_range:number, positive:number, negative:number, width:number}   FlowJo biexponential (mapped as CytoML flowjo_biexp), scale in [0,1]
+| {type:"asinh", cofactor:number}                           scale = asinh(x/cofactor)
+Dim   = {param:string, transform:TransformSpec}              param is $PnN
+Gate  = {id:string, name:string, parent:string|null, dims:Dim[], shape:Shape}
+Shape =
+  {kind:"rect",    x:[number|null,number|null], y:[number|null,number|null]}   null = open end; y absent/ignored for 1-D
+| {kind:"range",   x:[number|null,number|null]}                                 1-D (dims.length==1)
+| {kind:"polygon", points:[[x,y],...]}                                          >=3 vertices, boundary counts as inside
+| {kind:"ellipse", cx,cy,a,b:number, angle:number}                              a,b semi-axes (scale space), angle radians CCW
+| {kind:"boolean", op:"and"|"or"|"not", operands:string[]}                      operands are gate ids (any gate), dims ignored
+Quadrant gates are four `rect` gates with open ends. Membership of gate g = membership(parent) AND own test (boolean: parent AND expr).
+All gate geometry is in scale space of its dims' transforms (compensated values when the sample has compensation).
+CompSpec = {detectors:string[], values:number[]}   n*n row-major spillover; row i = fluorochrome i, column j = detector j; compensated = observed * inverse(S)
+```
+
+## Methods
+
+| method | request json (+bin) | response json (+bin) |
+|---|---|---|
+| `load_fcs` | `{name}` + bin=file bytes | `SampleInfo` |
+| `unload_sample` | `{sample}` | `{}` |
+| `set_compensation` | `{sample, comp:CompSpec\|null}` | `{}` |
+| `evaluate` | `{sample, gates:Gate[]}` | `{total:number, counts:{[gateId]:number}}` |
+| `hist2d` | `{sample, x:Dim, y:Dim, x_range:[lo,hi], y_range:[lo,hi], bins:[nx,ny], gates:Gate[], population:string\|null}` | `{nx,ny,max,count}` + bin = nx*ny f32 counts, index = iy*nx+ix, iy=0 is y_range[0] |
+| `hist1d` | `{sample, x:Dim, range:[lo,hi], bins:number, gates, population}` | `{bins,max,count}` + bin = bins f32 counts |
+| `points` | `{sample, x:Dim, y:Dim, gates, population, max_points:number, seed:number}` | `{n,total}` + bin = n*2 f32 (x,y scale space), deterministic subsample in file order |
+| `stats` | `{sample, gates, populations:(string\|null)[], params:Dim[], stats:StatName[], space:"raw"\|"scale"}` | `{results:{[popId\|"__all__"]:{count:number, params:{[param]:{[stat]:number\|null}}}}}` |
+| `axis_info` | `{param_range:number, transform:TransformSpec}` | `{default_range:[lo,hi], ticks:{value:number,label:string,major:boolean}[]}` ticks in scale space for default_range |
+| `axis_ticks` | `{transform, range:[lo,hi]}` | `{ticks:[...]}` |
+| `convert` | `{transform, values:number[], inverse:boolean}` | `{values:number[]}` raw->scale (or inverse) |
+| `auto_comp` | `{controls:[{sample, detector:string}], unstained:string\|null}` | `CompSpec` (single-stain median/robust-slope method; later) |
+| `export_events` | `{sample, gates, population:string\|null, format:"fcs"\|"csv", compensated:boolean}` | `{}` + bin = file bytes |
+| `parse_wsp` | bin = wsp xml | `WspImport` (later milestone) |
+
+StatName = `count|mean|median|geomean|sd|cv|rcv|min|max|mode|p5|p10|p25|p75|p90|p95|p99`.  `__all__` = all events. `percent` stats are derived in TS from counts.
+
+SampleInfo = `{id:string, name:string, n_events:number, params:ParamInfo[], keywords:{[k]:string}, spillover:CompSpec|null, version:string}`
+ParamInfo = `{index:number, name:string, stain:string|null, range:number, kind:"scatter"|"fluor"|"time"|"mass"|"other", min:number, max:number, p01:number, p99:number, log_decoded:boolean}`
+`min/max/p01/p99` are raw (decoded, uncompensated) values. `id` is assigned by the engine (monotonic string).
+Errors: non-2xx style `RpcError{code:string,message:string}` -> JS Error with message.
