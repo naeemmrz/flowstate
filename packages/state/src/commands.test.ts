@@ -1,6 +1,6 @@
 import type { Gate } from '@flowstate/schemas'
 import { describe, expect, it } from 'vitest'
-import { apply, type History, reduce, redo, undo } from './commands'
+import { apply, type History, redo, reduce, undo } from './commands'
 import { DEFAULT_GROUP_ID, type GateDoc, newId, newWorkspace, type SampleDoc } from './document'
 import { descendants, gatesForSample, populationPath } from './selectors'
 

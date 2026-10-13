@@ -740,7 +740,7 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
     // Handled elsewhere, or window/UI state with nothing to import.
     const KNOWN: &[&str] = &[
         "WindowPosition", "TextTraits", "Columns", "Matrices", "Cytometers", "Groups", "SampleList",
-        "Scripts", "Experiment", "Exports", "SOPS", "NA", "weights",
+        "Scripts", "Experiment", "experiment", "Exports", "SOPS", "NA", "weights",
     ];
     for el in elements(root) {
         let t = local(el);

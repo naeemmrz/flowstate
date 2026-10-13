@@ -2,6 +2,7 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import { commands } from '../commands/registry'
+import { useRuntimeSync } from '../runtime'
 import {
   inspectorOpenAtom,
   paletteOpenAtom,
@@ -16,7 +17,6 @@ import { Inspector } from './Inspector'
 import { Rail } from './Rail'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
-import { useRuntimeSync } from '../runtime'
 import { useAutosave } from './useAutosave'
 import { useShortcuts } from './useShortcuts'
 

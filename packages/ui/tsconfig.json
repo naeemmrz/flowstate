@@ -8,9 +8,7 @@
     "emitDeclarationOnly": true,
     "declaration": true
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
     {
       "path": "../engine"

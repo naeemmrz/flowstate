@@ -309,6 +309,18 @@
   color: var(--fs-fg-muted);
   text-align: center;
 }
-.fs-inspector { display: flex; flex-direction: column; }
-.fs-inspector-body { flex: 1; overflow: auto; padding: 12px; }
-.fs-inspector-foot { padding: 6px 12px; color: var(--fs-fg-faint); border-top: 1px solid var(--fs-border); font-size: 11px; }
+.fs-inspector {
+  display: flex;
+  flex-direction: column;
+}
+.fs-inspector-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+}
+.fs-inspector-foot {
+  padding: 6px 12px;
+  color: var(--fs-fg-faint);
+  border-top: 1px solid var(--fs-border);
+  font-size: 11px;
+}

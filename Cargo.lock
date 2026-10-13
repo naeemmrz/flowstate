@@ -997,6 +997,7 @@ dependencies = [
 name = "flowstate-algos-cluster"
 version = "0.0.1"
 dependencies = [
+ "flowstate-knn",
  "rand",
  "rand_chacha",
  "serde",

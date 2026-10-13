@@ -1,5 +1,5 @@
 export * from './commands'
 export * from './document'
-export * from './store'
-export * from './selectors'
 export * from './persist'
+export * from './selectors'
+export * from './store'

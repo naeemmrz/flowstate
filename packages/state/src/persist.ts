@@ -1,5 +1,5 @@
-import { openDB } from 'idb'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { openDB } from 'idb'
 import { newWorkspace, type WorkspaceDoc } from './document'
 
 const DB = 'flowstate'

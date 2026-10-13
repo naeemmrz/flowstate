@@ -37,3 +37,4 @@ packages/e2e/playwright-report/
 packages/engine/wasm/
 *.tsbuildinfo
 dist-types/
+demo/out/

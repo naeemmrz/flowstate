@@ -85,8 +85,23 @@ export const SampleInfo = z.object({
 export type SampleInfo = z.infer<typeof SampleInfo>
 
 export const STAT_NAMES = [
-  'count', 'mean', 'median', 'geomean', 'sd', 'cv', 'rcv', 'min', 'max', 'mode',
-  'p5', 'p10', 'p25', 'p75', 'p90', 'p95', 'p99',
+  'count',
+  'mean',
+  'median',
+  'geomean',
+  'sd',
+  'cv',
+  'rcv',
+  'min',
+  'max',
+  'mode',
+  'p5',
+  'p10',
+  'p25',
+  'p75',
+  'p90',
+  'p95',
+  'p99',
 ] as const
 export type StatName = (typeof STAT_NAMES)[number]
 

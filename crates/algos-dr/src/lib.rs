@@ -91,7 +91,6 @@ mod quality {
         let (x, labels) = blobs(N, D, 3, 11);
         let p = TsneParams { n_iter: 500, schedule: Schedule::OptSne, ..TsneParams::default() };
         let y = tsne(&x, N, D, &p, &mut |_| true).unwrap();
-        eprintln!("OPT sil {} trust {}", silhouette(&y, &labels, 3), trustworthiness(&x, D, &y, N, 10));
         assert!(silhouette(&y, &labels, 3) > 0.5);
         assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
     }

@@ -129,7 +129,12 @@ export function ensureLoaded(sampleId: string): Promise<void> {
   const p = (async () => {
     try {
       const bytes = await loadFcs(sample.fcsKey)
-      if (!bytes) return patch(sampleId, 'missing', 'The FCS data for this sample is not in the project store')
+      if (!bytes)
+        return patch(
+          sampleId,
+          'missing',
+          'The FCS data for this sample is not in the project store',
+        )
       const info = await engine.loadFcs(sample.name, bytes)
       set((s) => ({ engineIds: { ...s.engineIds, [sampleId]: info.id } }))
       patch(sampleId, 'ready')
@@ -156,7 +161,9 @@ export async function syncCompensation(sampleId: string): Promise<void> {
   if (appliedComp.get(sampleId) === key) return
   await engine.setCompensation(eid, spec)
   appliedComp.set(sampleId, key)
-  set((s) => ({ compVersion: { ...s.compVersion, [sampleId]: (s.compVersion[sampleId] ?? 0) + 1 } }))
+  set((s) => ({
+    compVersion: { ...s.compVersion, [sampleId]: (s.compVersion[sampleId] ?? 0) + 1 },
+  }))
 }
 
 export async function removeSampleFromEngine(sampleId: string): Promise<void> {
@@ -176,6 +183,7 @@ export function useRuntimeSync(): void {
   const engine = useRuntime((s) => s.engine)
   const samples = useWorkspace((s) => s.doc.samples)
   const compensations = useWorkspace((s) => s.doc.compensations)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compensations is the re-sync trigger
   useEffect(() => {
     if (!engine) return
     for (const id of Object.keys(samples)) {
@@ -210,6 +218,7 @@ export function useGateCounts(sampleId: string | null): {
   }>({ key: '', data: null, error: null })
   const seq = useRef(0)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes gates, eid and compVersion
   useEffect(() => {
     if (!engine || !eid) return
     const hit = countCache.get(key)
@@ -229,7 +238,6 @@ export function useGateCounts(sampleId: string | null): {
         })
     }, 30)
     return () => clearTimeout(t)
-    // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes gates/eid/compV
   }, [engine, eid, key])
 
   return { data: state.data, pending: state.key !== key, error: state.error }

@@ -9,7 +9,11 @@
       "!**/node_modules",
       "!**/target",
       "!**/.tools",
-      "!**/gen"
+      "!**/gen",
+      "!**/golden",
+      "!**/tests/golden.json",
+      "!demo/out",
+      "!fixtures"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

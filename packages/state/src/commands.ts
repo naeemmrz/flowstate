@@ -1,5 +1,5 @@
-import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
 import type { CompSpec, Dim, Shape, TransformSpec } from '@flowstate/schemas'
+import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
 import {
   type CompDoc,
   DEFAULT_GROUP_ID,
@@ -88,7 +88,8 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     }
     case 'removeGroup': {
       if (cmd.id === DEFAULT_GROUP_ID) break
-      for (const s of Object.values(doc.samples)) if (s.groupId === cmd.id) s.groupId = DEFAULT_GROUP_ID
+      for (const s of Object.values(doc.samples))
+        if (s.groupId === cmd.id) s.groupId = DEFAULT_GROUP_ID
       delete doc.groups[cmd.id]
       doc.groupOrder = doc.groupOrder.filter((g) => g !== cmd.id)
       break
@@ -189,7 +190,8 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'removeCompensation':
       delete doc.compensations[cmd.id]
       doc.compensationOrder = doc.compensationOrder.filter((c) => c !== cmd.id)
-      for (const s of Object.values(doc.samples)) if (s.compensationId === cmd.id) s.compensationId = null
+      for (const s of Object.values(doc.samples))
+        if (s.compensationId === cmd.id) s.compensationId = null
       break
     case 'assignCompensation':
       for (const id of cmd.sampleIds) {

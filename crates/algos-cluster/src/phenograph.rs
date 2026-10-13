@@ -1,4 +1,3 @@
-use crate::knn::knn_brute;
 use crate::louvain::{Graph, louvain};
 use crate::util::{check_data, tick};
 use crate::{ClusterError, Progress};
@@ -29,7 +28,7 @@ pub struct PhenoGraphResult {
     pub k: usize,
 }
 
-/// PhenoGraph: exact kNN -> Jaccard-weighted shared-nearest-neighbour graph -> Louvain.
+/// PhenoGraph: kNN (`flowstate-knn`: exact up to 20k events, NN-descent above) -> Jaccard-weighted shared-nearest-neighbour graph -> Louvain.
 pub fn phenograph(
     data: &[f32],
     n: usize,
@@ -42,7 +41,8 @@ pub fn phenograph(
     if params.k == 0 {
         return Err(ClusterError::InvalidParam("k must be at least 1".into()));
     }
-    let (idx, k) = knn_brute(data, n, d, params.k);
+    let g = flowstate_knn::knn(data, n, d, params.k, seed);
+    let (idx, k) = (g.idx, g.k);
     tick(progress, 0.3)?;
     let mut sub = |f: f32| progress(0.3 + 0.7 * f);
     phenograph_from_knn(&idx, n, k, params.resolution, seed, &mut sub)
