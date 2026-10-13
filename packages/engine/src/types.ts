@@ -69,6 +69,52 @@ export interface QcReport {
   warnings: string[]
 }
 
+export interface BeadNormResult {
+  report: {
+    bead_channels: string[]
+    n_beads: number
+    n_bead_doublets: number
+    slopes_over_time: [number, number][]
+    baseline: number[]
+    bead_threshold: number
+  }
+  corrected: string[]
+}
+export interface DebarcodeRequest {
+  sample: string
+  key: { n: number; m: number } | { rows: number[][] }
+  channels: string[]
+  cofactor?: number
+  sep_cutoff?: number
+  mahal_cutoff?: number
+}
+export interface DebarcodeResult {
+  counts: number[]
+  yields: number[]
+  sep_cutoff: number
+  mahal_cutoff: number
+  n_barcodes: number
+}
+/** Imported FlowJo workspace / Gating-ML (see docs/engineering/wsp-format.md). */
+export interface WspImport {
+  format: string
+  workspace_name: string
+  flowjo_version: string | null
+  samples: {
+    name: string
+    uri?: string | null
+    keywords: Record<string, string>
+    groups?: string[]
+    compensation?: CompSpec | null
+    transforms: Record<string, TransformSpec>
+    gates: { id?: string; name?: string; gate?: Gate; [k: string]: unknown }[]
+    counts: Record<string, number>
+    [k: string]: unknown
+  }[]
+  groups: { name: string; samples: string[] }[]
+  warnings: string[]
+}
+
 export interface Hist2DRequest {
   sample: string
   x: Dim
@@ -148,6 +194,15 @@ export interface Engine {
     params?: Record<string, unknown>
     name?: string
   }): Promise<{ name: string; report: QcReport; param: ParamInfo | null }>
+  beadNormalize(sample: string, config?: Record<string, unknown>): Promise<BeadNormResult>
+  restoreColumns(sample: string): Promise<void>
+  debarcode(req: DebarcodeRequest): Promise<DebarcodeResult>
+  gaussianFilter(
+    sample: string,
+    opts?: { filter?: Record<string, unknown>; n_mad?: number },
+  ): Promise<{ filter: Record<string, [number, number] | null>; n_keep: number }>
+  parseWsp(xml: Uint8Array): Promise<WspImport>
+  parseGatingMl(xml: Uint8Array): Promise<WspImport>
   dispose(): void
 }
 

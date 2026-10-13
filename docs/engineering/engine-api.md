@@ -64,3 +64,9 @@ Derived columns live on the sample next to the FCS parameters: they are gate-abl
 - Response: `{columns:[{sample,name}], n_used, new_params:{[sample]:ParamInfo[]}, explained_variance?, modularity?, flowsom?:{xdim,ydim,layout:[[x,y]],node_counts,node_meta,edges:[[a,b,w]]}, clusters?:{n,counts,medians(n*d),mem(n*d),d}}`.
 
 `run_qc {sample, params?:QcParams, name?="QC"}` writes derived `QC` (1 keep / 0 flagged) and returns `{name, report:{n_events,n_removed,by_reason,flow_rate:{bin_centers,rates},signal_bin_centers,channel_medians,flagged_bins,warnings}, param:ParamInfo}`. Gate `QC >= 0.5` to keep good events.
+
+## CyTOF, workspace import (v1.2)
+- `bead_normalize {sample, config?}`: corrects channels in place (originals backed up; `restore_columns {sample}` reverts), adds derived `Bead` and `BeadKeep` 0/1 columns, returns `{report, corrected}`.
+- `debarcode {sample, key:{n,m}|{rows}, channels, cofactor?, sep_cutoff?, mahal_cutoff?}` adds `Barcode` (1-based, NaN unassigned), `BC_separation`, `BC_mahalanobis`; returns `{counts, yields, sep_cutoff, mahal_cutoff, n_barcodes}`.
+- `gaussian_filter {sample, filter?, n_mad?}` adds `GaussOK` (0/1) from Event_length/Center/Offset/Width/Residual bounds.
+- `parse_wsp` / `parse_gatingml` (bin = XML) return the `WspImport` model of docs/engineering/wsp-format.md.

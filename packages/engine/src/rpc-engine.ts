@@ -15,12 +15,16 @@ import type {
   AnalysisRequest,
   AnalysisResult,
   AutoCompRequest,
+  BeadNormResult,
+  DebarcodeRequest,
+  DebarcodeResult,
   Engine,
   Hist1DRequest,
   Hist2DRequest,
   PointsRequest,
   StatsRequest,
   Transport,
+  WspImport,
 } from './types'
 
 const f32 = (b: Uint8Array): Float32Array => {
@@ -105,6 +109,32 @@ export class RpcEngine implements Engine {
   }
   async runQc(req: Parameters<Engine['runQc']>[0]) {
     return (await this.call<Awaited<ReturnType<Engine['runQc']>>>('run_qc', req)).value
+  }
+  async beadNormalize(sample: string, config?: Record<string, unknown>) {
+    return (await this.call<BeadNormResult>('bead_normalize', { sample, config })).value
+  }
+  async restoreColumns(sample: string) {
+    await this.call('restore_columns', { sample })
+  }
+  async debarcode(req: DebarcodeRequest) {
+    return (await this.call<DebarcodeResult>('debarcode', req)).value
+  }
+  async gaussianFilter(
+    sample: string,
+    opts?: { filter?: Record<string, unknown>; n_mad?: number },
+  ) {
+    return (
+      await this.call<Awaited<ReturnType<Engine['gaussianFilter']>>>('gaussian_filter', {
+        sample,
+        ...opts,
+      })
+    ).value
+  }
+  async parseWsp(xml: Uint8Array) {
+    return (await this.call<WspImport>('parse_wsp', {}, xml)).value
+  }
+  async parseGatingMl(xml: Uint8Array) {
+    return (await this.call<WspImport>('parse_gatingml', {}, xml)).value
   }
   dispose() {
     this.t.dispose()

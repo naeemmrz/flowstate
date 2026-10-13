@@ -10,11 +10,15 @@ export type {
   AnalysisRequest,
   AnalysisResult,
   AutoCompRequest,
+  BeadNormResult,
+  DebarcodeRequest,
+  DebarcodeResult,
   Hist1DRequest,
   Hist2DRequest,
   PointsRequest,
   QcReport,
   StatsRequest,
+  WspImport,
 } from './types'
 export type { Engine, EngineCapabilities, Transport }
 export { FakeEngine, RpcEngine, TauriEngine, WasmEngine }

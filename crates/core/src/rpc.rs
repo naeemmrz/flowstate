@@ -72,6 +72,8 @@ pub(crate) struct Caches {
     scale: HashMap<(String, String), Arc<Vec<f32>>>,
     /// last evaluated gate sets keyed by the gates' JSON
     sets: Vec<(String, Arc<HashMap<String, Bitset>>)>,
+    /// original columns saved before an in-place correction (bead normalisation)
+    pub(crate) backups: HashMap<String, Vec<f32>>,
 }
 
 pub(crate) struct Sample {
@@ -331,6 +333,12 @@ impl Session {
             "run_analysis" => crate::analysis::run(self, parse(json)?),
             "list_params" => crate::analysis::list_params(self, parse(json)?),
             "run_qc" => crate::analysis::qc(self, parse(json)?),
+            "bead_normalize" => crate::analysis::bead_normalize(self, parse(json)?),
+            "restore_columns" => crate::analysis::restore_columns(self, parse(json)?),
+            "debarcode" => crate::analysis::debarcode(self, parse(json)?),
+            "gaussian_filter" => crate::analysis::gaussian_filter(self, parse(json)?),
+            "parse_wsp" => crate::analysis::parse_wsp(bin, false),
+            "parse_gatingml" => crate::analysis::parse_wsp(bin, true),
             "drop_columns" => crate::analysis::drop_columns(self, parse(json)?),
             other => Err(RpcError::new(
                 "unknown_method",
@@ -397,8 +405,10 @@ impl Session {
             }
         }
         s.comp = req.comp;
+        let backups = std::mem::take(&mut s.caches.backups);
         s.caches = Caches {
             comp,
+            backups,
             ..Caches::default()
         };
         RpcOut::json(&serde_json::json!({}))

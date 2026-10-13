@@ -223,3 +223,23 @@ fn qc_writes_keep_column() {
     let (ev, _) = call(&mut s, "evaluate", json!({"sample":id,"gates":g}), &[]);
     assert!(ev["counts"]["k"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn wsp_import_and_cytof_calls_respond() {
+    let mut s = Session::new();
+    let xml =
+        br#"<?xml version="1.0"?><Workspace version="20.0" name="t"><SampleList/></Workspace>"#;
+    let (r, _) = call(&mut s, "parse_wsp", json!({}), xml);
+    assert!(r["samples"].is_array());
+    assert!(s.call("parse_wsp", "{}", b"not xml").is_err());
+    let (info, _) = call(
+        &mut s,
+        "load_fcs",
+        json!({"name":"g"}),
+        &fixture("fortessa_fcs30.fcs"),
+    );
+    let id = info["id"].as_str().unwrap();
+    // CyTOF calls on a non-CyTOF file must fail with a clear error, never panic
+    let e = s.call("bead_normalize", &json!({"sample":id}).to_string(), &[]);
+    assert!(e.is_err());
+}

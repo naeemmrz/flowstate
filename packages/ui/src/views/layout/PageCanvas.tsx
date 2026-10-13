@@ -1,0 +1,264 @@
+import {
+  type LayoutDoc,
+  type LayoutItem,
+  newId,
+  pageDims,
+  type SampleDoc,
+  useWorkspace,
+} from '@flowstate/state'
+import { useAtom } from 'jotai'
+import { type DragEvent, type PointerEvent as RPointerEvent, useCallback, useRef, useState } from 'react'
+import type { RenderEnv } from '../../export'
+import { useEngine } from '../../shell/EngineProvider'
+import { layoutSelectionAtom } from './atoms'
+import { type Box, type Guide, type Handle, snapMove, snapResize } from './geometry'
+import { plotItemFor } from './items'
+import { useItemSvg } from './useRender'
+
+export const POP_DRAG_MIME = 'application/x-flowstate-population'
+
+const HANDLES: { h: Handle; cx: number; cy: number; cursor: string }[] = [
+  { h: 'nw', cx: 0, cy: 0, cursor: 'nwse-resize' },
+  { h: 'n', cx: 0.5, cy: 0, cursor: 'ns-resize' },
+  { h: 'ne', cx: 1, cy: 0, cursor: 'nesw-resize' },
+  { h: 'e', cx: 1, cy: 0.5, cursor: 'ew-resize' },
+  { h: 'se', cx: 1, cy: 1, cursor: 'nwse-resize' },
+  { h: 's', cx: 0.5, cy: 1, cursor: 'ns-resize' },
+  { h: 'sw', cx: 0, cy: 1, cursor: 'nesw-resize' },
+  { h: 'w', cx: 0, cy: 0.5, cursor: 'ew-resize' },
+]
+
+function ItemSvg({
+  env,
+  layout,
+  item,
+  iter,
+}: {
+  env: RenderEnv | null
+  layout: LayoutDoc
+  item: LayoutItem
+  iter: string | null
+}) {
+  const { html, busy } = useItemSvg(env, layout, item, iter)
+  return (
+    <g
+      transform={`translate(${item.x} ${item.y})`}
+      opacity={busy ? 0.55 : 1}
+      // The fragment is produced by our own renderer from escaped strings.
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+}
+
+interface DragState {
+  mode: 'move' | 'resize'
+  handle: Handle | null
+  startX: number
+  startY: number
+  boxes: Record<string, Box>
+  primary: string
+  token: string
+}
+
+export function PageCanvas({
+  layout,
+  env,
+  iter,
+  zoom,
+  sample,
+}: {
+  layout: LayoutDoc
+  env: RenderEnv | null
+  iter: string | null
+  zoom: number
+  sample: SampleDoc | undefined
+}) {
+  const engine = useEngine()
+  const [selection, setSelection] = useAtom(layoutSelectionAtom)
+  const [guides, setGuides] = useState<Guide[]>([])
+  const drag = useRef<DragState | null>(null)
+  const pending = useRef<number | null>(null)
+  const last = useRef<{ boxes: Record<string, Box>; token: string } | null>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  const page = pageDims(layout.page)
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
+
+  const commitBoxes = useCallback((boxes: Record<string, Box>, token: string) => {
+    const l = layoutRef.current
+    const items = l.items.map((it) => {
+      const b = boxes[it.id]
+      return b ? ({ ...it, x: b.x, y: b.y, w: b.w, h: b.h } as LayoutItem) : it
+    })
+    useWorkspace.getState().dispatch({ type: 'updateLayout', id: l.id, patch: { items } }, token)
+  }, [])
+
+  const begin = (e: RPointerEvent, item: LayoutItem, mode: 'move' | 'resize', handle: Handle | null) => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    let sel = selection
+    if (mode === 'move') {
+      if (e.shiftKey) {
+        sel = selection.includes(item.id) ? selection.filter((i) => i !== item.id) : [...selection, item.id]
+        setSelection(sel)
+        if (!sel.includes(item.id)) return
+      } else if (!selection.includes(item.id)) {
+        sel = [item.id]
+        setSelection(sel)
+      }
+    }
+    const boxes: Record<string, Box> = {}
+    for (const it of layout.items) if (sel.includes(it.id) || it.id === item.id) boxes[it.id] = { x: it.x, y: it.y, w: it.w, h: it.h }
+    drag.current = {
+      mode, handle, startX: e.clientX, startY: e.clientY, boxes, primary: item.id, token: `layout-drag-${newId()}`,
+    }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  const onMove = (e: RPointerEvent) => {
+    const d = drag.current
+    if (!d) return
+    const dx = (e.clientX - d.startX) / zoom
+    const dy = (e.clientY - d.startY) / zoom
+    const snap = !e.shiftKey
+    const moving = Object.keys(d.boxes)
+    const others: Box[] = layoutRef.current.items
+      .filter((i) => !moving.includes(i.id))
+      .map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h }))
+    const next: Record<string, Box> = {}
+    let g: Guide[] = []
+    if (d.mode === 'move') {
+      const prim = d.boxes[d.primary] as Box
+      const s = snapMove(prim, dx, dy, others, page, { snap })
+      g = s.guides
+      const ddx = s.x - prim.x
+      const ddy = s.y - prim.y
+      for (const id of moving) {
+        const b = d.boxes[id] as Box
+        next[id] = { ...b, x: b.x + ddx, y: b.y + ddy }
+      }
+    } else if (d.handle) {
+      const b = d.boxes[d.primary] as Box
+      const r = snapResize(b, d.handle, dx, dy, others, page, { snap })
+      g = r.guides
+      next[d.primary] = r.box
+    }
+    setGuides(g)
+    last.current = { boxes: next, token: d.token }
+    if (pending.current === null) {
+      pending.current = requestAnimationFrame(() => {
+        pending.current = null
+        const l = last.current
+        if (l && drag.current) commitBoxes(l.boxes, l.token)
+      })
+    }
+  }
+
+  const onUp = () => {
+    if (pending.current !== null) {
+      cancelAnimationFrame(pending.current)
+      pending.current = null
+    }
+    // Commit the final position synchronously so the drag ends exactly where the pointer was.
+    if (drag.current && last.current) commitBoxes(last.current.boxes, last.current.token)
+    last.current = null
+    drag.current = null
+    setGuides([])
+  }
+
+  const onDrop = (e: DragEvent) => {
+    const raw = e.dataTransfer.getData(POP_DRAG_MIME)
+    if (!raw || !engine || !sample) return
+    e.preventDefault()
+    const rect = surface.current?.getBoundingClientRect()
+    if (!rect) return
+    const x = Math.max(0, (e.clientX - rect.left) / zoom - 40)
+    const y = Math.max(0, (e.clientY - rect.top) / zoom - 20)
+    const { pop } = JSON.parse(raw) as { pop: string | null }
+    const doc = useWorkspace.getState().doc
+    const item = plotItemFor(doc, sample, pop, { x, y })
+    useWorkspace.getState().dispatch({ type: 'updateLayout', id: layout.id, patch: { items: [...layout.items, item] } })
+    setSelection([item.id])
+  }
+
+  const single = selection.length === 1 ? layout.items.find((i) => i.id === selection[0]) : undefined
+
+  return (
+    <div
+      className="fs-lay-page"
+      ref={surface}
+      style={{ width: page.width * zoom, height: page.height * zoom }}
+      data-testid="layout-page"
+      onPointerDown={() => setSelection([])}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(POP_DRAG_MIME)) e.preventDefault()
+      }}
+      onDrop={onDrop}
+      role="application"
+      aria-label={`Layout page ${layout.name}`}
+    >
+      <svg
+        width={page.width * zoom}
+        height={page.height * zoom}
+        viewBox={`0 0 ${page.width} ${page.height}`}
+        xmlns="http://www.w3.org/2000/svg"
+        fontFamily={layout.style.fontFamily}
+        style={{ position: 'absolute', inset: 0 }}
+        aria-hidden="true"
+      >
+        <rect width={page.width} height={page.height} fill="#ffffff" />
+        {layout.items.map((it) => (
+          <ItemSvg key={it.id} env={env} layout={layout} item={it} iter={iter} />
+        ))}
+      </svg>
+      <div className="fs-lay-overlay">
+        {layout.items.map((it) => {
+          const selected = selection.includes(it.id)
+          return (
+            <div
+              key={it.id}
+              className={`fs-lay-item${selected ? ' is-selected' : ''}`}
+              data-testid={`layout-item-${it.kind}`}
+              style={{ left: it.x * zoom, top: it.y * zoom, width: it.w * zoom, height: it.h * zoom }}
+              onPointerDown={(e) => begin(e, it, 'move', null)}
+              role="button"
+              tabIndex={0}
+              aria-label={`${it.kind} item`}
+              aria-pressed={selected}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  setSelection([it.id])
+                }
+              }}
+            />
+          )
+        })}
+        {single &&
+          HANDLES.map((h) => (
+            <div
+              key={h.h}
+              className="fs-lay-handle"
+              style={{
+                left: (single.x + single.w * h.cx) * zoom,
+                top: (single.y + single.h * h.cy) * zoom,
+                cursor: h.cursor,
+              }}
+              onPointerDown={(e) => begin(e, single, 'resize', h.h)}
+              aria-hidden="true"
+            />
+          ))}
+        {guides.map((g) => (
+          <div
+            key={`${g.axis}${g.pos}`}
+            className={`fs-lay-guide fs-lay-guide-${g.axis}`}
+            style={g.axis === 'x' ? { left: g.pos * zoom } : { top: g.pos * zoom }}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
