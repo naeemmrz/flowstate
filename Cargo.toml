@@ -25,6 +25,8 @@ flowstate-algos-cluster = { path = "crates/algos-cluster" }
 flowstate-knn = { path = "crates/knn" }
 flowstate-algos-dr = { path = "crates/algos-dr" }
 flowstate-wsp = { path = "crates/wsp" }
+flowstate-qc = { path = "crates/qc" }
+flowstate-cytof = { path = "crates/cytof" }
 # external
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }

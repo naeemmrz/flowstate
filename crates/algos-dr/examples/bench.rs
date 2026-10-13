@@ -25,13 +25,21 @@ fn main() {
         let x = data(n, d);
         let t = Instant::now();
         let y = umap(&x, n, d, &UmapParams::default(), &mut |_| true).expect("umap");
-        println!("umap {n}x{d}: {:.1}s ({} coords)", t.elapsed().as_secs_f64(), y.len());
+        println!(
+            "umap {n}x{d}: {:.1}s ({} coords)",
+            t.elapsed().as_secs_f64(),
+            y.len()
+        );
     }
     if which == "tsne" || which.is_empty() {
         let (n, d) = (10_000, 20);
         let x = data(n, d);
         let t = Instant::now();
         let y = tsne(&x, n, d, &TsneParams::default(), &mut |_| true).expect("tsne");
-        println!("tsne {n}x{d}: {:.1}s ({} coords)", t.elapsed().as_secs_f64(), y.len());
+        println!(
+            "tsne {n}x{d}: {:.1}s ({} coords)",
+            t.elapsed().as_secs_f64(),
+            y.len()
+        );
     }
 }

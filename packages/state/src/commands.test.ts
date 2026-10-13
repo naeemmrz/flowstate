@@ -1,7 +1,15 @@
 import type { Gate } from '@flowstate/schemas'
 import { describe, expect, it } from 'vitest'
 import { apply, type History, redo, reduce, undo } from './commands'
-import { DEFAULT_GROUP_ID, type GateDoc, newId, newWorkspace, type SampleDoc } from './document'
+import {
+  DEFAULT_GROUP_ID,
+  type GateDoc,
+  newId,
+  newLayout,
+  newWorkspace,
+  pageDims,
+  type SampleDoc,
+} from './document'
 import { descendants, gatesForSample, populationPath } from './selectors'
 
 const sample = (id: string): SampleDoc => ({
@@ -83,5 +91,52 @@ describe('command log', () => {
     run({ type: 'removeGate', groupId: DEFAULT_GROUP_ID, gateId: 'live' })
     expect(Object.keys(g.gates).sort()).toEqual(['cells'])
     expect(g.tailored.s2).toEqual({})
+  })
+})
+
+describe('layouts', () => {
+  it('add, update and remove with undo', () => {
+    const d0 = newWorkspace()
+    const layout = newLayout('l1', 'Figure 1', DEFAULT_GROUP_ID)
+    const a1 = apply(d0, { type: 'addLayout', layout })
+    expect(a1.doc.layoutOrder).toEqual(['l1'])
+    const a2 = apply(a1.doc, {
+      type: 'updateLayout',
+      id: 'l1',
+      patch: {
+        name: 'Fig 1b',
+        items: [
+          {
+            id: 't',
+            kind: 'text',
+            x: 1,
+            y: 2,
+            w: 30,
+            h: 12,
+            text: 'hi',
+            fontSize: 10,
+            bold: false,
+            color: '#000',
+            align: 'left',
+          },
+        ],
+      },
+    })
+    expect(a2.doc.layouts.l1?.items).toHaveLength(1)
+    const a3 = apply(a2.doc, { type: 'removeLayout', id: 'l1' })
+    expect(a3.doc.layouts.l1).toBeUndefined()
+    expect(a3.doc.layoutOrder).toEqual([])
+    const back = undo(a3.doc, { past: [a1.entry, a2.entry, a3.entry], future: [] })
+    expect(back.doc).toEqual(a2.doc)
+  })
+
+  it('page dimensions follow size and orientation', () => {
+    const l = newLayout('l', 'x', DEFAULT_GROUP_ID)
+    expect(pageDims(l.page)).toEqual({ width: 842, height: 595 })
+    expect(pageDims({ ...l.page, orientation: 'portrait' })).toEqual({ width: 595, height: 842 })
+    expect(pageDims({ ...l.page, size: 'custom', width: 300, height: 200 })).toEqual({
+      width: 300,
+      height: 200,
+    })
   })
 })

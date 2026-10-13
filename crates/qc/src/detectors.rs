@@ -1,0 +1,270 @@
+use flowstate_frame::bitset::Bitset;
+
+use crate::binning::{TimeOrder, event_bins, second_bins};
+use crate::robust::{iterative_outliers, median, median_in_place, median_sigma};
+use crate::{
+    ChannelKind, FlaggedBin, FlowRateBinning, FlowRateSeries, QcError, QcInput, QcParams, QcReport,
+};
+
+fn mark(t: &TimeOrder, starts: &[usize], bin: usize, into: &mut Bitset) {
+    for pos in starts[bin]..starts[bin + 1] {
+        into.set(t.order[pos] as usize);
+    }
+}
+
+fn bin_times(t: &TimeOrder, starts: &[usize], bin: usize) -> (f64, f64) {
+    let a = starts[bin];
+    let b = starts[bin + 1];
+    let start = t.times_s.get(a).copied().unwrap_or(0.0);
+    let end = if b > a {
+        t.times_s[b - 1] + t.time_step
+    } else {
+        start
+    };
+    (start, end)
+}
+
+pub(crate) fn flow_rate(t: &TimeOrder, p: &QcParams, flow: &mut Bitset, report: &mut QcReport) {
+    let total = t.times_s.len();
+    let (starts, fixed_s) = match p.flow_binning {
+        FlowRateBinning::Events { n } => (event_bins(total, n), None),
+        FlowRateBinning::Seconds { s } => (second_bins(&t.times_s, s), Some(s)),
+    };
+    let n_bins = starts.len() - 1;
+    if n_bins < 5 {
+        report
+            .warnings
+            .push("too few time bins for the flow-rate check; it was skipped".into());
+        return;
+    }
+    let mut centers = Vec::with_capacity(n_bins);
+    let mut rates = Vec::with_capacity(n_bins);
+    for b in 0..n_bins {
+        let count = (starts[b + 1] - starts[b]) as f64;
+        let (start, end, duration) = match fixed_s {
+            Some(s) => {
+                let t0 = t.times_s[0] + b as f64 * s;
+                (t0, t0 + s, s)
+            }
+            None => {
+                let start = t.times_s[starts[b]];
+                let end = if b + 1 < n_bins {
+                    t.times_s[starts[b + 1]]
+                } else {
+                    t.times_s[total - 1] + t.time_step
+                };
+                (start, end, (end - start).max(t.time_step))
+            }
+        };
+        centers.push(0.5 * (start + end));
+        rates.push(count / duration);
+    }
+    let logs: Vec<f64> = rates.iter().map(|r| r.max(1e-3).ln()).collect();
+    let flags = iterative_outliers(
+        &logs,
+        p.flow_k,
+        0.0,
+        (1.0 + p.flow_min_rel_dev).ln(),
+        p.flow_two_sided,
+    );
+    for (b, &f) in flags.iter().enumerate() {
+        if f {
+            mark(t, &starts, b, flow);
+            let (s, e) = bin_times(t, &starts, b);
+            report.flagged_bins.push(FlaggedBin {
+                reason: "flow_rate".into(),
+                bin: b,
+                start_s: s,
+                end_s: e,
+                n_events: starts[b + 1] - starts[b],
+            });
+        }
+    }
+    report.flow_rate = FlowRateSeries {
+        bin_centers: centers,
+        rates,
+    };
+}
+
+pub(crate) fn signal(
+    input: &QcInput<'_>,
+    t: &TimeOrder,
+    p: &QcParams,
+    signal: &mut Bitset,
+    report: &mut QcReport,
+    progress: &mut dyn FnMut(f32) -> Result<(), QcError>,
+) -> Result<(), QcError> {
+    let total = t.times_s.len();
+    let starts = event_bins(total, p.signal_bin_events);
+    let n_bins = starts.len() - 1;
+    if n_bins < p.signal_min_bins {
+        report
+            .warnings
+            .push("too few time bins for the signal-stability check; it was skipped".into());
+        return Ok(());
+    }
+    let channels: Vec<_> = input
+        .channels
+        .iter()
+        .filter(|c| match &p.signal_channels {
+            Some(names) => names.iter().any(|n| n == c.name),
+            None => c.kind == ChannelKind::Fluor,
+        })
+        .collect();
+    if channels.is_empty() {
+        report
+            .warnings
+            .push("no channels selected for the signal-stability check".into());
+        return Ok(());
+    }
+    let mut bin_flag = vec![false; n_bins];
+    let median_bin = {
+        let mut sizes: Vec<f64> = (0..n_bins)
+            .map(|b| (starts[b + 1] - starts[b]) as f64)
+            .collect();
+        median_in_place(&mut sizes).unwrap_or(1.0).max(1.0)
+    };
+    let mut scratch: Vec<f64> = Vec::new();
+    for (ci, c) in channels.iter().enumerate() {
+        progress(ci as f32 / channels.len() as f32)?;
+        let mut medians = Vec::with_capacity(n_bins);
+        for b in 0..n_bins {
+            scratch.clear();
+            scratch.extend(
+                (starts[b]..starts[b + 1])
+                    .map(|pos| f64::from(c.data[t.order[pos] as usize]))
+                    .filter(|v| v.is_finite()),
+            );
+            medians.push(median_in_place(&mut scratch).unwrap_or(f64::NAN));
+        }
+        let all: Vec<f64> = c
+            .data
+            .iter()
+            .map(|&v| f64::from(v))
+            .filter(|v| v.is_finite())
+            .collect();
+        let floor = median_sigma(&all)
+            .map(|(_, s)| 1.2533 * s / median_bin.sqrt())
+            .unwrap_or(0.0);
+        let flags = iterative_outliers(&medians, p.signal_k, floor, 0.0, true);
+        for (b, f) in flags.iter().enumerate() {
+            bin_flag[b] |= *f;
+        }
+        report.channel_medians.insert(c.name.to_string(), medians);
+    }
+    smooth_short_good_runs(&mut bin_flag, p.signal_min_good_run);
+    report.signal_bin_centers = (0..n_bins)
+        .map(|b| {
+            let (s, e) = bin_times(t, &starts, b);
+            0.5 * (s + e)
+        })
+        .collect();
+    for (b, &f) in bin_flag.iter().enumerate() {
+        if f {
+            mark(t, &starts, b, signal);
+            let (s, e) = bin_times(t, &starts, b);
+            report.flagged_bins.push(FlaggedBin {
+                reason: "signal".into(),
+                bin: b,
+                start_s: s,
+                end_s: e,
+                n_events: starts[b + 1] - starts[b],
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Un-flagged stretches shorter than `min_run` bins that touch a flagged bin are flagged as well,
+/// so a drift is removed as one contiguous region rather than leaving stray good slivers.
+fn smooth_short_good_runs(flags: &mut [bool], min_run: usize) {
+    if min_run <= 1 {
+        return;
+    }
+    let n = flags.len();
+    let mut i = 0;
+    while i < n {
+        if flags[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && !flags[i] {
+            i += 1;
+        }
+        let touches = (start > 0 && flags[start - 1]) || (i < n && flags[i]);
+        if touches && i - start < min_run {
+            flags[start..i].iter_mut().for_each(|f| *f = true);
+        }
+    }
+}
+
+pub(crate) fn margin(
+    input: &QcInput<'_>,
+    p: &QcParams,
+    margin: &mut Bitset,
+    warnings: &mut Vec<String>,
+) {
+    let mut any = false;
+    for c in &input.channels {
+        let low = match c.kind {
+            ChannelKind::Scatter => p.margin_scatter_low,
+            ChannelKind::Fluor => p.margin_fluor_low,
+            ChannelKind::Other => continue,
+        };
+        let high = match (p.margin_high, c.range) {
+            (true, Some(r)) if r > 0.0 => Some(r - p.margin_high_offset),
+            _ => None,
+        };
+        if high.is_none() && !low {
+            continue;
+        }
+        any = true;
+        for (i, &v) in c.data.iter().enumerate() {
+            let v = f64::from(v);
+            if !v.is_finite() {
+                continue;
+            }
+            if high.is_some_and(|h| v >= h) || (low && v <= p.margin_low_value) {
+                margin.set(i);
+            }
+        }
+    }
+    if !any {
+        warnings.push("no channels to margin-check (no range information)".into());
+    }
+}
+
+pub(crate) fn doublet(
+    input: &QcInput<'_>,
+    p: &QcParams,
+    doublet: &mut Bitset,
+    warnings: &mut Vec<String>,
+) {
+    let (Some(a), Some(h)) = (input.fsc_a, input.fsc_h) else {
+        warnings
+            .push("FSC-A and FSC-H are both needed for the doublet check; it was skipped".into());
+        return;
+    };
+    let ratio = |i: usize| -> Option<f64> {
+        let (a, h) = (f64::from(a[i]), f64::from(h[i]));
+        (a.is_finite() && h.is_finite() && a > 0.0 && h > 0.0).then(|| a / h)
+    };
+    let valid: Vec<f64> = (0..a.len()).filter_map(ratio).collect();
+    if valid.len() < 50 {
+        warnings.push("too few events for the doublet check; it was skipped".into());
+        return;
+    }
+    let (Some(med), Some((_, sigma))) = (median(&valid), median_sigma(&valid)) else {
+        return;
+    };
+    let thr = p.doublet_k * sigma.max(0.02 * med.abs());
+    for i in 0..a.len() {
+        if let Some(r) = ratio(i) {
+            let d = r - med;
+            if (p.doublet_two_sided && d.abs() > thr) || (!p.doublet_two_sided && d > thr) {
+                doublet.set(i);
+            }
+        }
+    }
+}

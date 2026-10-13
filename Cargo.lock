@@ -1032,10 +1032,13 @@ dependencies = [
 name = "flowstate-core"
 version = "0.0.1"
 dependencies = [
+ "flowstate-algos-cluster",
+ "flowstate-algos-dr",
  "flowstate-compensation",
  "flowstate-fcs",
  "flowstate-frame",
  "flowstate-gating",
+ "flowstate-qc",
  "flowstate-stats",
  "flowstate-transform",
  "getrandom 0.3.4",
@@ -1045,6 +1048,17 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "flowstate-cytof"
+version = "0.0.1"
+dependencies = [
+ "flowstate-frame",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1097,6 +1111,18 @@ version = "0.0.1"
 dependencies = [
  "rand",
  "rand_chacha",
+]
+
+[[package]]
+name = "flowstate-qc"
+version = "0.0.1"
+dependencies = [
+ "flowstate-frame",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

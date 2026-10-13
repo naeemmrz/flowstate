@@ -80,15 +80,30 @@ mod tests {
 
     fn unpack(s: Shape) -> (f64, f64, f64, f64, f64) {
         match s {
-            Shape::Ellipse { cx, cy, a, b, angle } => (cx, cy, a, b, angle),
+            Shape::Ellipse {
+                cx,
+                cy,
+                a,
+                b,
+                angle,
+            } => (cx, cy, a, b, angle),
             _ => panic!("not an ellipse"),
         }
     }
 
     #[test]
     fn axis_aligned_with_identity() {
-        let (cx, cy, a, b, ang) =
-            unpack(ellipse_from_axes([1.0, 2.0], 3.0, 1.0, 0.0, Affine::IDENTITY, Affine::IDENTITY).unwrap());
+        let (cx, cy, a, b, ang) = unpack(
+            ellipse_from_axes(
+                [1.0, 2.0],
+                3.0,
+                1.0,
+                0.0,
+                Affine::IDENTITY,
+                Affine::IDENTITY,
+            )
+            .unwrap(),
+        );
         assert_eq!((cx, cy), (1.0, 2.0));
         assert!((a - 3.0).abs() < 1e-12 && (b - 1.0).abs() < 1e-12 && ang.abs() < 1e-12);
     }
@@ -96,8 +111,10 @@ mod tests {
     #[test]
     fn rotated_ellipse_keeps_axes_and_angle() {
         let th = 0.6;
-        let (_, _, a, b, ang) =
-            unpack(ellipse_from_axes([0.0, 0.0], 5.0, 2.0, th, Affine::IDENTITY, Affine::IDENTITY).unwrap());
+        let (_, _, a, b, ang) = unpack(
+            ellipse_from_axes([0.0, 0.0], 5.0, 2.0, th, Affine::IDENTITY, Affine::IDENTITY)
+                .unwrap(),
+        );
         assert!((a - 5.0).abs() < 1e-9 && (b - 2.0).abs() < 1e-9 && (ang - th).abs() < 1e-9);
     }
 
@@ -120,7 +137,25 @@ mod tests {
 
     #[test]
     fn degenerate_rejected() {
-        assert!(ellipse_from_cov([0.0; 2], [[0.0; 2]; 2], 1.0, Affine::IDENTITY, Affine::IDENTITY).is_none());
-        assert!(ellipse_from_cov([0.0; 2], [[1.0, 0.0], [0.0, 1.0]], 0.0, Affine::IDENTITY, Affine::IDENTITY).is_none());
+        assert!(
+            ellipse_from_cov(
+                [0.0; 2],
+                [[0.0; 2]; 2],
+                1.0,
+                Affine::IDENTITY,
+                Affine::IDENTITY
+            )
+            .is_none()
+        );
+        assert!(
+            ellipse_from_cov(
+                [0.0; 2],
+                [[1.0, 0.0], [0.0, 1.0]],
+                0.0,
+                Affine::IDENTITY,
+                Affine::IDENTITY
+            )
+            .is_none()
+        );
     }
 }

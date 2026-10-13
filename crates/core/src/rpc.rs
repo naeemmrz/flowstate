@@ -12,8 +12,8 @@ use flowstate_gating::{Dim, DimSource, Gate};
 use flowstate_transform::TransformSpec;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-type GateT = Gate<TransformSpec>;
-type DimT = Dim<TransformSpec>;
+pub(crate) type GateT = Gate<TransformSpec>;
+pub(crate) type DimT = Dim<TransformSpec>;
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
@@ -23,7 +23,7 @@ pub struct RpcError {
 }
 
 impl RpcError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -37,7 +37,7 @@ pub struct RpcOut {
 }
 
 impl RpcOut {
-    fn json<T: Serialize>(v: &T) -> Result<Self, RpcError> {
+    pub(crate) fn json<T: Serialize>(v: &T) -> Result<Self, RpcError> {
         Ok(Self {
             json: serde_json::to_string(v)
                 .map_err(|e| RpcError::new("serialize", e.to_string()))?,
@@ -51,7 +51,7 @@ impl RpcOut {
     }
 }
 
-fn parse<T: DeserializeOwned>(json: &str) -> Result<T, RpcError> {
+pub(crate) fn parse<T: DeserializeOwned>(json: &str) -> Result<T, RpcError> {
     let s = if json.trim().is_empty() { "{}" } else { json };
     serde_json::from_str(s).map_err(|e| RpcError::new("bad_request", e.to_string()))
 }
@@ -65,25 +65,34 @@ fn f32_bytes(v: &[f32]) -> Vec<u8> {
 }
 
 #[derive(Default)]
-struct Caches {
+pub(crate) struct Caches {
     /// compensated detector columns (raw linear space), by `$PnN`
-    comp: HashMap<String, Arc<Vec<f32>>>,
+    pub(crate) comp: HashMap<String, Arc<Vec<f32>>>,
     raw: HashMap<String, Arc<Vec<f32>>>,
     scale: HashMap<(String, String), Arc<Vec<f32>>>,
     /// last evaluated gate sets keyed by the gates' JSON
     sets: Vec<(String, Arc<HashMap<String, Bitset>>)>,
 }
 
-struct Sample {
-    name: String,
-    data: Dataset,
-    comp: Option<CompSpec>,
-    caches: Caches,
+pub(crate) struct Sample {
+    pub(crate) name: String,
+    pub(crate) data: Dataset,
+    pub(crate) comp: Option<CompSpec>,
+    pub(crate) caches: Caches,
 }
 
-struct Source<'a> {
-    data: &'a Dataset,
-    caches: &'a mut Caches,
+pub(crate) struct Source<'a> {
+    pub(crate) data: &'a Dataset,
+    pub(crate) caches: &'a mut Caches,
+}
+
+impl Caches {
+    /// Invalidate everything keyed on column contents (after derived columns change).
+    pub(crate) fn clear_derived(&mut self) {
+        self.raw.clear();
+        self.scale.clear();
+        self.sets.clear();
+    }
 }
 
 impl Source<'_> {
@@ -133,12 +142,12 @@ impl DimSource<TransformSpec> for Source<'_> {
 
 #[derive(Default)]
 pub struct Session {
-    samples: HashMap<String, Sample>,
+    pub(crate) samples: HashMap<String, Sample>,
     next: u64,
 }
 
 #[derive(Serialize)]
-struct ParamInfo {
+pub(crate) struct ParamInfo {
     index: usize,
     name: String,
     stain: Option<String>,
@@ -319,6 +328,10 @@ impl Session {
             }
             "export_events" => self.export_events(parse(json)?),
             "auto_comp" => self.auto_comp(parse(json)?),
+            "run_analysis" => crate::analysis::run(self, parse(json)?),
+            "list_params" => crate::analysis::list_params(self, parse(json)?),
+            "run_qc" => crate::analysis::qc(self, parse(json)?),
+            "drop_columns" => crate::analysis::drop_columns(self, parse(json)?),
             other => Err(RpcError::new(
                 "unknown_method",
                 format!("unknown method {other:?}"),
@@ -326,7 +339,7 @@ impl Session {
         }
     }
 
-    fn sample(&mut self, id: &str) -> Result<&mut Sample, RpcError> {
+    pub(crate) fn sample(&mut self, id: &str) -> Result<&mut Sample, RpcError> {
         self.samples
             .get_mut(id)
             .ok_or_else(|| RpcError::new("no_sample", format!("sample {id:?} is not loaded")))
@@ -392,7 +405,10 @@ impl Session {
     }
 
     /// Evaluate (or fetch from cache) every gate's membership for a sample.
-    fn sets(s: &mut Sample, gates: &[GateT]) -> Result<Arc<HashMap<String, Bitset>>, RpcError> {
+    pub(crate) fn sets(
+        s: &mut Sample,
+        gates: &[GateT],
+    ) -> Result<Arc<HashMap<String, Bitset>>, RpcError> {
         let key =
             serde_json::to_string(gates).map_err(|e| RpcError::new("serialize", e.to_string()))?;
         if let Some((_, v)) = s.caches.sets.iter().find(|(k, _)| *k == key) {
@@ -414,7 +430,7 @@ impl Session {
         Ok(arc)
     }
 
-    fn mask<'a>(
+    pub(crate) fn mask<'a>(
         sets: &'a HashMap<String, Bitset>,
         population: &Option<String>,
     ) -> Result<Option<&'a Bitset>, RpcError> {
@@ -688,7 +704,7 @@ fn stat_value(sm: &flowstate_stats::Summary, name: &str, count: usize) -> Option
     }
 }
 
-fn param_info(data: &Dataset, p: &ParamMeta) -> ParamInfo {
+pub(crate) fn param_info(data: &Dataset, p: &ParamMeta) -> ParamInfo {
     let col = data
         .frame
         .column_by_name(&p.name)

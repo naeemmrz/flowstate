@@ -33,3 +33,19 @@ reference library version changes and record the versions in `golden/VERSIONS.md
 `golden/fcs/*.f32` hold the first 1000 decoded events (column-major float32) per file plus `*.comp.f32`
 reference compensation; regenerate with `.tools/conda/bin/python scripts/gen-golden-fcs.py` (flowio 1.4.0, numpy).
 Rust tests (`crates/fcs/tests/read.rs`, `crates/compensation/tests/fixtures.rs`) compare bit-exactly (log channels within 1e-6 relative).
+
+## Committed FlowJo / Gating-ML fixtures (`wsp/`)
+
+All from whitews/FlowKit `data/` (BSD-3-Clause, Copyright 2018 Scott White). They reference FCS files that are
+not committed (paths like `file:/V:/flowkit/...`); the importer never opens them.
+
+| File | FlowKit path | Exercises |
+|---|---|---|
+| `8_color_ICS.wsp`, `8_color_ICS_simple.wsp` | `8_color_data_set/` | v10.6, 3 samples, 2 groups, 8x8 acquisition matrix, logicle, `Comp-` dims, polygons/rects, FlowJo counts |
+| `8_color_ICS_boolean_gate_testing.wsp` | `8_color_data_set/` | AndNode / OrNode / NotNode with path dependents |
+| `8_color_ICS_with_ellipse.wsp` | `8_color_data_set/` | `EllipsoidGate` (foci + edge) on compensated logicle axes |
+| `reused_quad_gate_with_child.wsp` | `8_color_data_set/` | quadrant rects, tailored (`owningGroup=""`) gates, child of a quadrant |
+| `simple_diamond_example_quad_gate.wsp` | `simple_diamond_example/` | four open-ended quadrant rects on linear axes with exact counts |
+| `test_data_diamond_biex_rect.wsp`, `test_data_diamond_asinh_rect.wsp` | `simple_diamond_example/` | `biex` (length 256) and `fasinh` transforms |
+| `simple_poly_and_rect.wsp`, `single_ellipse_51_events.wsp` | `simple_line_example/` | linear polygon/rect, two groups, small ellipse |
+| `gml/*.xml` (13 files) | `gate_ref/gml/` and `8_color_data_set/8_color_ICS.xml` | ISAC Gating-ML 2.0 compliance gates: all kinds, spectrum matrix, transformations, complements, parents, ratio/hyperlog (skipped) |

@@ -4,6 +4,7 @@ import type {
   Gate,
   Hist1D,
   Hist2D,
+  ParamInfo,
   PointsResult,
   StatsResult,
   Tick,
@@ -11,6 +12,8 @@ import type {
 } from '@flowstate/schemas'
 import { SampleInfo } from '@flowstate/schemas'
 import type {
+  AnalysisRequest,
+  AnalysisResult,
   AutoCompRequest,
   Engine,
   Hist1DRequest,
@@ -90,6 +93,18 @@ export class RpcEngine implements Engine {
   }
   async exportEvents(req: Parameters<Engine['exportEvents']>[0]) {
     return (await this.call('export_events', req)).bin
+  }
+  async runAnalysis(req: AnalysisRequest) {
+    return (await this.call<AnalysisResult>('run_analysis', req)).value
+  }
+  async listParams(sample: string) {
+    return (await this.call<{ params: ParamInfo[] }>('list_params', { sample })).value.params
+  }
+  async dropColumns(sample: string, names: string[]) {
+    await this.call('drop_columns', { sample, names })
+  }
+  async runQc(req: Parameters<Engine['runQc']>[0]) {
+    return (await this.call<Awaited<ReturnType<Engine['runQc']>>>('run_qc', req)).value
   }
   dispose() {
     this.t.dispose()

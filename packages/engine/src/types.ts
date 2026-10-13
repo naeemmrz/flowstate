@@ -5,6 +5,7 @@ import type {
   Gate,
   Hist1D,
   Hist2D,
+  ParamInfo,
   PointsResult,
   SampleInfo,
   StatName,
@@ -24,6 +25,48 @@ export interface Transport {
   rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut>
   engineVersion(): Promise<string>
   dispose(): void
+}
+
+export interface AnalysisInput {
+  sample: string
+  gates: Gate[]
+  population: string | null
+}
+export type AnalysisKind = 'pca' | 'tsne' | 'umap' | 'kmeans' | 'flowsom' | 'phenograph'
+export interface AnalysisRequest {
+  kind: AnalysisKind
+  name: string
+  inputs: AnalysisInput[]
+  params: Dim[]
+  max_events_per_sample: number | null
+  seed: number
+  options: Record<string, unknown>
+}
+export interface AnalysisResult {
+  columns: { sample: string; name: string }[]
+  n_used: number
+  new_params: Record<string, ParamInfo[]>
+  explained_variance?: number[]
+  modularity?: number
+  flowsom?: {
+    xdim: number
+    ydim: number
+    layout: [number, number][]
+    node_counts: number[]
+    node_meta: number[]
+    edges: [number, number, number][]
+  }
+  clusters?: { n: number; counts: number[]; medians: number[]; mem: number[]; d: number }
+}
+export interface QcReport {
+  n_events: number
+  n_removed: number
+  by_reason: Record<string, number>
+  flow_rate: { bin_centers: number[]; rates: number[] }
+  signal_bin_centers: number[]
+  channel_medians: Record<string, number[]>
+  flagged_bins: { reason: string; bin: number; start_s: number; end_s: number; n_events: number }[]
+  warnings: string[]
 }
 
 export interface Hist2DRequest {
@@ -97,6 +140,14 @@ export interface Engine {
     format: 'fcs' | 'csv'
     compensated: boolean
   }): Promise<Uint8Array>
+  runAnalysis(req: AnalysisRequest): Promise<AnalysisResult>
+  listParams(sample: string): Promise<ParamInfo[]>
+  dropColumns(sample: string, names: string[]): Promise<void>
+  runQc(req: {
+    sample: string
+    params?: Record<string, unknown>
+    name?: string
+  }): Promise<{ name: string; report: QcReport; param: ParamInfo | null }>
   dispose(): void
 }
 

@@ -76,6 +76,151 @@ export interface TableDoc {
   columns: TableColumn[]
 }
 
+export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
+export type ColorMapName = 'viridis' | 'inferno' | 'cividis' | 'rainbow' | 'grayscale'
+
+/** Page geometry in points (1/72 inch); the same unit is used for item boxes and SVG user units. */
+export interface LayoutPage {
+  size: PageSizeName
+  orientation: 'landscape' | 'portrait'
+  /** Used when size is 'custom'; otherwise derived from size + orientation. */
+  width: number
+  height: number
+}
+
+export interface LayoutStyle {
+  fontFamily: string
+  axisFont: number
+  tickFont: number
+  gateLabelFont: number
+  dotSize: number
+  colorMap: ColorMapName
+  showGates: boolean
+  showGateLabels: boolean
+}
+
+export interface LayoutItemBase {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Plot of a population (the events inside it). `sample: null` means "the sample being iterated". */
+export interface LayoutPlotItem extends LayoutItemBase {
+  kind: 'plot'
+  sample: string | null
+  population: string | null
+  x_dim: Dim
+  y_dim: Dim | null
+  plotKind: PlotKind
+  xRange: [number, number] | null
+  yRange: [number, number] | null
+  title: string | null
+}
+
+export interface OverlaySeries {
+  sample: string | null
+  population: string | null
+  color: string
+  label: string | null
+}
+export interface LayoutOverlayItem extends LayoutItemBase {
+  kind: 'overlay'
+  x_dim: Dim
+  xRange: [number, number] | null
+  series: OverlaySeries[]
+  title: string | null
+}
+
+export interface LayoutTextItem extends LayoutItemBase {
+  kind: 'text'
+  text: string
+  fontSize: number
+  bold: boolean
+  color: string
+  align: 'left' | 'center' | 'right'
+}
+
+export type LayoutStat = 'count' | 'percent_parent' | 'percent_total' | StatName
+export interface LayoutTableItem extends LayoutItemBase {
+  kind: 'table'
+  sample: string | null
+  populations: (string | null)[]
+  stats: LayoutStat[]
+  param: string | null
+  fontSize: number
+}
+
+/** Population name with its count and % of parent. */
+export interface LayoutLabelItem extends LayoutItemBase {
+  kind: 'label'
+  sample: string | null
+  population: string | null
+  fontSize: number
+}
+
+export type LayoutItem =
+  | LayoutPlotItem
+  | LayoutOverlayItem
+  | LayoutTextItem
+  | LayoutTableItem
+  | LayoutLabelItem
+
+/** Items are drawn in array order (last on top). Population ids are the group's gate ids. */
+export interface LayoutDoc {
+  id: string
+  name: string
+  groupId: string
+  page: LayoutPage
+  style: LayoutStyle
+  items: LayoutItem[]
+}
+
+export const PAGE_POINTS: Record<Exclude<PageSizeName, 'custom'>, [number, number]> = {
+  a4: [595, 842],
+  letter: [612, 792],
+  '16:9': [540, 960],
+}
+
+/** Page width/height in points with orientation applied. */
+export function pageDims(page: LayoutPage): { width: number; height: number } {
+  if (page.size === 'custom') return { width: page.width, height: page.height }
+  const [short, long] = PAGE_POINTS[page.size]
+  return page.orientation === 'landscape'
+    ? { width: long, height: short }
+    : { width: short, height: long }
+}
+
+export const DEFAULT_LAYOUT_STYLE: LayoutStyle = {
+  fontFamily: 'Helvetica, Arial, sans-serif',
+  axisFont: 10,
+  tickFont: 8,
+  gateLabelFont: 8,
+  dotSize: 0.7,
+  colorMap: 'viridis',
+  showGates: true,
+  showGateLabels: true,
+}
+
+export function newLayout(id: string, name: string, groupId: string): LayoutDoc {
+  const { width, height } = pageDims({
+    size: 'a4',
+    orientation: 'landscape',
+    width: 0,
+    height: 0,
+  })
+  return {
+    id,
+    name,
+    groupId,
+    page: { size: 'a4', orientation: 'landscape', width, height },
+    style: { ...DEFAULT_LAYOUT_STYLE },
+    items: [],
+  }
+}
+
 /**
  * The saved document. Everything here is persisted; ephemeral UI state lives in Jotai atoms.
  * Entities are addressed by UUIDv7 and referenced by id, never by index (CRDT-ready).
@@ -95,6 +240,8 @@ export interface WorkspaceDoc {
   transformDefaults: Record<string, TransformSpec>
   tables: Record<string, TableDoc>
   tableOrder: string[]
+  layouts: Record<string, LayoutDoc>
+  layoutOrder: string[]
 }
 
 export function newGroup(id: string, name: string): GroupDoc {
@@ -116,5 +263,7 @@ export function newWorkspace(name = 'Untitled'): WorkspaceDoc {
     transformDefaults: {},
     tables: {},
     tableOrder: [],
+    layouts: {},
+    layoutOrder: [],
   }
 }

@@ -8,7 +8,7 @@ use flowstate_gating::{BoolOp, Dim, Gate, Shape};
 use flowstate_transform::TransformSpec;
 use roxmltree::Node;
 
-use crate::model::{ImportedComp, ImportedGate, ImportedSample, WspError, WspImport, Warnings};
+use crate::model::{ImportedComp, ImportedGate, ImportedSample, Warnings, WspError, WspImport};
 use crate::shapes::{Affine, ellipse_from_cov};
 use crate::xmlu::{attr, attr_f64, child, children, elements, local, parse_doc, values};
 
@@ -51,9 +51,13 @@ fn dim_name(n: Node<'_, '_>) -> Result<String, String> {
     for c in elements(n) {
         match local(c) {
             "fcs-dimension" => {
-                return attr(c, "name").map(str::to_string).ok_or_else(|| "dimension without a name".to_string());
+                return attr(c, "name")
+                    .map(str::to_string)
+                    .ok_or_else(|| "dimension without a name".to_string());
             }
-            "new-dimension" => return Err("derived (new-dimension) parameters are not supported".to_string()),
+            "new-dimension" => {
+                return Err("derived (new-dimension) parameters are not supported".to_string());
+            }
             _ => {}
         }
     }
@@ -63,19 +67,48 @@ fn dim_name(n: Node<'_, '_>) -> Result<String, String> {
 impl Ctx {
     fn axis(&self, tref: Option<&str>, w: &mut Warnings) -> Result<AxisDef, String> {
         let Some(t) = tref else {
-            return Ok(AxisDef { spec: TransformSpec::Linear, aff: Affine::IDENTITY });
+            return Ok(AxisDef {
+                spec: TransformSpec::Linear,
+                aff: Affine::IDENTITY,
+            });
         };
-        let x = self.xforms.get(t).ok_or_else(|| format!("unknown transformation '{t}'"))?;
+        let x = self
+            .xforms
+            .get(t)
+            .ok_or_else(|| format!("unknown transformation '{t}'"))?;
         let ln10 = std::f64::consts::LN_10;
         let (spec, aff) = match x {
-            Xform::Logicle { t, w: ww, m, a } => (TransformSpec::Logicle { t: *t, w: *ww, m: *m, a: *a }, Affine::IDENTITY),
-            Xform::Flog { t, m } => (TransformSpec::Log { decades: *m, top: *t }, Affine::IDENTITY),
+            Xform::Logicle { t, w: ww, m, a } => (
+                TransformSpec::Logicle {
+                    t: *t,
+                    w: *ww,
+                    m: *m,
+                    a: *a,
+                },
+                Affine::IDENTITY,
+            ),
+            Xform::Flog { t, m } => (
+                TransformSpec::Log {
+                    decades: *m,
+                    top: *t,
+                },
+                Affine::IDENTITY,
+            ),
             Xform::Fasinh { t, m, a } => (
-                TransformSpec::Asinh { cofactor: t / (m * ln10).sinh() },
-                Affine { a: (m + a) * ln10, b: -a * ln10 },
+                TransformSpec::Asinh {
+                    cofactor: t / (m * ln10).sinh(),
+                },
+                Affine {
+                    a: (m + a) * ln10,
+                    b: -a * ln10,
+                },
             ),
             Xform::Flin { t, a } => (TransformSpec::Linear, Affine { a: t + a, b: -a }),
-            Xform::Unsupported(k) => return Err(format!("transformation <{k}> is not supported by the engine")),
+            Xform::Unsupported(k) => {
+                return Err(format!(
+                    "transformation <{k}> is not supported by the engine"
+                ));
+            }
         };
         if let Err(e) = spec.compile() {
             w.warn(format!("transformation '{t:?}' is invalid ({e})"));
@@ -109,20 +142,42 @@ impl Ctx {
             }
         }
         let axis = self.axis(attr(d, "transformation-ref"), w)?;
-        Ok(Resolved { param, axis, min: attr_f64(d, "min"), max: attr_f64(d, "max") })
+        Ok(Resolved {
+            param,
+            axis,
+            min: attr_f64(d, "min"),
+            max: attr_f64(d, "max"),
+        })
     }
 }
 
 fn parse_transforms(root: Node<'_, '_>) -> HashMap<String, Xform> {
     let mut out = HashMap::new();
     for t in children(root, "transformation") {
-        let (Some(id), Some(k)) = (attr(t, "id"), elements(t).next()) else { continue };
+        let (Some(id), Some(k)) = (attr(t, "id"), elements(t).next()) else {
+            continue;
+        };
         let f = |n: &str, d: f64| attr_f64(k, n).unwrap_or(d);
         let x = match local(k) {
-            "logicle" => Xform::Logicle { t: f("T", 262_144.0), w: f("W", 0.5), m: f("M", 4.5), a: f("A", 0.0) },
-            "flog" => Xform::Flog { t: f("T", 262_144.0), m: f("M", 4.5) },
-            "fasinh" => Xform::Fasinh { t: f("T", 262_144.0), m: f("M", 4.5), a: f("A", 0.0) },
-            "flin" => Xform::Flin { t: f("T", 262_144.0), a: f("A", 0.0) },
+            "logicle" => Xform::Logicle {
+                t: f("T", 262_144.0),
+                w: f("W", 0.5),
+                m: f("M", 4.5),
+                a: f("A", 0.0),
+            },
+            "flog" => Xform::Flog {
+                t: f("T", 262_144.0),
+                m: f("M", 4.5),
+            },
+            "fasinh" => Xform::Fasinh {
+                t: f("T", 262_144.0),
+                m: f("M", 4.5),
+                a: f("A", 0.0),
+            },
+            "flin" => Xform::Flin {
+                t: f("T", 262_144.0),
+                a: f("A", 0.0),
+            },
             other => Xform::Unsupported(other.to_string()),
         };
         out.insert(id.to_string(), x);
@@ -146,7 +201,9 @@ fn parse_matrices(root: Node<'_, '_>, w: &mut Warnings) -> HashMap<String, Matri
         let Some(id) = attr(m, "id") else { continue };
         let fluor = dim_names(child(m, "fluorochromes"));
         let det = dim_names(child(m, "detectors"));
-        let rows: Vec<Vec<f64>> = children(m, "spectrum").map(|s| values(s, "coefficient")).collect();
+        let rows: Vec<Vec<f64>> = children(m, "spectrum")
+            .map(|s| values(s, "coefficient"))
+            .collect();
         let n = det.len();
         if fluor.len() != n || rows.len() != n || rows.iter().any(|r| r.len() != n) || n == 0 {
             w.once(
@@ -157,7 +214,12 @@ fn parse_matrices(root: Node<'_, '_>, w: &mut Warnings) -> HashMap<String, Matri
         }
         out.insert(
             id.to_string(),
-            Matrix { id: id.to_string(), fluorochromes: fluor, detectors: det, values: rows.concat() },
+            Matrix {
+                id: id.to_string(),
+                fluorochromes: fluor,
+                detectors: det,
+                values: rows.concat(),
+            },
         );
     }
     out
@@ -171,7 +233,10 @@ struct Pending {
 
 fn rect_shape(rs: &[Resolved]) -> Result<Shape, String> {
     let m = |r: &Resolved| {
-        [r.min.map(|v| r.axis.aff.apply(v)), r.max.map(|v| r.axis.aff.apply(v))]
+        [
+            r.min.map(|v| r.axis.aff.apply(v)),
+            r.max.map(|v| r.axis.aff.apply(v)),
+        ]
     };
     match rs {
         [a] => Ok(Shape::Range { x: m(a) }),
@@ -181,11 +246,18 @@ fn rect_shape(rs: &[Resolved]) -> Result<Shape, String> {
 }
 
 fn dims_of(rs: &[Resolved]) -> Vec<Dim<TransformSpec>> {
-    rs.iter().map(|r| Dim { param: r.param.clone(), transform: r.axis.spec.clone() }).collect()
+    rs.iter()
+        .map(|r| Dim {
+            param: r.param.clone(),
+            transform: r.axis.spec.clone(),
+        })
+        .collect()
 }
 
 fn resolve_dims(ctx: &mut Ctx, g: Node<'_, '_>, w: &mut Warnings) -> Result<Vec<Resolved>, String> {
-    children(g, "dimension").map(|d| ctx.resolve(d, w)).collect()
+    children(g, "dimension")
+        .map(|d| ctx.resolve(d, w))
+        .collect()
 }
 
 fn convert_gate(
@@ -194,7 +266,9 @@ fn convert_gate(
     w: &mut Warnings,
     out: &mut Vec<Pending>,
 ) -> Result<(), String> {
-    let id = attr(g, "id").ok_or_else(|| "gate without an id".to_string())?.to_string();
+    let id = attr(g, "id")
+        .ok_or_else(|| "gate without an id".to_string())?
+        .to_string();
     let parent = attr(g, "parent_id").map(str::to_string);
     let deps_parent = || parent.iter().cloned().collect::<Vec<_>>();
     match local(g) {
@@ -202,7 +276,13 @@ fn convert_gate(
             let rs = resolve_dims(ctx, g, w)?;
             let shape = rect_shape(&rs)?;
             out.push(Pending {
-                gate: Gate { id: id.clone(), name: id, parent: parent.clone(), dims: dims_of(&rs), shape },
+                gate: Gate {
+                    id: id.clone(),
+                    name: id,
+                    parent: parent.clone(),
+                    dims: dims_of(&rs),
+                    shape,
+                },
                 deps: deps_parent(),
             });
         }
@@ -214,36 +294,65 @@ fn convert_gate(
             let mut pts = Vec::new();
             for v in children(g, "vertex") {
                 let c = values(v, "coordinate");
-                let [x, y] = c.as_slice() else { return Err("vertex without two coordinates".to_string()) };
+                let [x, y] = c.as_slice() else {
+                    return Err("vertex without two coordinates".to_string());
+                };
                 pts.push([rs[0].axis.aff.apply(*x), rs[1].axis.aff.apply(*y)]);
             }
             if pts.len() < 3 {
                 return Err("polygon has fewer than three vertices".to_string());
             }
             out.push(Pending {
-                gate: Gate { id: id.clone(), name: id, parent: parent.clone(), dims: dims_of(&rs), shape: Shape::Polygon { points: pts } },
+                gate: Gate {
+                    id: id.clone(),
+                    name: id,
+                    parent: parent.clone(),
+                    dims: dims_of(&rs),
+                    shape: Shape::Polygon { points: pts },
+                },
                 deps: deps_parent(),
             });
         }
         "EllipsoidGate" => {
             let rs = resolve_dims(ctx, g, w)?;
             if rs.len() != 2 {
-                return Err(format!("{}-dimensional ellipsoids are not supported", rs.len()));
+                return Err(format!(
+                    "{}-dimensional ellipsoids are not supported",
+                    rs.len()
+                ));
             }
-            let mean = child(g, "mean").map(|m| values(m, "coordinate")).unwrap_or_default();
+            let mean = child(g, "mean")
+                .map(|m| values(m, "coordinate"))
+                .unwrap_or_default();
             let rows: Vec<Vec<f64>> = child(g, "covarianceMatrix")
                 .map(|c| children(c, "row").map(|r| values(r, "entry")).collect())
                 .unwrap_or_default();
-            let d2 = child(g, "distanceSquare").and_then(|d| attr_f64(d, "value")).unwrap_or(1.0);
-            let pair = |v: Vec<f64>, what: &str| <[f64; 2]>::try_from(v).map_err(|_| format!("ellipsoid {what} needs two values"));
+            let d2 = child(g, "distanceSquare")
+                .and_then(|d| attr_f64(d, "value"))
+                .unwrap_or(1.0);
+            let pair = |v: Vec<f64>, what: &str| {
+                <[f64; 2]>::try_from(v).map_err(|_| format!("ellipsoid {what} needs two values"))
+            };
             let [m0, m1] = pair(mean, "mean")?;
             let [c00, c01] = pair(rows.first().cloned().unwrap_or_default(), "covariance row")?;
             let [c10, c11] = pair(rows.get(1).cloned().unwrap_or_default(), "covariance row")?;
             let cov01 = (c01 + c10) / 2.0;
-            let shape = ellipse_from_cov([m0, m1], [[c00, cov01], [cov01, c11]], d2, rs[0].axis.aff, rs[1].axis.aff)
-                .ok_or_else(|| "degenerate ellipsoid".to_string())?;
+            let shape = ellipse_from_cov(
+                [m0, m1],
+                [[c00, cov01], [cov01, c11]],
+                d2,
+                rs[0].axis.aff,
+                rs[1].axis.aff,
+            )
+            .ok_or_else(|| "degenerate ellipsoid".to_string())?;
             out.push(Pending {
-                gate: Gate { id: id.clone(), name: id, parent: parent.clone(), dims: dims_of(&rs), shape },
+                gate: Gate {
+                    id: id.clone(),
+                    name: id,
+                    parent: parent.clone(),
+                    dims: dims_of(&rs),
+                    shape,
+                },
                 deps: deps_parent(),
             });
         }
@@ -251,44 +360,92 @@ fn convert_gate(
             struct Div {
                 id: String,
                 r: Resolved,
-                /// Divider position in the source (Gating-ML) scale, to classify quadrant locations.
-                src_value: f64,
-                /// Divider position in the engine scale.
-                value: f64,
+                /// Split positions in the source (Gating-ML) scale, ascending, to classify locations.
+                src: Vec<f64>,
+                /// The same positions in the engine scale.
+                mapped: Vec<f64>,
             }
             let mut divs: Vec<Div> = Vec::new();
             for d in children(g, "divider") {
-                let did = attr(d, "id").ok_or_else(|| "divider without an id".to_string())?.to_string();
-                let vals = values(d, "value");
-                let [value] = vals.as_slice() else {
-                    return Err("dividers with several values are not supported".to_string());
-                };
+                let did = attr(d, "id")
+                    .ok_or_else(|| "divider without an id".to_string())?
+                    .to_string();
+                let mut src: Vec<f64> = children(d, "value")
+                    .filter_map(|v| v.text().and_then(|t| t.trim().parse::<f64>().ok()))
+                    .collect();
+                if src.is_empty() {
+                    return Err("divider without a value".to_string());
+                }
+                src.sort_by(f64::total_cmp);
                 let r = ctx.resolve(d, w)?;
-                divs.push(Div { id: did, src_value: *value, value: r.axis.aff.apply(*value), r });
+                let mapped = src.iter().map(|v| r.axis.aff.apply(*v)).collect();
+                divs.push(Div {
+                    id: did,
+                    r,
+                    src,
+                    mapped,
+                });
             }
             for q in children(g, "Quadrant") {
-                let qid = attr(q, "id").ok_or_else(|| "quadrant without an id".to_string())?.to_string();
-                let mut used: Vec<(&Div, bool)> = Vec::new();
+                let qid = attr(q, "id")
+                    .ok_or_else(|| "quadrant without an id".to_string())?
+                    .to_string();
+                // One [lo, hi] interval per position; open ends are `None`.
+                let mut used: Vec<(&Div, [Option<f64>; 2])> = Vec::new();
+                let mut bad: Option<String> = None;
                 for p in children(q, "position") {
-                    let dref = attr(p, "divider_ref").ok_or_else(|| "position without divider_ref".to_string())?;
-                    let d = divs.iter().find(|d| d.id == dref).ok_or_else(|| format!("unknown divider '{dref}'"))?;
-                    let loc = attr_f64(p, "location").ok_or_else(|| "position without a location".to_string())?;
-                    // Locations are in the same space as the divider value.
-                    let src_value = d.src_value;
-                    used.push((d, loc > src_value));
+                    let Some(dref) = attr(p, "divider_ref") else {
+                        bad = Some("position without divider_ref".to_string());
+                        break;
+                    };
+                    let Some(d) = divs.iter().find(|d| d.id == dref) else {
+                        bad = Some(format!("unknown divider '{dref}'"));
+                        break;
+                    };
+                    let Some(loc) = attr_f64(p, "location") else {
+                        bad = Some("position without a location".to_string());
+                        break;
+                    };
+                    // Locations live in the same space as the divider values.
+                    let k = d.src.iter().filter(|v| **v < loc).count();
+                    let lo = (k > 0).then(|| d.mapped[k - 1]);
+                    let hi = d.mapped.get(k).copied();
+                    used.push((d, [lo, hi]));
                 }
-                let bound = |d: &Div, pos: bool| if pos { [Some(d.value), None] } else { [None, Some(d.value)] };
-                let shape = match used.as_slice() {
-                    [(a, pa)] => Shape::Range { x: bound(a, *pa) },
-                    [(a, pa), (b, pb)] => Shape::Rect { x: bound(a, *pa), y: bound(b, *pb) },
-                    _ => return Err("quadrants need one or two positions".to_string()),
+                let shape = match (&bad, used.as_slice()) {
+                    (Some(_), _) => None,
+                    (None, [(_, a)]) => Some(Shape::Range { x: *a }),
+                    (None, [(_, a), (_, b)]) => Some(Shape::Rect { x: *a, y: *b }),
+                    (None, _) => {
+                        bad = Some(format!(
+                            "{}-dimensional quadrants are not supported",
+                            used.len()
+                        ));
+                        None
+                    }
+                };
+                let Some(shape) = shape else {
+                    w.warn(format!(
+                        "quadrant '{qid}' skipped: {}",
+                        bad.unwrap_or_else(|| "needs one or two positions".to_string())
+                    ));
+                    continue;
                 };
                 let dims = used
                     .iter()
-                    .map(|(d, _)| Dim { param: d.r.param.clone(), transform: d.r.axis.spec.clone() })
+                    .map(|(d, _)| Dim {
+                        param: d.r.param.clone(),
+                        transform: d.r.axis.spec.clone(),
+                    })
                     .collect();
                 out.push(Pending {
-                    gate: Gate { id: qid.clone(), name: qid, parent: parent.clone(), dims, shape },
+                    gate: Gate {
+                        id: qid.clone(),
+                        name: qid,
+                        parent: parent.clone(),
+                        dims,
+                        shape,
+                    },
                     deps: deps_parent(),
                 });
             }
@@ -305,7 +462,9 @@ fn convert_gate(
             let mut operands = Vec::new();
             let mut deps = deps_parent();
             for (k, r) in children(op_el, "gateReference").enumerate() {
-                let rid = attr(r, "ref").ok_or_else(|| "gateReference without ref".to_string())?.to_string();
+                let rid = attr(r, "ref")
+                    .ok_or_else(|| "gateReference without ref".to_string())?
+                    .to_string();
                 deps.push(rid.clone());
                 if attr(r, "use-as-complement").is_some_and(|v| v == "true" || v == "1") {
                     let helper = format!("{id}.not{k}");
@@ -315,7 +474,10 @@ fn convert_gate(
                             name: format!("not {rid}"),
                             parent: None,
                             dims: Vec::new(),
-                            shape: Shape::Boolean { op: BoolOp::Not, operands: vec![rid.clone()] },
+                            shape: Shape::Boolean {
+                                op: BoolOp::Not,
+                                operands: vec![rid.clone()],
+                            },
                         },
                         deps: vec![rid],
                     });
@@ -329,7 +491,13 @@ fn convert_gate(
                 return Err("boolean gate without references".to_string());
             }
             out.push(Pending {
-                gate: Gate { id: id.clone(), name: id, parent, dims: Vec::new(), shape: Shape::Boolean { op, operands } },
+                gate: Gate {
+                    id: id.clone(),
+                    name: id,
+                    parent,
+                    dims: Vec::new(),
+                    shape: Shape::Boolean { op, operands },
+                },
                 deps,
             });
         }
@@ -344,7 +512,10 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
     let doc = parse_doc(xml)?;
     let root = doc.root_element();
     if local(root) != "Gating-ML" {
-        return Err(WspError::WrongRoot { expected: "Gating-ML", found: local(root).to_string() });
+        return Err(WspError::WrongRoot {
+            expected: "Gating-ML",
+            found: local(root).to_string(),
+        });
     }
     let mut w = Warnings::default();
     let mut ctx = Ctx {
@@ -353,8 +524,13 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         used_matrix: None,
     };
 
-    const GATE_TAGS: &[&str] =
-        &["RectangleGate", "PolygonGate", "EllipsoidGate", "QuadrantGate", "BooleanGate"];
+    const GATE_TAGS: &[&str] = &[
+        "RectangleGate",
+        "PolygonGate",
+        "EllipsoidGate",
+        "QuadrantGate",
+        "BooleanGate",
+    ];
     let mut pending: Vec<Pending> = Vec::new();
     let mut failed: HashSet<String> = HashSet::new();
     for el in elements(root) {
@@ -375,7 +551,10 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
                 }
             }
         } else if !matches!(tag, "transformation" | "spectrumMatrix" | "custom_info") {
-            w.once(format!("top:{tag}"), format!("unhandled element <{tag}> was ignored"));
+            w.once(
+                format!("top:{tag}"),
+                format!("unhandled element <{tag}> was ignored"),
+            );
         }
     }
 
@@ -410,14 +589,23 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         w.warn(format!("gate '{}' skipped: {why}", p.gate.id));
     }
 
-    let compensation = ctx.used_matrix.as_ref().and_then(|id| ctx.matrices.get(id)).map(|m| ImportedComp {
-        name: m.id.clone(),
-        detectors: m.detectors.clone(),
-        values: m.values.clone(),
-    });
+    let compensation = ctx
+        .used_matrix
+        .as_ref()
+        .and_then(|id| ctx.matrices.get(id))
+        .map(|m| ImportedComp {
+            name: m.id.clone(),
+            detectors: m.detectors.clone(),
+            values: m.values.clone(),
+        });
     let gates = ordered
         .into_iter()
-        .map(|gate| ImportedGate { path: gate.id.clone(), gate, owning_group: None, expected_count: None })
+        .map(|gate| ImportedGate {
+            path: gate.id.clone(),
+            gate,
+            owning_group: None,
+            expected_count: None,
+        })
         .collect();
     let sample = ImportedSample {
         name: "(Gating-ML)".into(),

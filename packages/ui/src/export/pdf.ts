@@ -1,0 +1,41 @@
+import type { RenderedPage } from './render'
+
+/** Mount an SVG string off-screen: svg2pdf measures text and styles through the live DOM. */
+function mount(svg: string): { el: SVGSVGElement; dispose: () => void } {
+  const host = document.createElement('div')
+  host.style.cssText = 'position:fixed;left:-100000px;top:0;width:0;height:0;overflow:hidden'
+  host.innerHTML = svg
+  document.body.appendChild(host)
+  const el = host.querySelector('svg')
+  if (!el) throw new Error('Could not parse the page SVG')
+  return { el, dispose: () => host.remove() }
+}
+
+/** One PDF page per rendered page, in points. jsPDF and svg2pdf load on first use. */
+export async function pagesToPdf(
+  pages: RenderedPage[],
+  onProgress?: (done: number) => void,
+): Promise<Blob> {
+  const [{ jsPDF }, { svg2pdf }] = await Promise.all([import('jspdf'), import('svg2pdf.js')])
+  const first = pages[0]
+  if (!first) throw new Error('Nothing to export')
+  const orient = (p: RenderedPage) => (p.width >= p.height ? 'landscape' : 'portrait')
+  const pdf = new jsPDF({
+    unit: 'pt',
+    format: [first.width, first.height],
+    orientation: orient(first),
+    compress: true,
+  })
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i] as RenderedPage
+    if (i > 0) pdf.addPage([p.width, p.height], orient(p))
+    const { el, dispose } = mount(p.svg)
+    try {
+      await svg2pdf(el, pdf, { x: 0, y: 0, width: p.width, height: p.height })
+    } finally {
+      dispose()
+    }
+    onProgress?.(i + 1)
+  }
+  return pdf.output('blob')
+}

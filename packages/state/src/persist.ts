@@ -35,7 +35,15 @@ export async function clearAutosave(): Promise<void> {
 /** Older documents are upgraded here; anything unknown starts a fresh workspace. */
 export function migrate(raw: unknown): WorkspaceDoc {
   const d = raw as Partial<WorkspaceDoc> | undefined
-  if (d?.schemaVersion === 2) return d as WorkspaceDoc
+  if (d?.schemaVersion === 2) {
+    // Fields added after the first v2 documents were saved get defaults here.
+    return {
+      ...newWorkspace(),
+      ...d,
+      layouts: d.layouts ?? {},
+      layoutOrder: d.layoutOrder ?? [],
+    } as WorkspaceDoc
+  }
   return newWorkspace()
 }
 

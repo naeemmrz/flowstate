@@ -17,15 +17,19 @@ pub fn blobs(n: usize, d: usize, clusters: usize, seed: u64) -> (Vec<f32>, Vec<u
         (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
     };
     let centres: Vec<Vec<f64>> = (0..clusters)
-        .map(|c| (0..d).map(|k| if k % clusters == c { 12.0 } else { 0.0 } + 3.0 * gauss()).collect())
+        .map(|c| {
+            (0..d)
+                .map(|k| if k % clusters == c { 12.0 } else { 0.0 } + 3.0 * gauss())
+                .collect()
+        })
         .collect();
     let mut x = Vec::with_capacity(n * d);
     let mut labels = Vec::with_capacity(n);
     for i in 0..n {
         let c = i % clusters;
         labels.push(c);
-        for k in 0..d {
-            x.push((centres[c][k] + gauss()) as f32);
+        for centre in centres[c].iter().take(d) {
+            x.push((centre + gauss()) as f32);
         }
     }
     (x, labels)

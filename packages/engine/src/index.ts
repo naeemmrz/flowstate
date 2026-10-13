@@ -5,10 +5,15 @@ import type { Engine, EngineCapabilities, Transport } from './types'
 import { WasmEngine } from './wasm-engine'
 
 export type {
+  AnalysisInput,
+  AnalysisKind,
+  AnalysisRequest,
+  AnalysisResult,
   AutoCompRequest,
   Hist1DRequest,
   Hist2DRequest,
   PointsRequest,
+  QcReport,
   StatsRequest,
 } from './types'
 export type { Engine, EngineCapabilities, Transport }

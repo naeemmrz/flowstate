@@ -1,0 +1,184 @@
+import type { Engine } from '@flowstate/engine'
+import type { Dim, Gate, Hist1D, Hist2D, PointsResult, Tick } from '@flowstate/schemas'
+import { gatesForSample, toEngineGates, type WorkspaceDoc } from '@flowstate/state'
+import type { Rasterizer } from './raster'
+
+/** Everything the renderer needs from the running app; injected so tests can fake it. */
+export interface RenderEnv {
+  engine: Engine
+  doc: WorkspaceDoc
+  engineIdOf(sampleId: string): string | undefined
+  compVersionOf(sampleId: string): number
+  /** Raster pixels per point: about 2 on screen, 3 to 4 for files. */
+  scale: number
+  raster: Rasterizer
+}
+
+const MAX_CACHE = 400
+const cache = new Map<string, Promise<unknown>>()
+
+/** Memoise an async engine call by key; failures are not cached. */
+function memo<T>(key: string, make: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key)
+  if (hit) return hit as Promise<T>
+  const p = make().catch((e) => {
+    cache.delete(key)
+    throw e
+  })
+  cache.set(key, p)
+  if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value as string)
+  return p
+}
+
+export function clearRenderCache(): void {
+  cache.clear()
+}
+
+export interface SampleCtx {
+  sampleId: string
+  engineId: string
+  compVersion: number
+  gates: Gate[]
+}
+
+export function sampleCtx(env: RenderEnv, sampleId: string): SampleCtx | null {
+  const engineId = env.engineIdOf(sampleId)
+  if (!engineId || !env.doc.samples[sampleId]) return null
+  return {
+    sampleId,
+    engineId,
+    compVersion: env.compVersionOf(sampleId),
+    gates: toEngineGates(gatesForSample(env.doc, sampleId)),
+  }
+}
+
+const gatesKey = (g: Gate[]) => JSON.stringify(g)
+
+export interface AxisInfoLite {
+  range: [number, number]
+  ticks: Tick[]
+}
+
+export function loadAxis(
+  env: RenderEnv,
+  dim: Dim,
+  paramRange: number,
+  override: [number, number] | null,
+): Promise<AxisInfoLite> {
+  return memo(`axis|${JSON.stringify([dim.transform, paramRange, override])}`, async () => {
+    if (override) {
+      const ticks = await env.engine.axisTicks(dim.transform, override)
+      return { range: override, ticks }
+    }
+    const i = await env.engine.axisInfo(dim.transform, paramRange)
+    return { range: i.default_range, ticks: i.ticks }
+  })
+}
+
+export function loadCounts(
+  env: RenderEnv,
+  c: SampleCtx,
+): Promise<{ total: number; counts: Record<string, number> }> {
+  return memo(`cnt|${c.engineId}|${c.compVersion}|${gatesKey(c.gates)}`, () =>
+    env.engine.evaluate(c.engineId, c.gates),
+  )
+}
+
+export function loadHist2d(
+  env: RenderEnv,
+  c: SampleCtx,
+  x: Dim,
+  y: Dim,
+  xr: [number, number],
+  yr: [number, number],
+  bins: [number, number],
+  chain: Gate[],
+  population: string | null,
+): Promise<Hist2D> {
+  return memo(
+    `h2|${c.engineId}|${c.compVersion}|${JSON.stringify([x, y, xr, yr, bins, population])}|${gatesKey(chain)}`,
+    () =>
+      env.engine.hist2d({
+        sample: c.engineId,
+        x,
+        y,
+        x_range: xr,
+        y_range: yr,
+        bins,
+        gates: chain,
+        population,
+      }),
+  )
+}
+
+export function loadHist1d(
+  env: RenderEnv,
+  c: SampleCtx,
+  x: Dim,
+  range: [number, number],
+  bins: number,
+  chain: Gate[],
+  population: string | null,
+): Promise<Hist1D> {
+  return memo(
+    `h1|${c.engineId}|${c.compVersion}|${JSON.stringify([x, range, bins, population])}|${gatesKey(chain)}`,
+    () =>
+      env.engine.hist1d({
+        sample: c.engineId,
+        x,
+        range,
+        bins,
+        gates: chain,
+        population,
+      }),
+  )
+}
+
+export function loadPoints(
+  env: RenderEnv,
+  c: SampleCtx,
+  x: Dim,
+  y: Dim,
+  chain: Gate[],
+  population: string | null,
+  max: number,
+): Promise<PointsResult> {
+  return memo(
+    `pt|${c.engineId}|${c.compVersion}|${JSON.stringify([x, y, population, max])}|${gatesKey(chain)}`,
+    () =>
+      env.engine.points({
+        sample: c.engineId,
+        x,
+        y,
+        gates: chain,
+        population,
+        max_points: max,
+        seed: 42,
+      }),
+  )
+}
+
+export function loadStats(
+  env: RenderEnv,
+  c: SampleCtx,
+  populations: (string | null)[],
+  param: Dim,
+  stats: string[],
+): Promise<
+  Record<string, { count: number; params: Record<string, Record<string, number | null>> }>
+> {
+  return memo(
+    `st|${c.engineId}|${c.compVersion}|${JSON.stringify([populations, param, stats])}|${gatesKey(c.gates)}`,
+    async () =>
+      (
+        await env.engine.stats({
+          sample: c.engineId,
+          gates: c.gates,
+          populations,
+          params: [param],
+          stats: stats as never,
+          space: 'raw',
+        })
+      ).results,
+  )
+}

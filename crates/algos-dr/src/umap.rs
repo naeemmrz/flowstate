@@ -41,10 +41,18 @@ impl Default for UmapParams {
 /// Fit `1 / (1 + a x^(2b))` to the target membership curve by Levenberg-Marquardt.
 pub fn fit_ab(spread: f64, min_dist: f64) -> (f64, f64) {
     let m = 300;
-    let xs: Vec<f64> = (1..m).map(|i| 3.0 * spread * i as f64 / (m - 1) as f64).collect();
+    let xs: Vec<f64> = (1..m)
+        .map(|i| 3.0 * spread * i as f64 / (m - 1) as f64)
+        .collect();
     let ys: Vec<f64> = xs
         .iter()
-        .map(|&x| if x <= min_dist { 1.0 } else { (-(x - min_dist) / spread).exp() })
+        .map(|&x| {
+            if x <= min_dist {
+                1.0
+            } else {
+                (-(x - min_dist) / spread).exp()
+            }
+        })
         .collect();
     let cost = |a: f64, b: f64| -> f64 {
         xs.iter()
@@ -126,7 +134,16 @@ fn fuzzy_graph(data: &[f32], n: usize, d: usize, n_neighbors: usize, seed: u64) 
         let rho = dists.iter().copied().find(|&v| v > 0.0).unwrap_or(0.0);
         let (mut lo, mut hi, mut mid) = (0.0f64, f64::INFINITY, 1.0f64);
         for _ in 0..64 {
-            let psum: f64 = dists.iter().map(|&v| if v - rho > 0.0 { (-(v - rho) / mid).exp() } else { 1.0 }).sum();
+            let psum: f64 = dists
+                .iter()
+                .map(|&v| {
+                    if v - rho > 0.0 {
+                        (-(v - rho) / mid).exp()
+                    } else {
+                        1.0
+                    }
+                })
+                .sum();
             if (psum - target).abs() < 1e-5 {
                 break;
             }
@@ -135,23 +152,37 @@ fn fuzzy_graph(data: &[f32], n: usize, d: usize, n_neighbors: usize, seed: u64) 
                 mid = 0.5 * (lo + hi);
             } else {
                 lo = mid;
-                mid = if hi.is_infinite() { mid * 2.0 } else { 0.5 * (lo + hi) };
+                mid = if hi.is_infinite() {
+                    mid * 2.0
+                } else {
+                    0.5 * (lo + hi)
+                };
             }
         }
         let mean_i = dists.iter().sum::<f64>() / dists.len() as f64;
         let floor = 1e-3 * if rho > 0.0 { mean_i } else { mean_all };
         let sigma = mid.max(floor).max(1e-12);
         for (s, &j) in g.neighbours(i).iter().enumerate() {
-            let w = if dists[s] - rho <= 0.0 { 1.0 } else { (-(dists[s] - rho) / sigma).exp() };
+            let w = if dists[s] - rho <= 0.0 {
+                1.0
+            } else {
+                (-(dists[s] - rho) / sigma).exp()
+            };
             directed.push((i as u32, j, w));
         }
     }
     // Fuzzy union: w = a + b - a*b over the two directions of each pair.
     let mut keyed: Vec<(u32, u32, u8, f64)> = directed
         .iter()
-        .map(|&(i, j, w)| if i < j { (i, j, 0u8, w) } else { (j, i, 1u8, w) })
+        .map(|&(i, j, w)| {
+            if i < j {
+                (i, j, 0u8, w)
+            } else {
+                (j, i, 1u8, w)
+            }
+        })
         .collect();
-    keyed.sort_unstable_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    keyed.sort_unstable_by_key(|t| (t.0, t.1, t.2));
     let mut head = Vec::new();
     let mut tail = Vec::new();
     let mut weight = Vec::new();
@@ -231,7 +262,9 @@ fn spectral_init(n: usize, g: &Graph, rng: &mut ChaCha8Rng) -> Option<Vec<f64>> 
         val[fill[h]] = g.weight[e] as f64 * isd[h] * isd[g.tail[e] as usize];
         fill[h] += 1;
     }
-    let mut q: Vec<Vec<f64>> = (0..B).map(|_| (0..n).map(|_| gaussian(rng)).collect()).collect();
+    let mut q: Vec<Vec<f64>> = (0..B)
+        .map(|_| (0..n).map(|_| gaussian(rng)).collect())
+        .collect();
     let orth = |q: &mut Vec<Vec<f64>>| {
         for c in 0..B {
             let dot: f64 = q[c].iter().zip(&u0).map(|(a, b)| a * b).sum();
@@ -303,7 +336,12 @@ fn spectral_init(n: usize, g: &Graph, rng: &mut ChaCha8Rng) -> Option<Vec<f64>> 
     }
     let (vals, vecs) = jacobi_eigen(m, B);
     let mut order: Vec<usize> = (0..B).collect();
-    order.sort_by(|&a, &b| vals[b].partial_cmp(&vals[a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| {
+        vals[b]
+            .partial_cmp(&vals[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(&b))
+    });
     let mut out = vec![0.0f64; n * 2];
     for (slot, &o) in order.iter().take(2).enumerate() {
         let mut vec_n = vec![0.0f64; n];
@@ -314,7 +352,10 @@ fn spectral_init(n: usize, g: &Graph, rng: &mut ChaCha8Rng) -> Option<Vec<f64>> 
             }
         }
         // Fix the sign deterministically.
-        let big = vec_n.iter().copied().fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
+        let big = vec_n
+            .iter()
+            .copied()
+            .fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
         let sgn = if big < 0.0 { -1.0 } else { 1.0 };
         for i in 0..n {
             out[2 * i + slot] = sgn * vec_n[i];
@@ -343,7 +384,9 @@ pub fn umap(
 ) -> Result<Vec<f32>, DrError> {
     check_shape(data, n, d)?;
     if n < 4 || d == 0 {
-        return Err(DrError::Invalid("UMAP needs at least 4 events and 1 parameter".into()));
+        return Err(DrError::Invalid(
+            "UMAP needs at least 4 events and 1 parameter".into(),
+        ));
     }
     if params.n_neighbors < 2 {
         return Err(DrError::Invalid("n_neighbors must be at least 2".into()));
@@ -360,7 +403,11 @@ pub fn umap(
     let (a, b) = fit_ab(params.spread, params.min_dist);
 
     let mut y = vec![0.0f64; n * 2];
-    let spectral = if components(n, &graph) == 1 { spectral_init(n, &graph, &mut rng) } else { None };
+    let spectral = if components(n, &graph) == 1 {
+        spectral_init(n, &graph, &mut rng)
+    } else {
+        None
+    };
     match spectral {
         Some(mut e) => {
             let mx = e.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-300);
@@ -376,14 +423,22 @@ pub fn umap(
         }
     }
 
-    let n_epochs = params.n_epochs.unwrap_or(if n <= 10_000 { 500 } else { 200 });
+    let n_epochs = params
+        .n_epochs
+        .unwrap_or(if n <= 10_000 { 500 } else { 200 });
     let max_w = graph.weight.iter().cloned().fold(0.0f32, f32::max) as f64;
     // Drop edges too weak to be sampled even once.
     let keep: Vec<usize> = (0..graph.weight.len())
         .filter(|&e| graph.weight[e] as f64 >= max_w / n_epochs as f64)
         .collect();
-    let eps: Vec<f64> = keep.iter().map(|&e| max_w / graph.weight[e] as f64).collect();
-    let neg_eps: Vec<f64> = eps.iter().map(|v| v / params.negative_sample_rate as f64).collect();
+    let eps: Vec<f64> = keep
+        .iter()
+        .map(|&e| max_w / graph.weight[e] as f64)
+        .collect();
+    let neg_eps: Vec<f64> = eps
+        .iter()
+        .map(|v| v / params.negative_sample_rate as f64)
+        .collect();
     let mut next_sample = eps.clone();
     let mut next_neg = neg_eps.clone();
     let gamma = params.repulsion_strength;

@@ -34,7 +34,9 @@ pub(crate) fn check_shape(data: &[f32], n: usize, d: usize) -> Result<(), DrErro
         )));
     }
     if data.iter().any(|v| !v.is_finite()) {
-        return Err(DrError::Invalid("data contains NaN or infinite values".into()));
+        return Err(DrError::Invalid(
+            "data contains NaN or infinite values".into(),
+        ));
     }
     Ok(())
 }
@@ -65,7 +67,10 @@ mod quality {
 
     fn run_umap(seed: u64) -> Vec<f32> {
         let (x, _) = blobs(N, D, 3, 11);
-        let p = UmapParams { seed, ..UmapParams::default() };
+        let p = UmapParams {
+            seed,
+            ..UmapParams::default()
+        };
         umap(&x, N, D, &p, &mut |_| true).unwrap()
     }
 
@@ -80,7 +85,10 @@ mod quality {
     #[test]
     fn tsne_separates_clusters_and_preserves_neighbours() {
         let (x, labels) = blobs(N, D, 3, 11);
-        let p = TsneParams { n_iter: 500, ..TsneParams::default() };
+        let p = TsneParams {
+            n_iter: 500,
+            ..TsneParams::default()
+        };
         let y = tsne(&x, N, D, &p, &mut |_| true).unwrap();
         assert!(silhouette(&y, &labels, 3) > 0.5);
         assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
@@ -89,7 +97,11 @@ mod quality {
     #[test]
     fn optsne_schedule_also_works() {
         let (x, labels) = blobs(N, D, 3, 11);
-        let p = TsneParams { n_iter: 500, schedule: Schedule::OptSne, ..TsneParams::default() };
+        let p = TsneParams {
+            n_iter: 500,
+            schedule: Schedule::OptSne,
+            ..TsneParams::default()
+        };
         let y = tsne(&x, N, D, &p, &mut |_| true).unwrap();
         assert!(silhouette(&y, &labels, 3) > 0.5);
         assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
@@ -112,6 +124,9 @@ mod quality {
     #[test]
     fn ab_matches_reference_values() {
         let (a, b) = fit_ab(1.0, 0.1);
-        assert!((a - 1.577).abs() < 0.02 && (b - 0.895).abs() < 0.01, "{a} {b}");
+        assert!(
+            (a - 1.577).abs() < 0.02 && (b - 0.895).abs() < 0.01,
+            "{a} {b}"
+        );
     }
 }

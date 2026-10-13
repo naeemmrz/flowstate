@@ -70,7 +70,9 @@ pub(crate) fn jacobi_eigen(mut a: Vec<f64>, d: usize) -> (Vec<f64>, Vec<f64>) {
 pub fn pca(data: &[f32], n: usize, d: usize, ncomp: usize) -> Result<Pca, DrError> {
     check_shape(data, n, d)?;
     if n < 2 || d == 0 {
-        return Err(DrError::Invalid("PCA needs at least 2 events and 1 parameter".into()));
+        return Err(DrError::Invalid(
+            "PCA needs at least 2 events and 1 parameter".into(),
+        ));
     }
     let ncomp = ncomp.min(d);
     let mut mean = vec![0.0f64; d];
@@ -105,7 +107,12 @@ pub fn pca(data: &[f32], n: usize, d: usize, ncomp: usize) -> Result<Pca, DrErro
     }
     let (vals, vecs) = jacobi_eigen(cov, d);
     let mut order: Vec<usize> = (0..d).collect();
-    order.sort_by(|&a, &b| vals[b].partial_cmp(&vals[a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| {
+        vals[b]
+            .partial_cmp(&vals[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(&b))
+    });
     let mut components = vec![0.0f64; ncomp * d];
     let mut explained = Vec::with_capacity(ncomp);
     for (c, &col) in order.iter().take(ncomp).enumerate() {
@@ -166,7 +173,9 @@ mod tests {
         let mut x = vec![0f32; n * d];
         let mut s = 12345u64;
         for v in x.iter_mut() {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             *v = ((s >> 40) as f32 / 16_777_216.0 - 0.5) * 4.0;
         }
         for i in 0..n {
@@ -176,7 +185,9 @@ mod tests {
         assert!(p.explained_variance.windows(2).all(|w| w[0] >= w[1]));
         for a in 0..4 {
             for b in 0..4 {
-                let dot: f64 = (0..d).map(|k| p.components[a * d + k] * p.components[b * d + k]).sum();
+                let dot: f64 = (0..d)
+                    .map(|k| p.components[a * d + k] * p.components[b * d + k])
+                    .sum();
                 assert!((dot - if a == b { 1.0 } else { 0.0 }).abs() < 1e-9);
             }
         }

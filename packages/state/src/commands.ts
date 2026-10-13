@@ -4,6 +4,7 @@ import {
   type CompDoc,
   DEFAULT_GROUP_ID,
   type GateDoc,
+  type LayoutDoc,
   newGroup,
   type PlotView,
   type SampleDoc,
@@ -45,6 +46,9 @@ export type Command =
   | { type: 'addTable'; table: TableDoc }
   | { type: 'updateTable'; table: TableDoc }
   | { type: 'removeTable'; id: string }
+  | { type: 'addLayout'; layout: LayoutDoc }
+  | { type: 'updateLayout'; id: string; patch: Partial<Omit<LayoutDoc, 'id'>> }
+  | { type: 'removeLayout'; id: string }
 
 export function reduce(doc: WorkspaceDoc, cmd: Command): void {
   switch (cmd.type) {
@@ -209,6 +213,19 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'removeTable':
       delete doc.tables[cmd.id]
       doc.tableOrder = doc.tableOrder.filter((t) => t !== cmd.id)
+      break
+    case 'addLayout':
+      doc.layouts[cmd.layout.id] = cmd.layout
+      doc.layoutOrder.push(cmd.layout.id)
+      break
+    case 'updateLayout': {
+      const l = doc.layouts[cmd.id]
+      if (l) Object.assign(l, cmd.patch)
+      break
+    }
+    case 'removeLayout':
+      delete doc.layouts[cmd.id]
+      doc.layoutOrder = doc.layoutOrder.filter((l) => l !== cmd.id)
       break
   }
   doc.rev += 1

@@ -133,3 +133,93 @@ fn compensation_changes_columns_and_errors_are_clear() {
     assert!(!err.message.is_empty());
     assert!(s.call("bogus", "{}", &[]).is_err());
 }
+
+#[test]
+fn analyses_write_derived_columns() {
+    let mut s = Session::new();
+    let (info, _) = call(
+        &mut s,
+        "load_fcs",
+        json!({"name":"a"}),
+        &fixture("fortessa_fcs30.fcs"),
+    );
+    let id = info["id"].as_str().unwrap().to_string();
+    let n = info["n_events"].as_u64().unwrap() as usize;
+    let fl: Vec<Value> = info["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "fluor")
+        .take(4)
+        .map(|p| json!({"param": p["name"], "transform": {"type":"asinh","cofactor":150.0}}))
+        .collect();
+    assert!(fl.len() >= 3);
+    for (kind, opts) in [
+        ("pca", json!({})),
+        ("kmeans", json!({"k":4})),
+        ("flowsom", json!({"xdim":4,"ydim":4,"metaclusters":4})),
+        ("tsne", json!({"iterations":150})),
+        ("umap", json!({"epochs":50})),
+    ] {
+        let (r, _) = call(
+            &mut s,
+            "run_analysis",
+            json!({"kind":kind,"name":kind,"inputs":[{"sample":id,"gates":[],"population":null}],
+                   "params":fl,"max_events_per_sample":3000,"seed":7,"options":opts}),
+            &[],
+        );
+        assert!(r["n_used"].as_u64().unwrap() >= 10, "{kind}");
+        assert!(!r["columns"].as_array().unwrap().is_empty(), "{kind}");
+    }
+    let (lp, _) = call(&mut s, "list_params", json!({"sample":id}), &[]);
+    let names: Vec<&str> = lp["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"umap_1") && names.contains(&"flowsom") && names.contains(&"kmeans"));
+    // derived columns can be gated and exported
+    let dims = json!([{"param":"umap_1","transform":{"type":"linear"}}]);
+    let gates = json!([{"id":"g","name":"g","parent":null,"dims":dims,"shape":{"kind":"range","x":[null,0.0]}}]);
+    let (ev, _) = call(&mut s, "evaluate", json!({"sample":id,"gates":gates}), &[]);
+    assert!(ev["counts"]["g"].as_u64().unwrap() as usize <= n);
+    let (_, bytes) = call(
+        &mut s,
+        "export_events",
+        json!({"sample":id,"gates":[],"population":null,"format":"fcs","compensated":false}),
+        &[],
+    );
+    let (back, _) = call(&mut s, "load_fcs", json!({"name":"b"}), &bytes);
+    assert!(
+        back["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "umap_1")
+    );
+    call(
+        &mut s,
+        "drop_columns",
+        json!({"sample":id,"names":["umap_1","umap_2"]}),
+        &[],
+    );
+}
+
+#[test]
+fn qc_writes_keep_column() {
+    let mut s = Session::new();
+    let (info, _) = call(
+        &mut s,
+        "load_fcs",
+        json!({"name":"q"}),
+        &fixture("fortessa_fcs30.fcs"),
+    );
+    let id = info["id"].as_str().unwrap();
+    let (r, _) = call(&mut s, "run_qc", json!({"sample":id}), &[]);
+    assert_eq!(r["name"], "QC");
+    assert!(r["report"]["n_events"].as_u64().unwrap() > 0);
+    let g = json!([{"id":"k","name":"k","parent":null,"dims":[{"param":"QC","transform":{"type":"linear"}}],"shape":{"kind":"range","x":[0.5,null]}}]);
+    let (ev, _) = call(&mut s, "evaluate", json!({"sample":id,"gates":g}), &[]);
+    assert!(ev["counts"]["k"].as_u64().unwrap() > 0);
+}

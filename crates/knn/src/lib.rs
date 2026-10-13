@@ -343,7 +343,11 @@ pub fn recall(truth: &KnnGraph, approx: &KnnGraph) -> f64 {
     let mut hit = 0usize;
     for i in 0..truth.n {
         let t = truth.neighbours(i);
-        hit += approx.neighbours(i).iter().filter(|j| t.contains(j)).count();
+        hit += approx
+            .neighbours(i)
+            .iter()
+            .filter(|j| t.contains(j))
+            .count();
     }
     hit as f64 / (truth.n * truth.k).max(1) as f64
 }
@@ -362,7 +366,10 @@ mod tests {
             .flat_map(|i| {
                 let c = centres[i % 8].clone();
                 let noise: Vec<f32> = (0..d).map(|_| r.random_range(-1.0..1.0)).collect();
-                c.into_iter().zip(noise).map(|(a, b)| a + b).collect::<Vec<_>>()
+                c.into_iter()
+                    .zip(noise)
+                    .map(|(a, b)| a + b)
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -375,7 +382,12 @@ mod tests {
         for i in (0..n).step_by(17) {
             let mut all: Vec<(f32, u32)> = (0..n)
                 .filter(|&j| j != i)
-                .map(|j| (sq_dist(&x[i * d..(i + 1) * d], &x[j * d..(j + 1) * d]), j as u32))
+                .map(|j| {
+                    (
+                        sq_dist(&x[i * d..(i + 1) * d], &x[j * d..(j + 1) * d]),
+                        j as u32,
+                    )
+                })
                 .collect();
             all.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let want: Vec<u32> = all.iter().take(k).map(|p| p.1).collect();

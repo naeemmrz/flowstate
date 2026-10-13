@@ -1,0 +1,17 @@
+[package]
+name = "flowstate-qc"
+description = "Automated event QC: flow-rate anomalies, signal stability over time, range margins and doublets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flowstate-frame.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+rand_chacha.workspace = true
+serde_json.workspace = true

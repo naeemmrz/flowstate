@@ -1,0 +1,90 @@
+import { densityImage, smooth2d } from '@flowstate/plot-engine'
+
+export interface DensityArgs {
+  counts: ArrayLike<number>
+  nx: number
+  ny: number
+  max: number
+  lut: Uint8Array
+  outW: number
+  outH: number
+}
+export interface DotsArgs {
+  /** Interleaved x,y in scale space. */
+  points: Float32Array
+  xr: [number, number]
+  yr: [number, number]
+  outW: number
+  outH: number
+  /** Dot edge in output pixels. */
+  size: number
+  color: string
+}
+
+/** Turns plot data into images. The DOM implementation is below; tests inject a fake. */
+export interface Rasterizer {
+  density(a: DensityArgs): Promise<string>
+  dots(a: DotsArgs): Promise<string>
+  svgToPng(svg: string, width: number, height: number, scale: number): Promise<Blob>
+}
+
+function canvas(w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(w))
+  c.height = Math.max(1, Math.round(h))
+  return c
+}
+
+export const domRaster: Rasterizer = {
+  async density(a) {
+    const small = canvas(a.nx, a.ny)
+    const sctx = small.getContext('2d')
+    const big = canvas(a.outW, a.outH)
+    const bctx = big.getContext('2d')
+    if (!sctx || !bctx) throw new Error('2D canvas is not available')
+    const smoothed = smooth2d(a.counts, a.nx, a.ny, 1)
+    let max = 0
+    for (const v of smoothed) max = Math.max(max, v)
+    const img = densityImage(smoothed, a.nx, a.ny, max, { lut: a.lut, ramp: 'sqrt', floor: 0.06 })
+    sctx.putImageData(new ImageData(img, a.nx, a.ny), 0, 0)
+    bctx.imageSmoothingEnabled = true
+    bctx.imageSmoothingQuality = 'high'
+    bctx.drawImage(small, 0, 0, big.width, big.height)
+    return big.toDataURL('image/png')
+  },
+  async dots(a) {
+    const c = canvas(a.outW, a.outH)
+    const ctx = c.getContext('2d')
+    if (!ctx) throw new Error('2D canvas is not available')
+    ctx.fillStyle = a.color
+    const sx = c.width / (a.xr[1] - a.xr[0] || 1)
+    const sy = c.height / (a.yr[1] - a.yr[0] || 1)
+    const s = Math.max(1, a.size)
+    for (let i = 0; i + 1 < a.points.length; i += 2) {
+      const x = ((a.points[i] as number) - a.xr[0]) * sx
+      const y = c.height - ((a.points[i + 1] as number) - a.yr[0]) * sy
+      if (x < 0 || y < 0 || x > c.width || y > c.height) continue
+      ctx.fillRect(x - s / 2, y - s / 2, s, s)
+    }
+    return c.toDataURL('image/png')
+  },
+  async svgToPng(svg, width, height, scale) {
+    const px = Math.min(scale, 8000 / Math.max(width, height))
+    const img = new Image()
+    const loaded = new Promise<void>((res, rej) => {
+      img.onload = () => res()
+      img.onerror = () => rej(new Error('The page could not be rasterised'))
+    })
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    await loaded
+    const c = canvas(width * px, height * px)
+    const ctx = c.getContext('2d')
+    if (!ctx) throw new Error('2D canvas is not available')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, c.width, c.height)
+    ctx.drawImage(img, 0, 0, c.width, c.height)
+    return new Promise<Blob>((res, rej) =>
+      c.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'),
+    )
+  },
+}

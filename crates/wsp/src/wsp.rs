@@ -11,7 +11,7 @@ use flowstate_transform::TransformSpec;
 use roxmltree::Node;
 
 use crate::model::{
-    ImportedComp, ImportedGate, ImportedGroup, ImportedSample, WspError, WspImport, Warnings,
+    ImportedComp, ImportedGate, ImportedGroup, ImportedSample, Warnings, WspError, WspImport,
 };
 use crate::shapes::{Affine, ellipse_from_axes};
 use crate::xmlu::{attr, attr_f64, child, children, elements, local, parse_doc, values};
@@ -49,7 +49,10 @@ struct RawGate {
 #[derive(Debug, Clone)]
 enum RawNode {
     Gate(RawGate),
-    Bool { op: BoolOp, deps: Vec<String> },
+    Bool {
+        op: BoolOp,
+        deps: Vec<String>,
+    },
     /// Population element with no usable `<Gate>` (e.g. a stats-only node).
     None,
 }
@@ -65,11 +68,32 @@ struct RawPop {
 
 #[derive(Debug, Clone)]
 enum RawTransform {
-    Linear { min: f64, max: f64 },
-    Log { offset: f64, decades: f64 },
-    Logicle { t: f64, w: f64, m: f64, a: f64 },
-    Biex { max_range: f64, pos: f64, neg: f64, width: f64, length: u32 },
-    Asinh { t: f64, m: f64, a: f64 },
+    Linear {
+        min: f64,
+        max: f64,
+    },
+    Log {
+        offset: f64,
+        decades: f64,
+    },
+    Logicle {
+        t: f64,
+        w: f64,
+        m: f64,
+        a: f64,
+    },
+    Biex {
+        max_range: f64,
+        pos: f64,
+        neg: f64,
+        width: f64,
+        length: u32,
+    },
+    Asinh {
+        t: f64,
+        m: f64,
+        a: f64,
+    },
     Other,
 }
 
@@ -94,7 +118,9 @@ struct RawSample {
 }
 
 fn count_attr(n: Node<'_, '_>) -> Option<u64> {
-    attr(n, "count").and_then(|v| v.trim().parse::<i64>().ok()).and_then(|v| u64::try_from(v).ok())
+    attr(n, "count")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .and_then(|v| u64::try_from(v).ok())
 }
 
 fn parse_dims(gate_el: Node<'_, '_>) -> Vec<RawDim> {
@@ -114,7 +140,9 @@ fn parse_dims(gate_el: Node<'_, '_>) -> Vec<RawDim> {
 }
 
 fn parse_vertices(parent: Node<'_, '_>) -> Vec<Vec<f64>> {
-    children(parent, "vertex").map(|v| values(v, "coordinate")).collect()
+    children(parent, "vertex")
+        .map(|v| values(v, "coordinate"))
+        .collect()
 }
 
 fn parse_gate(gate_wrapper: Node<'_, '_>, w: &mut Warnings) -> RawNode {
@@ -122,7 +150,9 @@ fn parse_gate(gate_wrapper: Node<'_, '_>, w: &mut Warnings) -> RawNode {
     let Some(g) = elements(gate_wrapper).next() else {
         return RawNode::None;
     };
-    let events_inside = attr(g, "eventsInside").map(|v| v.trim() != "0").unwrap_or(true);
+    let events_inside = attr(g, "eventsInside")
+        .map(|v| v.trim() != "0")
+        .unwrap_or(true);
     let dims = parse_dims(g);
     let kind = match local(g) {
         "RectangleGate" => RawGateKind::Rect,
@@ -139,14 +169,21 @@ fn parse_gate(gate_wrapper: Node<'_, '_>, w: &mut Warnings) -> RawNode {
             RawGateKind::Unsupported
         }
     };
-    RawNode::Gate(RawGate { id, kind, events_inside, dims })
+    RawNode::Gate(RawGate {
+        id,
+        kind,
+        events_inside,
+        dims,
+    })
 }
 
 fn parse_pops(sub: Node<'_, '_>, w: &mut Warnings) -> Vec<RawPop> {
     let mut out = Vec::new();
     for el in elements(sub) {
         let tag = local(el);
-        let owning_group = attr(el, "owningGroup").filter(|g| !g.is_empty()).map(str::to_string);
+        let owning_group = attr(el, "owningGroup")
+            .filter(|g| !g.is_empty())
+            .map(str::to_string);
         let name = attr(el, "name").unwrap_or("").to_string();
         let mut pop = RawPop {
             name,
@@ -162,7 +199,10 @@ fn parse_pops(sub: Node<'_, '_>, w: &mut Warnings) -> Vec<RawPop> {
                 } else {
                     w.once(
                         format!("nogate:{}", pop.name),
-                        format!("population '{}' has no <Gate>; it and its children were skipped", pop.name),
+                        format!(
+                            "population '{}' has no <Gate>; it and its children were skipped",
+                            pop.name
+                        ),
                     );
                 }
             }
@@ -211,9 +251,20 @@ fn parse_transforms(el: Node<'_, '_>, w: &mut Warnings) -> Vec<(String, RawTrans
         };
         let f = |k: &str, d: f64| attr_f64(t, k).unwrap_or(d);
         let rt = match kind {
-            "linear" => RawTransform::Linear { min: f("minRange", 0.0), max: f("maxRange", 262_144.0) },
-            "log" => RawTransform::Log { offset: f("offset", 1.0), decades: f("decades", 4.0) },
-            "logicle" => RawTransform::Logicle { t: f("T", 262_144.0), w: f("W", 0.5), m: f("M", 4.5), a: f("A", 0.0) },
+            "linear" => RawTransform::Linear {
+                min: f("minRange", 0.0),
+                max: f("maxRange", 262_144.0),
+            },
+            "log" => RawTransform::Log {
+                offset: f("offset", 1.0),
+                decades: f("decades", 4.0),
+            },
+            "logicle" => RawTransform::Logicle {
+                t: f("T", 262_144.0),
+                w: f("W", 0.5),
+                m: f("M", 4.5),
+                a: f("A", 0.0),
+            },
             "biex" => RawTransform::Biex {
                 max_range: f("maxRange", 262_144.0),
                 pos: f("pos", 4.418_54),
@@ -221,7 +272,11 @@ fn parse_transforms(el: Node<'_, '_>, w: &mut Warnings) -> Vec<(String, RawTrans
                 width: f("width", -10.0),
                 length: attr_f64(t, "length").map_or(4096, |l| l as u32),
             },
-            "asinh" | "fasinh" => RawTransform::Asinh { t: f("T", 262_144.0), m: f("M", 4.0), a: f("A", 0.0) },
+            "asinh" | "fasinh" => RawTransform::Asinh {
+                t: f("T", 262_144.0),
+                m: f("M", 4.0),
+                a: f("A", 0.0),
+            },
             other => {
                 w.once(
                     format!("xform:{other}"),
@@ -245,7 +300,11 @@ fn parse_comp(m: Node<'_, '_>, w: &mut Warnings) -> Option<RawComp> {
         return None;
     }
     let detectors: Vec<String> = child(m, "parameters")
-        .map(|p| children(p, "parameter").filter_map(|x| attr(x, "name").map(str::to_string)).collect())
+        .map(|p| {
+            children(p, "parameter")
+                .filter_map(|x| attr(x, "name").map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     let n = detectors.len();
     if n == 0 {
@@ -254,8 +313,14 @@ fn parse_comp(m: Node<'_, '_>, w: &mut Warnings) -> Option<RawComp> {
     let mut values = vec![0.0f64; n * n];
     let mut rows = 0usize;
     for sp in children(m, "spillover") {
-        let Some(row) = attr(sp, "parameter").and_then(|p| detectors.iter().position(|d| d == p)) else {
-            w.once(format!("comprow:{name}"), format!("matrix '{name}': a spillover row names an unknown detector; matrix skipped"));
+        let Some(row) = attr(sp, "parameter").and_then(|p| detectors.iter().position(|d| d == p))
+        else {
+            w.once(
+                format!("comprow:{name}"),
+                format!(
+                    "matrix '{name}': a spillover row names an unknown detector; matrix skipped"
+                ),
+            );
             return None;
         };
         rows += 1;
@@ -268,7 +333,10 @@ fn parse_comp(m: Node<'_, '_>, w: &mut Warnings) -> Option<RawComp> {
         }
     }
     if rows != n {
-        w.once(format!("compshape:{name}"), format!("matrix '{name}' is not square ({rows} rows, {n} detectors); skipped"));
+        w.once(
+            format!("compshape:{name}"),
+            format!("matrix '{name}' is not square ({rows} rows, {n} detectors); skipped"),
+        );
         return None;
     }
     Some(RawComp {
@@ -290,13 +358,24 @@ fn parse_sample(s: Node<'_, '_>, w: &mut Warnings) -> Option<RawSample> {
     let keywords = child(s, "Keywords")
         .map(|k| {
             children(k, "Keyword")
-                .filter_map(|x| Some((attr(x, "name")?.to_string(), attr(x, "value").unwrap_or("").to_string())))
+                .filter_map(|x| {
+                    Some((
+                        attr(x, "name")?.to_string(),
+                        attr(x, "value").unwrap_or("").to_string(),
+                    ))
+                })
                 .collect()
         })
         .unwrap_or_default();
-    let transforms = child(s, "Transformations").map(|t| parse_transforms(t, w)).unwrap_or_default();
-    let comp = children(s, "spilloverMatrix").next().and_then(|m| parse_comp(m, w));
-    let pops = child(node, "Subpopulations").map(|p| parse_pops(p, w)).unwrap_or_default();
+    let transforms = child(s, "Transformations")
+        .map(|t| parse_transforms(t, w))
+        .unwrap_or_default();
+    let comp = children(s, "spilloverMatrix")
+        .next()
+        .and_then(|m| parse_comp(m, w));
+    let pops = child(node, "Subpopulations")
+        .map(|p| parse_pops(p, w))
+        .unwrap_or_default();
     Some(RawSample {
         id,
         name: attr(node, "name").unwrap_or("sample").to_string(),
@@ -320,22 +399,43 @@ struct Axis {
 }
 
 fn axis_for(param: &str, raw: Option<&RawTransform>, w: &mut Warnings) -> Axis {
-    let lin = Axis { spec: TransformSpec::Linear, frac: Affine::IDENTITY };
+    let lin = Axis {
+        spec: TransformSpec::Linear,
+        frac: Affine::IDENTITY,
+    };
     let Some(raw) = raw else { return lin };
     let ln10 = std::f64::consts::LN_10;
     let (spec, frac) = match raw {
-        RawTransform::Linear { min, max } => {
-            (TransformSpec::Linear, Affine { a: max - min, b: *min })
-        }
+        RawTransform::Linear { min, max } => (
+            TransformSpec::Linear,
+            Affine {
+                a: max - min,
+                b: *min,
+            },
+        ),
         RawTransform::Log { offset, decades } => (
-            TransformSpec::Log { decades: *decades, top: offset * 10f64.powf(*decades) },
+            TransformSpec::Log {
+                decades: *decades,
+                top: offset * 10f64.powf(*decades),
+            },
             Affine::IDENTITY,
         ),
         RawTransform::Logicle { t, w: ww, m, a } => (
-            TransformSpec::Logicle { t: *t, w: *ww, m: *m, a: *a },
+            TransformSpec::Logicle {
+                t: *t,
+                w: *ww,
+                m: *m,
+                a: *a,
+            },
             Affine::IDENTITY,
         ),
-        RawTransform::Biex { max_range, pos, neg, width, length } => (
+        RawTransform::Biex {
+            max_range,
+            pos,
+            neg,
+            width,
+            length,
+        } => (
             TransformSpec::Biex {
                 max_range: *max_range,
                 positive: *pos,
@@ -346,8 +446,13 @@ fn axis_for(param: &str, raw: Option<&RawTransform>, w: &mut Warnings) -> Axis {
             Affine::IDENTITY,
         ),
         RawTransform::Asinh { t, m, a } => (
-            TransformSpec::Asinh { cofactor: t / (m * ln10).sinh() },
-            Affine { a: (m + a) * ln10, b: -a * ln10 },
+            TransformSpec::Asinh {
+                cofactor: t / (m * ln10).sinh(),
+            },
+            Affine {
+                a: (m + a) * ln10,
+                b: -a * ln10,
+            },
         ),
         RawTransform::Other => return lin,
     };
@@ -379,7 +484,10 @@ impl DimInfo<'_> {
         self.axis.spec.apply(raw)
     }
     fn dim(&self) -> Dim<TransformSpec> {
-        Dim { param: self.param.clone(), transform: self.axis.spec.clone() }
+        Dim {
+            param: self.param.clone(),
+            transform: self.axis.spec.clone(),
+        }
     }
 }
 
@@ -409,19 +517,27 @@ impl SampleCtx {
         let axis = self.axes.get(&param).or_else(|| self.axes.get(name));
         static LINEAR: std::sync::OnceLock<Axis> = std::sync::OnceLock::new();
         let axis = axis.unwrap_or_else(|| {
-            LINEAR.get_or_init(|| Axis { spec: TransformSpec::Linear, frac: Affine::IDENTITY })
+            LINEAR.get_or_init(|| Axis {
+                spec: TransformSpec::Linear,
+                frac: Affine::IDENTITY,
+            })
         });
         let time_div = if param.eq_ignore_ascii_case("time") {
             self.timestep.inspect(|_| {
                 w.once(
                     "timestep",
-                    "gates on Time were converted from seconds to raw ticks using $TIMESTEP".to_string(),
+                    "gates on Time were converted from seconds to raw ticks using $TIMESTEP"
+                        .to_string(),
                 );
             })
         } else {
             None
         };
-        Some(DimInfo { param, axis, time_div })
+        Some(DimInfo {
+            param,
+            axis,
+            time_div,
+        })
     }
 }
 
@@ -440,7 +556,11 @@ fn flatten<'a>(
     out: &mut Vec<Flat<'a>>,
 ) {
     for p in pops {
-        let path = if prefix.is_empty() { p.name.clone() } else { format!("{prefix}/{}", p.name) };
+        let path = if prefix.is_empty() {
+            p.name.clone()
+        } else {
+            format!("{prefix}/{}", p.name)
+        };
         let base = match &p.node {
             RawNode::Gate(g) => g.id.clone().unwrap_or_else(|| format!("pop:{path}")),
             _ => format!("bool:{path}"),
@@ -452,7 +572,12 @@ fn flatten<'a>(
             k += 1;
         }
         let idx = out.len();
-        out.push(Flat { pop: p, id, path: path.clone(), parent });
+        out.push(Flat {
+            pop: p,
+            id,
+            path: path.clone(),
+            parent,
+        });
         flatten(&p.children, Some(idx), &path, used, out);
     }
 }
@@ -476,15 +601,29 @@ fn shape_for(
         RawGateKind::Rect => match g.dims.as_slice() {
             [dx] => {
                 let ix = &infos[0];
-                Some((dims, Shape::Range { x: [dx.min.map(|v| ix.raw_to_scale(v)), dx.max.map(|v| ix.raw_to_scale(v))] }))
+                Some((
+                    dims,
+                    Shape::Range {
+                        x: [
+                            dx.min.map(|v| ix.raw_to_scale(v)),
+                            dx.max.map(|v| ix.raw_to_scale(v)),
+                        ],
+                    },
+                ))
             }
             [dx, dy] => {
                 let (ix, iy) = (&infos[0], &infos[1]);
                 Some((
                     dims,
                     Shape::Rect {
-                        x: [dx.min.map(|v| ix.raw_to_scale(v)), dx.max.map(|v| ix.raw_to_scale(v))],
-                        y: [dy.min.map(|v| iy.raw_to_scale(v)), dy.max.map(|v| iy.raw_to_scale(v))],
+                        x: [
+                            dx.min.map(|v| ix.raw_to_scale(v)),
+                            dx.max.map(|v| ix.raw_to_scale(v)),
+                        ],
+                        y: [
+                            dy.min.map(|v| iy.raw_to_scale(v)),
+                            dy.max.map(|v| iy.raw_to_scale(v)),
+                        ],
                     },
                 ))
             }
@@ -513,7 +652,10 @@ fn shape_for(
             let shape = ellipse_shape(foci, edge, &infos[0], &infos[1]);
             match shape {
                 Some(s) => Some((dims, s)),
-                None => bad(w, "could not derive the ellipse from its foci and edge points"),
+                None => bad(
+                    w,
+                    "could not derive the ellipse from its foci and edge points",
+                ),
             }
         }
         RawGateKind::Unsupported => None,
@@ -587,6 +729,9 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
     let mut axes = HashMap::new();
     let mut transforms = BTreeMap::new();
     for (param, rt) in &raw.transforms {
+        if matches!(rt, RawTransform::Other) {
+            continue;
+        }
         let ax = axis_for(param, Some(rt), w);
         transforms.insert(param.clone(), ax.spec.clone());
         axes.insert(param.clone(), ax);
@@ -596,12 +741,19 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
         .get("$TIMESTEP")
         .and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|v| *v > 0.0);
-    let ctx = SampleCtx { axes, comp: raw.comp.clone(), timestep };
+    let ctx = SampleCtx {
+        axes,
+        comp: raw.comp.clone(),
+        timestep,
+    };
 
     let mut used = HashSet::new();
     let mut flat = Vec::new();
     flatten(&raw.pops, None, "", &mut used, &mut flat);
-    let path_to_id: HashMap<&str, &str> = flat.iter().map(|f| (f.path.as_str(), f.id.as_str())).collect();
+    let path_to_id: HashMap<&str, &str> = flat
+        .iter()
+        .map(|f| (f.path.as_str(), f.id.as_str()))
+        .collect();
 
     let mut skipped = vec![false; flat.len()];
     let mut gates: Vec<ImportedGate> = Vec::new();
@@ -633,7 +785,13 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                 };
                 if g.events_inside {
                     push(
-                        Gate { id: f.id.clone(), name: f.pop.name.clone(), parent: parent_id, dims, shape },
+                        Gate {
+                            id: f.id.clone(),
+                            name: f.pop.name.clone(),
+                            parent: parent_id,
+                            dims,
+                            shape,
+                        },
                         f.pop.count,
                     );
                 } else {
@@ -654,7 +812,10 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                             name: f.pop.name.clone(),
                             parent: parent_id,
                             dims: Vec::new(),
-                            shape: Shape::Boolean { op: BoolOp::Not, operands: vec![inner] },
+                            shape: Shape::Boolean {
+                                op: BoolOp::Not,
+                                operands: vec![inner],
+                            },
                         },
                         f.pop.count,
                     );
@@ -679,7 +840,10 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                     continue;
                 }
                 if operands.is_empty() {
-                    w.warn(format!("boolean population '{}' has no dependents; skipped", f.path));
+                    w.warn(format!(
+                        "boolean population '{}' has no dependents; skipped",
+                        f.path
+                    ));
                     skipped[i] = true;
                     continue;
                 }
@@ -691,16 +855,28 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                             name: format!("{} (union)", f.pop.name),
                             parent: parent_id.clone(),
                             dims: Vec::new(),
-                            shape: Shape::Boolean { op: BoolOp::Or, operands },
+                            shape: Shape::Boolean {
+                                op: BoolOp::Or,
+                                operands,
+                            },
                         },
                         None,
                     );
-                    Shape::Boolean { op: BoolOp::Not, operands: vec![helper] }
+                    Shape::Boolean {
+                        op: BoolOp::Not,
+                        operands: vec![helper],
+                    }
                 } else {
                     Shape::Boolean { op: *op, operands }
                 };
                 push(
-                    Gate { id: f.id.clone(), name: f.pop.name.clone(), parent: parent_id, dims: Vec::new(), shape },
+                    Gate {
+                        id: f.id.clone(),
+                        name: f.pop.name.clone(),
+                        parent: parent_id,
+                        dims: Vec::new(),
+                        shape,
+                    },
                     f.pop.count,
                 );
             }
@@ -734,13 +910,28 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
     let doc = parse_doc(xml)?;
     let root = doc.root_element();
     if local(root) != "Workspace" {
-        return Err(WspError::WrongRoot { expected: "FlowJo workspace", found: local(root).to_string() });
+        return Err(WspError::WrongRoot {
+            expected: "FlowJo workspace",
+            found: local(root).to_string(),
+        });
     }
     let mut w = Warnings::default();
     // Handled elsewhere, or window/UI state with nothing to import.
     const KNOWN: &[&str] = &[
-        "WindowPosition", "TextTraits", "Columns", "Matrices", "Cytometers", "Groups", "SampleList",
-        "Scripts", "Experiment", "experiment", "Exports", "SOPS", "NA", "weights",
+        "WindowPosition",
+        "TextTraits",
+        "Columns",
+        "Matrices",
+        "Cytometers",
+        "Groups",
+        "SampleList",
+        "Scripts",
+        "Experiment",
+        "experiment",
+        "Exports",
+        "SOPS",
+        "NA",
+        "weights",
     ];
     for el in elements(root) {
         let t = local(el);
@@ -762,7 +953,11 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
             let name = attr(gn, "name").unwrap_or("").to_string();
             let ids: Vec<String> = child(gn, "Group")
                 .and_then(|g| child(g, "SampleRefs"))
-                .map(|r| children(r, "SampleRef").filter_map(|s| attr(s, "sampleID").map(str::to_string)).collect())
+                .map(|r| {
+                    children(r, "SampleRef")
+                        .filter_map(|s| attr(s, "sampleID").map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             group_members.push((name, ids));
         }
@@ -782,19 +977,27 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
     for rs in &raw_samples {
         let gnames: Vec<String> = group_members
             .iter()
-            .filter(|(_, ids)| ids.iter().any(|i| *i == rs.id))
+            .filter(|(_, ids)| ids.contains(&rs.id))
             .map(|(n, _)| n.clone())
             .collect();
         samples.push(convert_sample(rs, gnames, &mut w));
     }
 
-    let by_id: HashMap<&str, &str> = raw_samples.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect();
+    let by_id: HashMap<&str, &str> = raw_samples
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str()))
+        .collect();
     let groups = group_members
         .iter()
         .filter_map(|(name, ids)| {
-            let names: Vec<String> =
-                ids.iter().filter_map(|i| by_id.get(i.as_str()).map(|n| (*n).to_string())).collect();
-            (!names.is_empty()).then(|| ImportedGroup { name: name.clone(), samples: names })
+            let names: Vec<String> = ids
+                .iter()
+                .filter_map(|i| by_id.get(i.as_str()).map(|n| (*n).to_string()))
+                .collect();
+            (!names.is_empty()).then(|| ImportedGroup {
+                name: name.clone(),
+                samples: names,
+            })
         })
         .collect();
 

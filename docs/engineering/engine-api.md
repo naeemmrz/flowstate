@@ -52,3 +52,15 @@ SampleInfo = `{id:string, name:string, n_events:number, params:ParamInfo[], keyw
 ParamInfo = `{index:number, name:string, stain:string|null, range:number, kind:"scatter"|"fluor"|"time"|"mass"|"other", min:number, max:number, p01:number, p99:number, log_decoded:boolean}`
 `min/max/p01/p99` are raw (decoded, uncompensated) values. `id` is assigned by the engine (monotonic string).
 Errors: non-2xx style `RpcError{code:string,message:string}` -> JS Error with message.
+
+## Analysis, QC, derived parameters (v1.1)
+
+Derived columns live on the sample next to the FCS parameters: they are gate-able, plottable, exported. `list_params {sample}` returns `{params: ParamInfo[]}` including derived ones; `drop_columns {sample, names}` removes them.
+
+`run_analysis {kind, name, inputs:[{sample, gates, population}], params:Dim[], max_events_per_sample:number|null, seed, options}`
+- kind `pca|tsne|umap|kmeans|flowsom|phenograph`. Features = the params in scale space (use asinh for CyTOF, logicle for fluorescence). Events failing a finite check are skipped.
+- Writes columns per sample, NaN for events not in the fit: DR -> `<name>_1`, `<name>_2` (pca: one per component); kmeans/phenograph -> `<name>` (1-based cluster id); flowsom -> `<name>_node` and `<name>` (metacluster). kmeans/flowsom also label EVERY event of the population (nearest centre/node), not only the downsampled fit.
+- options: pca `{components}`, tsne `{perplexity, iterations, schedule:"opt_sne"}`, umap `{n_neighbors, min_dist, epochs}`, kmeans `{k}`, flowsom `{xdim,ydim,rlen,metaclusters,consensus}`, phenograph `{k,resolution}`.
+- Response: `{columns:[{sample,name}], n_used, new_params:{[sample]:ParamInfo[]}, explained_variance?, modularity?, flowsom?:{xdim,ydim,layout:[[x,y]],node_counts,node_meta,edges:[[a,b,w]]}, clusters?:{n,counts,medians(n*d),mem(n*d),d}}`.
+
+`run_qc {sample, params?:QcParams, name?="QC"}` writes derived `QC` (1 keep / 0 flagged) and returns `{name, report:{n_events,n_removed,by_reason,flow_rate:{bin_centers,rates},signal_bin_centers,channel_medians,flagged_bins,warnings}, param:ParamInfo}`. Gate `QC >= 0.5` to keep good events.

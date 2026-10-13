@@ -70,7 +70,11 @@ fn affinities(data: &[f32], n: usize, d: usize, perplexity: f64, seed: u64) -> C
     let mut trip: Vec<(u32, u32, f64)> = Vec::with_capacity(n * k * 2);
     let mut p = vec![0.0f64; k];
     for i in 0..n {
-        let d2: Vec<f64> = g.distances(i).iter().map(|&x| (x as f64) * (x as f64)).collect();
+        let d2: Vec<f64> = g
+            .distances(i)
+            .iter()
+            .map(|&x| (x as f64) * (x as f64))
+            .collect();
         let (mut lo, mut hi, mut beta) = (0.0f64, f64::INFINITY, 1.0f64);
         // Shift by the nearest squared distance so exp() cannot underflow for tight clusters.
         let shift = d2.first().copied().unwrap_or(0.0);
@@ -93,7 +97,11 @@ fn affinities(data: &[f32], n: usize, d: usize, perplexity: f64, seed: u64) -> C
             }
             if diff > 0.0 {
                 lo = beta;
-                beta = if hi.is_finite() { 0.5 * (beta + hi) } else { beta * 2.0 };
+                beta = if hi.is_finite() {
+                    0.5 * (beta + hi)
+                } else {
+                    beta * 2.0
+                };
             } else {
                 hi = beta;
                 beta = 0.5 * (beta + lo);
@@ -106,7 +114,7 @@ fn affinities(data: &[f32], n: usize, d: usize, perplexity: f64, seed: u64) -> C
             trip.push((j, i as u32, v));
         }
     }
-    trip.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    trip.sort_unstable_by_key(|t| (t.0, t.1));
     let mut row_ptr = vec![0usize; n + 1];
     let mut col: Vec<u32> = Vec::with_capacity(trip.len());
     let mut val: Vec<f64> = Vec::with_capacity(trip.len());
@@ -147,7 +155,12 @@ struct QuadTree {
 
 impl QuadTree {
     fn build(y: &[f64], n: usize) -> Self {
-        let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        let (mut x0, mut x1, mut y0, mut y1) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
         for i in 0..n {
             x0 = x0.min(y[2 * i]);
             x1 = x1.max(y[2 * i]);
@@ -253,7 +266,11 @@ impl QuadTree {
             let leaf = nd.child == [0; 4];
             let width = 2.0 * nd.hw;
             if leaf || width * width < theta2 * d2 {
-                let cnt = if leaf && nd.point == i as u32 { nd.n - 1 } else { nd.n };
+                let cnt = if leaf && nd.point == i as u32 {
+                    nd.n - 1
+                } else {
+                    nd.n
+                };
                 if cnt == 0 {
                     continue;
                 }
@@ -312,8 +329,9 @@ pub fn tsne(
     let mut init_done = false;
     if params.init == TsneInit::Pca && d >= 2 {
         let pc = pca(data, n, d, 2)?;
-        let m = pc.scores.chunks_exact(2).map(|r| r[0] as f64).sum::<f64>() / n as f64;
-        let sd = (pc.scores.chunks_exact(2).map(|r| (r[0] as f64 - m).powi(2)).sum::<f64>() / n as f64).sqrt();
+        let first: Vec<f64> = (0..n).map(|i| pc.scores[2 * i] as f64).collect();
+        let m = first.iter().sum::<f64>() / n as f64;
+        let sd = (first.iter().map(|v| (v - m).powi(2)).sum::<f64>() / n as f64).sqrt();
         if sd > 0.0 && sd.is_finite() {
             for i in 0..n {
                 y[2 * i] = pc.scores[2 * i] as f64 / sd * 1e-4;
@@ -329,13 +347,22 @@ pub fn tsne(
     }
 
     let opt = params.schedule == Schedule::OptSne;
-    let lr = params.learning_rate.unwrap_or_else(|| (n as f64 / 12.0).max(200.0));
+    let lr = params
+        .learning_rate
+        .unwrap_or_else(|| (n as f64 / 12.0).max(200.0));
     let exag_factor = if opt {
         (n as f64 / 10.0).clamp(params.early_exaggeration, 1000.0)
     } else {
         params.early_exaggeration
     };
-    let (ee_min, ee_max) = if opt { (100usize, 750usize) } else { (params.early_exaggeration_iter, params.early_exaggeration_iter) };
+    let (ee_min, ee_max) = if opt {
+        (100usize, 750usize)
+    } else {
+        (
+            params.early_exaggeration_iter,
+            params.early_exaggeration_iter,
+        )
+    };
     // Always leave at least half the iterations for the relaxation phase.
     let ee_max = ee_max.min(params.n_iter / 2);
     let ee_min = ee_min.min(ee_max);
@@ -356,7 +383,11 @@ pub fn tsne(
         }
         let exag = if in_ee { exag_factor } else { 1.0 };
         // Keep lr * exaggeration <= n during the early phase (Linderman et al. 2019) so large factors stay stable.
-        let lr = if in_ee { lr.min(n as f64 / exag_factor.max(1.0)) } else { lr };
+        let lr = if in_ee {
+            lr.min(n as f64 / exag_factor.max(1.0))
+        } else {
+            lr
+        };
         let momentum = if in_ee { 0.5 } else { 0.8 };
         let want_kl = opt && in_ee && iter % 10 == 0;
 
