@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Five colour themes (Dark default, Light, Midnight, Paper, High contrast) with plot colours tuned per theme.
+- Magnetic gate tool (`M`) with grow/shrink buttons; rectangle-to-polygon conversion; gate right-click menu.
+- Events-per-plot control (default 1,000,000) and dot-size controls in the gating view and layout items.
+- Layout editor: Ctrl +/- zoom, Ctrl+click and marquee multi-select.
+- Draggable inspector divider, hover tooltips on controls, new logo and icons.
+- Axis picker spacing fix; BSC channels treated as scatter (linear).
+
 ## 0.1.0
 
 First functional release.
