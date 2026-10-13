@@ -7,12 +7,16 @@ import { useEngine } from './EngineProvider'
 export function StatusBar() {
   const engine = useEngine()
   const [version, setVersion] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
   const doc = useWorkspace((s) => s.doc)
   const toast = useAtomValue(toastAtom)
   useEffect(() => {
     if (!engine) return
     let live = true
-    void engine.engineVersion().then((v) => live && setVersion(v))
+    void engine
+      .engineVersion()
+      .then((v) => live && setVersion(v))
+      .catch((e) => live && setFailure(e instanceof Error ? e.message : String(e)))
     return () => {
       live = false
     }
@@ -32,7 +36,12 @@ export function StatusBar() {
       )}
       <span data-testid="engine-status" className="fs-status-engine">
         {engine ? (
-          version ? (
+          failure ? (
+            <>
+              <span className="fs-dot" style={{ background: 'var(--fs-danger, #c0392b)' }} /> engine
+              failed: {failure}
+            </>
+          ) : version ? (
             <>
               <span className="fs-dot fs-dot-ok" /> {engine.kind} engine v{version}
             </>

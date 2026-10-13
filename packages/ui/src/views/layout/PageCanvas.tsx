@@ -88,6 +88,8 @@ export function PageCanvas({
   const surface = useRef<HTMLDivElement>(null)
   const page = pageDims(layout.page)
   const layoutRef = useRef(layout)
+  const viewRef = useRef({ zoom, page })
+  viewRef.current = { zoom, page }
   layoutRef.current = layout
 
   const commitBoxes = useCallback((boxes: Record<string, Box>, token: string) => {
@@ -133,12 +135,17 @@ export function PageCanvas({
       primary: item.id,
       token: `layout-drag-${newId()}`,
     }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    // Window-level listeners: WebKit retargets captured pointers on <button> differently, so do not rely on capture.
+    e.preventDefault()
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
-  const onMove = (e: RPointerEvent) => {
+  const onMove = (e: PointerEvent) => {
     const d = drag.current
     if (!d) return
+    const { zoom, page } = viewRef.current
     const dx = (e.clientX - d.startX) / zoom
     const dy = (e.clientY - d.startY) / zoom
     const snap = !e.shiftKey
@@ -176,6 +183,9 @@ export function PageCanvas({
   }
 
   const onUp = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
     if (pending.current !== null) {
       cancelAnimationFrame(pending.current)
       pending.current = null
@@ -215,9 +225,6 @@ export function PageCanvas({
       style={{ width: page.width * zoom, height: page.height * zoom }}
       data-testid="layout-page"
       onPointerDown={() => setSelection([])}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(POP_DRAG_MIME)) e.preventDefault()
       }}

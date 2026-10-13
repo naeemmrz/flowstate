@@ -384,3 +384,11 @@ fieldset.fs-lay-swatches {
   padding: 0;
   min-width: 0;
 }
+
+.fs-lay-page,
+.fs-lay-item,
+.fs-lay-handle {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
