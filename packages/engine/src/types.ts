@@ -53,6 +53,11 @@ export interface PointsRequest {
   max_points: number
   seed: number
 }
+export interface AutoCompRequest {
+  /** Single-stain controls: engine sample id + the detector (param name) it stains. */
+  controls: { sample: string; detector: string }[]
+  unstained: string | null
+}
 export interface StatsRequest {
   sample: string
   gates: Gate[]
@@ -84,6 +89,7 @@ export interface Engine {
   axisInfo(transform: TransformSpec, paramRange: number): Promise<AxisInfo>
   axisTicks(transform: TransformSpec, range: [number, number]): Promise<Tick[]>
   convert(transform: TransformSpec, values: number[], inverse: boolean): Promise<number[]>
+  autoComp(req: AutoCompRequest): Promise<CompSpec>
   exportEvents(req: {
     sample: string
     gates: Gate[]

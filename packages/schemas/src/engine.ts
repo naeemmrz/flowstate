@@ -17,6 +17,7 @@ export const TransformSpec = z.discriminatedUnion('type', [
     positive: z.number(),
     negative: z.number(),
     width: z.number(),
+    length: z.number().optional(),
   }),
   z.object({ type: z.literal('asinh'), cofactor: z.number() }),
 ])

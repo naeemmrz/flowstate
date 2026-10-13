@@ -18,4 +18,4 @@ console_error_panic_hook.workspace = true
 serde.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Os", "--enable-simd", "--enable-bulk-memory"]
+wasm-opt = ["-Os", "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

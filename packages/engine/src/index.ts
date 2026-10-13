@@ -1,12 +1,18 @@
 import { FakeEngine } from './fake-engine'
-import { TauriEngine } from './tauri-engine'
 import { RpcEngine } from './rpc-engine'
+import { TauriEngine } from './tauri-engine'
 import type { Engine, EngineCapabilities, Transport } from './types'
 import { WasmEngine } from './wasm-engine'
 
+export type {
+  AutoCompRequest,
+  Hist1DRequest,
+  Hist2DRequest,
+  PointsRequest,
+  StatsRequest,
+} from './types'
 export type { Engine, EngineCapabilities, Transport }
-export { RpcEngine }
-export { FakeEngine, TauriEngine, WasmEngine }
+export { FakeEngine, RpcEngine, TauriEngine, WasmEngine }
 
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window

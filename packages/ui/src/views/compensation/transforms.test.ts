@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { autoLogicleW, defaultSpecFor, PRESETS, setField, specIsValid } from './transforms'
+
+describe('transform presets', () => {
+  it('logicle auto-W follows the Parks rule and clamps', () => {
+    expect(autoLogicleW(262144, 4.5, 0)).toBe(0.5)
+    expect(autoLogicleW(262144, 4.5, -150)).toBeCloseTo((4.5 - Math.log10(262144 / 150)) / 2, 9)
+    expect(autoLogicleW(262144, 4.5, -1e9)).toBe(2)
+  })
+  it('presets only touch colour parameters', () => {
+    const scatter = { kind: 'scatter', range: 262144, p01: 0 } as never
+    const fluor = { kind: 'fluor', range: 262144, p01: -200 } as never
+    for (const p of PRESETS) {
+      expect(p.make(scatter)).toBeNull()
+      expect(p.make(fluor)).not.toBeNull()
+    }
+  })
+  it('FlowJo biex default has width -10 and 4.42 decades', () => {
+    expect(defaultSpecFor('biex', 262144)).toMatchObject({
+      width: -10,
+      positive: 4.41854,
+      negative: 0,
+      max_range: 262144,
+    })
+  })
+  it('rejects non-finite fields', () => {
+    expect(specIsValid(setField(defaultSpecFor('asinh', 1), 'cofactor', Number.NaN))).toBe(false)
+    expect(specIsValid(defaultSpecFor('logicle', 1000))).toBe(true)
+  })
+})

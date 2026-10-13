@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'vitest'
+import {
+  contourLevels,
+  contourSegments,
+  densityImage,
+  distToSegment,
+  dragShape,
+  ellipseFromDrag,
+  ellipsePolygon,
+  gateColor,
+  hitTestQuad,
+  hitTestShape,
+  insertVertex,
+  layoutTicks,
+  makeLut,
+  makeMapper,
+  OKABE_ITO,
+  type Pt,
+  pointInEllipse,
+  pointInPolygon,
+  quadShapes,
+  quadSplit,
+  rectFromDrag,
+  removeVertex,
+  smooth1d,
+  toPolygon,
+  VIRIDIS_LUT,
+  viridis,
+} from './index'
+
+const m = makeMapper({ x: 50, y: 10, w: 400, h: 300 }, [0, 1], [0, 1])
+
+describe('mapper', () => {
+  it('maps scale <-> pixel with y flipped and round-trips', () => {
+    expect(m.px(0)).toBe(50)
+    expect(m.px(1)).toBe(450)
+    expect(m.py(0)).toBe(310)
+    expect(m.py(1)).toBe(10)
+    for (const v of [0, 0.25, 0.9]) {
+      expect(m.vx(m.px(v))).toBeCloseTo(v, 12)
+      expect(m.vy(m.py(v))).toBeCloseTo(v, 12)
+    }
+    expect(m.toVal(m.toPx([0.3, 0.7]))[1]).toBeCloseTo(0.7, 12)
+  })
+})
+
+describe('colours', () => {
+  it('viridis endpoints match the reference map', () => {
+    const [r0, g0, b0] = viridis(0)
+    expect(r0).toBeGreaterThan(60)
+    expect(r0).toBeLessThan(80)
+    expect(g0).toBeLessThan(10)
+    expect(b0).toBeGreaterThan(75)
+    const [r1, g1, b1] = viridis(1)
+    expect(r1).toBeGreaterThan(240)
+    expect(g1).toBeGreaterThan(225)
+    expect(b1).toBeLessThan(50)
+    expect(VIRIDIS_LUT.length).toBe(768)
+    expect(makeLut().length).toBe(768)
+  })
+  it('gate colours cycle through the Okabe-Ito palette in fixed order', () => {
+    expect(gateColor(0)).toBe(OKABE_ITO[0])
+    expect(gateColor(8)).toBe(OKABE_ITO[0])
+    expect(gateColor(-1)).toBe(OKABE_ITO[7])
+  })
+})
+
+describe('density', () => {
+  it('flips rows so iy=0 (bottom) lands in the last image row; empty cells transparent', () => {
+    // 2x2, only bottom-left (ix0,iy0) populated
+    const img = densityImage([5, 0, 0, 0], 2, 2, 5, { ramp: 'linear' })
+    const alpha = (row: number, col: number) => img[(row * 2 + col) * 4 + 3]
+    expect(alpha(1, 0)).toBe(255)
+    expect(alpha(0, 0)).toBe(0)
+    expect(alpha(0, 1)).toBe(0)
+    expect(alpha(1, 1)).toBe(0)
+  })
+  it('denser cells map to brighter colours', () => {
+    const img = densityImage([1, 100], 2, 1, 100, { ramp: 'log' })
+    expect(img[1 + 4] as number).toBeGreaterThan(img[1] as number) // green channel rises along viridis
+  })
+  it('smoothing conserves mass in the interior', () => {
+    const a = Float32Array.from([0, 0, 0, 10, 0, 0, 0])
+    const s = smooth1d(a, 1)
+    expect(s.reduce((x, y) => x + y, 0)).toBeCloseTo(10, 5)
+    expect(s[3]).toBeCloseTo(5, 5)
+  })
+  it('contours: a plateau produces a closed ring of segments, none outside', () => {
+    const nx = 9
+    const field = new Float32Array(nx * nx)
+    for (let y = 3; y <= 5; y++) for (let x = 3; x <= 5; x++) field[y * nx + x] = 1
+    const segs = contourSegments(field, nx, nx, 0.5)
+    expect(segs.length).toBeGreaterThan(0)
+    expect(segs.length % 4).toBe(0)
+    for (let i = 0; i < segs.length; i += 2) {
+      expect(segs[i] as number).toBeGreaterThan(2)
+      expect(segs[i] as number).toBeLessThan(6)
+    }
+    expect(contourSegments(new Float32Array(nx * nx), nx, nx, 0.5)).toEqual([])
+    const lv = contourLevels(1000, 5)
+    expect(lv).toHaveLength(5)
+    expect(lv[0] as number).toBeLessThan(lv[4] as number)
+  })
+})
+
+describe('ticks', () => {
+  it('thins crowded major labels and keeps order', () => {
+    const ticks = Array.from({ length: 10 }, (_, i) => ({ value: i / 9, label: `${i}`, major: true }))
+    const laid = layoutTicks(ticks, (v) => 100 * v, 0, 1, 34)
+    const labelled = laid.filter((t) => t.labelled)
+    expect(labelled.length).toBeLessThan(10)
+    for (let i = 1; i < labelled.length; i++)
+      expect((labelled[i]?.px as number) - (labelled[i - 1]?.px as number)).toBeGreaterThanOrEqual(34)
+  })
+  it('drops out-of-range ticks', () => {
+    const laid = layoutTicks([{ value: 2, label: 'x', major: true }], (v) => v, 0, 1)
+    expect(laid).toHaveLength(0)
+  })
+})
+
+describe('geometry', () => {
+  it('point in polygon agrees with an axis-aligned square', () => {
+    const sq: Pt[] = [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ]
+    expect(pointInPolygon([5, 5], sq)).toBe(true)
+    expect(pointInPolygon([11, 5], sq)).toBe(false)
+    expect(pointInPolygon([-1, -1], sq)).toBe(false)
+  })
+  it('distToSegment projects onto the segment', () => {
+    const r = distToSegment([5, 3], [0, 0], [10, 0])
+    expect(r.d).toBe(3)
+    expect(r.at).toEqual([5, 0])
+    expect(distToSegment([-4, 0], [0, 0], [10, 0]).d).toBe(4)
+  })
+  it('ellipse polygon lies on the boundary and contains its centre', () => {
+    const e = { kind: 'ellipse' as const, cx: 0.5, cy: 0.5, a: 0.2, b: 0.1, angle: Math.PI / 6 }
+    expect(pointInEllipse([0.5, 0.5], e)).toBe(true)
+    expect(pointInEllipse([0.9, 0.9], e)).toBe(false)
+    for (const p of ellipsePolygon(e, 16)) expect(pointInEllipse(p, { ...e, a: e.a + 1e-9, b: e.b + 1e-9 })).toBe(true)
+  })
+})
+
+describe('hit testing and dragging', () => {
+  const rect = rectFromDrag([0.2, 0.2], [0.6, 0.6])
+  it('finds corner, side, body and misses outside; corners win over sides', () => {
+    const c = hitTestShape(rect, m, m.px(0.2) + 2, m.py(0.2) - 2)
+    expect(c).toEqual({ part: 'corner', which: 'll' })
+    expect(hitTestShape(rect, m, m.px(0.4), m.py(0.6))).toEqual({ part: 'side', which: 'n' })
+    expect(hitTestShape(rect, m, m.px(0.4), m.py(0.4))).toEqual({ part: 'body' })
+    expect(hitTestShape(rect, m, m.px(0.9), m.py(0.9))).toBeNull()
+  })
+  it('rect corner drag moves exactly two bounds and re-sorts on crossing', () => {
+    const dragged = dragShape(rect, { part: 'corner', which: 'ur' }, [0.6, 0.6], [0.7, 0.5])
+    expect(dragged).toEqual({ kind: 'rect', x: [0.2, 0.7], y: [0.2, 0.5] })
+    const crossed = dragShape(rect, { part: 'side', which: 'e' }, [0.6, 0.4], [0.0, 0.4])
+    expect(crossed).toMatchObject({ kind: 'rect', x: [0, 0.2] })
+  })
+  it('rect body drag translates; open ends stay open', () => {
+    const q = quadShapes(0.5, 0.5)[1]
+    if (!q) throw new Error('quad')
+    const moved = dragShape(q, { part: 'body' }, [0.7, 0.7], [0.8, 0.6])
+    const mv = moved as { x: [number, null]; y: [number, null] }
+    expect(mv.x[0]).toBeCloseTo(0.6, 12)
+    expect(mv.x[1]).toBeNull()
+    expect(mv.y[0]).toBeCloseTo(0.4, 12)
+    expect(mv.y[1]).toBeNull()
+  })
+  it('polygon: vertex hit, edge insert, vertex drag, removal keeps >= 3', () => {
+    const poly = { kind: 'polygon' as const, points: [[0.1, 0.1], [0.5, 0.1], [0.3, 0.5]] as Pt[] }
+    expect(hitTestShape(poly, m, m.px(0.5) + 1, m.py(0.1))).toEqual({ part: 'vertex', index: 1 })
+    expect(hitTestShape(poly, m, m.px(0.3), m.py(0.1) + 1)).toEqual({ part: 'edge', index: 0 })
+    const inserted = insertVertex(poly, 0, [0.3, 0.05])
+    expect(inserted.points).toHaveLength(4)
+    expect(inserted.points[1]).toEqual([0.3, 0.05])
+    const moved = dragShape(poly, { part: 'vertex', index: 2 }, [0.3, 0.5], [0.4, 0.6])
+    expect(moved).toMatchObject({ points: [[0.1, 0.1], [0.5, 0.1], [0.4, 0.6]] })
+    expect(removeVertex(poly, 0)).toBeNull()
+    expect(removeVertex(inserted, 1)?.points).toHaveLength(3)
+  })
+  it('ellipse: axis handles resize along the rotated axis, rot handle sets the angle', () => {
+    const e = ellipseFromDrag([0.2, 0.3], [0.6, 0.5])
+    expect(e).toMatchObject({ cx: 0.4, cy: 0.4, angle: 0 })
+    expect(e.a).toBeCloseTo(0.2, 12)
+    expect(e.b).toBeCloseTo(0.1, 12)
+    const grown = dragShape(e, { part: 'handle', which: 'a+' }, [0.6, 0.4], [0.8, 0.4])
+    expect(grown).toMatchObject({ a: expect.closeTo(0.4, 9) })
+    const rot = dragShape(e, { part: 'handle', which: 'rot' }, [0.6, 0.4], [0.4, 0.7])
+    expect((rot as { angle: number }).angle).toBeCloseTo(Math.PI / 2, 9)
+    expect(hitTestShape(e, m, m.px(0.4), m.py(0.4))).toEqual({ part: 'body' })
+  })
+  it('range gate: bounds and body', () => {
+    const r = { kind: 'range' as const, x: [0.3, 0.6] as [number, number] }
+    expect(hitTestShape(r, m, m.px(0.3) + 2, 100)).toEqual({ part: 'bound', which: 'lo' })
+    expect(hitTestShape(r, m, m.px(0.45), 100)).toEqual({ part: 'body' })
+    expect(dragShape(r, { part: 'bound', which: 'hi' }, [0.6, 0], [0.8, 0])).toEqual({ kind: 'range', x: [0.3, 0.8] })
+  })
+})
+
+describe('quadrants', () => {
+  it('four open-ended rects partition the plane and report their split', () => {
+    const qs = quadShapes(0.4, 0.6)
+    expect(qs).toHaveLength(4)
+    for (const q of qs) expect(quadSplit(q)).toEqual({ x: 0.4, y: 0.6 })
+    expect(quadSplit(rectFromDrag([0, 0], [1, 1]))).toBeNull()
+    expect(qs[0]).toMatchObject({ x: [null, 0.4], y: [0.6, null] }) // UL
+    expect(qs[2]).toMatchObject({ x: [0.4, null], y: [null, 0.6] }) // LR
+  })
+  it('hit tests centre and arms', () => {
+    const s = { x: 0.5, y: 0.5 }
+    expect(hitTestQuad(s, m, m.px(0.5), m.py(0.5))).toBe('center')
+    expect(hitTestQuad(s, m, m.px(0.5), m.py(0.9))).toBe('vline')
+    expect(hitTestQuad(s, m, m.px(0.9), m.py(0.5))).toBe('hline')
+    expect(hitTestQuad(s, m, m.px(0.9), m.py(0.9))).toBeNull()
+  })
+})
+
+describe('re-expression', () => {
+  it('converts rects and ellipses to polygons; open rects cannot', () => {
+    expect(toPolygon(rectFromDrag([0, 0], [1, 1]))?.points).toHaveLength(4)
+    expect(toPolygon(ellipseFromDrag([0, 0], [1, 1]))?.points).toHaveLength(48)
+    expect(toPolygon(quadShapes(0.5, 0.5)[0] as never)).toBeNull()
+  })
+})

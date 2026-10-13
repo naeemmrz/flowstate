@@ -994,11 +994,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "flowstate-core"
+name = "flowstate-compensation"
 version = "0.0.1"
 dependencies = [
  "flowstate-fcs",
  "flowstate-frame",
+ "proptest",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "flowstate-core"
+version = "0.0.1"
+dependencies = [
+ "flowstate-compensation",
+ "flowstate-fcs",
+ "flowstate-frame",
+ "flowstate-gating",
+ "flowstate-stats",
  "flowstate-transform",
  "getrandom 0.3.4",
  "rand",
@@ -1054,11 +1070,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowstate-stats"
+version = "0.0.1"
+dependencies = [
+ "proptest",
+ "rand_chacha",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "flowstate-transform"
 version = "0.0.1"
 dependencies = [
  "proptest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

@@ -11,6 +11,7 @@ import type {
 } from '@flowstate/schemas'
 import { SampleInfo } from '@flowstate/schemas'
 import type {
+  AutoCompRequest,
   Engine,
   Hist1DRequest,
   Hist2DRequest,
@@ -52,7 +53,12 @@ export class RpcEngine implements Engine {
     await this.call('set_compensation', { sample, comp })
   }
   async evaluate(sample: string, gates: Gate[]) {
-    return (await this.call<{ total: number; counts: Record<string, number> }>('evaluate', { sample, gates })).value
+    return (
+      await this.call<{ total: number; counts: Record<string, number> }>('evaluate', {
+        sample,
+        gates,
+      })
+    ).value
   }
   async hist2d(req: Hist2DRequest): Promise<Hist2D> {
     const { value, bin } = await this.call<Omit<Hist2D, 'data'>>('hist2d', req)
@@ -76,7 +82,11 @@ export class RpcEngine implements Engine {
     return (await this.call<{ ticks: Tick[] }>('axis_ticks', { transform, range })).value.ticks
   }
   async convert(transform: TransformSpec, values: number[], inverse: boolean) {
-    return (await this.call<{ values: number[] }>('convert', { transform, values, inverse })).value.values
+    return (await this.call<{ values: number[] }>('convert', { transform, values, inverse })).value
+      .values
+  }
+  async autoComp(req: AutoCompRequest) {
+    return (await this.call<CompSpec>('auto_comp', req)).value
   }
   async exportEvents(req: Parameters<Engine['exportEvents']>[0]) {
     return (await this.call('export_events', req)).bin

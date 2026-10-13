@@ -12,7 +12,10 @@ export class FakeTransport implements Transport {
   }
   async rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut> {
     if (method === 'hello') {
-      return { json: JSON.stringify({ message: 'Hello from the fake engine' }), bin: new Uint8Array(0) }
+      return {
+        json: JSON.stringify({ message: 'Hello from the fake engine' }),
+        bin: new Uint8Array(0),
+      }
     }
     const h = this.handlers[method]
     if (!h) throw new Error(`fake engine: no handler for ${method}`)

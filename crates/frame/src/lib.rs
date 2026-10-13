@@ -69,6 +69,25 @@ impl EventFrame {
         self.columns.iter().find(|c| c.meta.name == name)
     }
 
+    /// Position of the column named `name` (exact match on `$PnN`).
+    pub fn column_index(&self, name: &str) -> Option<usize> {
+        self.columns.iter().position(|c| c.meta.name == name)
+    }
+
+    /// Replace the data of column `idx` (length must match the frame).
+    pub fn set_column_data(&mut self, idx: usize, data: Vec<f32>) -> Result<(), FrameError> {
+        if data.len() != self.n_events {
+            return Err(FrameError::LengthMismatch {
+                expected: self.n_events,
+                got: data.len(),
+            });
+        }
+        if let Some(c) = self.columns.get_mut(idx) {
+            c.data = data;
+        }
+        Ok(())
+    }
+
     pub fn push_column(&mut self, meta: ColumnMeta, data: Vec<f32>) -> Result<usize, FrameError> {
         if data.len() != self.n_events {
             return Err(FrameError::LengthMismatch {
@@ -109,6 +128,18 @@ mod tests {
         assert_eq!(f.n_columns(), 2);
         assert_eq!(f.column_by_name("SSC-A").unwrap().data[1], 5.0);
         assert_eq!(f.row(2), vec![3.0, 6.0]);
+    }
+
+    #[test]
+    fn index_and_replace() {
+        let mut f = EventFrame::new(2);
+        f.push_column(meta("A"), vec![1.0, 2.0]).unwrap();
+        f.push_column(meta("B"), vec![3.0, 4.0]).unwrap();
+        assert_eq!(f.column_index("B"), Some(1));
+        assert_eq!(f.column_index("Z"), None);
+        f.set_column_data(1, vec![9.0, 8.0]).unwrap();
+        assert_eq!(f.column(1).unwrap().data, vec![9.0, 8.0]);
+        assert!(f.set_column_data(0, vec![1.0]).is_err());
     }
 
     #[test]

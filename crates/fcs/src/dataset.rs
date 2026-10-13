@@ -79,9 +79,11 @@ fn parse_f64(s: &str) -> Option<f64> {
 
 fn parse_usize_lenient(s: &str) -> Option<usize> {
     let t = s.trim();
-    t.parse::<usize>()
-        .ok()
-        .or_else(|| parse_f64(t).filter(|v| *v >= 0.0 && v.fract() == 0.0).map(|v| v as usize))
+    t.parse::<usize>().ok().or_else(|| {
+        parse_f64(t)
+            .filter(|v| *v >= 0.0 && v.fract() == 0.0)
+            .map(|v| v as usize)
+    })
 }
 
 fn parse_byteord(s: &str) -> Result<Vec<usize>, FcsError> {
@@ -98,19 +100,20 @@ fn parse_byteord(s: &str) -> Result<Vec<usize>, FcsError> {
 fn byte_perm(order: &[usize], width: usize) -> [usize; 8] {
     let mut perm = [0usize; 8];
     let mut seen = [false; 9];
-    let is_perm = order.len() == width && order.iter().all(|&v| {
-        let fresh = !seen[v];
-        seen[v] = true;
-        fresh
-    });
+    let is_perm = order.len() == width
+        && order.iter().all(|&v| {
+            let fresh = !seen[v];
+            seen[v] = true;
+            fresh
+        });
     if is_perm {
-        for k in 0..width {
-            perm[k] = order[k] - 1;
+        for (p, o) in perm.iter_mut().zip(order) {
+            *p = o - 1;
         }
     } else {
         let little = order.first() <= order.last();
-        for k in 0..width {
-            perm[k] = if little { k } else { width - 1 - k };
+        for (k, p) in perm.iter_mut().enumerate().take(width) {
+            *p = if little { k } else { width - 1 - k };
         }
     }
     perm
@@ -132,12 +135,17 @@ fn locate_data(
     warnings: &mut Vec<String>,
 ) -> Result<usize, FcsError> {
     let h = &meta.header;
-    let kw_begin = meta.keywords.get("$BEGINDATA").and_then(parse_usize_lenient);
+    let kw_begin = meta
+        .keywords
+        .get("$BEGINDATA")
+        .and_then(parse_usize_lenient);
     let fits = |b: usize| needed.is_none_or(|n| b.checked_add(n).is_some_and(|e| e <= file_len));
     let hdr_begin = (h.data_begin > 0 || h.data_end > 0).then_some(h.data_begin);
     match (hdr_begin, kw_begin) {
         (Some(hb), Some(kb)) if hb != kb => {
-            warnings.push(format!("DATA start differs: HEADER {hb} vs $BEGINDATA {kb}"));
+            warnings.push(format!(
+                "DATA start differs: HEADER {hb} vs $BEGINDATA {kb}"
+            ));
             // TEXT is authoritative for 3.x and the only source for large files; fall back if it cannot fit.
             let prefer_text = h.version != Version::Fcs2_0 || h.data_begin == 0;
             let (first, second) = if prefer_text { (kb, hb) } else { (hb, kb) };
@@ -167,7 +175,14 @@ fn classify(name: &str) -> ParamKind {
     }
     if matches!(
         up.as_str(),
-        "EVENT_LENGTH" | "CELL_LENGTH" | "CENTER" | "OFFSET" | "WIDTH" | "RESIDUAL" | "EVENT #" | "EVENT"
+        "EVENT_LENGTH"
+            | "CELL_LENGTH"
+            | "CENTER"
+            | "OFFSET"
+            | "WIDTH"
+            | "RESIDUAL"
+            | "EVENT #"
+            | "EVENT"
     ) {
         return ParamKind::Other;
     }
@@ -177,27 +192,47 @@ fn classify(name: &str) -> ParamKind {
     ParamKind::Fluor
 }
 
-/// `Eu151Di`, `Ir191Di`, `Pt195`, `Gd155` ... element symbol, mass number, optional `Di`.
+/// `Eu151Di`, `Ir191Di`, `Pt195`, `Gd155` ... element symbol + mass number (+ optional `Di`/`Dd`).
+/// Without the detector suffix the symbol must be a common CyTOF isotope element.
 fn is_mass_like(name: &str) -> bool {
+    const ELEMENTS: [&str; 44] = [
+        "Y", "Pd", "Cd", "In", "Sn", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Sm", "Eu",
+        "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi",
+        "Rh", "Ru", "Os", "Ag", "Te", "Sb", "Re", "Hf", "Ta", "W", "Zr", "Nb", "Mo", "Ga",
+    ];
     let b = name.as_bytes();
-    let mut i = 0;
-    if i < b.len() && b[i].is_ascii_uppercase() {
-        i += 1;
-    } else {
+    if b.is_empty() || !b[0].is_ascii_uppercase() {
         return false;
     }
-    if i < b.len() && b[i].is_ascii_lowercase() {
-        i += 1;
-    }
-    let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let sym_len = if b.get(1).is_some_and(u8::is_ascii_lowercase) {
+        2
+    } else {
+        1
+    };
+    let digits = b[sym_len..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
     if !(2..=3).contains(&digits) {
         return false;
     }
-    i += digits;
-    matches!(&name[i..], "" | "Di" | "Dd")
+    let suffix = &name[sym_len + digits..];
+    let mass: u32 = name[sym_len..sym_len + digits].parse().unwrap_or(0);
+    if !(60..=240).contains(&mass) {
+        return false;
+    }
+    match suffix {
+        "Di" | "Dd" => true,
+        "" => ELEMENTS.contains(&&name[..sym_len]),
+        _ => false,
+    }
 }
 
-fn parse_spillover(kw: &Keywords, names: &[String], warnings: &mut Vec<String>) -> Option<Spillover> {
+fn parse_spillover(
+    kw: &Keywords,
+    names: &[String],
+    warnings: &mut Vec<String>,
+) -> Option<Spillover> {
     for key in ["$SPILLOVER", "$SPILL", "SPILL", "SPILLOVER"] {
         let Some(raw) = kw.get(key) else { continue };
         let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
@@ -239,10 +274,10 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
     let kw = &meta.keywords;
     let mut warnings = Vec::new();
 
-    if let Some(mode) = kw.get("$MODE") {
-        if !mode.trim().eq_ignore_ascii_case("L") {
-            return Err(FcsError::UnsupportedMode(mode.trim().to_string()));
-        }
+    if let Some(mode) = kw.get("$MODE")
+        && !mode.trim().eq_ignore_ascii_case("L")
+    {
+        return Err(FcsError::UnsupportedMode(mode.trim().to_string()));
     }
     let n_params = meta.n_params()?;
     if n_params == 0 || n_params > MAX_PARAMS {
@@ -261,18 +296,26 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
     let mut seen_names: Vec<String> = Vec::new();
     let mut stride = 0usize;
     for n in 1..=n_params {
-        let raw_name = kw.get(&format!("$P{n}N")).map(str::trim).filter(|s| !s.is_empty());
+        let raw_name = kw
+            .get(&format!("$P{n}N"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let mut name = raw_name.map_or_else(|| format!("P{n}"), str::to_string);
         if seen_names.contains(&name) {
             let mut k = 2;
             while seen_names.contains(&format!("{name}_{k}")) {
                 k += 1;
             }
-            warnings.push(format!("duplicate $PnN {name:?} at parameter {n}; renamed {name}_{k}"));
+            warnings.push(format!(
+                "duplicate $PnN {name:?} at parameter {n}; renamed {name}_{k}"
+            ));
             name = format!("{name}_{k}");
         }
         seen_names.push(name.clone());
-        let range = kw.get(&format!("$P{n}R")).and_then(parse_f64).unwrap_or(0.0);
+        let range = kw
+            .get(&format!("$P{n}R"))
+            .and_then(parse_f64)
+            .unwrap_or(0.0);
         let bits_kw = kw.get(&format!("$P{n}B")).and_then(parse_usize_lenient);
         let (codec, width) = match datatype.as_str() {
             "F" => {
@@ -298,7 +341,13 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
                 let mask = (range >= 2.0 && range < 2f64.powi(bits as i32))
                     .then(|| (range.ceil() as u64).next_power_of_two() - 1)
                     .filter(|m| *m != 0);
-                (Codec::Uint { bits: bits as u32, mask }, bits / 8)
+                (
+                    Codec::Uint {
+                        bits: bits as u32,
+                        mask,
+                    },
+                    bits / 8,
+                )
             }
             other => return Err(FcsError::UnsupportedDatatype(other.to_string())),
         };
@@ -322,13 +371,16 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
             }
         }
         let mut gain = None;
-        if let Some(g) = kw.get(&format!("$P{n}G")).and_then(parse_f64) {
-            if g > 0.0 && (g - 1.0).abs() > f64::EPSILON {
-                if is_int && f1 == 0.0 {
-                    gain = Some(g);
-                } else {
-                    warnings.push(format!("$P{n}G={g} ignored (float data or log channel)"));
-                }
+        if let Some(g) = kw.get(&format!("$P{n}G")).and_then(parse_f64)
+            && g > 0.0
+            && (g - 1.0).abs() > f64::EPSILON
+        {
+            if classify(&name) == ParamKind::Time {
+                warnings.push(format!("$P{n}G={g} on the time channel ignored"));
+            } else if is_int && f1 == 0.0 {
+                gain = Some(g);
+            } else {
+                warnings.push(format!("$P{n}G={g} ignored (float data or log channel)"));
             }
         }
         channels.push(Channel {
@@ -343,7 +395,10 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
         params.push(ParamMeta {
             index: n,
             name: name.clone(),
-            stain: kw.get(&format!("$P{n}S")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            stain: kw
+                .get(&format!("$P{n}S"))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             range,
             kind: classify(&name),
             log_decoded: log.is_some(),
@@ -358,7 +413,9 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
         None => {
             let end = [
                 meta.header.data_end,
-                kw.get("$ENDDATA").and_then(parse_usize_lenient).unwrap_or(0),
+                kw.get("$ENDDATA")
+                    .and_then(parse_usize_lenient)
+                    .unwrap_or(0),
             ]
             .into_iter()
             .max()
@@ -371,11 +428,19 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
     };
     let total = n_events
         .checked_mul(stride)
-        .ok_or(FcsError::DataOutOfRange { begin, needed: usize::MAX, file_len: bytes.len() })?;
+        .ok_or(FcsError::DataOutOfRange {
+            begin,
+            needed: usize::MAX,
+            file_len: bytes.len(),
+        })?;
     let end = begin
         .checked_add(total)
         .filter(|e| *e <= bytes.len())
-        .ok_or(FcsError::DataOutOfRange { begin, needed: total, file_len: bytes.len() })?;
+        .ok_or(FcsError::DataOutOfRange {
+            begin,
+            needed: total,
+            file_len: bytes.len(),
+        })?;
     let data = &bytes[begin..end];
 
     let mut frame = EventFrame::new(n_events);
@@ -390,7 +455,11 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
             col,
         )?;
     }
-    let spillover = parse_spillover(kw, &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), &mut warnings);
+    let spillover = parse_spillover(
+        kw,
+        &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+        &mut warnings,
+    );
     Ok(Dataset {
         version: meta.header.version_str.clone(),
         keywords: meta.keywords.clone(),
@@ -421,9 +490,13 @@ fn decode_column(data: &[u8], stride: usize, n: usize, ch: &Channel) -> Vec<f32>
             }
             Codec::F64 => {
                 let bits = if le {
-                    u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
+                    u64::from_le_bytes([
+                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                    ])
                 } else if be {
-                    u64::from_be_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
+                    u64::from_be_bytes([
+                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                    ])
                 } else {
                     assemble(raw, &ch.perm)
                 };

@@ -1,0 +1,175 @@
+.fsx-comp {
+  display: grid;
+  grid-template-columns: 236px 1fr;
+  height: 100%;
+  min-height: 0;
+}
+.fsx-comp-list {
+  border-right: 1px solid var(--fs-border);
+  background: var(--fs-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fsx-comp-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  flex: 1;
+}
+.fsx-comp-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--fs-radius);
+  cursor: pointer;
+}
+.fsx-comp-item:hover {
+  background: var(--fs-bg-sunken);
+}
+.fsx-comp-item[aria-selected="true"] {
+  background: var(--fs-accent-soft);
+}
+.fsx-comp-item-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsx-comp-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.fsx-comp-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.fsx-matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11px;
+}
+.fsx-matrix th {
+  position: sticky;
+  background: var(--fs-bg);
+  color: var(--fs-fg-muted);
+  font-weight: 600;
+  z-index: 1;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+.fsx-matrix thead th {
+  top: 0;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  height: 84px;
+  text-align: left;
+}
+.fsx-matrix tbody th {
+  left: 0;
+  text-align: right;
+}
+.fsx-matrix td {
+  padding: 0;
+  border: 1px solid var(--fs-border);
+}
+.fsx-matrix input {
+  width: 52px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg);
+  text-align: right;
+  font: 11px var(--fs-mono);
+  padding: 0 4px;
+}
+.fsx-matrix input:disabled {
+  color: var(--fs-fg-faint);
+}
+.fsx-matrix td[data-diff="true"] {
+  outline: 2px solid var(--fs-warning);
+  outline-offset: -2px;
+}
+.fsx-matrix td[data-active="true"] {
+  outline: 2px solid var(--fs-accent);
+  outline-offset: -2px;
+}
+.fsx-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fsx-pair canvas {
+  background: var(--fs-plot-bg);
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fsx-controls-table {
+  border-collapse: collapse;
+}
+.fsx-controls-table td,
+.fsx-controls-table th {
+  padding: 3px 10px 3px 0;
+  text-align: left;
+}
+.fsx-tf-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.fsx-tf-table th,
+.fsx-tf-table td {
+  text-align: left;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--fs-border);
+  height: var(--fs-row);
+  vertical-align: middle;
+}
+.fsx-tf-table th {
+  position: sticky;
+  top: 0;
+  background: var(--fs-bg);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fs-fg-muted);
+}
+.fsx-tf-fields {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fsx-tf-fields label {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
+.fsx-spark {
+  display: block;
+  background: var(--fs-plot-bg);
+  border: 1px solid var(--fs-border);
+  border-radius: 4px;
+}
+.fsx-paste {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 120px;
+  font: 11px var(--fs-mono);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius);
+  padding: 6px;
+}

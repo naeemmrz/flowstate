@@ -252,6 +252,9 @@ importers:
 
   packages/plot-engine:
     dependencies:
+      '@flowstate/schemas':
+        specifier: workspace:*
+        version: link:../schemas
       d3-axis:
         specifier: ^3.0.0
         version: 3.0.0
@@ -327,6 +330,9 @@ importers:
       '@flowstate/engine':
         specifier: workspace:*
         version: link:../engine
+      '@flowstate/plot-engine':
+        specifier: workspace:*
+        version: link:../plot-engine
       '@flowstate/schemas':
         specifier: workspace:*
         version: link:../schemas
@@ -339,6 +345,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      idb:
+        specifier: ^8.0.4
+        version: 8.0.4
       jotai:
         specifier: ^2.12.0
         version: 2.20.3(@babel/core@7.29.7)(@babel/template@7.29.7)(@types/react@19.3.0)(react@19.3.0)

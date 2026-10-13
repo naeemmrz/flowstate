@@ -5,9 +5,13 @@
 
 pub mod job;
 pub mod rng;
+pub mod rpc;
 
+pub use flowstate_compensation as compensation;
 pub use flowstate_fcs as fcs;
 pub use flowstate_frame as frame;
+pub use flowstate_gating as gating;
+pub use flowstate_stats as stats;
 pub use flowstate_transform as transform;
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

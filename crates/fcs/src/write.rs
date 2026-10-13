@@ -3,14 +3,24 @@
 use crate::{Keywords, ParamMeta};
 use flowstate_frame::EventFrame;
 
-const DELIMS: [u8; 8] = [b'/', b'|', b'!', b'~', b'#', b'^', b'%', b'@'];
+const DELIMS: &[u8; 8] = b"/|!~#^%@";
 
 fn is_structural(key: &str) -> bool {
     let up = key.to_ascii_uppercase();
     if matches!(
         up.as_str(),
-        "$BEGINDATA" | "$ENDDATA" | "$BEGINANALYSIS" | "$ENDANALYSIS" | "$BEGINSTEXT" | "$ENDSTEXT"
-            | "$NEXTDATA" | "$BYTEORD" | "$DATATYPE" | "$MODE" | "$PAR" | "$TOT"
+        "$BEGINDATA"
+            | "$ENDDATA"
+            | "$BEGINANALYSIS"
+            | "$ENDANALYSIS"
+            | "$BEGINSTEXT"
+            | "$ENDSTEXT"
+            | "$NEXTDATA"
+            | "$BYTEORD"
+            | "$DATATYPE"
+            | "$MODE"
+            | "$PAR"
+            | "$TOT"
     ) {
         return true;
     }
@@ -79,10 +89,12 @@ pub fn write_fcs(frame: &EventFrame, params: &[ParamMeta], keywords: &Keywords) 
             .get(i)
             .and_then(|p| p.stain.clone())
             .or_else(|| col.meta.stain.clone());
-        if let Some(s) = stain.filter(|s| !s.is_empty()) {
-            if !tail.iter().any(|(k, _)| k.eq_ignore_ascii_case(&format!("$P{n}S"))) {
-                per_param.push((format!("$P{n}S"), s));
-            }
+        if let Some(s) = stain.filter(|s| !s.is_empty())
+            && !tail
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case(&format!("$P{n}S")))
+        {
+            per_param.push((format!("$P{n}S"), s));
         }
     }
 

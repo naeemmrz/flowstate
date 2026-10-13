@@ -40,7 +40,8 @@ impl Keywords {
                 i += 1;
             }
         }
-        if !cur.is_empty() {
+        // Some writers pad TEXT with NUL/whitespace after the final delimiter; that is not a keyword.
+        if cur.iter().any(|b| *b != 0 && !b.is_ascii_whitespace()) {
             tokens.push(cur);
         }
         let mut kw = Keywords {
@@ -121,6 +122,13 @@ mod tests {
         assert_eq!(kw.get("$P1S"), Some("Forward/Scatter"));
         assert_eq!(kw.required_usize("$TOT").unwrap(), 100);
         assert_eq!(kw.iter().next(), Some(("$PAR", "3")));
+    }
+
+    #[test]
+    fn trailing_nul_padding_is_ignored() {
+        let kw = Keywords::parse(b"\\$PAR\\3\\$TOT\\9\\\0").unwrap();
+        assert_eq!(kw.get("$TOT"), Some("9"));
+        assert_eq!(kw.len(), 2);
     }
 
     #[test]

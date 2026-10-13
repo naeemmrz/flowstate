@@ -1,0 +1,722 @@
+//! JSON-over-bytes dispatcher: the one entry point every transport calls.
+//! Wire format is specified in `docs/engineering/engine-api.md`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use flowstate_compensation::{CompSpec, Control};
+use flowstate_fcs::{Dataset, ParamKind, ParamMeta};
+use flowstate_frame::bitset::Bitset;
+use flowstate_frame::{ColumnMeta, EventFrame};
+use flowstate_gating::{Dim, DimSource, Gate};
+use flowstate_transform::TransformSpec;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+type GateT = Gate<TransformSpec>;
+type DimT = Dim<TransformSpec>;
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{message}")]
+pub struct RpcError {
+    pub code: String,
+    pub message: String,
+}
+
+impl RpcError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+pub struct RpcOut {
+    pub json: String,
+    pub bin: Vec<u8>,
+}
+
+impl RpcOut {
+    fn json<T: Serialize>(v: &T) -> Result<Self, RpcError> {
+        Ok(Self {
+            json: serde_json::to_string(v)
+                .map_err(|e| RpcError::new("serialize", e.to_string()))?,
+            bin: Vec::new(),
+        })
+    }
+    fn with_bin<T: Serialize>(v: &T, bin: Vec<u8>) -> Result<Self, RpcError> {
+        let mut o = Self::json(v)?;
+        o.bin = bin;
+        Ok(o)
+    }
+}
+
+fn parse<T: DeserializeOwned>(json: &str) -> Result<T, RpcError> {
+    let s = if json.trim().is_empty() { "{}" } else { json };
+    serde_json::from_str(s).map_err(|e| RpcError::new("bad_request", e.to_string()))
+}
+
+fn f32_bytes(v: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(v.len() * 4);
+    for x in v {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out
+}
+
+#[derive(Default)]
+struct Caches {
+    /// compensated detector columns (raw linear space), by `$PnN`
+    comp: HashMap<String, Arc<Vec<f32>>>,
+    raw: HashMap<String, Arc<Vec<f32>>>,
+    scale: HashMap<(String, String), Arc<Vec<f32>>>,
+    /// last evaluated gate sets keyed by the gates' JSON
+    sets: Vec<(String, Arc<HashMap<String, Bitset>>)>,
+}
+
+struct Sample {
+    name: String,
+    data: Dataset,
+    comp: Option<CompSpec>,
+    caches: Caches,
+}
+
+struct Source<'a> {
+    data: &'a Dataset,
+    caches: &'a mut Caches,
+}
+
+impl Source<'_> {
+    fn linear(&mut self, param: &str) -> Result<Arc<Vec<f32>>, String> {
+        if let Some(c) = self.caches.comp.get(param) {
+            return Ok(c.clone());
+        }
+        if let Some(c) = self.caches.raw.get(param) {
+            return Ok(c.clone());
+        }
+        let col = self
+            .data
+            .frame
+            .column_by_name(param)
+            .ok_or_else(|| format!("unknown parameter {param:?}"))?;
+        let a = Arc::new(col.data.clone());
+        self.caches.raw.insert(param.to_string(), a.clone());
+        Ok(a)
+    }
+}
+
+impl DimSource<TransformSpec> for Source<'_> {
+    fn n_events(&self) -> usize {
+        self.data.frame.n_events()
+    }
+    fn column(&mut self, dim: &DimT) -> Result<Arc<Vec<f32>>, String> {
+        let key = (dim.param.clone(), dim.transform.canonical());
+        if let Some(c) = self.caches.scale.get(&key) {
+            return Ok(c.clone());
+        }
+        let lin = self.linear(&dim.param)?;
+        let out = if matches!(dim.transform, TransformSpec::Linear) {
+            lin
+        } else {
+            let t = dim.transform.compile().map_err(|e| e.to_string())?;
+            let mut dst = vec![0f32; lin.len()];
+            t.apply_slice(&lin, &mut dst);
+            Arc::new(dst)
+        };
+        if self.caches.scale.len() > 64 {
+            self.caches.scale.clear();
+        }
+        self.caches.scale.insert(key, out.clone());
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+pub struct Session {
+    samples: HashMap<String, Sample>,
+    next: u64,
+}
+
+#[derive(Serialize)]
+struct ParamInfo {
+    index: usize,
+    name: String,
+    stain: Option<String>,
+    range: f64,
+    kind: ParamKind,
+    min: f64,
+    max: f64,
+    p01: f64,
+    p99: f64,
+    log_decoded: bool,
+}
+
+#[derive(Serialize)]
+struct SampleInfo {
+    id: String,
+    name: String,
+    n_events: usize,
+    params: Vec<ParamInfo>,
+    keywords: HashMap<String, String>,
+    spillover: Option<CompSpec>,
+    version: String,
+}
+
+#[derive(Deserialize)]
+struct LoadReq {
+    name: String,
+}
+#[derive(Deserialize)]
+struct SampleReq {
+    sample: String,
+}
+#[derive(Deserialize)]
+struct SetCompReq {
+    sample: String,
+    comp: Option<CompSpec>,
+}
+#[derive(Deserialize)]
+struct EvalReq {
+    sample: String,
+    gates: Vec<GateT>,
+}
+#[derive(Deserialize)]
+struct Hist2dReq {
+    sample: String,
+    x: DimT,
+    y: DimT,
+    x_range: [f64; 2],
+    y_range: [f64; 2],
+    bins: [usize; 2],
+    #[serde(default)]
+    gates: Vec<GateT>,
+    population: Option<String>,
+}
+#[derive(Deserialize)]
+struct Hist1dReq {
+    sample: String,
+    x: DimT,
+    range: [f64; 2],
+    bins: usize,
+    #[serde(default)]
+    gates: Vec<GateT>,
+    population: Option<String>,
+}
+#[derive(Deserialize)]
+struct PointsReq {
+    sample: String,
+    x: DimT,
+    y: DimT,
+    #[serde(default)]
+    gates: Vec<GateT>,
+    population: Option<String>,
+    max_points: usize,
+    #[serde(default)]
+    seed: u64,
+}
+#[derive(Deserialize)]
+struct StatsReq {
+    sample: String,
+    #[serde(default)]
+    gates: Vec<GateT>,
+    populations: Vec<Option<String>>,
+    params: Vec<DimT>,
+    stats: Vec<String>,
+    space: String,
+}
+#[derive(Deserialize)]
+struct AxisInfoReq {
+    param_range: f64,
+    transform: TransformSpec,
+}
+#[derive(Deserialize)]
+struct AxisTicksReq {
+    transform: TransformSpec,
+    range: [f64; 2],
+}
+#[derive(Deserialize)]
+struct ConvertReq {
+    transform: TransformSpec,
+    values: Vec<f64>,
+    inverse: bool,
+}
+#[derive(Deserialize)]
+struct ExportReq {
+    sample: String,
+    #[serde(default)]
+    gates: Vec<GateT>,
+    population: Option<String>,
+    format: String,
+    compensated: bool,
+}
+#[derive(Deserialize)]
+struct AutoCompReq {
+    controls: Vec<AutoCompControl>,
+    unstained: Option<String>,
+}
+#[derive(Deserialize)]
+struct AutoCompControl {
+    sample: String,
+    detector: String,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn call(&mut self, method: &str, json: &str, bin: &[u8]) -> Result<RpcOut, RpcError> {
+        match method {
+            "hello" => {
+                #[derive(Deserialize)]
+                struct HelloReq {
+                    #[serde(default)]
+                    name: String,
+                }
+                let r: HelloReq = parse(json)?;
+                RpcOut::json(&serde_json::json!({ "message": crate::hello(&r.name) }))
+            }
+            "load_fcs" => self.load_fcs(parse(json)?, bin),
+            "unload_sample" => {
+                let r: SampleReq = parse(json)?;
+                self.samples.remove(&r.sample);
+                RpcOut::json(&serde_json::json!({}))
+            }
+            "set_compensation" => self.set_compensation(parse(json)?),
+            "evaluate" => self.evaluate(parse(json)?),
+            "hist2d" => self.hist2d(parse(json)?),
+            "hist1d" => self.hist1d(parse(json)?),
+            "points" => self.points(parse(json)?),
+            "stats" => self.stats(parse(json)?),
+            "axis_info" => {
+                let r: AxisInfoReq = parse(json)?;
+                r.transform
+                    .compile()
+                    .map_err(|e| RpcError::new("bad_transform", e.to_string()))?;
+                let range = r.transform.default_range(r.param_range);
+                let ticks = r.transform.ticks(range[0], range[1]);
+                RpcOut::json(
+                    &serde_json::json!({ "default_range": range, "ticks": tick_json(&ticks) }),
+                )
+            }
+            "axis_ticks" => {
+                let r: AxisTicksReq = parse(json)?;
+                let ticks = r.transform.ticks(r.range[0], r.range[1]);
+                RpcOut::json(&serde_json::json!({ "ticks": tick_json(&ticks) }))
+            }
+            "convert" => {
+                let r: ConvertReq = parse(json)?;
+                let t = r
+                    .transform
+                    .compile()
+                    .map_err(|e| RpcError::new("bad_transform", e.to_string()))?;
+                let values: Vec<f64> = r
+                    .values
+                    .iter()
+                    .map(|&v| if r.inverse { t.invert(v) } else { t.apply(v) })
+                    .collect();
+                RpcOut::json(&serde_json::json!({ "values": values }))
+            }
+            "export_events" => self.export_events(parse(json)?),
+            "auto_comp" => self.auto_comp(parse(json)?),
+            other => Err(RpcError::new(
+                "unknown_method",
+                format!("unknown method {other:?}"),
+            )),
+        }
+    }
+
+    fn sample(&mut self, id: &str) -> Result<&mut Sample, RpcError> {
+        self.samples
+            .get_mut(id)
+            .ok_or_else(|| RpcError::new("no_sample", format!("sample {id:?} is not loaded")))
+    }
+
+    fn load_fcs(&mut self, req: LoadReq, bin: &[u8]) -> Result<RpcOut, RpcError> {
+        let data = flowstate_fcs::read(bin).map_err(|e| RpcError::new("fcs", e.to_string()))?;
+        let params = data
+            .params
+            .iter()
+            .map(|p| param_info(&data, p))
+            .collect::<Vec<_>>();
+        self.next += 1;
+        let id = format!("s{}", self.next);
+        let info = SampleInfo {
+            id: id.clone(),
+            name: req.name.clone(),
+            n_events: data.frame.n_events(),
+            params,
+            keywords: data
+                .keywords
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            spillover: data
+                .spillover
+                .as_ref()
+                .map(|s| CompSpec::new(s.detectors.clone(), s.values.clone())),
+            version: data.version.clone(),
+        };
+        self.samples.insert(
+            id,
+            Sample {
+                name: req.name,
+                data,
+                comp: None,
+                caches: Caches::default(),
+            },
+        );
+        RpcOut::json(&info)
+    }
+
+    fn set_compensation(&mut self, req: SetCompReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let mut comp = HashMap::new();
+        if let Some(spec) = &req.comp {
+            spec.validate()
+                .map_err(|e| RpcError::new("comp", e.to_string()))?;
+            let cols = flowstate_compensation::apply(&s.data.frame, spec)
+                .map_err(|e| RpcError::new("comp", e.to_string()))?;
+            for (idx, data) in cols {
+                if let Some(c) = s.data.frame.column(idx) {
+                    comp.insert(c.meta.name.clone(), Arc::new(data));
+                }
+            }
+        }
+        s.comp = req.comp;
+        s.caches = Caches {
+            comp,
+            ..Caches::default()
+        };
+        RpcOut::json(&serde_json::json!({}))
+    }
+
+    /// Evaluate (or fetch from cache) every gate's membership for a sample.
+    fn sets(s: &mut Sample, gates: &[GateT]) -> Result<Arc<HashMap<String, Bitset>>, RpcError> {
+        let key =
+            serde_json::to_string(gates).map_err(|e| RpcError::new("serialize", e.to_string()))?;
+        if let Some((_, v)) = s.caches.sets.iter().find(|(k, _)| *k == key) {
+            return Ok(v.clone());
+        }
+        let result = {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            flowstate_gating::evaluate(gates, &mut src)
+                .map_err(|e| RpcError::new("gating", e.to_string()))?
+        };
+        let arc = Arc::new(result);
+        s.caches.sets.push((key, arc.clone()));
+        if s.caches.sets.len() > 6 {
+            s.caches.sets.remove(0);
+        }
+        Ok(arc)
+    }
+
+    fn mask<'a>(
+        sets: &'a HashMap<String, Bitset>,
+        population: &Option<String>,
+    ) -> Result<Option<&'a Bitset>, RpcError> {
+        match population {
+            None => Ok(None),
+            Some(id) => sets.get(id).map(Some).ok_or_else(|| {
+                RpcError::new("no_population", format!("unknown population {id:?}"))
+            }),
+        }
+    }
+
+    fn evaluate(&mut self, req: EvalReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let total = s.data.frame.n_events();
+        let sets = Self::sets(s, &req.gates)?;
+        let counts: HashMap<&str, usize> =
+            sets.iter().map(|(k, v)| (k.as_str(), v.count())).collect();
+        RpcOut::json(&serde_json::json!({ "total": total, "counts": counts }))
+    }
+
+    fn hist2d(&mut self, req: Hist2dReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let sets = Self::sets(s, &req.gates)?;
+        let mask = Self::mask(&sets, &req.population)?;
+        let total = s.data.frame.n_events();
+        let (x, y) = {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            (
+                src.column(&req.x).map_err(|e| RpcError::new("column", e))?,
+                src.column(&req.y).map_err(|e| RpcError::new("column", e))?,
+            )
+        };
+        let [nx, ny] = req.bins;
+        if nx == 0 || ny == 0 || nx * ny > 16_000_000 {
+            return Err(RpcError::new("bad_request", "bins out of range"));
+        }
+        let h = flowstate_stats::hist2d(
+            &x,
+            &y,
+            mask.map(|m| m.words()),
+            req.x_range,
+            req.y_range,
+            nx,
+            ny,
+        );
+        let max = h.iter().cloned().fold(0f32, f32::max);
+        let count = mask.map_or(total, |m| m.count());
+        RpcOut::with_bin(
+            &serde_json::json!({ "nx": nx, "ny": ny, "max": max, "count": count }),
+            f32_bytes(&h),
+        )
+    }
+
+    fn hist1d(&mut self, req: Hist1dReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let sets = Self::sets(s, &req.gates)?;
+        let mask = Self::mask(&sets, &req.population)?;
+        let total = s.data.frame.n_events();
+        let x = {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            src.column(&req.x).map_err(|e| RpcError::new("column", e))?
+        };
+        if req.bins == 0 || req.bins > 1_000_000 {
+            return Err(RpcError::new("bad_request", "bins out of range"));
+        }
+        let h = flowstate_stats::hist1d(&x, mask.map(|m| m.words()), req.range, req.bins);
+        let max = h.iter().cloned().fold(0f32, f32::max);
+        let count = mask.map_or(total, |m| m.count());
+        RpcOut::with_bin(
+            &serde_json::json!({ "bins": req.bins, "max": max, "count": count }),
+            f32_bytes(&h),
+        )
+    }
+
+    fn points(&mut self, req: PointsReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let sets = Self::sets(s, &req.gates)?;
+        let mask = Self::mask(&sets, &req.population)?;
+        let (x, y) = {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            (
+                src.column(&req.x).map_err(|e| RpcError::new("column", e))?,
+                src.column(&req.y).map_err(|e| RpcError::new("column", e))?,
+            )
+        };
+        let members: Vec<u32> = match mask {
+            Some(m) => m.iter_ones().map(|i| i as u32).collect(),
+            None => (0..x.len() as u32).collect(),
+        };
+        let total = members.len();
+        let picked: Vec<u32> = if total <= req.max_points {
+            members
+        } else {
+            flowstate_stats::subsample_indices(total, req.max_points, req.seed)
+                .into_iter()
+                .filter_map(|i| members.get(i as usize).copied())
+                .collect()
+        };
+        let mut out = Vec::with_capacity(picked.len() * 2);
+        for &i in &picked {
+            out.push(x[i as usize]);
+            out.push(y[i as usize]);
+        }
+        RpcOut::with_bin(
+            &serde_json::json!({ "n": picked.len(), "total": total }),
+            f32_bytes(&out),
+        )
+    }
+
+    fn stats(&mut self, req: StatsReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let sets = Self::sets(s, &req.gates)?;
+        let n = s.data.frame.n_events();
+        let mut cols: Vec<Arc<Vec<f32>>> = Vec::new();
+        {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            for d in &req.params {
+                let col = if req.space == "scale" {
+                    src.column(d)
+                } else {
+                    src.linear(&d.param)
+                };
+                cols.push(col.map_err(|e| RpcError::new("column", e))?);
+            }
+        }
+        let mut results = serde_json::Map::new();
+        for pop in &req.populations {
+            let mask = Self::mask(&sets, pop)?;
+            let words = mask.map(|m| m.words());
+            let count = mask.map_or(n, |m| m.count());
+            let mut params = serde_json::Map::new();
+            for (d, col) in req.params.iter().zip(&cols) {
+                let sm = flowstate_stats::summary(col, words);
+                let mut m = serde_json::Map::new();
+                for name in &req.stats {
+                    let v = stat_value(&sm, name, count);
+                    m.insert(
+                        name.clone(),
+                        v.map_or(serde_json::Value::Null, |x| serde_json::json!(x)),
+                    );
+                }
+                params.insert(d.param.clone(), serde_json::Value::Object(m));
+            }
+            results.insert(
+                pop.clone().unwrap_or_else(|| "__all__".into()),
+                serde_json::json!({ "count": count, "params": params }),
+            );
+        }
+        RpcOut::json(&serde_json::json!({ "results": results }))
+    }
+
+    fn export_events(&mut self, req: ExportReq) -> Result<RpcOut, RpcError> {
+        let s = self.sample(&req.sample)?;
+        let sets = Self::sets(s, &req.gates)?;
+        let mask = Self::mask(&sets, &req.population)?;
+        let idx: Vec<usize> = match mask {
+            Some(m) => m.iter_ones().collect(),
+            None => (0..s.data.frame.n_events()).collect(),
+        };
+        let mut frame = EventFrame::new(idx.len());
+        for c in s.data.frame.columns() {
+            let source: &[f32] = match (req.compensated, s.caches.comp.get(&c.meta.name)) {
+                (true, Some(a)) => a,
+                _ => &c.data,
+            };
+            let data: Vec<f32> = idx.iter().map(|&i| source[i]).collect();
+            frame
+                .push_column(
+                    ColumnMeta {
+                        name: c.meta.name.clone(),
+                        stain: c.meta.stain.clone(),
+                        range: c.meta.range,
+                    },
+                    data,
+                )
+                .map_err(|e| RpcError::new("export", e.to_string()))?;
+        }
+        let bytes = match req.format.as_str() {
+            "fcs" => {
+                let mut kw = s.data.keywords.clone();
+                kw.insert("$SRC", s.name.clone());
+                flowstate_fcs::write_fcs(&frame, &s.data.params, &kw)
+            }
+            "csv" => flowstate_fcs::write_csv(&frame).into_bytes(),
+            f => {
+                return Err(RpcError::new(
+                    "bad_request",
+                    format!("unknown format {f:?}"),
+                ));
+            }
+        };
+        Ok(RpcOut {
+            json: "{}".into(),
+            bin: bytes,
+        })
+    }
+
+    fn auto_comp(&mut self, req: AutoCompReq) -> Result<RpcOut, RpcError> {
+        let mut controls = Vec::new();
+        for c in &req.controls {
+            let s = self.samples.get(&c.sample).ok_or_else(|| {
+                RpcError::new("no_sample", format!("sample {:?} is not loaded", c.sample))
+            })?;
+            controls.push((c.detector.clone(), &s.data.frame));
+        }
+        let unstained = match &req.unstained {
+            Some(id) => Some(
+                &self
+                    .samples
+                    .get(id)
+                    .ok_or_else(|| {
+                        RpcError::new("no_sample", format!("sample {id:?} is not loaded"))
+                    })?
+                    .data
+                    .frame,
+            ),
+            None => None,
+        };
+        let ctl: Vec<Control<'_>> = controls
+            .iter()
+            .map(|(d, f)| Control {
+                detector: d,
+                frame: f,
+            })
+            .collect();
+        let spec = flowstate_compensation::auto_comp(&ctl, unstained)
+            .map_err(|e| RpcError::new("comp", e.to_string()))?;
+        RpcOut::json(&spec)
+    }
+}
+
+fn tick_json(ticks: &[flowstate_transform::Tick]) -> Vec<serde_json::Value> {
+    ticks
+        .iter()
+        .map(|t| serde_json::json!({ "value": t.value, "label": t.label, "major": t.major }))
+        .collect()
+}
+
+fn stat_value(sm: &flowstate_stats::Summary, name: &str, count: usize) -> Option<f64> {
+    match name {
+        "count" => Some(count as f64),
+        "mean" => sm.mean,
+        "median" => sm.median,
+        "geomean" => sm.geomean,
+        "sd" => sm.sd,
+        "cv" => sm.cv,
+        "rcv" => sm.rcv,
+        "min" => sm.min,
+        "max" => sm.max,
+        "mode" => sm.mode,
+        "p5" => sm.p5,
+        "p10" => sm.p10,
+        "p25" => sm.p25,
+        "p75" => sm.p75,
+        "p90" => sm.p90,
+        "p95" => sm.p95,
+        "p99" => sm.p99,
+        _ => None,
+    }
+}
+
+fn param_info(data: &Dataset, p: &ParamMeta) -> ParamInfo {
+    let col = data
+        .frame
+        .column_by_name(&p.name)
+        .map(|c| c.data.as_slice())
+        .unwrap_or(&[]);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in col {
+        if v.is_finite() {
+            lo = lo.min(v as f64);
+            hi = hi.max(v as f64);
+        }
+    }
+    if !lo.is_finite() {
+        lo = 0.0;
+        hi = 0.0;
+    }
+    let mut copy: Vec<f32> = col.iter().copied().filter(|v| v.is_finite()).collect();
+    let q = flowstate_stats::quantiles(&mut copy, &[0.001, 0.999]);
+    ParamInfo {
+        index: p.index,
+        name: p.name.clone(),
+        stain: p.stain.clone(),
+        range: p.range,
+        kind: p.kind,
+        min: lo,
+        max: hi,
+        p01: q.first().copied().flatten().unwrap_or(lo),
+        p99: q.get(1).copied().flatten().unwrap_or(hi),
+        log_decoded: p.log_decoded,
+    }
+}

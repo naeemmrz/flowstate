@@ -39,3 +39,15 @@ for path in sorted(glob.glob(os.path.join(root, "fcs", "small", "*.fcs"))):
     first.T.tofile(os.path.join(out, name + ".f32"))
     manifest["files"][name] = {"total": int(arr.shape[0]), "n": int(n), "par": int(arr.shape[1]), "time_index": None if time_idx is None else int(time_idx)}
 json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+
+# compensation golden: obs @ inv(S) (numpy) for fixtures carrying a spillover keyword
+for name in ("test_comp_example.fcs", "fortessa_fcs30.fcs"):
+    d = flowio.FlowData(os.path.join(root, "fcs", "small", name), ignore_offset_error=True)
+    parts = [p.strip() for p in d.text["spill"].split(",")]
+    n = int(parts[0]); dets = parts[1:1 + n]; S = np.array([float(x) for x in parts[1 + n:]]).reshape(n, n)
+    raw = d.as_array(preprocess=False)
+    order = [d.channels[k]["pnn"] for k in sorted(d.channels)]
+    idx = [order.index(x) for x in dets]
+    comp = raw[:1000][:, idx] @ np.linalg.inv(S)
+    comp.astype(np.float32).T.tofile(os.path.join(out, name + ".comp.f32"))
+    print(name, "comp golden", dets[:3], "...", n, "detectors")

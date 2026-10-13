@@ -1,0 +1,18 @@
+[package]
+name = "flowstate-compensation"
+description = "Spillover compensation: matrix inversion, application to event frames and single-stain auto-compensation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flowstate-frame.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+flowstate-fcs.workspace = true
+proptest.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true

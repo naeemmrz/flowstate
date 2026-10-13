@@ -1,0 +1,572 @@
+use flowstate_fcs::{FcsError, ParamKind, read, write_csv, write_fcs};
+use flowstate_frame::{ColumnMeta, EventFrame};
+use proptest::prelude::*;
+use std::path::PathBuf;
+
+/// Assemble a file with header offsets only (FCS 2.0 style) or with $BEGINDATA/$ENDDATA in TEXT too.
+fn build(version: &str, kws: &[(&str, &str)], data: &[u8], offsets_in_text: bool) -> Vec<u8> {
+    let make_text = |b: usize, e: usize| {
+        let mut t = vec![b'/'];
+        let mut push = |k: &str, v: &str| {
+            t.extend_from_slice(format!("{k}/{v}/").as_bytes());
+        };
+        for (k, v) in kws {
+            push(k, v);
+        }
+        if offsets_in_text {
+            push("$BEGINDATA", &b.to_string());
+            push("$ENDDATA", &e.to_string());
+        }
+        t
+    };
+    let (mut b, mut e) = (0, 0);
+    let mut text = make_text(b, e);
+    for _ in 0..5 {
+        b = 58 + text.len();
+        e = b + data.len() - 1;
+        text = make_text(b, e);
+    }
+    let header = format!(
+        "{version:<10}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}",
+        58,
+        58 + text.len() - 1,
+        b,
+        e,
+        0,
+        0
+    );
+    let mut out = header.into_bytes();
+    out.extend_from_slice(&text);
+    out.extend_from_slice(data);
+    out
+}
+
+fn col(ds: &flowstate_fcs::Dataset, i: usize) -> &[f32] {
+    &ds.frame.column(i).unwrap().data
+}
+
+#[test]
+fn int16_little_endian_masks_to_range() {
+    // $P1R=1024 -> mask 1023; raw 0x0405 (1029) becomes 5; 1023 stays.
+    let data: Vec<u8> = [0x0405u16, 1023, 7, 0xFFFF]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "4"),
+            ("$DATATYPE", "I"),
+            ("$BYTEORD", "1,2"),
+            ("$MODE", "L"),
+            ("$P1N", "FSC-A"),
+            ("$P1B", "16"),
+            ("$P1R", "1024"),
+            ("$P1E", "0,0"),
+        ],
+        &data,
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert_eq!(col(&ds, 0), &[5.0, 1023.0, 7.0, 1023.0]);
+    assert_eq!(ds.params[0].kind, ParamKind::Scatter);
+}
+
+#[test]
+fn int16_big_endian() {
+    let data: Vec<u8> = [1u16, 258, 65535]
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .collect();
+    let f = build(
+        "FCS2.0",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "3"),
+            ("$DATATYPE", "I"),
+            ("$BYTEORD", "4,3,2,1"),
+            ("$P1N", "X"),
+            ("$P1B", "16"),
+            ("$P1R", "65536"),
+        ],
+        &data,
+        false,
+    );
+    assert_eq!(col(&read(&f).unwrap(), 0), &[1.0, 258.0, 65535.0]);
+}
+
+#[test]
+fn int32_mixed_byte_order() {
+    // $BYTEORD 3,4,1,2: file bytes [b0,b1,b2,b3] have significance 3,4,1,2 (1 = least significant).
+    let value: u32 = 0x1122_3344;
+    let bytes = [
+        ((value >> 16) & 0xFF) as u8,
+        ((value >> 24) & 0xFF) as u8,
+        (value & 0xFF) as u8,
+        ((value >> 8) & 0xFF) as u8,
+    ];
+    let f = build(
+        "FCS3.1",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "1"),
+            ("$DATATYPE", "I"),
+            ("$BYTEORD", "3,4,1,2"),
+            ("$P1N", "X"),
+            ("$P1B", "32"),
+            ("$P1R", "4294967296"),
+        ],
+        &bytes,
+        true,
+    );
+    assert_eq!(col(&read(&f).unwrap(), 0), &[value as f32]);
+}
+
+#[test]
+fn int8_and_variable_widths() {
+    let data = [10u8, 0x34, 0x12, 200, 0x00, 0x01];
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "2"),
+            ("$TOT", "2"),
+            ("$DATATYPE", "I"),
+            ("$BYTEORD", "1,2"),
+            ("$P1N", "A"),
+            ("$P1B", "8"),
+            ("$P1R", "256"),
+            ("$P2N", "B"),
+            ("$P2B", "16"),
+            ("$P2R", "65536"),
+        ],
+        &data,
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert_eq!(col(&ds, 0), &[10.0, 200.0]);
+    assert_eq!(col(&ds, 1), &[0x1234 as f32, 256.0]);
+}
+
+#[test]
+fn pne_log_decode_and_gain() {
+    // P1: 4 decades over range 1024, f2=0 -> 1: v=512 -> 10^(4*512/1024)=100. P2: gain 2: 100 -> 50.
+    // P3: log with f2=5: v=512 -> 5*10^2.
+    let data: Vec<u8> = [512u16, 100, 512]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "3"),
+            ("$TOT", "1"),
+            ("$DATATYPE", "I"),
+            ("$BYTEORD", "1,2"),
+            ("$P1N", "L"),
+            ("$P1B", "16"),
+            ("$P1R", "1024"),
+            ("$P1E", "4,0"),
+            ("$P2N", "G"),
+            ("$P2B", "16"),
+            ("$P2R", "1024"),
+            ("$P2E", "0,0"),
+            ("$P2G", "2"),
+            ("$P3N", "M"),
+            ("$P3B", "16"),
+            ("$P3R", "1024"),
+            ("$P3E", "4,5"),
+        ],
+        &data,
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert!((col(&ds, 0)[0] - 100.0).abs() < 1e-4);
+    assert_eq!(col(&ds, 1), &[50.0]);
+    assert!((col(&ds, 2)[0] - 500.0).abs() < 1e-3);
+    assert!(ds.params[0].log_decoded && !ds.params[1].log_decoded);
+}
+
+#[test]
+fn float_ignores_gain_and_log_with_warning() {
+    let data: Vec<u8> = [3.5f32].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "1"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "1,2,3,4"),
+            ("$P1N", "X"),
+            ("$P1B", "32"),
+            ("$P1R", "262144"),
+            ("$P1E", "4,1"),
+            ("$P1G", "10"),
+        ],
+        &data,
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert_eq!(col(&ds, 0), &[3.5]);
+    assert!(ds.warnings.iter().any(|w| w.contains("ignored")));
+}
+
+#[test]
+fn double_big_endian() {
+    let data: Vec<u8> = [1.25f64, -2.5]
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .collect();
+    let f = build(
+        "FCS3.1",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "2"),
+            ("$DATATYPE", "D"),
+            ("$BYTEORD", "8,7,6,5,4,3,2,1"),
+            ("$P1N", "X"),
+            ("$P1B", "64"),
+            ("$P1R", "1"),
+        ],
+        &data,
+        true,
+    );
+    assert_eq!(col(&read(&f).unwrap(), 0), &[1.25, -2.5]);
+}
+
+#[test]
+fn zero_header_offsets_use_text_keywords() {
+    let data: Vec<u8> = [1.0f32, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut f = build(
+        "FCS3.1",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "2"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "1,2,3,4"),
+            ("$P1N", "X"),
+            ("$P1B", "32"),
+            ("$P1R", "1"),
+        ],
+        &data,
+        true,
+    );
+    f[26..34].copy_from_slice(b"       0");
+    f[34..42].copy_from_slice(b"       0");
+    assert_eq!(col(&read(&f).unwrap(), 0), &[1.0, 2.0]);
+}
+
+#[test]
+fn rejects_ascii_list_mode_and_truncation() {
+    let kw_a = [
+        ("$PAR", "1"),
+        ("$TOT", "1"),
+        ("$DATATYPE", "A"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$P1N", "X"),
+        ("$P1B", "8"),
+        ("$P1R", "1"),
+    ];
+    let f = build("FCS3.0", &kw_a, &[0u8; 4], false);
+    assert!(matches!(read(&f), Err(FcsError::UnsupportedDatatype(_))));
+
+    let kw_m = [
+        ("$PAR", "1"),
+        ("$TOT", "1"),
+        ("$DATATYPE", "F"),
+        ("$MODE", "C"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$P1N", "X"),
+        ("$P1B", "32"),
+        ("$P1R", "1"),
+    ];
+    let f = build("FCS3.0", &kw_m, &[0u8; 4], false);
+    assert!(matches!(read(&f), Err(FcsError::UnsupportedMode(_))));
+
+    let kw = [
+        ("$PAR", "1"),
+        ("$TOT", "10"),
+        ("$DATATYPE", "F"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$P1N", "X"),
+        ("$P1B", "32"),
+        ("$P1R", "1"),
+    ];
+    let f = build("FCS3.0", &kw, &[0u8; 8], false);
+    assert!(matches!(read(&f), Err(FcsError::DataOutOfRange { .. })));
+}
+
+#[test]
+fn duplicate_names_are_made_unique() {
+    let data: Vec<u8> = [1.0f32, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "2"),
+            ("$TOT", "1"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "1,2,3,4"),
+            ("$P1N", "CD3"),
+            ("$P2N", "CD3"),
+            ("$P1B", "32"),
+            ("$P2B", "32"),
+        ],
+        &data,
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert_eq!(ds.params[0].name, "CD3");
+    assert_eq!(ds.params[1].name, "CD3_2");
+    assert_eq!(ds.frame.column_by_name("CD3_2").unwrap().data, vec![2.0]);
+}
+
+#[test]
+fn spillover_formats() {
+    let data: Vec<u8> = [0.0f32; 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let base = |extra: (&'static str, &'static str)| {
+        build(
+            "FCS3.1",
+            &[
+                ("$PAR", "3"),
+                ("$TOT", "1"),
+                ("$DATATYPE", "F"),
+                ("$BYTEORD", "1,2,3,4"),
+                ("$P1N", "FITC"),
+                ("$P2N", "PE"),
+                ("$P3N", "Time"),
+                ("$P1B", "32"),
+                ("$P2B", "32"),
+                ("$P3B", "32"),
+                extra,
+            ],
+            &data,
+            false,
+        )
+    };
+    let s = read(&base(("$SPILLOVER", "2,FITC,PE,1,0.1,0.2,1")))
+        .unwrap()
+        .spillover
+        .unwrap();
+    assert_eq!(s.detectors, ["FITC", "PE"]);
+    assert_eq!(s.values, [1.0, 0.1, 0.2, 1.0]);
+    let s = read(&base(("SPILL", "2,FITC,PE,1,0.3,0,1")))
+        .unwrap()
+        .spillover
+        .unwrap();
+    assert_eq!(s.values[1], 0.3);
+    let s = read(&base(("$COMP", "2,1,0.5,0.25,1")))
+        .unwrap()
+        .spillover
+        .unwrap();
+    assert_eq!(s.detectors, ["FITC", "PE"]);
+    assert_eq!(s.values, [1.0, 0.5, 0.25, 1.0]);
+    assert!(
+        read(&base(("$SPILLOVER", "2,FITC,PE,1,0.1")))
+            .unwrap()
+            .spillover
+            .is_none()
+    );
+}
+
+fn small_frame(n: usize) -> EventFrame {
+    let mut f = EventFrame::new(n);
+    for (j, name) in ["FSC-A", "SSC-A", "CD3, v1"].iter().enumerate() {
+        let data: Vec<f32> = (0..n)
+            .map(|i| (i as f32) * 1.5 - (j as f32) * 100.0 + 0.125)
+            .collect();
+        f.push_column(
+            ColumnMeta {
+                name: (*name).into(),
+                stain: (j == 2).then(|| "Marker".into()),
+                range: Some(262144.0),
+            },
+            data,
+        )
+        .unwrap();
+    }
+    f
+}
+
+#[test]
+fn write_then_read_is_bit_identical() {
+    let frame = small_frame(257);
+    let bytes = write_fcs(&frame, &[], &flowstate_fcs::Keywords::default());
+    let ds0 = read(&bytes).unwrap();
+    assert_eq!(ds0.frame.n_events(), frame.n_events());
+    for (a, b) in ds0.frame.columns().iter().zip(frame.columns()) {
+        assert_eq!(a.meta.name, b.meta.name);
+        assert_eq!(a.data, b.data);
+    }
+    assert_eq!(ds0.version, "FCS3.1");
+    assert_eq!(ds0.params[2].stain.as_deref(), Some("Marker"));
+    let again = read(&write_fcs(&ds0.frame, &ds0.params, &ds0.keywords)).unwrap();
+    assert_eq!(again.frame, ds0.frame);
+}
+
+#[test]
+fn write_preserves_verbatim_keywords_and_drops_structural_ones() {
+    let data: Vec<u8> = 1.0f32.to_be_bytes().to_vec();
+    let f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "1"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "4,3,2,1"),
+            ("$P1N", "X"),
+            ("$P1B", "32"),
+            ("$P1G", "7"),
+            ("$CYT", "Fortessa X-20"),
+            ("$FIL", "a-b"),
+            ("CUSTOM", "keep me"),
+        ],
+        &data,
+        false,
+    );
+    let mut ds = read(&f).unwrap();
+    ds.keywords.insert("$CYT", "Fortessa X/20".into());
+    ds.keywords.insert("$FIL", "a|b".into());
+    let out = read(&write_fcs(&ds.frame, &ds.params, &ds.keywords)).unwrap();
+    assert_eq!(out.keywords.get("$CYT"), Some("Fortessa X/20"));
+    assert_eq!(out.keywords.get("$FIL"), Some("a|b"));
+    assert_eq!(out.keywords.get("custom"), Some("keep me"));
+    assert_eq!(out.keywords.get("$BYTEORD"), Some("1,2,3,4"));
+    assert_eq!(out.keywords.get("$P1G"), None);
+    assert_eq!(
+        out.frame.column(0).unwrap().data,
+        ds.frame.column(0).unwrap().data
+    );
+}
+
+#[test]
+fn csv_has_header_and_rows() {
+    let csv = write_csv(&small_frame(2));
+    let mut lines = csv.lines();
+    assert_eq!(lines.next(), Some("FSC-A,SSC-A,\"CD3, v1\""));
+    assert_eq!(lines.next(), Some("0.125,-99.875,-199.875"));
+    assert_eq!(csv.lines().count(), 3);
+}
+
+#[test]
+fn zero_events_round_trip() {
+    let frame = small_frame(0);
+    let ds = read(&write_fcs(&frame, &[], &flowstate_fcs::Keywords::default())).unwrap();
+    assert_eq!(ds.frame.n_events(), 0);
+    assert_eq!(ds.frame.n_columns(), 3);
+}
+
+proptest! {
+    #[test]
+    fn random_frames_round_trip(n in 0usize..64, cols in 1usize..6, seed in any::<u64>()) {
+        let mut rng = seed;
+        let mut next = move || { rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); rng };
+        let mut f = EventFrame::new(n);
+        for j in 0..cols {
+            let data: Vec<f32> = (0..n).map(|_| f32::from_bits((next() >> 32) as u32)).map(|v| if v.is_finite() { v } else { 0.5 }).collect();
+            f.push_column(ColumnMeta { name: format!("P{j}"), stain: None, range: None }, data).unwrap();
+        }
+        let ds = read(&write_fcs(&f, &[], &flowstate_fcs::Keywords::default())).unwrap();
+        for (a, b) in ds.frame.columns().iter().zip(f.columns()) {
+            prop_assert_eq!(a.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn truncated_or_corrupted_bytes_never_panic(cut in 0usize..2000, flips in proptest::collection::vec((0usize..2000, any::<u8>()), 0..8)) {
+        let valid = write_fcs(&small_frame(40), &[], &flowstate_fcs::Keywords::default());
+        let mut b = valid[..cut.min(valid.len())].to_vec();
+        for (i, v) in flips { if let Some(x) = b.get_mut(i) { *x = v; } }
+        let _ = read(&b);
+    }
+
+    #[test]
+    fn arbitrary_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..400)) {
+        let _ = read(&bytes);
+        let mut with_magic = b"FCS3.1    ".to_vec();
+        with_magic.extend_from_slice(&bytes);
+        let _ = read(&with_magic);
+    }
+}
+
+// ---- public fixtures cross-checked against flowio (scripts/gen-golden-fcs.py) ----
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn golden(name: &str) -> Vec<f32> {
+    let b = std::fs::read(root().join("golden/fcs").join(format!("{name}.f32"))).unwrap();
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
+}
+
+fn check_fixture(name: &str, tot: usize, par: usize) {
+    let bytes = std::fs::read(root().join("fcs/small").join(name)).unwrap();
+    let ds = read(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(ds.frame.n_events(), tot, "{name} $TOT");
+    assert_eq!(ds.frame.n_columns(), par, "{name} $PAR");
+    let g = golden(name);
+    let n = g.len() / par;
+    for (j, c) in ds.frame.columns().iter().enumerate() {
+        for i in 0..n {
+            let (mine, theirs) = (c.data[i], g[j * n + i]);
+            let ok = if ds.params[j].log_decoded {
+                (mine - theirs).abs() <= 1e-6 * theirs.abs().max(1.0)
+            } else {
+                mine == theirs
+            };
+            assert!(
+                ok,
+                "{name} col {j} ({}) event {i}: {mine} vs {theirs}",
+                c.meta.name
+            );
+        }
+    }
+}
+
+#[test]
+fn fixture_cyflow_cube_8() {
+    check_fixture("cyflow_cube_8.fcs", 725, 10);
+}
+#[test]
+fn fixture_facscalibur_hts_fcs20_log_decoded() {
+    check_fixture("facscalibur_hts.fcs", 37395, 8);
+}
+#[test]
+fn fixture_fortessa_fcs30_with_spill() {
+    check_fixture("fortessa_fcs30.fcs", 11585, 11);
+}
+#[test]
+fn fixture_miltenyi_fcs20() {
+    check_fixture("miltenyi_fcs20.fcs", 10000, 16);
+}
+#[test]
+fn fixture_test_comp_example() {
+    check_fixture("test_comp_example.fcs", 10703, 18);
+    let ds = read(&std::fs::read(root().join("fcs/small/test_comp_example.fcs")).unwrap()).unwrap();
+    let s = ds.spillover.expect("spillover");
+    assert_eq!(s.values.len(), s.detectors.len() * s.detectors.len());
+    assert!(
+        s.detectors
+            .iter()
+            .all(|d| ds.frame.column_by_name(d).is_some())
+    );
+}
+#[test]
+fn fixture_variable_int_mixed_widths_and_log() {
+    check_fixture("variable_int_example.fcs", 2, 26);
+}
+#[test]
+fn fixture_header_offset_discrepancy_still_reads() {
+    let bytes =
+        std::fs::read(root().join("fcs/small/data_start_offset_discrepancy_example.fcs")).unwrap();
+    let ds = read(&bytes).unwrap();
+    assert_eq!(ds.frame.n_events(), 2);
+    assert!(ds.warnings.iter().any(|w| w.contains("DATA start differs")));
+    let ok =
+        read(&std::fs::read(root().join("fcs/small/variable_int_example.fcs")).unwrap()).unwrap();
+    assert_eq!(ds.frame, ok.frame);
+}

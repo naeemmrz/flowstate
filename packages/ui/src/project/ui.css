@@ -1,0 +1,148 @@
+/* Small shared controls for the Workspace, Compensation and Tables views (prefix fsx- to avoid collisions). */
+.fsx-btn {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--fs-radius);
+  border: 1px solid var(--fs-border-strong);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fsx-btn:hover:not(:disabled) {
+  background: var(--fs-bg-sunken);
+}
+.fsx-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fsx-btn-primary {
+  background: var(--fs-accent);
+  color: var(--fs-accent-fg);
+  border-color: var(--fs-accent);
+}
+.fsx-btn-primary:hover:not(:disabled) {
+  background: var(--fs-accent);
+  filter: brightness(1.08);
+}
+.fsx-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.fsx-btn-danger {
+  color: var(--fs-danger);
+}
+.fsx-input,
+.fsx-select {
+  font: inherit;
+  height: 26px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: var(--fs-radius);
+  border: 1px solid var(--fs-border-strong);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  min-width: 0;
+}
+.fsx-input-num {
+  width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fsx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--fs-bg-sunken);
+  color: var(--fs-fg-muted);
+  border: 1px solid var(--fs-border);
+}
+.fsx-chip-ok {
+  color: var(--fs-success);
+}
+.fsx-chip-warn {
+  color: var(--fs-warning);
+}
+.fsx-chip-bad {
+  color: var(--fs-danger);
+}
+.fsx-chip-accent {
+  color: var(--fs-accent);
+  background: var(--fs-accent-soft);
+  border-color: transparent;
+}
+.fsx-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--fs-border);
+  flex-wrap: wrap;
+}
+.fsx-spacer {
+  flex: 1;
+}
+.fsx-tabs {
+  display: inline-flex;
+  gap: 2px;
+  background: var(--fs-bg-sunken);
+  padding: 2px;
+  border-radius: var(--fs-radius);
+}
+.fsx-tab {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  padding: 3px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.fsx-tab[aria-selected="true"] {
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+.fsx-error {
+  color: var(--fs-danger);
+}
+.fsx-muted {
+  color: var(--fs-fg-muted);
+}
+.fsx-faint {
+  color: var(--fs-fg-faint);
+}
+.fsx-h {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fs-fg-faint);
+  margin: 12px 0 6px;
+  font-weight: 600;
+}
+.fsx-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.fsx-kv dt {
+  color: var(--fs-fg-muted);
+}
+.fsx-kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fsx-scroll {
+  overflow: auto;
+  min-height: 0;
+}

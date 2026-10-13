@@ -18,6 +18,9 @@ flowstate-fcs = { path = "crates/fcs" }
 flowstate-frame = { path = "crates/frame" }
 flowstate-transform = { path = "crates/transform" }
 flowstate-core = { path = "crates/core" }
+flowstate-gating = { path = "crates/gating" }
+flowstate-stats = { path = "crates/stats" }
+flowstate-compensation = { path = "crates/compensation" }
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

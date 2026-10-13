@@ -1,0 +1,125 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Crosshair,
+  Link2Off,
+  Maximize2,
+  MousePointer2,
+  Pentagon,
+  Ruler,
+  Square,
+} from 'lucide-react'
+import type { ComponentType } from 'react'
+import { formatShortcut } from '../../commands/registry'
+import type { GateTool } from './atoms'
+import type { PlotKindLite } from './usePlotData'
+
+const TOOLS: { tool: GateTool; label: string; key: string; Icon: ComponentType<{ size?: number }> }[] = [
+  { tool: 'select', label: 'Select and edit', key: 'v', Icon: MousePointer2 },
+  { tool: 'rect', label: 'Rectangle gate', key: 'r', Icon: Square },
+  { tool: 'polygon', label: 'Polygon gate', key: 'p', Icon: Pentagon },
+  { tool: 'ellipse', label: 'Ellipse gate', key: 'e', Icon: Circle },
+  { tool: 'quadrant', label: 'Quadrant gate', key: 'q', Icon: Crosshair },
+  { tool: 'range', label: 'Range gate', key: 'g', Icon: Ruler },
+]
+
+const KINDS: { kind: PlotKindLite; label: string }[] = [
+  { kind: 'density', label: 'Density' },
+  { kind: 'contour', label: 'Contour' },
+  { kind: 'dot', label: 'Dot' },
+  { kind: 'histogram', label: 'Histogram' },
+]
+
+interface Props {
+  tool: GateTool
+  onTool: (t: GateTool) => void
+  kind: PlotKindLite
+  onKind: (k: PlotKindLite) => void
+  editForSample: boolean
+  onEditForSample: (v: boolean) => void
+  onFit: () => void
+  onPrev: () => void
+  onNext: () => void
+  sampleName: string
+  sampleIndex: number
+  sampleCount: number
+  disabled: boolean
+}
+
+export function Toolbar(p: Props) {
+  return (
+    <div className="fs-g-toolbar" role="toolbar" aria-label="Gating tools">
+      <div className="fs-g-seg" role="group" aria-label="Gate tools">
+        {TOOLS.map(({ tool, label, key, Icon }) => (
+          <button
+            type="button"
+            key={tool}
+            className="fs-g-toolbtn"
+            aria-pressed={p.tool === tool}
+            aria-label={label}
+            title={`${label} (${formatShortcut(key)})`}
+            data-testid={`tool-${tool}`}
+            disabled={p.disabled}
+            onClick={() => p.onTool(tool)}
+          >
+            <Icon size={15} />
+          </button>
+        ))}
+      </div>
+      <div className="fs-g-seg" role="group" aria-label="Plot type">
+        {KINDS.map(({ kind, label }) => (
+          <button
+            type="button"
+            key={kind}
+            className="fs-g-textbtn"
+            aria-pressed={p.kind === kind}
+            disabled={p.disabled}
+            onClick={() => p.onKind(kind)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="fs-g-textbtn"
+        aria-pressed={p.editForSample}
+        title="Edit gates for this sample only (creates a tailored copy)"
+        disabled={p.disabled}
+        onClick={() => p.onEditForSample(!p.editForSample)}
+      >
+        <Link2Off size={13} /> This sample only
+      </button>
+      <button type="button" className="fs-g-textbtn" title="Fit axes to data (F)" disabled={p.disabled} onClick={p.onFit}>
+        <Maximize2 size={13} /> Fit
+      </button>
+      <span className="fs-g-spacer" />
+      <div className="fs-g-seg" role="group" aria-label="Sample">
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Previous sample"
+          title={`Previous sample (${formatShortcut('mod+[')})`}
+          disabled={p.disabled || p.sampleIndex <= 0}
+          onClick={p.onPrev}
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <span className="fs-g-samplename" title={p.sampleName}>
+          {p.sampleName} <span className="fs-g-dim fs-num">{p.sampleIndex + 1}/{p.sampleCount}</span>
+        </span>
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          aria-label="Next sample"
+          title={`Next sample (${formatShortcut('mod+]')})`}
+          disabled={p.disabled || p.sampleIndex >= p.sampleCount - 1}
+          onClick={p.onNext}
+        >
+          <ChevronRight size={15} />
+        </button>
+      </div>
+    </div>
+  )
+}

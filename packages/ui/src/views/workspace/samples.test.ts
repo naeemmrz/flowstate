@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import { findDuplicates, keywordNames, rangeBetween, sortSamples } from './samples'
+
+const s = (id: string, name: string, nEvents: number) =>
+  ({ id, name, nEvents, params: [], keywords: { $CYT: 'x' }, tags: {}, groupId: 'g' }) as never
+
+describe('workspace sample helpers', () => {
+  it('flags later samples with the same name and event count', () => {
+    const d = findDuplicates([s('1', 'A', 10), s('2', 'a', 10), s('3', 'A', 11)])
+    expect([...d]).toEqual(['2'])
+  })
+  it('sorts numerically and naturally', () => {
+    const list = [s('1', 'S10', 5), s('2', 'S2', 50), s('3', 'S1', 7)]
+    expect(sortSamples(list, { key: 'name', dir: 'asc' }, () => '').map((x) => x.id)).toEqual([
+      '3',
+      '2',
+      '1',
+    ])
+    expect(sortSamples(list, { key: 'nEvents', dir: 'desc' }, () => '').map((x) => x.id)).toEqual([
+      '2',
+      '3',
+      '1',
+    ])
+  })
+  it('selects ranges in either direction', () => {
+    expect(rangeBetween(['a', 'b', 'c', 'd'], 'c', 'a')).toEqual(['a', 'b', 'c'])
+  })
+  it('lists keyword names with $ keywords first', () => {
+    expect(keywordNames([{ keywords: { zeta: '1', $CYT: '2' } } as never])).toEqual([
+      '$CYT',
+      'zeta',
+    ])
+  })
+})

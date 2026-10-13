@@ -17,3 +17,19 @@ reference library version changes and record the versions in `golden/VERSIONS.md
 | FlowJo demo workspaces | flowjo.com | `.wsp` v10/11 incl. layouts/tables |
 | CATALYST `raw_data` | Bioconductor | bead normalisation, debarcoding |
 | PeacoQC / flowAI example data | Bioconductor | QC |
+
+## Committed small FCS fixtures (`fcs/small/`)
+
+| File | Source | Licence | Exercises |
+|---|---|---|---|
+| `variable_int_example.fcs` | whitews/FlowIO `data/fcs_files` | BSD-3-Clause | FCS 3.0, integer channels, `$PnE` log, `$PnG` gain (also on Time), 26 params, 2 events |
+| `data_start_offset_discrepancy_example.fcs` | whitews/FlowIO `data/fcs_files` | BSD-3-Clause | HEADER vs `$BEGINDATA` mismatch |
+| `cyflow_cube_8.fcs` | eyurtsev/fcsparser tests | MIT | FCS 3.0, 16-bit integers, little endian |
+| `fortessa_fcs30.fcs` | eyurtsev/fcsparser tests (`FCS_3.0_Fortessa_PBS_Specimen_001_A1_A01.fcs`) | MIT | FCS 3.0 floats, big endian, `$SPILL` |
+| `miltenyi_fcs20.fcs` | eyurtsev/fcsparser tests (`EY_2013-07-19_PBS_FCS_2.0_Custom_Without_Add_Well_A1.001.fcs`) | MIT | FCS 2.0 floats, no `$BEGINDATA` in TEXT |
+| `facscalibur_hts.fcs` | eyurtsev/fcsparser tests (`Sample_Well_A02.fcs`) | MIT | FCS 2.0 10-bit data in 16-bit words, big endian, `$PnE` 4,0 log decode |
+| `test_comp_example.fcs` | whitews/FlowKit `data/` | BSD-3-Clause | FCS 3.0 floats, 14x14 `SPILL`, NUL-padded TEXT |
+
+`golden/fcs/*.f32` hold the first 1000 decoded events (column-major float32) per file plus `*.comp.f32`
+reference compensation; regenerate with `.tools/conda/bin/python scripts/gen-golden-fcs.py` (flowio 1.4.0, numpy).
+Rust tests (`crates/fcs/tests/read.rs`, `crates/compensation/tests/fixtures.rs`) compare bit-exactly (log channels within 1e-6 relative).

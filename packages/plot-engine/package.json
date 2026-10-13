@@ -12,7 +12,8 @@
   "dependencies": {
     "d3-scale": "^4.0.2",
     "d3-axis": "^3.0.0",
-    "d3-selection": "^3.0.0"
+    "d3-selection": "^3.0.0",
+    "@flowstate/schemas": "workspace:*"
   },
   "devDependencies": {
     "@types/d3-scale": "^4.0.9",

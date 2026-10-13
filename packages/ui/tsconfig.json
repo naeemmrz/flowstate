@@ -8,6 +8,21 @@
     "emitDeclarationOnly": true,
     "declaration": true
   },
-  "include": ["src"],
-  "references": [{ "path": "../engine" }, { "path": "../state" }]
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../engine"
+    },
+    {
+      "path": "../state"
+    },
+    {
+      "path": "../schemas"
+    },
+    {
+      "path": "../plot-engine"
+    }
+  ]
 }

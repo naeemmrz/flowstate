@@ -1,7 +1,13 @@
 /**
- * Plot engine: WebGPU-first density binning with a WebGL2 fallback and a deterministic
- * Rust/Canvas2D path for export. Lands in M1; this module only probes the backend for now.
+ * Plot engine: framework-free plot maths (scale mapping, density imaging, contours, gate geometry,
+ * hit testing) plus a backend probe. Rendering to canvas/SVG is done by the UI layer.
  */
+export * from './colors'
+export * from './density'
+export * from './mapper'
+export * from './shapes'
+export * from './ticks'
+
 export type PlotBackend = 'webgpu' | 'webgl2' | 'canvas2d'
 
 export async function detectBackend(): Promise<PlotBackend> {
