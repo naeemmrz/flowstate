@@ -54,6 +54,23 @@ export interface SampleDoc {
   tags: Record<string, string>
 }
 
+/** A recorded analysis step that produces derived parameters; replayed in order when a project is reopened. */
+export type StepKind = 'analysis' | 'qc' | 'bead' | 'debarcode' | 'gauss'
+export interface StepDoc {
+  id: string
+  kind: StepKind
+  name: string
+  /** Document sample ids the step ran on. */
+  sampleIds: string[]
+  /** Engine request with document sample ids in place of engine ids (see runtime/steps.ts). */
+  request: Record<string, unknown>
+  /** Names of the derived columns this step writes (for display and cleanup). */
+  columns: string[]
+  /** Small result summary for the explorer (clusters, flowsom layout, qc report); recomputed on replay. */
+  summary: unknown
+  createdAt: number
+}
+
 export interface CompDoc {
   id: string
   name: string
@@ -242,6 +259,8 @@ export interface WorkspaceDoc {
   tableOrder: string[]
   layouts: Record<string, LayoutDoc>
   layoutOrder: string[]
+  steps: Record<string, StepDoc>
+  stepOrder: string[]
 }
 
 export function newGroup(id: string, name: string): GroupDoc {
@@ -265,5 +284,7 @@ export function newWorkspace(name = 'Untitled'): WorkspaceDoc {
     tableOrder: [],
     layouts: {},
     layoutOrder: [],
+    steps: {},
+    stepOrder: [],
   }
 }

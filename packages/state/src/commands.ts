@@ -1,4 +1,4 @@
-import type { CompSpec, Dim, Shape, TransformSpec } from '@flowstate/schemas'
+import type { CompSpec, Dim, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
 import {
   type CompDoc,
@@ -8,6 +8,7 @@ import {
   newGroup,
   type PlotView,
   type SampleDoc,
+  type StepDoc,
   type TableDoc,
   type WorkspaceDoc,
 } from './document'
@@ -43,6 +44,10 @@ export type Command =
   | { type: 'updateCompensation'; id: string; spec?: CompSpec; name?: string }
   | { type: 'removeCompensation'; id: string }
   | { type: 'assignCompensation'; sampleIds: string[]; compensationId: string | null }
+  | { type: 'addStep'; step: StepDoc }
+  | { type: 'updateStep'; id: string; summary?: unknown; columns?: string[] }
+  | { type: 'removeStep'; id: string }
+  | { type: 'setSampleParams'; sampleId: string; params: ParamInfo[] }
   | { type: 'addTable'; table: TableDoc }
   | { type: 'updateTable'; table: TableDoc }
   | { type: 'removeTable'; id: string }
@@ -203,6 +208,26 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         if (s) s.compensationId = cmd.compensationId
       }
       break
+    case 'addStep':
+      doc.steps[cmd.step.id] = cmd.step
+      doc.stepOrder.push(cmd.step.id)
+      break
+    case 'updateStep': {
+      const st = doc.steps[cmd.id]
+      if (!st) break
+      if (cmd.summary !== undefined) st.summary = cmd.summary
+      if (cmd.columns) st.columns = cmd.columns
+      break
+    }
+    case 'removeStep':
+      delete doc.steps[cmd.id]
+      doc.stepOrder = doc.stepOrder.filter((x) => x !== cmd.id)
+      break
+    case 'setSampleParams': {
+      const sm = doc.samples[cmd.sampleId]
+      if (sm) sm.params = cmd.params
+      break
+    }
     case 'addTable':
       doc.tables[cmd.table.id] = cmd.table
       doc.tableOrder.push(cmd.table.id)

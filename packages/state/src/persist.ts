@@ -42,6 +42,8 @@ export function migrate(raw: unknown): WorkspaceDoc {
       ...d,
       layouts: d.layouts ?? {},
       layoutOrder: d.layoutOrder ?? [],
+      steps: d.steps ?? {},
+      stepOrder: d.stepOrder ?? [],
     } as WorkspaceDoc
   }
   return newWorkspace()

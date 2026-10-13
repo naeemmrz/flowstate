@@ -2,7 +2,7 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import { commands } from '../commands/registry'
-import { useRuntimeSync } from '../runtime'
+import { useRuntimeSync, useStepSync } from '../runtime'
 import {
   inspectorOpenAtom,
   paletteOpenAtom,
@@ -41,6 +41,7 @@ export function AppShell() {
   useShortcuts()
   useAutosave()
   useRuntimeSync()
+  useStepSync()
 
   useEffect(() => {
     const root = document.documentElement

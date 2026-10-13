@@ -37,9 +37,15 @@ const set = useRuntime.setState
 const get = useRuntime.getState
 
 export function setRuntimeEngine(engine: Engine | null) {
+  onEngineReset?.()
   set({ engine, engineIds: {}, status: {}, errors: {}, compVersion: {} })
   appliedComp.clear()
   inflight.clear()
+}
+
+let onEngineReset: (() => void) | null = null
+export function registerEngineReset(f: () => void) {
+  onEngineReset = f
 }
 
 const appliedComp = new Map<string, string>()
