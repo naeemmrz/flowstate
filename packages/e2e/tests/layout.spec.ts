@@ -108,6 +108,9 @@ test.describe('layout editor', () => {
         targetPosition: { x: 520, y: 120 },
       })
     await expect(page.getByTestId('layout-item-plot')).toHaveCount(2)
+    // WebKit can keep an HTML5 drag session open briefly after a synthetic drop; let it end before pointer drags.
+    await page.mouse.move(2, 2)
+    await page.waitForTimeout(400)
 
     // Select the new plot and drag it: one gesture, one undo step.
     const item = page.getByTestId('layout-item-plot').nth(1)
@@ -120,7 +123,8 @@ test.describe('layout editor', () => {
     await page.mouse.move(x0 - 90, y0 + 40, { steps: 8 })
     await page.mouse.up()
     const moved = await item.boundingBox()
-    expect(moved && Math.abs(moved.x - (box.x - 90)) < 14).toBe(true)
+    expect(moved?.x ?? Number.NaN).toBeGreaterThan(box.x - 90 - 14)
+    expect(moved?.x ?? Number.NaN).toBeLessThan(box.x - 90 + 14)
     await page.keyboard.press('Control+z')
     const back = await item.boundingBox()
     expect(back && Math.abs(back.x - box.x) < 2).toBe(true)
