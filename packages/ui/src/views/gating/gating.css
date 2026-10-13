@@ -170,6 +170,7 @@ fieldset.fs-g-swatches {
 
 /* plot */
 .fs-g-plot {
+  margin: 0;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -178,9 +179,6 @@ fieldset.fs-g-swatches {
 }
 .fs-g-plotwrap > .fs-g-plot {
   flex: 1;
-}
-.fs-g-plot {
-  margin: 0;
 }
 .fs-g-canvas {
   position: absolute;
@@ -649,4 +647,8 @@ fieldset.fs-g-swatches {
 }
 fieldset.fs-g-swatches {
   border: 0;
+}
+
+.fs-g-side .fs-panel-header {
+  padding-left: 12px;
 }

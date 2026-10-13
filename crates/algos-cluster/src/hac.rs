@@ -27,7 +27,8 @@ pub fn hac_average(dist: &[f64], m: usize, k: usize) -> Vec<u32> {
         }
         for x in 0..m {
             if active[x] && x != bi && x != bj {
-                let v = (size[bi] * d[bi * m + x] + size[bj] * d[bj * m + x]) / (size[bi] + size[bj]);
+                let v =
+                    (size[bi] * d[bi * m + x] + size[bj] * d[bj * m + x]) / (size[bi] + size[bj]);
                 d[bi * m + x] = v;
                 d[x * m + bi] = v;
             }
@@ -57,12 +58,26 @@ fn euclid_matrix(codes: &[f32], m: usize, d: usize) -> Vec<f64> {
 }
 
 /// Metaclustering of node codebooks by average-linkage HAC on Euclidean distance.
-pub fn metacluster_hac(codes: &[f32], m: usize, d: usize, k: usize) -> Result<Vec<u32>, ClusterError> {
+pub fn metacluster_hac(
+    codes: &[f32],
+    m: usize,
+    d: usize,
+    k: usize,
+) -> Result<Vec<u32>, ClusterError> {
     check_data(codes, m, d)?;
     if k == 0 {
         return Err(ClusterError::InvalidParam("k must be at least 1".into()));
     }
     Ok(hac_average(&euclid_matrix(codes, m, d), m, k))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConsensusParams {
+    pub k: usize,
+    pub reps: usize,
+    /// Fraction of nodes drawn per resample, in `(0, 1]` (ConsensusClusterPlus uses 0.8-0.9).
+    pub fraction: f64,
+    pub seed: u64,
 }
 
 /// ConsensusClusterPlus-style metaclustering: `reps` resamples of a `fraction` of the nodes are each
@@ -72,12 +87,15 @@ pub fn metacluster_consensus(
     codes: &[f32],
     m: usize,
     d: usize,
-    k: usize,
-    reps: usize,
-    fraction: f64,
-    seed: u64,
+    params: &ConsensusParams,
     progress: Progress<'_>,
 ) -> Result<Vec<u32>, ClusterError> {
+    let ConsensusParams {
+        k,
+        reps,
+        fraction,
+        seed,
+    } = *params;
     check_data(codes, m, d)?;
     if k == 0 || reps == 0 || !(fraction > 0.0 && fraction <= 1.0) {
         return Err(ClusterError::InvalidParam(

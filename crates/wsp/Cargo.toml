@@ -1,0 +1,19 @@
+[package]
+name = "flowstate-wsp"
+description = "FlowJo .wsp and GatingML 2.0 import into the FlowState engine gate/transform model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flowstate-transform.workspace = true
+flowstate-gating.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+rand_chacha.workspace = true

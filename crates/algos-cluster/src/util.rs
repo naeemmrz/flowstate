@@ -8,7 +8,9 @@ pub(crate) fn rng(seed: u64) -> ChaCha8Rng {
 
 pub(crate) fn check_data(data: &[f32], n: usize, d: usize) -> Result<(), ClusterError> {
     if n == 0 || d == 0 {
-        return Err(ClusterError::InvalidParam("n and d must be positive".into()));
+        return Err(ClusterError::InvalidParam(
+            "n and d must be positive".into(),
+        ));
     }
     let expected = n
         .checked_mul(d)

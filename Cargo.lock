@@ -994,12 +994,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowstate-algos-cluster"
+version = "0.0.1"
+dependencies = [
+ "rand",
+ "rand_chacha",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "flowstate-algos-dr"
 version = "0.0.1"
 dependencies = [
  "flowstate-knn",
  "rand",
  "rand_chacha",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1116,6 +1128,20 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "flowstate-wsp"
+version = "0.0.1"
+dependencies = [
+ "flowstate-gating",
+ "flowstate-transform",
+ "rand",
+ "rand_chacha",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3023,6 +3049,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

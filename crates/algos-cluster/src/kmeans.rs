@@ -26,6 +26,9 @@ pub fn kmeans(
     Ok(kmeans_full(data, n, d, k, seed, max_iter, progress)?.labels)
 }
 
+/// Independent k-means++ restarts; the run with the lowest inertia wins (like scikit-learn `n_init`).
+const RESTARTS: u64 = 5;
+
 pub fn kmeans_full(
     data: &[f32],
     n: usize,
@@ -39,6 +42,34 @@ pub fn kmeans_full(
     if k == 0 {
         return Err(ClusterError::InvalidParam("k must be at least 1".into()));
     }
+    let mut best: Option<KMeans> = None;
+    for restart in 0..RESTARTS {
+        let mut sub = |f: f32| progress((restart as f32 + f) / RESTARTS as f32);
+        let run = lloyd(
+            data,
+            n,
+            d,
+            k,
+            seed.wrapping_add(restart.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            max_iter,
+            &mut sub,
+        )?;
+        if best.as_ref().is_none_or(|b| run.inertia < b.inertia) {
+            best = Some(run);
+        }
+    }
+    best.ok_or_else(|| ClusterError::InvalidParam("no restarts".into()))
+}
+
+fn lloyd(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    k: usize,
+    seed: u64,
+    max_iter: usize,
+    progress: Progress<'_>,
+) -> Result<KMeans, ClusterError> {
     let k = k.min(n);
     let mut r = rng(seed);
     let row = |i: usize| &data[i * d..(i + 1) * d];
@@ -68,10 +99,10 @@ pub fn kmeans_full(
             (0..n).find(|i| !chosen.contains(i)).unwrap_or(0)
         };
         chosen.push(next);
-        for i in 0..n {
+        for (i, m) in mind.iter_mut().enumerate() {
             let dd = sqdist(row(i), row(next)) as f64;
-            if dd < mind[i] {
-                mind[i] = dd;
+            if dd < *m {
+                *m = dd;
             }
         }
     }
@@ -83,7 +114,7 @@ pub fn kmeans_full(
         tick(progress, it as f32 / max_iter.max(1) as f32)?;
         let mut changed = 0usize;
         let mut dist_to_center = vec![0f32; n];
-        for i in 0..n {
+        for (i, slot) in labels.iter_mut().enumerate() {
             let x = row(i);
             let (mut best, mut bd) = (0usize, f32::INFINITY);
             for c in 0..k {
@@ -93,8 +124,8 @@ pub fn kmeans_full(
                     best = c;
                 }
             }
-            if labels[i] != best as u32 {
-                labels[i] = best as u32;
+            if *slot != best as u32 {
+                *slot = best as u32;
                 changed += 1;
             }
             dist_to_center[i] = bd;
@@ -104,8 +135,8 @@ pub fn kmeans_full(
         }
         let mut sums = vec![0f64; k * d];
         let mut counts = vec![0usize; k];
-        for i in 0..n {
-            let c = labels[i] as usize;
+        for (i, &lab) in labels.iter().enumerate() {
+            let c = lab as usize;
             counts[c] += 1;
             for (s, v) in sums[c * d..(c + 1) * d].iter_mut().zip(row(i)) {
                 *s += *v as f64;
@@ -131,7 +162,12 @@ pub fn kmeans_full(
         }
     }
     let inertia = (0..n)
-        .map(|i| sqdist(row(i), &centers[labels[i] as usize * d..(labels[i] as usize + 1) * d]) as f64)
+        .map(|i| {
+            sqdist(
+                row(i),
+                &centers[labels[i] as usize * d..(labels[i] as usize + 1) * d],
+            ) as f64
+        })
         .sum();
     tick(progress, 1.0)?;
     Ok(KMeans {

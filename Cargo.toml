@@ -24,7 +24,9 @@ flowstate-compensation = { path = "crates/compensation" }
 flowstate-algos-cluster = { path = "crates/algos-cluster" }
 flowstate-knn = { path = "crates/knn" }
 flowstate-algos-dr = { path = "crates/algos-dr" }
+flowstate-wsp = { path = "crates/wsp" }
 # external
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

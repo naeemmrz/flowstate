@@ -15,7 +15,7 @@ pub struct Pca {
 
 /// Cyclic Jacobi eigendecomposition of a symmetric `d x d` matrix. Returns (eigenvalues, eigenvectors as
 /// columns of a row-major matrix). Deterministic and accurate to ~1e-12 for the sizes used here.
-fn jacobi_eigen(mut a: Vec<f64>, d: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn jacobi_eigen(mut a: Vec<f64>, d: usize) -> (Vec<f64>, Vec<f64>) {
     let mut v = vec![0.0; d * d];
     for i in 0..d {
         v[i * d + i] = 1.0;

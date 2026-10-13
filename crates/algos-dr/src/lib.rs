@@ -54,3 +54,65 @@ pub(crate) fn uniform(rng: &mut rand_chacha::ChaCha8Rng) -> f64 {
 
 #[cfg(test)]
 pub(crate) mod testutil;
+
+#[cfg(test)]
+mod quality {
+    use super::*;
+    use crate::testutil::{blobs, silhouette, trustworthiness};
+
+    const N: usize = 3000;
+    const D: usize = 10;
+
+    fn run_umap(seed: u64) -> Vec<f32> {
+        let (x, _) = blobs(N, D, 3, 11);
+        let p = UmapParams { seed, ..UmapParams::default() };
+        umap(&x, N, D, &p, &mut |_| true).unwrap()
+    }
+
+    #[test]
+    fn umap_separates_clusters_and_preserves_neighbours() {
+        let (x, labels) = blobs(N, D, 3, 11);
+        let y = run_umap(1);
+        assert!(silhouette(&y, &labels, 3) > 0.5);
+        assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
+    }
+
+    #[test]
+    fn tsne_separates_clusters_and_preserves_neighbours() {
+        let (x, labels) = blobs(N, D, 3, 11);
+        let p = TsneParams { n_iter: 500, ..TsneParams::default() };
+        let y = tsne(&x, N, D, &p, &mut |_| true).unwrap();
+        assert!(silhouette(&y, &labels, 3) > 0.5);
+        assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
+    }
+
+    #[test]
+    fn optsne_schedule_also_works() {
+        let (x, labels) = blobs(N, D, 3, 11);
+        let p = TsneParams { n_iter: 500, schedule: Schedule::OptSne, ..TsneParams::default() };
+        let y = tsne(&x, N, D, &p, &mut |_| true).unwrap();
+        eprintln!("OPT sil {} trust {}", silhouette(&y, &labels, 3), trustworthiness(&x, D, &y, N, 10));
+        assert!(silhouette(&y, &labels, 3) > 0.5);
+        assert!(trustworthiness(&x, D, &y, N, 10) >= 0.9);
+    }
+
+    #[test]
+    fn deterministic_and_cancellable() {
+        assert_eq!(run_umap(3), run_umap(3));
+        let (x, _) = blobs(300, D, 3, 5);
+        let mut calls = 0;
+        let r = tsne(&x, 300, D, &TsneParams::default(), &mut |_| {
+            calls += 1;
+            calls < 3
+        });
+        assert_eq!(r, Err(DrError::Cancelled));
+        let r = umap(&x, 300, D, &UmapParams::default(), &mut |_| false);
+        assert_eq!(r, Err(DrError::Cancelled));
+    }
+
+    #[test]
+    fn ab_matches_reference_values() {
+        let (a, b) = fit_ab(1.0, 0.1);
+        assert!((a - 1.577).abs() < 0.02 && (b - 0.895).abs() < 0.01, "{a} {b}");
+    }
+}

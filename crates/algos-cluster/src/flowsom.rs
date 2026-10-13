@@ -1,4 +1,4 @@
-use crate::hac::{metacluster_consensus, metacluster_hac};
+use crate::hac::{ConsensusParams, metacluster_consensus, metacluster_hac};
 use crate::util::{check_data, rng, sqdist, tick};
 use crate::{ClusterError, Progress};
 use rand::Rng;
@@ -67,7 +67,13 @@ impl FlowSom {
         seed: u64,
         progress: Progress<'_>,
     ) -> Result<Vec<u32>, ClusterError> {
-        metacluster_consensus(&self.codes, self.n_nodes(), self.d, k, reps, 0.9, seed, progress)
+        let params = ConsensusParams {
+            k,
+            reps,
+            fraction: 0.9,
+            seed,
+        };
+        metacluster_consensus(&self.codes, self.n_nodes(), self.d, &params, progress)
     }
 
     /// Metacluster label of every event given per-node metacluster labels.
@@ -95,7 +101,9 @@ pub fn flowsom(
     check_data(data, n, d)?;
     let (xdim, ydim) = (params.xdim, params.ydim);
     if xdim == 0 || ydim == 0 || params.rlen == 0 {
-        return Err(ClusterError::InvalidParam("xdim, ydim and rlen must be positive".into()));
+        return Err(ClusterError::InvalidParam(
+            "xdim, ydim and rlen must be positive".into(),
+        ));
     }
     let m = xdim * ydim;
     let mut r = rng(seed);
@@ -169,7 +177,7 @@ pub fn flowsom(
     // Final assignment and counts.
     let mut assignments = vec![0u32; n];
     let mut counts = vec![0u32; m];
-    for i in 0..n {
+    for (i, slot) in assignments.iter_mut().enumerate() {
         let x = row(i);
         let (mut w, mut bd) = (0usize, f32::INFINITY);
         for c in 0..m {
@@ -179,7 +187,7 @@ pub fn flowsom(
                 w = c;
             }
         }
-        assignments[i] = w as u32;
+        *slot = w as u32;
         counts[w] += 1;
     }
 
@@ -202,13 +210,14 @@ fn prim_mst(codes: &[f32], m: usize, d: usize) -> Vec<MstEdge> {
     if m < 2 {
         return Vec::new();
     }
-    let dist = |a: usize, b: usize| sqdist(&codes[a * d..(a + 1) * d], &codes[b * d..(b + 1) * d]).sqrt();
+    let dist =
+        |a: usize, b: usize| sqdist(&codes[a * d..(a + 1) * d], &codes[b * d..(b + 1) * d]).sqrt();
     let mut in_tree = vec![false; m];
     let mut best = vec![f32::INFINITY; m];
     let mut from = vec![0usize; m];
     in_tree[0] = true;
-    for j in 1..m {
-        best[j] = dist(0, j);
+    for (j, b) in best.iter_mut().enumerate().skip(1) {
+        *b = dist(0, j);
     }
     let mut edges = Vec::with_capacity(m - 1);
     for _ in 1..m {
@@ -292,7 +301,11 @@ fn mst_layout(mst: &[MstEdge], m: usize, xdim: usize) -> Vec<[f32; 2]> {
         .map(|p| {
             let norm = |a: usize| {
                 let span = hi[a] - lo[a];
-                if span > 0.0 { ((p[a] - lo[a]) / span) as f32 } else { 0.5 }
+                if span > 0.0 {
+                    ((p[a] - lo[a]) / span) as f32
+                } else {
+                    0.5
+                }
             };
             [norm(0), norm(1)]
         })

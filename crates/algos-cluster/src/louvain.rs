@@ -30,7 +30,7 @@ impl Graph {
                 canon.push((b, a, w));
             }
         }
-        canon.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+        canon.sort_by_key(|x| (x.0, x.1));
         let mut merged: Vec<(u32, u32, f64)> = Vec::with_capacity(canon.len());
         for e in canon {
             match merged.last_mut() {
@@ -135,12 +135,13 @@ fn local_move(g: &Graph, gamma: f64, order: &[usize]) -> (Vec<u32>, bool) {
                 w_to[cj] += w;
             }
             tot[ci] -= deg[i];
-            let score = |c: usize, w_to: &[f64], tot: &[f64]| w_to[c] - gamma * tot[c] * deg[i] / m2;
+            let score =
+                |c: usize, w_to: &[f64], tot: &[f64]| w_to[c] - gamma * tot[c] * deg[i] / m2;
             let mut best = ci;
             let mut best_score = score(ci, &w_to, &tot);
             for &c in &touched {
                 let s = score(c, &w_to, &tot);
-                if s > best_score + 1e-12 || (s > best_score - 1e-12 && s > best_score && c < best) {
+                if s > best_score + 1e-12 {
                     best_score = s;
                     best = c;
                 }
@@ -202,7 +203,9 @@ pub fn louvain(
     progress: Progress<'_>,
 ) -> Result<(Vec<u32>, f64), ClusterError> {
     if !(gamma > 0.0 && gamma.is_finite()) {
-        return Err(ClusterError::InvalidParam("resolution must be positive".into()));
+        return Err(ClusterError::InvalidParam(
+            "resolution must be positive".into(),
+        ));
     }
     let mut r = rng(seed);
     let mut cur = g.clone();

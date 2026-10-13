@@ -12,7 +12,6 @@ def mk(k,fsc,ssc,hi):
 parts=[mk(18000,95000,45000,[0,1]),mk(9000,95000,45000,[0,2]),mk(7000,100000,50000,[3]),mk(6000,120000,90000,[4]),mk(5000,160000,150000,[]),mk(5000,60000,25000,[])]
 X=np.vstack(parts)[:n].astype("<f4"); rng.shuffle(X)
 X[:,[0,1]]=np.clip(X[:,[0,1]],0,262143)
-X=np.c_[X,10**(rng.normal(3.0,.3,len(X)))].astype("<f4")
 kw={"$BEGINANALYSIS":"0","$ENDANALYSIS":"0","$BEGINSTEXT":"0","$ENDSTEXT":"0","$BYTEORD":"1,2,3,4","$DATATYPE":"F","$MODE":"L","$NEXTDATA":"0","$PAR":str(len(names)),"$TOT":str(len(X)),"$CYT":"Synthetic","$FIL":"demo_pbmc.fcs"}
 for i,nm in enumerate(names,1): kw.update({f"$P{i}N":nm,f"$P{i}S":nm,f"$P{i}B":"32",f"$P{i}E":"0,0",f"$P{i}R":"262144"})
 def text(b,e): 

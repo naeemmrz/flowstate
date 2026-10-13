@@ -19,7 +19,7 @@ mod util;
 
 pub use error::ClusterError;
 pub use flowsom::{FlowSom, FlowSomParams, MstEdge, flowsom};
-pub use hac::{hac_average, metacluster_consensus, metacluster_hac};
+pub use hac::{ConsensusParams, hac_average, metacluster_consensus, metacluster_hac};
 pub use kmeans::{KMeans, kmeans, kmeans_full};
 pub use knn::knn_brute;
 pub use louvain::{Graph, louvain, modularity};
