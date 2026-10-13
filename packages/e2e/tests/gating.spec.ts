@@ -8,7 +8,7 @@ async function loadDemo(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Gating' }).click()
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
 }
 
 /** Pixel position inside the plot for a fraction (0..1) of each axis range; y=0 is the bottom. */

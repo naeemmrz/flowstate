@@ -13,7 +13,7 @@ test('run QC, read the report, gate good events and see the gate in Gating', asy
     timeout: 30_000,
   })
 
-  await page.getByRole('button', { name: 'QC dashboard' }).click()
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
   await expect(page.getByRole('main', { name: 'QC & CyTOF' })).toBeVisible()
   await page.getByRole('button', { name: /Run QC on demo_pbmc/ }).click()
   await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 60_000 })
@@ -37,7 +37,7 @@ test('CyTOF tools fail clearly on a non-CyTOF file and never crash the app', asy
   await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
     timeout: 30_000,
   })
-  await page.getByRole('button', { name: 'QC dashboard' }).click()
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
   await page.getByRole('tab', { name: /CyTOF tools/ }).click()
   await expect(page.getByRole('tab', { name: 'Bead normalisation' })).toBeVisible()
   await page.getByRole('button', { name: /Normalise demo_pbmc/ }).click()

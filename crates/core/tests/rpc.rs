@@ -243,3 +243,24 @@ fn wsp_import_and_cytof_calls_respond() {
     let e = s.call("bead_normalize", &json!({"sample":id}).to_string(), &[]);
     assert!(e.is_err());
 }
+
+#[test]
+fn gates_on_missing_parameters_count_zero_instead_of_failing() {
+    let mut s = Session::new();
+    let (info, _) = call(
+        &mut s,
+        "load_fcs",
+        json!({"name":"m"}),
+        &fixture("fortessa_fcs30.fcs"),
+    );
+    let id = info["id"].as_str().unwrap();
+    let lin = json!({"type":"linear"});
+    let fsc = info["params"][0]["name"].as_str().unwrap();
+    let gates = json!([
+        {"id":"a","name":"a","parent":null,"dims":[{"param":fsc,"transform":lin}],"shape":{"kind":"range","x":[null,null]}},
+        {"id":"b","name":"b","parent":null,"dims":[{"param":"UMAP_1","transform":lin}],"shape":{"kind":"range","x":[0.0,1.0]}}
+    ]);
+    let (ev, _) = call(&mut s, "evaluate", json!({"sample":id,"gates":gates}), &[]);
+    assert!(ev["counts"]["a"].as_u64().unwrap() > 0);
+    assert_eq!(ev["counts"]["b"].as_u64().unwrap(), 0);
+}

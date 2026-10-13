@@ -74,6 +74,8 @@ pub(crate) struct Caches {
     sets: Vec<(String, Arc<HashMap<String, Bitset>>)>,
     /// original columns saved before an in-place correction (bead normalisation)
     pub(crate) backups: HashMap<String, Vec<f32>>,
+    /// during gate evaluation a missing parameter reads as all-NaN (no event inside) instead of failing the whole call
+    lenient: bool,
 }
 
 pub(crate) struct Sample {
@@ -105,11 +107,12 @@ impl Source<'_> {
         if let Some(c) = self.caches.raw.get(param) {
             return Ok(c.clone());
         }
-        let col = self
-            .data
-            .frame
-            .column_by_name(param)
-            .ok_or_else(|| format!("unknown parameter {param:?}"))?;
+        let Some(col) = self.data.frame.column_by_name(param) else {
+            if self.caches.lenient {
+                return Ok(Arc::new(vec![f32::NAN; self.data.frame.n_events()]));
+            }
+            return Err(format!("unknown parameter {param:?}"));
+        };
         let a = Arc::new(col.data.clone());
         self.caches.raw.insert(param.to_string(), a.clone());
         Ok(a)
@@ -424,14 +427,16 @@ impl Session {
         if let Some((_, v)) = s.caches.sets.iter().find(|(k, _)| *k == key) {
             return Ok(v.clone());
         }
+        s.caches.lenient = true;
         let result = {
             let mut src = Source {
                 data: &s.data,
                 caches: &mut s.caches,
             };
             flowstate_gating::evaluate(gates, &mut src)
-                .map_err(|e| RpcError::new("gating", e.to_string()))?
         };
+        s.caches.lenient = false;
+        let result = result.map_err(|e| RpcError::new("gating", e.to_string()))?;
         let arc = Arc::new(result);
         s.caches.sets.push((key, arc.clone()));
         if s.caches.sets.len() > 6 {
