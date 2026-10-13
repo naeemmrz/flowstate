@@ -18,7 +18,7 @@ import {
 import { resolveView } from '../gating/lib'
 import { OKABE } from './palette'
 
-export const DEFAULT_TILE = { w: 280, h: 240 }
+export const DEFAULT_TILE = { w: 220, h: 200 }
 
 export function dimFor(doc: WorkspaceDoc, sampleId: string, p: ParamInfo | undefined): Dim {
   return {
@@ -37,7 +37,12 @@ export function plotItemFor(
   const group = doc.groups[sample.groupId]
   const view = group
     ? resolveView(doc, sample, group, population)
-    : resolveView(doc, sample, { id: '', name: '', gates: {}, gateOrder: [], views: {}, tailored: {} }, population)
+    : resolveView(
+        doc,
+        sample,
+        { id: '', name: '', gates: {}, gateOrder: [], views: {}, tailored: {} },
+        population,
+      )
   return {
     id: newId(),
     kind: 'plot',
@@ -62,7 +67,9 @@ export function overlayItemFor(
   at: { x: number; y: number },
 ): LayoutOverlayItem {
   const p = sample.params.find((q) => q.kind === 'fluor' || q.kind === 'mass') ?? sample.params[0]
-  const children = Object.values(doc.groups[sample.groupId]?.gates ?? {}).filter((g) => g.parent === population)
+  const children = Object.values(doc.groups[sample.groupId]?.gates ?? {}).filter(
+    (g) => g.parent === population,
+  )
   const pops: (string | null)[] = [population, ...children.slice(0, 2).map((g) => g.id)]
   return {
     id: newId(),
@@ -73,12 +80,27 @@ export function overlayItemFor(
     x_dim: dimFor(doc, sample.id, p),
     xRange: null,
     title: null,
-    series: pops.map((pop, i) => ({ sample: null, population: pop, color: OKABE[i % OKABE.length] as string, label: null })),
+    series: pops.map((pop, i) => ({
+      sample: null,
+      population: pop,
+      color: OKABE[i % OKABE.length] as string,
+      label: null,
+    })),
   }
 }
 
 export const textItem = (at: { x: number; y: number }, text = 'Text'): LayoutTextItem => ({
-  id: newId(), kind: 'text', x: at.x, y: at.y, w: 220, h: 28, text, fontSize: 14, bold: true, color: '#111111', align: 'left',
+  id: newId(),
+  kind: 'text',
+  x: at.x,
+  y: at.y,
+  w: 220,
+  h: 28,
+  text,
+  fontSize: 14,
+  bold: true,
+  color: '#111111',
+  align: 'left',
 })
 
 export function tableItemFor(
@@ -89,17 +111,42 @@ export function tableItemFor(
   const gates = doc.groups[sample.groupId]?.gateOrder ?? []
   const stats: LayoutStat[] = ['count', 'percent_parent']
   return {
-    id: newId(), kind: 'table', x: at.x, y: at.y, w: 320, h: 24 + 16 * Math.min(8, gates.length + 1),
-    sample: null, populations: [null, ...gates.slice(0, 8)], stats, param: null, fontSize: 8,
+    id: newId(),
+    kind: 'table',
+    x: at.x,
+    y: at.y,
+    w: 320,
+    h: 24 + 16 * Math.min(8, gates.length + 1),
+    sample: null,
+    populations: [null, ...gates.slice(0, 8)],
+    stats,
+    param: null,
+    fontSize: 8,
   }
 }
 
-export const labelItemFor = (population: string | null, at: { x: number; y: number }): LayoutLabelItem => ({
-  id: newId(), kind: 'label', x: at.x, y: at.y, w: 240, h: 30, sample: null, population, fontSize: 10,
+export const labelItemFor = (
+  population: string | null,
+  at: { x: number; y: number },
+): LayoutLabelItem => ({
+  id: newId(),
+  kind: 'label',
+  x: at.x,
+  y: at.y,
+  w: 240,
+  h: 30,
+  sample: null,
+  population,
+  fontSize: 10,
 })
 
 export function cloneItems(items: LayoutItem[], offset = 12): LayoutItem[] {
-  return items.map((it) => ({ ...structuredClone(it), id: newId(), x: it.x + offset, y: it.y + offset }))
+  return items.map((it) => ({
+    ...structuredClone(it),
+    id: newId(),
+    x: it.x + offset,
+    y: it.y + offset,
+  }))
 }
 
 /** A starter layout with one plot of the given population and a title. */

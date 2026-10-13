@@ -218,3 +218,24 @@ export const clampToPage = (b: Box, page: { width: number; height: number }): Bo
   x: Math.min(Math.max(0, b.x), Math.max(0, page.width - b.w)),
   y: Math.min(Math.max(0, b.y), Math.max(0, page.height - b.h)),
 })
+
+/** First top-left spot (scanning rows left to right, on a 12pt step) where a w by h box fits without overlapping. */
+export function findFreeSlot(
+  boxes: Box[],
+  w: number,
+  h: number,
+  page: { width: number; height: number },
+  margin = 36,
+  step = 12,
+): { x: number; y: number } {
+  const hit = (x: number, y: number) =>
+    boxes.some((b) => x < b.x + b.w + 6 && x + w + 6 > b.x && y < b.y + b.h + 6 && y + h + 6 > b.y)
+  for (let y = margin; y + h <= page.height - margin / 2; y += step) {
+    for (let x = margin; x + w <= page.width - margin / 2; x += step) {
+      if (!hit(x, y)) return { x, y }
+    }
+  }
+  // Page is full: cascade so the new item is at least visible and selectable.
+  const n = boxes.length
+  return { x: margin + (n % 8) * 14, y: margin + (n % 8) * 14 }
+}

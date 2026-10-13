@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { align, bounds, distribute, reorder, snapMove, snapResize } from './geometry'
+import { align, bounds, distribute, findFreeSlot, reorder, snapMove, snapResize } from './geometry'
 
 const page = { width: 800, height: 600 }
 const box = (x: number, y: number, w = 100, h = 80) => ({ x, y, w, h })
@@ -79,5 +79,26 @@ describe('reorder', () => {
     expect(ids(reorder(list, ['c'], 'backward'))).toBe('acbd')
     expect(ids(reorder(list, ['b', 'c'], 'forward'))).toBe('adbc')
     expect(ids(reorder(list, ['d'], 'forward'))).toBe('abcd')
+  })
+})
+
+describe('findFreeSlot', () => {
+  it('starts at the margin on an empty page', () => {
+    expect(findFreeSlot([], 200, 100, page)).toEqual({ x: 36, y: 36 })
+  })
+  it('places the next item beside, not over, existing ones', () => {
+    const first = { x: 36, y: 36, w: 280, h: 240 }
+    const p = findFreeSlot([first], 280, 240, page)
+    const overlaps =
+      p.x < first.x + first.w &&
+      p.x + 280 > first.x &&
+      p.y < first.y + first.h &&
+      p.y + 240 > first.y
+    expect(overlaps).toBe(false)
+    expect(p.x + 280).toBeLessThanOrEqual(page.width)
+  })
+  it('falls back to a cascade when the page is full', () => {
+    const full = { x: 0, y: 0, w: page.width, h: page.height }
+    expect(findFreeSlot([full], 100, 100, page).x).toBeGreaterThanOrEqual(36)
   })
 })

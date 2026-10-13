@@ -1,0 +1,208 @@
+import { type GateDoc, type LayoutDoc, pageDims, useWorkspace } from '@flowstate/state'
+import { useAtom } from 'jotai'
+import { BarChart3, ChartLine, Copy, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { treeRows } from '../gating/lib'
+import { addItem, createLayout, duplicateLayout } from './actions'
+import { activeLayoutAtom, layoutSelectionAtom } from './atoms'
+import { findFreeSlot } from './geometry'
+import { labelItemFor, overlayItemFor, plotItemFor, tableItemFor, textItem } from './items'
+import { POP_DRAG_MIME } from './PageCanvas'
+
+export function Sidebar({ layout, iter }: { layout: LayoutDoc | null; iter: string | null }) {
+  const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const [, setActive] = useAtom(activeLayoutAtom)
+  const [, setSelection] = useAtom(layoutSelectionAtom)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const sample = iter ? doc.samples[iter] : undefined
+  const group = layout ? doc.groups[layout.groupId] : undefined
+  const gates = useMemo(
+    () =>
+      group
+        ? group.gateOrder.flatMap((id) => (group.gates[id] ? [group.gates[id] as GateDoc] : []))
+        : [],
+    [group],
+  )
+  const rows = useMemo(() => treeRows(gates, new Set()), [gates])
+
+  const add = (make: () => import('@flowstate/state').LayoutItem) => {
+    if (!layout) return
+    const made = make()
+    const pos = findFreeSlot(layout.items, made.w, made.h, pageDims(layout.page))
+    const item = { ...made, ...pos }
+    addItem(layout, item)
+    setSelection([item.id])
+  }
+
+  return (
+    <aside className="fs-lay-side" aria-label="Layout tools">
+      <section>
+        <header className="fs-lay-sec">
+          <span>Layouts</span>
+          <button
+            type="button"
+            className="fs-lay-iconbtn"
+            title="New layout"
+            aria-label="New layout"
+            data-testid="layout-new"
+            onClick={() => {
+              const l = createLayout(
+                `Layout ${doc.layoutOrder.length + 1}`,
+                layout?.groupId ?? sample?.groupId ?? doc.groupOrder[0] ?? '',
+              )
+              setActive(l.id)
+              setSelection([])
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        </header>
+        <ul className="fs-lay-list">
+          {doc.layoutOrder.map((id) => {
+            const l = doc.layouts[id]
+            if (!l) return null
+            return (
+              <li key={id} className={layout?.id === id ? 'is-active' : ''}>
+                {renaming === id ? (
+                  <input
+                    // biome-ignore lint/a11y/noAutofocus: inline rename opens on double-click and must take focus
+                    autoFocus
+                    defaultValue={l.name}
+                    aria-label="Layout name"
+                    onBlur={(e) => {
+                      dispatch({
+                        type: 'updateLayout',
+                        id,
+                        patch: { name: e.currentTarget.value.trim() || l.name },
+                      })
+                      setRenaming(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                      if (e.key === 'Escape') setRenaming(null)
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="fs-lay-listbtn"
+                    onClick={() => {
+                      setActive(id)
+                      setSelection([])
+                    }}
+                    onDoubleClick={() => setRenaming(id)}
+                  >
+                    {l.name}
+                  </button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        {layout && (
+          <div className="fs-lay-row">
+            <button
+              type="button"
+              className="fs-lay-btn"
+              onClick={() => {
+                const c = duplicateLayout(layout)
+                setActive(c.id)
+              }}
+            >
+              <Copy size={13} /> Duplicate
+            </button>
+            <button
+              type="button"
+              className="fs-lay-btn"
+              onClick={() => {
+                dispatch({ type: 'removeLayout', id: layout.id })
+                setActive(null)
+              }}
+            >
+              <Trash2 size={13} /> Delete
+            </button>
+          </div>
+        )}
+      </section>
+
+      {layout && sample && (
+        <>
+          <section>
+            <header className="fs-lay-sec">Add to page</header>
+            <div className="fs-lay-grid">
+              <button
+                type="button"
+                className="fs-lay-btn"
+                data-testid="layout-add-plot"
+                onClick={() => add(() => plotItemFor(doc, sample, null, { x: 0, y: 0 }))}
+              >
+                <ChartLine size={13} /> Plot
+              </button>
+              <button
+                type="button"
+                className="fs-lay-btn"
+                onClick={() => add(() => overlayItemFor(doc, sample, null, { x: 0, y: 0 }))}
+              >
+                <BarChart3 size={13} /> Overlay
+              </button>
+              <button
+                type="button"
+                className="fs-lay-btn"
+                onClick={() => add(() => textItem({ x: 0, y: 0 }))}
+              >
+                <Type size={13} /> Text
+              </button>
+              <button
+                type="button"
+                className="fs-lay-btn"
+                onClick={() => add(() => tableItemFor(doc, sample, { x: 0, y: 0 }))}
+              >
+                <Table2 size={13} /> Table
+              </button>
+              <button
+                type="button"
+                className="fs-lay-btn"
+                onClick={() => add(() => labelItemFor(null, { x: 0, y: 0 }))}
+              >
+                <Tag size={13} /> Label
+              </button>
+            </div>
+          </section>
+          <section className="fs-lay-pops">
+            <header className="fs-lay-sec">Populations</header>
+            <p className="fs-hint">Drag a population onto the page to add its plot.</p>
+            <ul className="fs-lay-list" aria-label="Populations">
+              <li>
+                <PopRow label="All events" pop={null} depth={0} />
+              </li>
+              {rows.map(({ gate, depth }) => (
+                <li key={gate.id}>
+                  <PopRow label={gate.name} pop={gate.id} depth={depth + 1} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </aside>
+  )
+}
+
+function PopRow({ label, pop, depth }: { label: string; pop: string | null; depth: number }) {
+  return (
+    <button
+      type="button"
+      className="fs-lay-pop"
+      draggable
+      style={{ paddingLeft: 8 + depth * 12 }}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(POP_DRAG_MIME, JSON.stringify({ pop }))
+        e.dataTransfer.effectAllowed = 'copy'
+      }}
+      title="Drag onto the page"
+    >
+      {label}
+    </button>
+  )
+}

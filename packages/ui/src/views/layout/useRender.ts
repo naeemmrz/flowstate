@@ -65,7 +65,11 @@ export function usePageSvg(
   latest.current = { env, layout, sampleId }
   const key =
     env && layout && sampleId
-      ? JSON.stringify([layout.items.map((i) => itemRenderKey(env, layout, i, sampleId)), layout.page, sampleId])
+      ? JSON.stringify([
+          layout.items.map((i) => itemRenderKey(env, layout, i, sampleId)),
+          layout.page,
+          sampleId,
+        ])
       : ''
   useEffect(() => {
     if (!key) return

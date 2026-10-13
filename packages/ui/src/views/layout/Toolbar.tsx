@@ -1,0 +1,328 @@
+import { type LayoutDoc, type PageSizeName, pageDims, useWorkspace } from '@flowstate/state'
+import { useAtom } from 'jotai'
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  BringToFront,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  SendToBack,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'
+import { type ComponentType, useState } from 'react'
+import type { RenderEnv } from '../../export'
+import { cancelExport, type ExportKind, moveItemsTo, runExport, zOrder } from './actions'
+import { exportStateAtom, layoutSelectionAtom, zoomAtom } from './atoms'
+import { type AlignMode, align, distribute } from './geometry'
+
+const ALIGN: { mode: AlignMode; label: string; Icon: ComponentType<{ size?: number }> }[] = [
+  { mode: 'left', label: 'Align left', Icon: AlignStartVertical },
+  { mode: 'center', label: 'Align centres horizontally', Icon: AlignCenterVertical },
+  { mode: 'right', label: 'Align right', Icon: AlignEndVertical },
+  { mode: 'top', label: 'Align top', Icon: AlignStartHorizontal },
+  { mode: 'middle', label: 'Align middles vertically', Icon: AlignCenterHorizontal },
+  { mode: 'bottom', label: 'Align bottom', Icon: AlignEndHorizontal },
+]
+
+const EXPORTS: { kind: ExportKind; label: string; id: string }[] = [
+  { kind: 'pdf', label: 'This page as PDF', id: 'export-pdf' },
+  { kind: 'svg', label: 'This page as SVG', id: 'export-svg' },
+  { kind: 'png', label: 'This page as PNG', id: 'export-png' },
+  { kind: 'copy', label: 'Copy page as PNG', id: 'export-copy' },
+  { kind: 'pdf-all', label: 'All samples as one PDF', id: 'export-pdf-all' },
+  { kind: 'png-all', label: 'All samples as PNG zip', id: 'export-png-all' },
+]
+
+const SIZES: { v: PageSizeName; label: string }[] = [
+  { v: 'a4', label: 'A4' },
+  { v: 'letter', label: 'Letter' },
+  { v: '16:9', label: '16:9 slide' },
+  { v: 'custom', label: 'Custom' },
+]
+
+export function LayoutToolbar({
+  layout,
+  env,
+  iter,
+  setIter,
+  sampleIds,
+  onFit,
+}: {
+  layout: LayoutDoc
+  env: RenderEnv | null
+  iter: string
+  setIter: (id: string) => void
+  sampleIds: string[]
+  onFit: () => void
+}) {
+  const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const [selection] = useAtom(layoutSelectionAtom)
+  const [zoom, setZoom] = useAtom(zoomAtom)
+  const [exp, setExp] = useAtom(exportStateAtom)
+  const [menu, setMenu] = useState(false)
+  const idx = sampleIds.indexOf(iter)
+  const dims = pageDims(layout.page)
+  const sel = layout.items.filter((i) => selection.includes(i.id))
+  const asItems = sel.map((i) => ({ id: i.id, box: { x: i.x, y: i.y, w: i.w, h: i.h } }))
+
+  const setPage = (patch: Partial<LayoutDoc['page']>) => {
+    const page = { ...layout.page, ...patch }
+    const d = pageDims(page)
+    dispatch({
+      type: 'updateLayout',
+      id: layout.id,
+      patch: { page: { ...page, width: d.width, height: d.height } },
+    })
+  }
+  const go = (d: number) => {
+    const n = sampleIds.length
+    if (n > 0) setIter(sampleIds[(idx + d + n) % n] as string)
+  }
+
+  return (
+    <div className="fs-lay-toolbar" role="toolbar" aria-label="Layout toolbar">
+      <fieldset className="fs-lay-group" aria-label="Sample iteration">
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          onClick={() => go(-1)}
+          aria-label="Previous sample"
+          disabled={sampleIds.length < 2}
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <select
+          aria-label="Sample"
+          value={iter}
+          onChange={(e) => setIter(e.target.value)}
+          data-testid="layout-sample"
+        >
+          {sampleIds.map((id) => (
+            <option key={id} value={id}>
+              {doc.samples[id]?.name ?? id}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          onClick={() => go(1)}
+          aria-label="Next sample"
+          disabled={sampleIds.length < 2}
+        >
+          <ChevronRight size={15} />
+        </button>
+        <span className="fs-lay-muted fs-num">
+          {idx + 1}/{sampleIds.length}
+        </span>
+      </fieldset>
+
+      <fieldset className="fs-lay-group" aria-label="Page">
+        <select
+          aria-label="Page size"
+          value={layout.page.size}
+          onChange={(e) => setPage({ size: e.target.value as PageSizeName })}
+        >
+          {SIZES.map((s) => (
+            <option key={s.v} value={s.v}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Orientation"
+          value={layout.page.orientation}
+          onChange={(e) => setPage({ orientation: e.target.value as 'landscape' | 'portrait' })}
+          disabled={layout.page.size === 'custom'}
+        >
+          <option value="landscape">Landscape</option>
+          <option value="portrait">Portrait</option>
+        </select>
+        <span className="fs-lay-muted fs-num">
+          {Math.round(dims.width)}×{Math.round(dims.height)} pt
+        </span>
+      </fieldset>
+
+      <fieldset className="fs-lay-group" aria-label="Arrange">
+        {ALIGN.map(({ mode, label, Icon }) => (
+          <button
+            key={mode}
+            type="button"
+            className="fs-lay-iconbtn"
+            title={label}
+            aria-label={label}
+            disabled={sel.length < 2}
+            onClick={() => moveItemsTo(layout, align(asItems, mode))}
+          >
+            <Icon size={15} />
+          </button>
+        ))}
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Distribute horizontally"
+          aria-label="Distribute horizontally"
+          disabled={sel.length < 3}
+          onClick={() => moveItemsTo(layout, distribute(asItems, 'h'))}
+        >
+          <AlignHorizontalSpaceAround size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Distribute vertically"
+          aria-label="Distribute vertically"
+          disabled={sel.length < 3}
+          onClick={() => moveItemsTo(layout, distribute(asItems, 'v'))}
+        >
+          <AlignVerticalSpaceAround size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Bring to front"
+          aria-label="Bring to front"
+          disabled={sel.length === 0}
+          onClick={() => zOrder(layout, selection, 'front')}
+        >
+          <BringToFront size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Bring forward"
+          aria-label="Bring forward"
+          disabled={sel.length === 0}
+          onClick={() => zOrder(layout, selection, 'forward')}
+        >
+          <ChevronRight size={15} style={{ transform: 'rotate(-90deg)' }} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Send backward"
+          aria-label="Send backward"
+          disabled={sel.length === 0}
+          onClick={() => zOrder(layout, selection, 'backward')}
+        >
+          <ChevronRight size={15} style={{ transform: 'rotate(90deg)' }} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title="Send to back"
+          aria-label="Send to back"
+          disabled={sel.length === 0}
+          onClick={() => zOrder(layout, selection, 'back')}
+        >
+          <SendToBack size={15} />
+        </button>
+      </fieldset>
+
+      <fieldset className="fs-lay-group" aria-label="Zoom">
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          aria-label="Zoom out"
+          onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.1).toFixed(2)))}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-btn fs-num"
+          aria-label="Reset zoom"
+          onClick={() => setZoom(1)}
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button type="button" className="fs-lay-btn" aria-label="Fit page to width" onClick={onFit}>
+          Fit
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          aria-label="Zoom in"
+          onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.1).toFixed(2)))}
+        >
+          <ZoomIn size={15} />
+        </button>
+      </fieldset>
+
+      <div className="fs-lay-group fs-lay-export">
+        <button
+          type="button"
+          className="fs-lay-btn fs-lay-primary"
+          data-testid="layout-export"
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          disabled={!env}
+          onClick={() => setMenu((m) => !m)}
+        >
+          <Download size={14} /> Export <ChevronDown size={13} />
+        </button>
+        {menu && (
+          <div className="fs-lay-menu" role="menu">
+            {EXPORTS.map((e) => (
+              <button
+                key={e.kind}
+                type="button"
+                role="menuitem"
+                data-testid={e.id}
+                onClick={() => {
+                  setMenu(false)
+                  if (env) void runExport(e.kind, env, layout, iter, sampleIds, setExp)
+                }}
+              >
+                {e.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {(exp.busy || exp.error || exp.label) && (
+        <div
+          className="fs-lay-progress"
+          role="status"
+          aria-live="polite"
+          data-testid="layout-export-status"
+        >
+          {exp.busy ? (
+            <>
+              <span>{exp.label}</span>
+              <progress value={exp.done} max={Math.max(1, exp.total)} />
+              <button type="button" className="fs-lay-btn" onClick={cancelExport}>
+                Cancel
+              </button>
+            </>
+          ) : exp.error ? (
+            <span className="fs-lay-error">{exp.error}</span>
+          ) : (
+            <span>{exp.label}</span>
+          )}
+          {!exp.busy && (
+            <button
+              type="button"
+              className="fs-lay-iconbtn"
+              aria-label="Dismiss"
+              onClick={() => setExp({ busy: false, label: '', done: 0, total: 0, error: null })}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

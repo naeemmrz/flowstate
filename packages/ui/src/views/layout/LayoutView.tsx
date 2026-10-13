@@ -1,8 +1,259 @@
+import { pageDims, useWorkspace } from '@flowstate/state'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { FilePlus2 } from 'lucide-react'
+import { useCallback, useEffect, useRef } from 'react'
+import { commands } from '../../commands/registry'
+import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
+import { duplicateItems, nudgeItems, removeItems, runExport } from './actions'
+import {
+  activeLayoutAtom,
+  exportStateAtom,
+  iterSampleAtom,
+  layoutSelectionAtom,
+  zoomAtom,
+} from './atoms'
+import { layoutFromPlot } from './items'
+import './layout.css'
+import { PageCanvas } from './PageCanvas'
+import { Sidebar } from './Sidebar'
+import { LayoutToolbar } from './Toolbar'
+import { useActive } from './useActive'
+import { usePageSvg, useRenderEnv } from './useRender'
+
 export function LayoutView() {
+  const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const setView = useSetAtom(viewAtom)
+  const setActiveId = useSetAtom(activeLayoutAtom)
+  const [selection, setSelection] = useAtom(layoutSelectionAtom)
+  const setIter = useSetAtom(iterSampleAtom)
+  const [zoom, setZoom] = useAtom(zoomAtom)
+  const scroller = useRef<HTMLDivElement>(null)
+  const setExp = useSetAtom(exportStateAtom)
+  const selSample = useAtomValue(selectedSampleAtom)
+  const selPop = useAtomValue(selectedPopAtom)
+  const env = useRenderEnv(2)
+  const thumbEnv = useRenderEnv(1)
+
+  const { layout, sampleIds, iter, sample } = useActive()
+  const next =
+    iter && sampleIds.length > 1
+      ? (sampleIds[(sampleIds.indexOf(iter) + 1) % sampleIds.length] ?? null)
+      : null
+  const nextSvg = usePageSvg(thumbEnv, layout, next, 700)
+
+  const pageW = layout ? pageDims(layout.page).width : 0
+  const layoutId = layout?.id ?? null
+  const fitToWidth = useCallback(() => {
+    const el = scroller.current
+    if (!el || pageW <= 0) return
+    setZoom(Math.min(1.5, Math.max(0.3, +((el.clientWidth - 56) / pageW).toFixed(2))))
+  }, [pageW, setZoom])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fitToWidth once per layout, not on every page-size edit
+  useEffect(() => {
+    if (layoutId) fitToWidth()
+  }, [layoutId])
+
+  // Selection never outlives the items it points at.
+  useEffect(() => {
+    if (!layout) return
+    const ids = new Set(layout.items.map((i) => i.id))
+    if (selection.some((s) => !ids.has(s))) setSelection(selection.filter((s) => ids.has(s)))
+  }, [layout, selection, setSelection])
+
+  const S = useRef({ layout, selection, iter, env, sampleIds })
+  S.current = { layout, selection, iter, env, sampleIds }
+
+  useEffect(() => {
+    const need = () => !!S.current.layout && S.current.selection.length > 0
+    const nudge = (dx: number, dy: number) => () => {
+      const { layout: l, selection: sel } = S.current
+      if (l) nudgeItems(l, sel, dx, dy)
+    }
+    const exp = (kind: Parameters<typeof runExport>[0], title: string) => ({
+      id: `layout.export.${kind}`,
+      title,
+      group: 'Workspace' as const,
+      when: () => !!S.current.layout && !!S.current.env && !!S.current.iter,
+      run: () => {
+        const { layout: l, env: e, iter: i, sampleIds: ids } = S.current
+        if (l && e && i) void runExport(kind, e, l, i, ids, setExp)
+      },
+    })
+    return commands.registerAll([
+      {
+        id: 'layout.duplicate',
+        title: 'Duplicate selected layout items',
+        group: 'Workspace',
+        shortcut: 'mod+d',
+        when: need,
+        run: () => {
+          const { layout: l, selection: sel } = S.current
+          if (l) setSelection(duplicateItems(l, sel))
+        },
+      },
+      {
+        id: 'layout.selectAll',
+        title: 'Select all layout items',
+        group: 'Workspace',
+        shortcut: 'mod+a',
+        when: () => !!S.current.layout,
+        run: () => setSelection((S.current.layout?.items ?? []).map((i) => i.id)),
+      },
+      ...(['delete', 'backspace'] as const).map((k) => ({
+        id: `layout.delete.${k}`,
+        title: 'Delete selected layout items',
+        group: 'Workspace' as const,
+        shortcut: k,
+        when: need,
+        run: () => {
+          const { layout: l, selection: sel } = S.current
+          if (l) removeItems(l, sel)
+        },
+      })),
+      ...(
+        [
+          ['arrowleft', -1, 0],
+          ['arrowright', 1, 0],
+          ['arrowup', 0, -1],
+          ['arrowdown', 0, 1],
+        ] as const
+      ).flatMap(([k, dx, dy]) => [
+        {
+          id: `layout.nudge.${k}`,
+          title: `Nudge selection ${k.replace('arrow', '')}`,
+          group: 'Workspace' as const,
+          shortcut: k,
+          when: need,
+          run: nudge(dx, dy),
+        },
+        {
+          id: `layout.nudge10.${k}`,
+          title: `Nudge selection ${k.replace('arrow', '')} by 10`,
+          group: 'Workspace' as const,
+          shortcut: `shift+${k}`,
+          when: need,
+          run: nudge(dx * 10, dy * 10),
+        },
+      ]),
+      {
+        id: 'layout.sample.prev',
+        title: 'Layout: previous sample',
+        group: 'Workspace',
+        shortcut: 'mod+[',
+        when: () => S.current.sampleIds.length > 1,
+        run: () => step(-1),
+      },
+      {
+        id: 'layout.sample.next',
+        title: 'Layout: next sample',
+        group: 'Workspace',
+        shortcut: 'mod+]',
+        when: () => S.current.sampleIds.length > 1,
+        run: () => step(1),
+      },
+      exp('pdf', 'Layout: export page as PDF'),
+      exp('svg', 'Layout: export page as SVG'),
+      exp('png', 'Layout: export page as PNG'),
+      exp('pdf-all', 'Layout: export all samples as one PDF'),
+      exp('png-all', 'Layout: export all samples as PNG zip'),
+    ])
+    function step(d: number) {
+      const { sampleIds: ids, iter: cur } = S.current
+      if (!cur || ids.length === 0) return
+      setIter(ids[(ids.indexOf(cur) + d + ids.length) % ids.length] as string)
+    }
+  }, [setSelection, setIter, setExp])
+
+  const createFromGating = () => {
+    const s = (selSample && doc.samples[selSample]) || doc.samples[doc.sampleOrder[0] ?? '']
+    if (!s) return
+    const l = layoutFromPlot(
+      doc,
+      s,
+      selPop && doc.groups[s.groupId]?.gates[selPop] ? selPop : null,
+      `Layout ${doc.layoutOrder.length + 1}`,
+    )
+    dispatch({ type: 'addLayout', layout: l })
+    setActiveId(l.id)
+    setIter(s.id)
+    setSelection([])
+  }
+
+  if (doc.sampleOrder.length === 0) {
+    return (
+      <div className="fs-empty">
+        <h2>Layout editor</h2>
+        <p>
+          Import FCS files in the Workspace, gate your populations, then arrange plots into a figure
+          here.
+        </p>
+        <button
+          type="button"
+          className="fs-lay-btn fs-lay-primary"
+          onClick={() => setView('workspace')}
+        >
+          Go to Workspace
+        </button>
+      </div>
+    )
+  }
+
   return (
-    <div className="fs-empty">
-      <h2>Layout editor</h2>
-      <p>Coming in a later milestone.</p>
+    <div className="fs-lay">
+      <Sidebar layout={layout} iter={iter} />
+      <div className="fs-lay-main">
+        {!layout || !iter ? (
+          <div className="fs-empty">
+            <h2>Build a figure</h2>
+            <p>
+              A layout is a page of plots, statistics and text. It is drawn for one sample and
+              repeats for every sample in the group.
+            </p>
+            <button
+              type="button"
+              className="fs-lay-btn fs-lay-primary"
+              data-testid="layout-create"
+              onClick={createFromGating}
+            >
+              <FilePlus2 size={15} /> Create layout from current gating plot
+            </button>
+          </div>
+        ) : (
+          <>
+            <LayoutToolbar
+              layout={layout}
+              env={env}
+              iter={iter}
+              setIter={setIter}
+              sampleIds={sampleIds}
+              onFit={fitToWidth}
+            />
+            <div
+              ref={scroller}
+              className="fs-lay-scroll"
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) setSelection([])
+              }}
+            >
+              <PageCanvas layout={layout} env={env} iter={iter} zoom={zoom} sample={sample} />
+            </div>
+            {next && nextSvg && (
+              <button
+                type="button"
+                className="fs-lay-thumb"
+                title={`Next: ${doc.samples[next]?.name ?? ''}`}
+                aria-label={`Preview of next sample ${doc.samples[next]?.name ?? ''}; click to open`}
+                onClick={() => setIter(next)}
+              >
+                <span className="fs-lay-muted">Next: {doc.samples[next]?.name}</span>
+                {/* biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string */}
+                <span className="fs-lay-thumbimg" dangerouslySetInnerHTML={{ __html: nextSvg }} />
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

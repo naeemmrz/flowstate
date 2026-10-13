@@ -12,4 +12,10 @@ export interface ExportState {
   total: number
   error: string | null
 }
-export const exportStateAtom = atom<ExportState>({ busy: false, label: '', done: 0, total: 0, error: null })
+export const exportStateAtom = atom<ExportState>({
+  busy: false,
+  label: '',
+  done: 0,
+  total: 0,
+  error: null,
+})

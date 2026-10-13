@@ -381,9 +381,9 @@ export function tableSvg(p: TableSpec): string {
         fs,
       ),
     )
-    r.cells.forEach((c, i) =>
-      out.push(text(nameW + colW * (i + 1) - 3, y, c, fs, { anchor: 'end' })),
-    )
+    for (const [i, c] of r.cells.entries()) {
+      out.push(text(nameW + colW * (i + 1) - 3, y, c, fs, { anchor: 'end' }))
+    }
   })
   const bottom = rowH * (p.rows.length + 1)
   out.push(

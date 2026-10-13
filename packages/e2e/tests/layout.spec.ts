@@ -1,0 +1,173 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { expect, type Page, test } from '@playwright/test'
+
+const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
+
+async function loadDemo(page: Page, files: string[] = ['demo_pbmc.fcs']) {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  const buffer = readFileSync(DEMO)
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles(files.map((name) => ({ name, mimeType: 'application/octet-stream', buffer })))
+  await expect(page.getByText(files[0]?.replace('.fcs', '') ?? '').first()).toBeVisible({
+    timeout: 30_000,
+  })
+}
+
+async function drawGate(page: Page) {
+  await page.getByRole('button', { name: 'Gating' }).click()
+  await page.getByTestId('tool-rect').click()
+  const box = await page.getByTestId('gate-hitarea').boundingBox()
+  if (!box) throw new Error('plot not rendered')
+  const at = (fx: number, fy: number) => ({
+    x: box.x + fx * box.width,
+    y: box.y + (1 - fy) * box.height,
+  })
+  const a = at(0.27, 0.1)
+  const b = at(0.52, 0.26)
+  await page.mouse.move(a.x, a.y)
+  await page.mouse.down()
+  await page.mouse.move(b.x, b.y, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+}
+
+async function openLayout(page: Page) {
+  await page.getByRole('button', { name: 'Layout editor' }).click()
+  await page.getByTestId('layout-create').click()
+  await expect(page.getByTestId('layout-item-plot')).toBeVisible()
+}
+
+const pageSvg = (page: Page) => page.getByTestId('layout-page').locator('svg').first()
+
+async function download(page: Page, id: string) {
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    (async () => {
+      await page.getByTestId('layout-export').click()
+      await page.getByTestId(id).click()
+    })(),
+  ])
+  const path = await dl.path()
+  return { name: dl.suggestedFilename(), bytes: readFileSync(path) }
+}
+
+test.describe('layout editor', () => {
+  test('create from the gating plot, show the gate, export SVG, PNG and PDF', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await loadDemo(page)
+    await drawGate(page)
+    await openLayout(page)
+
+    // The page renders axis labels and the title token expands to the sample name.
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('FSC-A'), { timeout: 20_000 })
+      .toBe(true)
+    const html = await pageSvg(page).innerHTML()
+    expect(html).toContain('SSC-A')
+    expect(html).toContain('demo_pbmc')
+    expect(html).toContain('Gate 1') // the gate drawn in Gating shows on the figure
+
+    const svg = await download(page, 'export-svg')
+    expect(svg.name).toMatch(/\.svg$/)
+    const text = svg.bytes.toString('utf8')
+    expect(text.startsWith('<svg')).toBe(true)
+    expect(text).toContain('FSC-A')
+    expect(text).toContain('SSC-A')
+    expect(text).toContain('Gate 1')
+    // Image data is base64, which can contain any letters; only the vector markup is checked.
+    expect(text.replace(/xlink:href="data:[^"]*"/g, '')).not.toContain('NaN')
+
+    const png = await download(page, 'export-png')
+    expect(png.bytes.subarray(1, 4).toString('ascii')).toBe('PNG')
+    expect(png.bytes.length).toBeGreaterThan(5_000)
+
+    const pdf = await download(page, 'export-pdf')
+    expect(pdf.bytes.subarray(0, 5).toString('ascii')).toBe('%PDF-')
+    expect(pdf.bytes.length).toBeGreaterThan(3_000)
+    expect(errors).toEqual([])
+  })
+
+  test('drag a population on to the page, move and resize items, undo is one step', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await drawGate(page)
+    await openLayout(page)
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(1)
+
+    await page
+      .getByRole('list', { name: 'Populations' })
+      .getByText('Gate 1', { exact: true })
+      .dragTo(page.getByTestId('layout-page'), {
+        targetPosition: { x: 520, y: 120 },
+      })
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(2)
+
+    // Select the new plot and drag it: one gesture, one undo step.
+    const item = page.getByTestId('layout-item-plot').nth(1)
+    const box = await item.boundingBox()
+    if (!box) throw new Error('item missing')
+    const x0 = box.x + box.width / 2
+    const y0 = box.y + box.height / 2
+    await page.mouse.move(x0, y0)
+    await page.mouse.down()
+    await page.mouse.move(x0 - 90, y0 + 40, { steps: 8 })
+    await page.mouse.up()
+    const moved = await item.boundingBox()
+    expect(moved && Math.abs(moved.x - (box.x - 90)) < 14).toBe(true)
+    await page.keyboard.press('Control+z')
+    const back = await item.boundingBox()
+    expect(back && Math.abs(back.x - box.x) < 2).toBe(true)
+
+    // Delete removes the selected item; undo restores it.
+    await page.keyboard.press('Delete')
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(1)
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(2)
+  })
+
+  test('iterates samples and exports one PDF page per sample', async ({ page }) => {
+    await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
+    await page.getByRole('button', { name: 'Layout editor' }).click()
+    await page.getByTestId('layout-create').click()
+    await expect(page.getByTestId('layout-item-plot')).toBeVisible()
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('donor_a'), { timeout: 20_000 })
+      .toBe(true)
+
+    await page.getByRole('button', { name: 'Next sample' }).click()
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('donor_b'), { timeout: 20_000 })
+      .toBe(true)
+
+    const pdf = await download(page, 'export-pdf-all')
+    expect(pdf.bytes.subarray(0, 5).toString('ascii')).toBe('%PDF-')
+    const pages = pdf.bytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []
+    expect(pages.length).toBe(2)
+
+    const zip = await download(page, 'export-png-all')
+    expect(zip.name).toMatch(/\.zip$/)
+    expect(zip.bytes.subarray(0, 2).toString('ascii')).toBe('PK')
+  })
+
+  test('layouts survive a reload', async ({ page }) => {
+    await loadDemo(page)
+    await page.getByRole('button', { name: 'Layout editor' }).click()
+    await page.getByTestId('layout-create').click()
+    await expect(page.getByTestId('layout-item-plot')).toBeVisible()
+    await page.waitForTimeout(1500) // autosave debounce
+    await page.reload()
+    await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+    await page.getByRole('button', { name: 'Layout editor' }).click()
+    await expect(page.getByTestId('layout-item-plot')).toBeVisible({ timeout: 20_000 })
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('FSC-A'), { timeout: 30_000 })
+      .toBe(true)
+  })
+})

@@ -7,7 +7,13 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { type DragEvent, type PointerEvent as RPointerEvent, useCallback, useRef, useState } from 'react'
+import {
+  type DragEvent,
+  type PointerEvent as RPointerEvent,
+  useCallback,
+  useRef,
+  useState,
+} from 'react'
 import type { RenderEnv } from '../../export'
 import { useEngine } from '../../shell/EngineProvider'
 import { layoutSelectionAtom } from './atoms'
@@ -44,7 +50,7 @@ function ItemSvg({
     <g
       transform={`translate(${item.x} ${item.y})`}
       opacity={busy ? 0.55 : 1}
-      // The fragment is produced by our own renderer from escaped strings.
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string
       dangerouslySetInnerHTML={{ __html: html }}
     />
   )
@@ -93,13 +99,20 @@ export function PageCanvas({
     useWorkspace.getState().dispatch({ type: 'updateLayout', id: l.id, patch: { items } }, token)
   }, [])
 
-  const begin = (e: RPointerEvent, item: LayoutItem, mode: 'move' | 'resize', handle: Handle | null) => {
+  const begin = (
+    e: RPointerEvent,
+    item: LayoutItem,
+    mode: 'move' | 'resize',
+    handle: Handle | null,
+  ) => {
     if (e.button !== 0) return
     e.stopPropagation()
     let sel = selection
     if (mode === 'move') {
       if (e.shiftKey) {
-        sel = selection.includes(item.id) ? selection.filter((i) => i !== item.id) : [...selection, item.id]
+        sel = selection.includes(item.id)
+          ? selection.filter((i) => i !== item.id)
+          : [...selection, item.id]
         setSelection(sel)
         if (!sel.includes(item.id)) return
       } else if (!selection.includes(item.id)) {
@@ -108,9 +121,17 @@ export function PageCanvas({
       }
     }
     const boxes: Record<string, Box> = {}
-    for (const it of layout.items) if (sel.includes(it.id) || it.id === item.id) boxes[it.id] = { x: it.x, y: it.y, w: it.w, h: it.h }
+    for (const it of layout.items)
+      if (sel.includes(it.id) || it.id === item.id)
+        boxes[it.id] = { x: it.x, y: it.y, w: it.w, h: it.h }
     drag.current = {
-      mode, handle, startX: e.clientX, startY: e.clientY, boxes, primary: item.id, token: `layout-drag-${newId()}`,
+      mode,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      boxes,
+      primary: item.id,
+      token: `layout-drag-${newId()}`,
     }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
@@ -177,13 +198,17 @@ export function PageCanvas({
     const { pop } = JSON.parse(raw) as { pop: string | null }
     const doc = useWorkspace.getState().doc
     const item = plotItemFor(doc, sample, pop, { x, y })
-    useWorkspace.getState().dispatch({ type: 'updateLayout', id: layout.id, patch: { items: [...layout.items, item] } })
+    useWorkspace
+      .getState()
+      .dispatch({ type: 'updateLayout', id: layout.id, patch: { items: [...layout.items, item] } })
     setSelection([item.id])
   }
 
-  const single = selection.length === 1 ? layout.items.find((i) => i.id === selection[0]) : undefined
+  const single =
+    selection.length === 1 ? layout.items.find((i) => i.id === selection[0]) : undefined
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the page only forwards pointer/drop events; every item on it is a keyboard-operable button
     <div
       className="fs-lay-page"
       ref={surface}
@@ -197,8 +222,7 @@ export function PageCanvas({
         if (e.dataTransfer.types.includes(POP_DRAG_MIME)) e.preventDefault()
       }}
       onDrop={onDrop}
-      role="application"
-      aria-label={`Layout page ${layout.name}`}
+      role="presentation"
     >
       <svg
         width={page.width * zoom}
@@ -218,14 +242,18 @@ export function PageCanvas({
         {layout.items.map((it) => {
           const selected = selection.includes(it.id)
           return (
-            <div
+            <button
+              type="button"
               key={it.id}
               className={`fs-lay-item${selected ? ' is-selected' : ''}`}
               data-testid={`layout-item-${it.kind}`}
-              style={{ left: it.x * zoom, top: it.y * zoom, width: it.w * zoom, height: it.h * zoom }}
+              style={{
+                left: it.x * zoom,
+                top: it.y * zoom,
+                width: it.w * zoom,
+                height: it.h * zoom,
+              }}
               onPointerDown={(e) => begin(e, it, 'move', null)}
-              role="button"
-              tabIndex={0}
               aria-label={`${it.kind} item`}
               aria-pressed={selected}
               onKeyDown={(e) => {
