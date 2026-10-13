@@ -22,7 +22,7 @@ fn unframe(body: &[u8]) -> Result<(&str, &[u8]), String> {
 }
 
 #[tauri::command]
-fn rpc(state: tauri::State<'_, Engine>, request: Request<'_>) -> Result<Response, String> {
+async fn rpc(state: tauri::State<'_, Engine>, request: Request<'_>) -> Result<Response, String> {
     let method = request
         .headers()
         .get("x-method")

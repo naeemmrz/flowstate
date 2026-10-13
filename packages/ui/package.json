@@ -15,6 +15,8 @@
     "@flowstate/schemas": "workspace:*",
     "@flowstate/state": "workspace:*",
     "@radix-ui/react-tooltip": "^1.2.0",
+    "@tauri-apps/plugin-dialog": "^2.8.2",
+    "@tauri-apps/plugin-fs": "^2.7.0",
     "cmdk": "^1.1.1",
     "fflate": "^0.8.3",
     "idb": "^8.0.4",

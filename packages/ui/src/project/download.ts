@@ -1,9 +1,26 @@
-/** Save bytes to the user's disk. Browser: Blob + anchor. (Tauri will swap this for a native save dialog.) */
+const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+/** Desktop: native save dialog + write. Resolves false when not running in Tauri; true when handled (even if cancelled). */
+export async function nativeSave(name: string, data: Uint8Array | string): Promise<boolean> {
+  if (!inTauri()) return false
+  const { save } = await import('@tauri-apps/plugin-dialog')
+  const path = await save({ defaultPath: name })
+  if (!path) return true
+  const { writeFile } = await import('@tauri-apps/plugin-fs')
+  await writeFile(path, typeof data === 'string' ? new TextEncoder().encode(data) : data)
+  return true
+}
+
+/** Save bytes to the user's disk: native dialog in the desktop app, Blob + anchor in the browser. */
 export function downloadBytes(
   name: string,
   data: Uint8Array | string,
   mime = 'application/octet-stream',
 ) {
+  if (inTauri()) {
+    void nativeSave(name, data)
+    return
+  }
   const part: BlobPart = typeof data === 'string' ? data : (data as Uint8Array<ArrayBuffer>)
   const url = URL.createObjectURL(new Blob([part], { type: mime }))
   const a = document.createElement('a')
