@@ -21,7 +21,7 @@ const items: { view: View; label: string; key: string; Icon: ComponentType<{ siz
     { view: 'tables', label: 'Table editor', key: '4', Icon: Table2 },
     { view: 'compensation', label: 'Compensation & transforms', key: '5', Icon: Sigma },
     { view: 'analysis', label: 'Advanced analysis', key: '6', Icon: FlaskConical },
-    { view: 'qc', label: 'QC dashboard', key: '7', Icon: BarChart3 },
+    { view: 'qc', label: 'QC & CyTOF', key: '7', Icon: BarChart3 },
   ]
 
 export function Rail() {

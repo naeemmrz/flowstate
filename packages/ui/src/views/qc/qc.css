@@ -1,0 +1,248 @@
+.fsq {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  height: 100%;
+  min-height: 0;
+}
+.fsq-list {
+  border-right: 1px solid var(--fs-border);
+  background: var(--fs-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fsq-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+}
+.fsq-sample {
+  font: inherit;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg);
+  cursor: pointer;
+  text-align: left;
+}
+.fsq-sample:hover {
+  background: var(--fs-bg-sunken);
+}
+.fsq-sample[aria-current="true"] {
+  background: var(--fs-accent-soft);
+}
+.fsq-sample-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsq-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.fsq-body {
+  padding: 12px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fsq-main > p {
+  margin: 0 16px;
+}
+.fsq-intro {
+  margin: 0;
+  max-width: 72ch;
+}
+.fsq-empty {
+  max-width: 72ch;
+  color: var(--fs-fg-muted);
+}
+.fsq-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+.fsq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+}
+.fsq-card-k {
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
+.fsq-card-v {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--fs-fg);
+}
+.fsq-fig {
+  margin: 0;
+  min-width: 0;
+}
+.fsq-fig figcaption {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.fsq-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: var(--fs-plot-bg);
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fsq-grid {
+  stroke: var(--fs-border);
+  stroke-width: 1;
+}
+.fsq-tick,
+.fsq-axis {
+  fill: var(--fs-fg-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.fsq-line {
+  stroke: var(--fs-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.fsq-line-ref {
+  stroke: var(--fs-fg-faint);
+  stroke-dasharray: 5 4;
+}
+.fsq-cross {
+  stroke: var(--fs-fg-faint);
+  stroke-width: 1;
+}
+.fsq-dot {
+  fill: var(--fs-accent);
+  stroke: var(--fs-plot-bg);
+  stroke-width: 2;
+}
+.fsq-readout {
+  fill: var(--fs-fg);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.fsq-bar {
+  fill: var(--fs-accent);
+}
+.fsq-cut {
+  stroke: var(--fs-warning);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+.fsq-band-click {
+  cursor: pointer;
+}
+.fsq-multiples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+.fsq-multiple {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fsq-multiple-title {
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsq-warnings {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--fs-warning);
+  border-radius: var(--fs-radius);
+  background: color-mix(in srgb, var(--fs-warning) 10%, var(--fs-bg-elev));
+}
+.fsq-warnings li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.fsq-table {
+  max-height: 260px;
+}
+.fsq-showall summary {
+  cursor: pointer;
+  color: var(--fs-fg-muted);
+}
+.fsq-legend {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
+.fsq-sw {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.fsq-sw-line {
+  border-top: 2px solid var(--fs-accent);
+}
+.fsq-sw-ref {
+  border-top: 2px dashed var(--fs-fg-faint);
+}
+.fsq-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fsq-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.fsq-col {
+  flex-direction: column;
+  align-items: stretch;
+}
+.fsq-check {
+  justify-content: flex-start;
+}
+.fsq-channels {
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow: auto;
+}
+.fsq-textarea {
+  height: auto;
+  font-family: var(--fs-mono);
+  padding: 4px 8px;
+}
+.fsq-channels {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}

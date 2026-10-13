@@ -3,6 +3,7 @@ import { AnalysisView } from '../views/analysis/AnalysisView'
 import { CompensationView } from '../views/compensation/CompensationView'
 import { GatingView } from '../views/gating/GatingView'
 import { LayoutView } from '../views/layout/LayoutView'
+import { QcView } from '../views/qc/QcView'
 import { TablesView } from '../views/tables/TablesView'
 import { WorkspaceView } from '../views/workspace/WorkspaceView'
 import { type View, viewAtom } from './atoms'
@@ -14,7 +15,7 @@ export const viewTitles: Record<View, string> = {
   tables: 'Table editor',
   compensation: 'Compensation & transforms',
   analysis: 'Advanced analysis',
-  qc: 'QC dashboard',
+  qc: 'QC & CyTOF',
   settings: 'Settings',
 }
 
@@ -32,6 +33,8 @@ function Body({ view }: { view: View }) {
       return <CompensationView />
     case 'analysis':
       return <AnalysisView />
+    case 'qc':
+      return <QcView />
     default:
       return (
         <div className="fs-empty">

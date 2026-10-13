@@ -18,6 +18,8 @@ import {
   tagNames,
 } from './samples'
 import { importReportAtom, wsColumnsAtom, wsSelectionAtom } from './state'
+import { openWorkspaceFile, WspImportPanel } from './WspImport'
+import { wspImportAtom } from './wspState'
 import './workspace.css'
 
 export function removeSamples(ids: string[]) {
@@ -44,6 +46,9 @@ export function WorkspaceView() {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [addingTag, setAddingTag] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const wspInput = useRef<HTMLInputElement>(null)
+  const [wsp, setWsp] = useAtom(wspImportAtom)
+  const engine = useRuntime((s) => s.engine)
 
   const allSamples = useMemo(
     () => doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id] as SampleDoc] : [])),
@@ -162,6 +167,26 @@ export function WorkspaceView() {
               e.target.value = ''
             }}
           />
+          <button
+            type="button"
+            className="fsx-btn"
+            disabled={!engine}
+            onClick={() => wspInput.current?.click()}
+          >
+            <FileUp size={14} /> Import FlowJo workspace / Gating-ML…
+          </button>
+          <input
+            ref={wspInput}
+            data-testid="wsp-input"
+            type="file"
+            accept=".wsp,.xml"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f && engine) void openWorkspaceFile(f, engine, setWsp)
+              e.target.value = ''
+            }}
+          />
           <select
             className="fsx-select"
             aria-label="Add keyword column"
@@ -227,6 +252,7 @@ export function WorkspaceView() {
             {visible.length} sample{visible.length === 1 ? '' : 's'}
           </span>
         </div>
+        {wsp && <WspImportPanel />}
         {importing > 0 && (
           <div className="fsx-ws-progress" role="progressbar" aria-label="Importing" />
         )}

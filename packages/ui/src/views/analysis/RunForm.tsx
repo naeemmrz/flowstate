@@ -1,0 +1,476 @@
+import type { AnalysisKind } from '@flowstate/engine'
+import type { Dim, TransformSpec } from '@flowstate/schemas'
+import { transformFor, useWorkspace } from '@flowstate/state'
+import { useAtomValue, useSetAtom } from 'jotai'
+import { AlertTriangle, Play } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { runAnalysis } from '../../runtime/steps'
+import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
+import { launcherKindAtom, runSelectedAtom, runTimingsAtom } from './atoms'
+import {
+  buildSpec,
+  defaultOptions,
+  estimateSeconds,
+  type FeatureTransformType,
+  type FormState,
+  featureTransformType,
+  formatDuration,
+  formatRange,
+  kindMeta,
+  type OptionField,
+  type OptionValues,
+  populationOptions,
+  transformLabel,
+  transformOfType,
+  uniqueName,
+  validateForm,
+} from './lib'
+import { useRuns } from './useRuns'
+
+const ALL_EVENTS_WARN = 200_000
+
+export function RunForm({ kind }: { kind: AnalysisKind }) {
+  const meta = kindMeta(kind)
+  const doc = useWorkspace((s) => s.doc)
+  const selectedSample = useAtomValue(selectedSampleAtom)
+  const selectedGroup = useAtomValue(selectedGroupAtom)
+  const setLauncher = useSetAtom(launcherKindAtom)
+  const setRun = useSetAtom(runSelectedAtom)
+  const setTimings = useSetAtom(runTimingsAtom)
+  const runs = useRuns()
+
+  const derivedNames = useMemo(
+    () => new Set(doc.stepOrder.flatMap((id) => doc.steps[id]?.columns ?? [])),
+    [doc.stepOrder, doc.steps],
+  )
+
+  const initialSamples = useMemo(() => {
+    if (selectedSample && doc.samples[selectedSample]) return [selectedSample]
+    const inGroup = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === selectedGroup)
+    return inGroup.length ? inGroup : doc.sampleOrder
+  }, [doc.sampleOrder, doc.samples, selectedGroup, selectedSample])
+
+  const [chosen, setChosen] = useState<string[]>(initialSamples)
+  const [populations, setPopulations] = useState<Record<string, string | null>>({})
+  const [allEvents, setAllEvents] = useState(false)
+  const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
+  const [seed, setSeed] = useState(42)
+  const [options, setOptions] = useState<OptionValues>(() => defaultOptions(kind))
+  const [name, setName] = useState(() =>
+    uniqueName(
+      meta.title,
+      runs.map((r) => r.step.name),
+    ),
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [running, setRunning] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
+  const started = useRef(0)
+
+  // Parameters common to every chosen sample.
+  const common = useMemo(() => {
+    const lists = chosen.map((id) => doc.samples[id]?.params ?? [])
+    const first = lists[0] ?? []
+    return first.filter(
+      (p) =>
+        p.kind !== 'time' &&
+        !derivedNames.has(p.name) &&
+        lists.every((l) => l.some((q) => q.name === p.name)),
+    )
+  }, [chosen, doc.samples, derivedNames])
+
+  const refSample = chosen[0] ?? ''
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const [overrides, setOverrides] = useState<Record<string, TransformSpec>>({})
+
+  // Default selection: markers (fluor / mass) on, scatter off.
+  useEffect(() => {
+    setChecked((cur) => {
+      const next: Record<string, boolean> = {}
+      for (const p of common)
+        next[p.name] = cur[p.name] ?? (p.kind === 'fluor' || p.kind === 'mass')
+      return next
+    })
+  }, [common])
+
+  useEffect(() => {
+    if (!running) return
+    const t = setInterval(() => setElapsed(Date.now() - started.current), 250)
+    return () => clearInterval(t)
+  }, [running])
+
+  const transformOf = (param: string): TransformSpec =>
+    overrides[param] ?? transformFor(doc, refSample, param)
+
+  const params: Dim[] = common
+    .filter((p) => checked[p.name])
+    .map((p) => ({ param: p.name, transform: transformOf(p.name) }))
+
+  const totalEvents = chosen.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
+  const fitEvents = allEvents
+    ? totalEvents
+    : chosen.reduce((n, id) => n + Math.min(maxEvents, doc.samples[id]?.nEvents ?? 0), 0)
+  const eta = estimateSeconds(kind, fitEvents, params.length)
+
+  const form: FormState = {
+    kind,
+    name,
+    inputs: chosen.map((sampleId) => ({ sampleId, population: populations[sampleId] ?? null })),
+    params,
+    allEvents,
+    maxEvents,
+    seed,
+    options,
+  }
+  const problems = validateForm(form)
+  const heavyWarning = allEvents && totalEvents > ALL_EVENTS_WARN && kind !== 'pca'
+
+  const toggleSample = (id: string) =>
+    setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
+
+  const setType = (param: string, type: FeatureTransformType) => {
+    const info = common.find((p) => p.name === param)
+    if (!info) return
+    const cur = transformOf(param)
+    const ws = transformFor(doc, refSample, param)
+    const co = cur.type === 'asinh' ? cur.cofactor : 5
+    setOverrides((o) => ({ ...o, [param]: transformOfType(type, ws, info, co) }))
+  }
+
+  const run = async () => {
+    setError(null)
+    if (problems.length) return setError(problems[0] ?? 'Check the form.')
+    setRunning(true)
+    setElapsed(0)
+    started.current = Date.now()
+    try {
+      const id = await runAnalysis(buildSpec(form))
+      const took = Date.now() - started.current
+      setTimings((t) => ({ ...t, [id]: took }))
+      setRun(id)
+      setLauncher(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  return (
+    <form
+      className="fs-an-form"
+      aria-label={`${meta.title} settings`}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void run()
+      }}
+    >
+      <div className="fs-an-form-head">
+        <h3>{meta.title}</h3>
+        <p className="fs-hint">{meta.blurb}</p>
+      </div>
+
+      <div className="fs-an-cols">
+        <fieldset className="fs-an-fieldset" disabled={running}>
+          <legend>Samples and populations</legend>
+          {doc.sampleOrder.length === 0 && (
+            <p className="fs-hint">Import samples in the Workspace first.</p>
+          )}
+          <ul className="fs-an-list">
+            {doc.sampleOrder.map((id) => {
+              const s = doc.samples[id]
+              if (!s) return null
+              const on = chosen.includes(id)
+              const opts = populationOptions(doc.groups[s.groupId])
+              return (
+                <li key={id} className="fs-an-samplerow">
+                  <label className="fs-an-check">
+                    <input type="checkbox" checked={on} onChange={() => toggleSample(id)} />
+                    <span className="fs-an-ellipsis" title={s.name}>
+                      {s.name}
+                    </span>
+                    <span className="fs-num fs-an-muted">{s.nEvents.toLocaleString()}</span>
+                  </label>
+                  <select
+                    className="fs-an-select"
+                    aria-label={`Population for ${s.name}`}
+                    disabled={!on}
+                    value={populations[id] ?? ''}
+                    onChange={(e) =>
+                      setPopulations((p) => ({ ...p, [id]: e.target.value || null }))
+                    }
+                  >
+                    {opts.map((o) => (
+                      <option key={o.id ?? 'all'} value={o.id ?? ''}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              )
+            })}
+          </ul>
+        </fieldset>
+
+        <fieldset className="fs-an-fieldset" disabled={running}>
+          <legend>Parameters</legend>
+          {common.length === 0 && (
+            <p className="fs-hint">No parameters shared by the chosen samples.</p>
+          )}
+          <ul className="fs-an-list">
+            {common.map((p) => {
+              const t = transformOf(p.name)
+              const ws = transformFor(doc, refSample, p.name)
+              const type = featureTransformType(t, ws)
+              return (
+                <li key={p.name} className="fs-an-paramrow">
+                  <label className="fs-an-check">
+                    <input
+                      type="checkbox"
+                      checked={checked[p.name] ?? false}
+                      onChange={(e) => setChecked((c) => ({ ...c, [p.name]: e.target.checked }))}
+                    />
+                    <span
+                      className="fs-an-ellipsis"
+                      title={p.stain ? `${p.name} · ${p.stain}` : p.name}
+                    >
+                      {p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name}
+                    </span>
+                  </label>
+                  <select
+                    className="fs-an-select fs-an-select-sm"
+                    aria-label={`Transform for ${p.name}`}
+                    disabled={!checked[p.name]}
+                    value={type}
+                    onChange={(e) => setType(p.name, e.target.value as FeatureTransformType)}
+                  >
+                    <option value="workspace">{`Workspace (${transformLabel(ws)})`}</option>
+                    <option value="asinh">asinh</option>
+                    <option value="logicle">logicle</option>
+                    <option value="linear">linear</option>
+                  </select>
+                  {t.type === 'asinh' && type === 'asinh' && (
+                    <input
+                      className="fs-an-input fs-an-input-sm fs-num"
+                      type="number"
+                      min={0.1}
+                      step={1}
+                      aria-label={`asinh cofactor for ${p.name}`}
+                      value={t.cofactor}
+                      disabled={!checked[p.name]}
+                      onChange={(e) =>
+                        setOverrides((o) => ({
+                          ...o,
+                          [p.name]: {
+                            type: 'asinh',
+                            cofactor: Math.max(0.1, Number(e.target.value) || 5),
+                          },
+                        }))
+                      }
+                    />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          <div className="fs-an-rowbtns">
+            <button
+              type="button"
+              className="fs-an-btn fs-an-btn-quiet"
+              onClick={() =>
+                setChecked(
+                  Object.fromEntries(
+                    common.map((p) => [p.name, p.kind === 'fluor' || p.kind === 'mass']),
+                  ),
+                )
+              }
+            >
+              Markers only
+            </button>
+            <button
+              type="button"
+              className="fs-an-btn fs-an-btn-quiet"
+              onClick={() => setChecked(Object.fromEntries(common.map((p) => [p.name, true])))}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className="fs-an-btn fs-an-btn-quiet"
+              onClick={() => setChecked(Object.fromEntries(common.map((p) => [p.name, false])))}
+            >
+              None
+            </button>
+          </div>
+        </fieldset>
+
+        <fieldset className="fs-an-fieldset" disabled={running}>
+          <legend>Settings</legend>
+          <label className="fs-an-field">
+            <span>Name</span>
+            <input
+              className="fs-an-input"
+              value={name}
+              aria-label="Run name"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <div className="fs-an-field">
+            <span>Events per sample</span>
+            <div className="fs-an-inline">
+              <input
+                className="fs-an-input fs-num"
+                type="number"
+                min={100}
+                step={1000}
+                aria-label="Events per sample"
+                disabled={allEvents}
+                value={maxEvents}
+                onChange={(e) => setMaxEvents(Number(e.target.value))}
+              />
+              <label className="fs-an-check">
+                <input
+                  type="checkbox"
+                  checked={allEvents}
+                  onChange={(e) => setAllEvents(e.target.checked)}
+                />
+                <span>All</span>
+              </label>
+            </div>
+          </div>
+          {heavyWarning && (
+            <p className="fs-an-warn" role="alert">
+              <AlertTriangle size={14} /> Running on all {totalEvents.toLocaleString()} events needs
+              a lot of memory and may take many minutes in the browser. Downsampling to 50,000 is
+              usually enough.
+            </p>
+          )}
+          <label className="fs-an-field">
+            <span>Seed</span>
+            <input
+              className="fs-an-input fs-num"
+              type="number"
+              step={1}
+              aria-label="Seed"
+              value={seed}
+              onChange={(e) => setSeed(Number(e.target.value))}
+            />
+            <small className="fs-hint">Same seed and inputs always give the same result.</small>
+          </label>
+          {meta.fields.map((f) => (
+            <OptionInput
+              key={f.key}
+              field={f}
+              value={options[f.key]}
+              onChange={(v) => setOptions((o) => ({ ...o, [f.key]: v }))}
+            />
+          ))}
+        </fieldset>
+      </div>
+
+      <div className="fs-an-formfoot">
+        <button
+          type="submit"
+          className="fs-an-btn fs-an-btn-primary"
+          disabled={running || problems.length > 0}
+        >
+          <Play size={14} /> {running ? 'Running…' : 'Run'}
+        </button>
+        <button
+          type="button"
+          className="fs-an-btn"
+          disabled={running}
+          onClick={() => setLauncher(null)}
+        >
+          Close
+        </button>
+        <span className="fs-an-muted" aria-live="polite">
+          {params.length} parameter{params.length === 1 ? '' : 's'} · {fitEvents.toLocaleString()}{' '}
+          events · est. {formatRange(eta)}
+        </span>
+      </div>
+
+      {running && (
+        <div className="fs-an-progress" role="status">
+          <div className="fs-an-bar" aria-hidden="true" />
+          <p className="fs-hint">
+            Running for {formatDuration(elapsed)}. The engine works on one thread and cannot be
+            interrupted, so Run is disabled until it finishes; the interface stays responsive. The
+            estimate is a rough range for this browser engine and can be off by a factor of two.
+          </p>
+        </div>
+      )}
+      {!running && problems.length > 0 && (
+        <p className="fs-hint" role="note">
+          {problems[0]}
+        </p>
+      )}
+      {error && (
+        <p className="fs-an-error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  )
+}
+
+function OptionInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: OptionField
+  value: number | string | boolean | undefined
+  onChange: (v: number | string | boolean | undefined) => void
+}) {
+  if (field.kind === 'bool') {
+    return (
+      <div className="fs-an-field">
+        <label className="fs-an-check">
+          <input
+            type="checkbox"
+            checked={Boolean(value)}
+            onChange={(e) => onChange(e.target.checked)}
+          />
+          <span>{field.label}</span>
+        </label>
+        <small className="fs-hint">{field.help}</small>
+      </div>
+    )
+  }
+  if (field.kind === 'select') {
+    return (
+      <label className="fs-an-field">
+        <span>{field.label}</span>
+        <select
+          className="fs-an-select"
+          value={String(value ?? field.default ?? '')}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          {field.options?.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <small className="fs-hint">{field.help}</small>
+      </label>
+    )
+  }
+  return (
+    <label className="fs-an-field">
+      <span>{field.label}</span>
+      <input
+        className="fs-an-input fs-num"
+        type="number"
+        min={field.min}
+        max={field.max}
+        step={field.step}
+        placeholder={field.default === undefined ? 'auto' : undefined}
+        value={value === undefined ? '' : String(value)}
+        onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
+      />
+      <small className="fs-hint">{field.help}</small>
+    </label>
+  )
+}

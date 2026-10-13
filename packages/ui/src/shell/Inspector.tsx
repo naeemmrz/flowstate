@@ -4,6 +4,7 @@ import { AnalysisInspector } from '../views/analysis/AnalysisInspector'
 import { CompensationInspector } from '../views/compensation/CompensationInspector'
 import { GatingInspector } from '../views/gating/GatingInspector'
 import { LayoutInspector } from '../views/layout/LayoutInspector'
+import { QcInspector } from '../views/qc/QcInspector'
 import { TablesInspector } from '../views/tables/TablesInspector'
 import { WorkspaceInspector } from '../views/workspace/WorkspaceInspector'
 import { inspectorOpenAtom, type View, viewAtom } from './atoms'
@@ -22,6 +23,8 @@ function Content({ view }: { view: View }) {
       return <LayoutInspector />
     case 'analysis':
       return <AnalysisInspector />
+    case 'qc':
+      return <QcInspector />
     default:
       return null
   }

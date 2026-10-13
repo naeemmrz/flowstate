@@ -49,3 +49,5 @@ not committed (paths like `file:/V:/flowkit/...`); the importer never opens them
 | `test_data_diamond_biex_rect.wsp`, `test_data_diamond_asinh_rect.wsp` | `simple_diamond_example/` | `biex` (length 256) and `fasinh` transforms |
 | `simple_poly_and_rect.wsp`, `single_ellipse_51_events.wsp` | `simple_line_example/` | linear polygon/rect, two groups, small ellipse |
 | `gml/*.xml` (13 files) | `gate_ref/gml/` and `8_color_data_set/8_color_ICS.xml` | ISAC Gating-ML 2.0 compliance gates: all kinds, spectrum matrix, transformations, complements, parents, ratio/hyperlog (skipped) |
+
+| `data_set_simple_line_100.fcs`, `test_data_diamond_01.fcs` | whitews/FlowKit `data/simple_line_example`, `data/simple_diamond_example` (BSD-3-Clause) | FCS files referenced by the FlowJo workspaces in `wsp/`; used by the e2e FlowJo-parity check |

@@ -27,7 +27,7 @@ const views: [View, string, string][] = [
   ['tables', 'Go to Table editor', '4'],
   ['compensation', 'Go to Compensation & transforms', '5'],
   ['analysis', 'Go to Advanced analysis', '6'],
-  ['qc', 'Go to QC dashboard', '7'],
+  ['qc', 'Go to QC & CyTOF', '7'],
 ]
 
 export function AppShell() {
