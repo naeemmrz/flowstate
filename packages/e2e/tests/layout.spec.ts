@@ -202,12 +202,15 @@ test.describe('layout editor', () => {
     await items.nth(1).click({ modifiers: ['Control'] })
     await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(1)
 
-    // Marquee over the whole page selects everything.
+    // Marquee from the page's top-left to the corner of the visible area touches every item.
     const box = await page.getByTestId('layout-page').boundingBox()
-    if (!box) throw new Error('no page')
-    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3)
+    const view = await scroll.boundingBox()
+    if (!box || !view) throw new Error('no page')
+    const ex = Math.min(box.x + box.width, view.x + view.width) - 6
+    const ey = Math.min(box.y + box.height, view.y + view.height) - 6
+    await page.mouse.move(box.x + 3, box.y + 3)
     await page.mouse.down()
-    await page.mouse.move(box.x + 3, box.y + 3, { steps: 6 })
+    await page.mouse.move(ex, ey, { steps: 8 })
     await page.mouse.up()
     await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(2)
   })
