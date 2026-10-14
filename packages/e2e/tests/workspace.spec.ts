@@ -59,7 +59,7 @@ test('compensation and transforms views render for an imported sample', async ({
 
   await page.getByRole('tab', { name: 'Transforms' }).click()
   await expect(page.getByRole('table', { name: 'Parameter transforms' })).toBeVisible()
-  await expect(page.getByLabel('Transform of CD3')).toHaveValue('logicle')
+  await expect(page.getByLabel('Transform of CD3')).toHaveValue('log')
 })
 
 test('tables view builds a counts table', async ({ page }) => {

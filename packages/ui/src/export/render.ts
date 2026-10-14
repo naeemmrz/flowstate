@@ -11,6 +11,7 @@ import {
   type LayoutTextItem,
   pageDims,
   populationPath,
+  sheetSample,
 } from '@flowstate/state'
 import { chainGates, fmtCount, fmtNum, fmtPct, gatesOnPlot, paramLabel } from '../views/gating/lib'
 import { colorMapLut, dotColor } from './colormaps'
@@ -428,14 +429,18 @@ export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): 
   return { svg, width, height }
 }
 
-/** Render a whole page for one sample. Items are rendered one after another (the engine is single-threaded). */
+/**
+ * Render a whole page for one sample (a page pinned to its own sample is drawn for that sample).
+ * Items are rendered one after another (the engine is single-threaded).
+ */
 export async function renderPage(
   env: RenderEnv,
   layout: LayoutSheet,
   sampleId: string,
 ): Promise<RenderedPage> {
+  const sid = sheetSample(env.doc.samples, layout, sampleId)
   const fragments: string[] = []
-  for (const it of layout.items) fragments.push(await renderItem(env, layout, it, sampleId))
+  for (const it of layout.items) fragments.push(await renderItem(env, layout, it, sid))
   return pageSvgFromFragments(layout, fragments)
 }
 

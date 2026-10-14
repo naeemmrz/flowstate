@@ -83,6 +83,40 @@ describe('multi-page export', () => {
     expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('second page')
   })
 
+  it('pages pinned to a sample are drawn once, for their own sample', async () => {
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample: sample('a', 'Donor A') })
+    reduce(doc, { type: 'addSample', sample: sample('b', 'Donor B') })
+    const layout = newLayout('l', 'Fig', DEFAULT_GROUP_ID)
+    layout.pages = [
+      { id: 'p1', items: [text('t1', 'pinned {sample}')], sample: 'a' },
+      { id: 'p2', items: [text('t2', 'pinned {sample}')], sample: 'b' },
+      { id: 'p3', items: [text('t3', 'repeat {sample}')] },
+    ]
+    const env = {
+      engine: {} as Engine,
+      doc,
+      engineIdOf: () => undefined,
+      compVersionOf: () => 0,
+      scale: 1,
+      raster: {
+        density: async () => '',
+        dots: async () => '',
+        svgToPng: async (svg: string) => new Blob([svg]),
+      },
+    } as RenderEnv
+    const zip = await exportPngZip(env, layoutSheets(layout), ['a', 'b'])
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()))
+    expect(Object.keys(files)).toEqual([
+      'Donor A_p1.png',
+      'Donor B_p2.png',
+      'Donor A_p3.png',
+      'Donor B_p3.png',
+    ])
+    expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('pinned Donor B')
+    expect(strFromU8(files['Donor B_p3.png'] as Uint8Array)).toContain('repeat Donor B')
+  })
+
   it('a single sheet keeps the one-file-per-sample names', async () => {
     const doc = newWorkspace()
     reduce(doc, { type: 'addSample', sample: sample('a', 'Donor A') })

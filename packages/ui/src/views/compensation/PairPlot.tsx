@@ -5,34 +5,58 @@ import { useRuntime } from '../../runtime'
 import { densityImage } from './colors'
 import { paramRange } from './transforms'
 
-const FULL = { w: 340, h: 300, m: { l: 44, b: 26, t: 8, r: 8 } }
+const fullBox = (size: number) => ({ w: size, h: size, m: { l: 44, b: 26, t: 8, r: 8 } })
 const compactBox = (size: number) => ({ w: size, h: size, m: { l: 1, b: 1, t: 1, r: 1 } })
-type Box = typeof FULL
+type Box = ReturnType<typeof fullBox>
 
-/** Compensation preview: the sample's current (compensated) state for one parameter pair, live as the matrix changes. */
+interface Plotted {
+  h: { nx: number; ny: number; max: number; data: Float32Array }
+  xr: [number, number]
+  yr: [number, number]
+  xticks: Tick[]
+  yticks: Tick[]
+  xName: string
+  yName: string
+}
+
+/** Compensation preview of one parameter pair, live as the matrix changes. */
 export function PairPlot({
   sampleId,
   xParam,
   yParam,
+  engineId,
+  version,
+  size = 340,
   compact,
 }: {
   sampleId: string
   xParam: string
   yParam: string
+  /** Engine sample to plot (a preview copy with the edited matrix); defaults to the sample itself. */
+  engineId?: string | undefined
+  /** Changes whenever the compensation of `engineId` changes. */
+  version?: number
+  /** Side of the square plot in CSS pixels. */
+  size?: number
   /** Small multiple of this many CSS pixels: no axes, rendered only once scrolled into view. */
   compact?: number
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [seen, setSeen] = useState(!compact)
   const engine = useRuntime((s) => s.engine)
-  const eid = useRuntime((s) => s.engineIds[sampleId])
-  const compV = useRuntime((s) => s.compVersion[sampleId] ?? 0)
+  const ownEid = useRuntime((s) => s.engineIds[sampleId])
+  const ownV = useRuntime((s) => s.compVersion[sampleId] ?? 0)
+  const eid = engineId === undefined && version === undefined ? ownEid : engineId
+  const compV = version ?? ownV
   const doc = useWorkspace((s) => s.doc)
   const sample = doc.samples[sampleId]
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle')
   const [msg, setMsg] = useState('')
+  const [plotted, setPlotted] = useState<Plotted | null>(null)
   const xT = JSON.stringify(transformFor(doc, sampleId, xParam))
   const yT = JSON.stringify(transformFor(doc, sampleId, yParam))
+  const side = Math.max(16, Math.round(compact ?? size))
+  const bins = compact ? 96 : 256
 
   useEffect(() => {
     const el = ref.current
@@ -49,8 +73,7 @@ export function PairPlot({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: xT, yT and compV re-run the query on purpose
   useEffect(() => {
-    const canvas = ref.current
-    if (!engine || !eid || !sample || !canvas || !seen) return
+    if (!engine || !eid || !sample || !seen) return
     const xp = sample.params.find((p) => p.name === xParam)
     const yp = sample.params.find((p) => p.name === yParam)
     if (!xp || !yp) return
@@ -70,24 +93,20 @@ export function PairPlot({
           y: { param: yParam, transform: ty },
           x_range: ax.default_range,
           y_range: ay.default_range,
-          bins: compact ? [96, 96] : [256, 256],
+          bins: [bins, bins],
           gates: [],
           population: null,
         })
         if (!live) return
-        const box = compact ? compactBox(compact) : FULL
-        draw(
-          canvas,
-          box,
+        setPlotted({
           h,
-          ax.default_range,
-          ay.default_range,
-          ax.ticks,
-          ay.ticks,
-          xParam,
-          yParam,
-          !compact,
-        )
+          xr: ax.default_range,
+          yr: ay.default_range,
+          xticks: ax.ticks,
+          yticks: ay.ticks,
+          xName: xParam,
+          yName: yParam,
+        })
         setState('idle')
       } catch (e) {
         if (!live) return
@@ -99,16 +118,36 @@ export function PairPlot({
       live = false
       clearTimeout(timer)
     }
-  }, [engine, eid, sample, xParam, yParam, xT, yT, compV, seen, compact])
+  }, [engine, eid, sample, xParam, yParam, xT, yT, compV, seen, bins])
+
+  // Redrawing on resize reuses the last histogram.
+  useEffect(() => {
+    const canvas = ref.current
+    if (!canvas || !plotted) return
+    const p = plotted
+    draw(
+      canvas,
+      compact ? compactBox(side) : fullBox(side),
+      p.h,
+      p.xr,
+      p.yr,
+      p.xticks,
+      p.yticks,
+      p.xName,
+      p.yName,
+      !compact,
+    )
+  }, [plotted, side, compact])
 
   if (compact)
     return (
       <canvas
         ref={ref}
         className="fsx-pair-mini"
-        width={compact}
-        height={compact}
-        style={{ width: compact, height: compact }}
+        data-version={compV}
+        width={side}
+        height={side}
+        style={{ width: side, height: side }}
         aria-label={`${xParam} versus ${yParam}`}
         role="img"
         title={state === 'error' ? msg : `${xParam} × ${yParam}`}
@@ -116,7 +155,13 @@ export function PairPlot({
     )
   return (
     <div className="fsx-pair">
-      <canvas ref={ref} aria-label={`${xParam} versus ${yParam}`} role="img" />
+      <canvas
+        ref={ref}
+        data-version={compV}
+        style={{ width: side, height: side }}
+        aria-label={`${xParam} versus ${yParam}`}
+        role="img"
+      />
       {state === 'loading' && <span className="fsx-faint">Updating…</span>}
       {state === 'error' && <span className="fsx-error">{msg}</span>}
     </div>

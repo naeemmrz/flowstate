@@ -149,7 +149,7 @@ test.describe('gating', () => {
 
   test('changing an axis scale keeps gates selecting the same events', async ({ page }) => {
     await loadDemo(page)
-    // Gate the lymphocyte cloud, drill in to the marker plot (logicle), gate a rectangle there.
+    // Gate the lymphocyte cloud, drill in to the marker plot (log), gate a rectangle there.
     await page.getByTestId('tool-rect').click()
     const a = await at(page, 0.27, 0.1)
     const b = await at(page, 0.52, 0.26)
@@ -171,7 +171,7 @@ test.describe('gating', () => {
     await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(1000)
     const before = await treeCount(page, 'Gate 2')
 
-    // Switch the X axis scale from logicle to arcsinh.
+    // Switch the X axis scale from log to arcsinh.
     await page.getByRole('button', { name: /^X axis scale/ }).click()
     await page
       .getByRole('dialog', { name: 'Axis scale' })

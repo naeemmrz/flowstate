@@ -2,6 +2,8 @@ import { newWorkspace, type SampleDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
   acquisitionVariants,
+  canDeleteComp,
+  deleteFallback,
   detectorLabels,
   editedName,
   groupEntries,
@@ -83,6 +85,37 @@ describe('compensation groups', () => {
       ],
     } as unknown as SampleDoc
     expect(detectorLabels([s])).toEqual({ 'BL1-A': 'CD3 FITC' })
+  })
+  it('lets every matrix but the acquisition matrix be deleted', () => {
+    const c = (origin: 'acquisition' | 'manual' | 'controls' | 'import') => ({
+      id: origin,
+      name: origin,
+      spec: spec(0.1),
+      origin,
+    })
+    expect(canDeleteComp(c('acquisition'))).toBe(false)
+    expect(canDeleteComp(c('manual'))).toBe(true)
+    expect(canDeleteComp(c('controls'))).toBe(true)
+    expect(canDeleteComp(c('import'))).toBe(true)
+    expect(canDeleteComp(undefined)).toBe(false)
+  })
+  it('sends the users of a deleted matrix back to their acquisition matrix', () => {
+    const doc = newWorkspace()
+    doc.compensations.x = { id: 'x', name: 'Acq', spec: spec(0.1), origin: 'acquisition' }
+    doc.compensations.e = { id: 'e', name: 'ed', spec: spec(0.3), origin: 'manual' }
+    doc.samples.a = sample('a', spec(0.1), 'e')
+    doc.samples.b = sample('b', spec(0.2), 'e')
+    doc.samples.c = sample('c', spec(0.2), 'e')
+    doc.samples.d = sample('d', null, 'e')
+    doc.samples.f = sample('f', spec(0.1), 'x')
+    let n = 0
+    const r = deleteFallback(doc, 'e', () => `new${++n}`)
+    // a reuses the existing acquisition matrix; b and c share one new one; d has none
+    expect(r.fallback).toEqual({ a: 'x', b: 'new1', c: 'new1', d: null })
+    expect(r.add.map((c) => [c.id, c.origin, specKey(c.spec)])).toEqual([
+      ['new1', 'acquisition', specKey(spec(0.2))],
+    ])
+    expect(deleteFallback(doc, 'x', () => 'z').fallback).toEqual({ f: 'z' })
   })
   it('keys specs stably', () => {
     expect(specKey(spec(0.1))).toBe(specKey(spec(0.1)))

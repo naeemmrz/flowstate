@@ -1,5 +1,5 @@
 import type { LayoutItem, LayoutSheet } from '@flowstate/state'
-import { useWorkspace } from '@flowstate/state'
+import { sheetSample, useWorkspace } from '@flowstate/state'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { domRaster, itemRenderKey, type RenderEnv, renderItem, renderPage } from '../../export'
 import { useRuntime } from '../../runtime'
@@ -53,7 +53,7 @@ export function useItemSvg(
   return { html: state.html, busy: key !== '' && state.key !== key }
 }
 
-/** A whole page for one sample, rendered lazily (used for page and iteration thumbnails). */
+/** A whole page for one sample, rendered lazily (used for page thumbnails). */
 export function usePageSvg(
   env: RenderEnv | null,
   layout: LayoutSheet | null,
@@ -63,12 +63,13 @@ export function usePageSvg(
   const [state, setState] = useState<{ key: string; svg: string } | null>(null)
   const latest = useRef({ env, layout, sampleId })
   latest.current = { env, layout, sampleId }
+  const sid = env && layout && sampleId ? sheetSample(env.doc.samples, layout, sampleId) : null
   const key =
-    env && layout && sampleId
+    env && layout && sid
       ? JSON.stringify([
-          layout.items.map((i) => itemRenderKey(env, layout, i, sampleId)),
+          layout.items.map((i) => itemRenderKey(env, layout, i, sid)),
           layout.page,
-          sampleId,
+          sid,
         ])
       : ''
   useEffect(() => {

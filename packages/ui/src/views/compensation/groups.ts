@@ -107,6 +107,48 @@ export const findAcquisitionDoc = (doc: WorkspaceDoc, spec: CompSpec): CompDoc |
     (c) => c.origin === 'acquisition' && specKey(c.spec) === specKey(spec),
   )
 
+/** Every matrix can be deleted except the instrument's acquisition matrix (from $SPILLOVER). */
+export const canDeleteComp = (c: CompDoc | undefined): c is CompDoc =>
+  !!c && c.origin !== 'acquisition'
+
+/**
+ * Where the samples using a matrix go when it is deleted: back to their own acquisition matrix
+ * (created when no matching one exists yet), or uncompensated when the file carries none.
+ */
+export function deleteFallback(
+  doc: WorkspaceDoc,
+  compId: string,
+  makeId: () => string,
+): { fallback: Record<string, string | null>; add: CompDoc[] } {
+  const fallback: Record<string, string | null> = {}
+  const add: CompDoc[] = []
+  const users = Object.values(doc.samples).filter((s) => s.compensationId === compId)
+  for (const s of users) {
+    if (!s.spillover) {
+      fallback[s.id] = null
+      continue
+    }
+    const key = specKey(s.spillover)
+    const hit =
+      add.find((c) => specKey(c.spec) === key) ??
+      Object.values(doc.compensations).find(
+        (c) => c.id !== compId && c.origin === 'acquisition' && specKey(c.spec) === key,
+      )
+    if (hit) fallback[s.id] = hit.id
+    else {
+      const c: CompDoc = {
+        id: makeId(),
+        name: `${s.name} (acquisition)`,
+        spec: s.spillover,
+        origin: 'acquisition',
+      }
+      add.push(c)
+      fallback[s.id] = c.id
+    }
+  }
+  return { fallback, add }
+}
+
 /** `YYYYMMDD_edited`, with `_2`, `_3`, ... when that name is taken. */
 export function editedName(existing: string[], now = new Date()): string {
   const d = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`

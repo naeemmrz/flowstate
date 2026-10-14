@@ -341,9 +341,6 @@
   outline: 2px solid var(--fs-accent);
   outline-offset: 1px;
 }
-.fs-lay-iters .fs-lay-pbtn {
-  margin-left: 20px;
-}
 .fs-lay-pitem.is-active .fs-lay-pbtn {
   border-color: var(--fs-accent);
   box-shadow: 0 0 0 1px var(--fs-accent);
@@ -360,16 +357,20 @@
   height: auto;
 }
 .fs-lay-pname {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
   font-size: 11px;
+  line-height: 1.3;
   overflow-wrap: anywhere;
   text-align: left;
 }
-.fs-lay-iters {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--fs-border);
+.fs-lay-pname > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.fs-lay-pname.is-repeat {
+  color: var(--fs-fg-muted);
 }
 .fs-lay-insp {
   display: flex;

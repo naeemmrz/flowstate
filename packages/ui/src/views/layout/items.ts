@@ -5,6 +5,7 @@ import {
   type LayoutItem,
   type LayoutLabelItem,
   type LayoutOverlayItem,
+  type LayoutPageDoc,
   type LayoutPlotItem,
   type LayoutStat,
   type LayoutTableItem,
@@ -12,6 +13,7 @@ import {
   newId,
   newLayout,
   type SampleDoc,
+  sheetSample,
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
@@ -147,6 +149,44 @@ export function cloneItems(items: LayoutItem[], offset = 12): LayoutItem[] {
     x: it.x + offset,
     y: it.y + offset,
   }))
+}
+
+/**
+ * The samples "Apply to all samples" would add a page for: the group's samples, in order, minus the
+ * one the page shows and any sample another page is already pinned to.
+ */
+export function samplesWithoutPage(
+  layout: LayoutDoc,
+  pageId: string,
+  sampleIds: string[],
+  iter: string,
+  samples: Record<string, unknown>,
+): string[] {
+  const page = layout.pages.find((p) => p.id === pageId)
+  if (!page) return []
+  const taken = new Set<string>([sheetSample(samples, page, iter)])
+  for (const p of layout.pages) if (p.sample && samples[p.sample]) taken.add(p.sample)
+  return sampleIds.filter((id) => !taken.has(id))
+}
+
+/**
+ * A copy of a page (new ids) pinned to sample `to`. Items bound to the sample the page showed
+ * (`from`) are re-bound to `to`; items following the page's sample keep following it. Population
+ * ids are the group's gate ids, so they carry over unchanged.
+ */
+export function pageForSample(page: LayoutPageDoc, from: string, to: string): LayoutPageDoc {
+  const rebind = (s: string | null) => (s === from ? to : s)
+  return {
+    id: newId(),
+    sample: to,
+    items: page.items.map((it): LayoutItem => {
+      const copy = { ...structuredClone(it), id: newId() }
+      if (copy.kind === 'overlay')
+        return { ...copy, series: copy.series.map((s) => ({ ...s, sample: rebind(s.sample) })) }
+      if (copy.kind === 'text') return copy
+      return { ...copy, sample: rebind(copy.sample) }
+    }),
+  }
 }
 
 /** A starter layout with one plot of the given population and a title. */

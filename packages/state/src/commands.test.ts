@@ -12,6 +12,7 @@ import {
   newWorkspace,
   pageDims,
   type SampleDoc,
+  sheetSample,
 } from './document'
 import { descendants, gatesForSample, populationPath } from './selectors'
 
@@ -218,6 +219,44 @@ describe('layouts', () => {
     expect(back.doc).toEqual(a3.doc)
   })
 
+  it('pages can be pinned to a sample, and applied to all samples in one undo step', () => {
+    let d = newWorkspace()
+    for (const id of ['a', 'b', 'c']) d = apply(d, { type: 'addSample', sample: sample(id) }).doc
+    const a0 = apply(d, { type: 'addLayout', layout: newLayout('l', 'F', DEFAULT_GROUP_ID) })
+    const first = a0.doc.layouts.l?.pages[0]?.id as string
+    const a1 = apply(a0.doc, { type: 'addLayoutPage', id: 'l', page: { id: 'end', items: [] } })
+    expect(layoutSheet(a1.doc.layouts.l as LayoutDoc, first).sample).toBeNull()
+    expect(sheetSample(a1.doc.samples, { sample: null }, 'a')).toBe('a')
+
+    const a2 = apply(a1.doc, {
+      type: 'applyLayoutPageToSamples',
+      id: 'l',
+      pageId: first,
+      sample: 'a',
+      pages: [
+        { id: 'pb', items: [], sample: 'b' },
+        { id: 'pc', items: [], sample: 'c' },
+      ],
+    })
+    const l2 = a2.doc.layouts.l as LayoutDoc
+    expect(l2.pages.map((p) => [p.id, p.sample ?? null])).toEqual([
+      [first, 'a'],
+      ['pb', 'b'],
+      ['pc', 'c'],
+      ['end', null],
+    ])
+    expect(layoutSheet(l2, 'pc').sample).toBe('c')
+    expect(sheetSample(a2.doc.samples, layoutSheet(l2, 'pc'), 'a')).toBe('c')
+    // A page pinned to a sample that no longer exists falls back to the iterated sample.
+    expect(sheetSample(a2.doc.samples, { sample: 'gone' }, 'a')).toBe('a')
+    expect(undo(a2.doc, { past: [a1.entry, a2.entry], future: [] }).doc).toEqual(a1.doc)
+
+    const a3 = apply(a2.doc, { type: 'setLayoutPageSample', id: 'l', pageId: 'pb', sample: null })
+    expect(a3.doc.layouts.l?.pages[1]).toEqual({ id: 'pb', items: [] })
+    const a4 = apply(a3.doc, { type: 'setLayoutPageSample', id: 'l', pageId: 'pb', sample: 'c' })
+    expect(a4.doc.layouts.l?.pages[1]?.sample).toBe('c')
+  })
+
   it('page dimensions follow size and orientation', () => {
     const l = newLayout('l', 'x', DEFAULT_GROUP_ID)
     expect(pageDims(l.page)).toEqual({ width: 842, height: 595 })
@@ -247,5 +286,33 @@ describe('layouts', () => {
     const back = undo(a1.doc, { past: [a0.entry, a1.entry], future: [] })
     expect(back.doc.compensations.m).toBeUndefined()
     expect(back.doc.samples.a?.compensationId).toBeNull()
+  })
+
+  it('removeCompensation moves its samples to a fallback in one undo step', () => {
+    const spec = { detectors: ['A'], values: [1] }
+    let d = apply(newWorkspace(), { type: 'addSample', sample: sample('a') }).doc
+    d = apply(d, { type: 'addSample', sample: sample('b') }).doc
+    const a0 = apply(d, {
+      type: 'assignCompensation',
+      sampleIds: ['a', 'b'],
+      compensationId: 'm',
+      add: { id: 'm', name: 'edited', spec, origin: 'manual' },
+    })
+    const acq = { id: 'q', name: 'acq', spec, origin: 'acquisition' as const }
+    const a1 = apply(a0.doc, {
+      type: 'removeCompensation',
+      id: 'm',
+      fallback: { a: 'q' },
+      add: [acq],
+    })
+    expect(a1.doc.compensations.m).toBeUndefined()
+    expect(a1.doc.compensationOrder).toEqual(['q'])
+    expect(a1.doc.samples.a?.compensationId).toBe('q')
+    expect(a1.doc.samples.b?.compensationId).toBeNull()
+    const back = undo(a1.doc, { past: [a0.entry, a1.entry], future: [] })
+    expect(back.doc.compensations.m?.name).toBe('edited')
+    expect(back.doc.compensations.q).toBeUndefined()
+    expect(back.doc.samples.a?.compensationId).toBe('m')
+    expect(back.doc.samples.b?.compensationId).toBe('m')
   })
 })

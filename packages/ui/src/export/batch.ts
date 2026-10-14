@@ -1,4 +1,4 @@
-import type { LayoutSheet } from '@flowstate/state'
+import { type LayoutSheet, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import type { RenderEnv } from './data'
@@ -41,7 +41,10 @@ interface Rendered {
   page: RenderedPage
 }
 
-/** Render every page for every sample: sample by sample, each sample's pages in page order. */
+/**
+ * Render every page for every sample: sample by sample, each sample's pages in page order. A page
+ * pinned to one sample is drawn once (in the first pass), for its own sample.
+ */
 async function pagesFor(
   env: RenderEnv,
   sheets: Sheets,
@@ -52,11 +55,15 @@ async function pagesFor(
   const list = asList(sheets)
   const out: Rendered[] = []
   const e = forFile(env)
-  const total = sampleIds.length * list.length
-  for (const sid of sampleIds) {
-    await ensureLoaded(sid)
+  const pinned = (s: LayoutSheet) => sheetSample(e.doc.samples, s, '') !== ''
+  const nPinned = list.filter(pinned).length
+  const total = sampleIds.length > 0 ? nPinned + sampleIds.length * (list.length - nPinned) : 0
+  for (const [k, iter] of sampleIds.entries()) {
     for (const [p, sheet] of list.entries()) {
+      if (k > 0 && pinned(sheet)) continue
       if (opts.signal?.aborted) throw new ExportCancelled()
+      const sid = sheetSample(e.doc.samples, sheet, iter)
+      await ensureLoaded(sid)
       const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
       opts.onProgress?.({
         done: out.length,
@@ -87,7 +94,10 @@ export async function exportPng(
   return env.raster.svgToPng(page.svg, page.width, page.height, PNG_SCALE)
 }
 
-/** One PDF page per sample and layout page: each sample's pages in order, samples in the order given. */
+/**
+ * One PDF page per sample and layout page: each sample's pages in order, samples in the order given.
+ * Pages pinned to a sample appear once.
+ */
 export async function exportPdf(
   env: RenderEnv,
   layout: Sheets,

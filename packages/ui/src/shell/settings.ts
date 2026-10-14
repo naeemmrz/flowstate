@@ -31,7 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pointSize: 1.6,
   maxEvents: 1_000_000,
   colorMap: 'auto',
-  fluorTransform: 'logicle',
+  fluorTransform: 'log',
   scatterTransform: 'linear',
   autosaveMs: 800,
   confirmDelete: false,
@@ -65,7 +65,13 @@ export const useSettings = create<SettingsStore>()(
     {
       name: 'flowstate.settings',
       storage: safeStorage,
-      version: 1,
+      version: 2,
+      // v1 defaulted fluorescence to logicle; log is now the default for laser channels.
+      migrate: (persisted, version) => {
+        const p = (persisted ?? {}) as Partial<Settings>
+        if (version < 2 && p.fluorTransform === 'logicle') p.fluorTransform = 'log'
+        return p as SettingsStore
+      },
       partialize: ({ set: _s, reset: _r, ...rest }) => rest,
       merge: (persisted, current) => ({ ...current, ...(persisted as Partial<Settings>) }),
     },

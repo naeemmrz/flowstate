@@ -2,10 +2,13 @@ import type { CompSpec } from '@flowstate/schemas'
 import { type CompDoc, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, ChevronRight, Copy, Download, FilePlus2, FileUp, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useState } from 'react'
 import { downloadBytes, pickFiles, safeFileName } from '../../project'
 import '../../project/ui.css'
 import { selectedSampleAtom } from '../../shell/atoms'
+import { ContextMenu } from '../gating/ContextMenu'
+import '../gating/gating.css'
+import { deleteMatrix } from './actions'
 import './compensation.css'
 import { ControlsPanel } from './ControlsPanel'
 import {
@@ -13,6 +16,7 @@ import {
   type ChannelFilter,
   type CompMode,
   canApply,
+  canDeleteComp,
   detectorLabels,
   editedName,
   findAcquisitionDoc,
@@ -25,6 +29,7 @@ import {
 } from './groups'
 import { MatrixEditor } from './MatrixEditor'
 import { PairPlot } from './PairPlot'
+import { type CompPreview, useCompPreview } from './preview'
 import { detectorNames, identity, parseMatrixText, serializeMatrixCsv } from './spillover'
 import {
   compCellAtom,
@@ -51,7 +56,27 @@ const CHANNELS: { id: ChannelFilter; label: string; tip: string }[] = [
   { id: 'height', label: 'Height', tip: 'Show only Height (-H) detectors' },
 ]
 
-const MINI = 72
+/** Row-header column of the all-pairs grid and the gap between its cells. */
+const GRID_HEAD = 96
+const GRID_GAP = 2
+
+/** Width of an element's content box, kept current with a ResizeObserver. */
+function useWidth(): [(el: HTMLElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLElement | null>(null)
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    if (!el) return
+    setW(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((es) => {
+      const r = es[0]?.contentRect
+      if (r) setW(r.width)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, w]
+}
 
 export function CompensationView() {
   const doc = useWorkspace((s) => s.doc)
@@ -71,6 +96,8 @@ export function CompensationView() {
   const [pasteText, setPasteText] = useState('')
   const [previewPick, setPreviewPick] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null)
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [plotRef, plotWidth] = useWidth()
 
   const groups = doc.groupOrder
     .map((id) => doc.groups[id])
@@ -116,6 +143,9 @@ export function CompensationView() {
         samples.find((s) => s.spillover)?.spillover ??
         null)
       : null
+
+  // The plots preview the matrix on screen, applied or not, so edits show up as they are typed.
+  const preview = useCompPreview(previewSample?.id, entry?.spec ?? null)
 
   useEffect(() => {
     setSelectedComp(entry?.docId ?? null)
@@ -232,6 +262,11 @@ export function CompensationView() {
     }
   }
 
+  const removeMatrix = (id: string) => {
+    const name = doc.compensations[id]?.name
+    if (deleteMatrix(id)) setNotice({ kind: 'ok', text: `Deleted ${name}` })
+  }
+
   const onEdit = (spec: CompSpec, key: string) => {
     if (entry?.docId)
       dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
@@ -329,8 +364,9 @@ export function CompensationView() {
                   <ul aria-label={`Matrices of ${g.name}`}>
                     {list.map((e) => {
                       const current = gid === g.id && entry?.key === e.key
+                      const deletable = !!e.docId && canDeleteComp(doc.compensations[e.docId])
                       return (
-                        <li key={e.key}>
+                        <li key={e.key} className="fsx-ctree-item">
                           <button
                             type="button"
                             className="fsx-ctree-leaf"
@@ -342,12 +378,35 @@ export function CompensationView() {
                                 : `${e.label}: not applied`
                             }
                             onClick={() => pickEntry(g.id, e.key)}
+                            onContextMenu={(ev) => {
+                              if (!deletable || !e.docId) return
+                              ev.preventDefault()
+                              pickEntry(g.id, e.key)
+                              setMenu({ id: e.docId, x: ev.clientX, y: ev.clientY })
+                            }}
+                            onKeyDown={(ev) => {
+                              if (deletable && e.docId && ev.key === 'Delete') {
+                                ev.preventDefault()
+                                removeMatrix(e.docId)
+                              }
+                            }}
                           >
                             <span className="fsx-comp-item-name">{e.label}</span>
                             {e.inUse && m !== 'none' && (
                               <span className="fsx-chip fsx-chip-ok">in use</span>
                             )}
                           </button>
+                          {deletable && e.docId && (
+                            <button
+                              type="button"
+                              className="fsx-ctree-del"
+                              aria-label={`Delete ${e.label}`}
+                              title={`Delete ${e.label}`}
+                              onClick={() => e.docId && removeMatrix(e.docId)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </li>
                       )
                     })}
@@ -366,6 +425,30 @@ export function CompensationView() {
           )}
         </ul>
       </nav>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: 'Duplicate matrix',
+              icon: <Copy size={14} />,
+              onSelect: () => {
+                const c = doc.compensations[menu.id]
+                if (c) addToGroup(editedName(allNames()), c.spec, 'manual')
+              },
+            },
+            null,
+            {
+              label: 'Delete matrix',
+              icon: <Trash2 size={14} />,
+              danger: true,
+              onSelect: () => removeMatrix(menu.id),
+            },
+          ]}
+        />
+      )}
 
       <div className="fsx-comp-main">
         <div className="fsx-toolbar" role="toolbar" aria-label="Compensation actions">
@@ -591,18 +674,13 @@ export function CompensationView() {
                   <Download size={14} />
                 </button>
               )}
-              {entryDoc && (
+              {canDeleteComp(entryDoc) && (
                 <button
                   type="button"
                   className="fsx-btn fsx-btn-danger"
                   aria-label="Delete matrix"
                   title="Delete this matrix (samples using it go back to the acquisition matrix)"
-                  onClick={() => {
-                    const wasUsed = entry?.inUse
-                    dispatch({ type: 'removeCompensation', id: entryDoc.id })
-                    if (gid) setEntryPick((m) => ({ ...m, [gid]: '' }))
-                    if (wasUsed && variants.length) applyAcquisition()
-                  }}
+                  onClick={() => removeMatrix(entryDoc.id)}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -668,7 +746,7 @@ export function CompensationView() {
                     />
                   </div>
                   {plotMode === 'single' && previewSample && pair && (
-                    <div className="fsx-comp-plot">
+                    <div className="fsx-comp-plot" ref={plotRef}>
                       <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>
                         <h3 className="fsx-h" style={{ margin: 0 }}>
                           {nameOf(pair.x)} × {nameOf(pair.y)}
@@ -680,16 +758,22 @@ export function CompensationView() {
                           onChange={setPreviewPick}
                         />
                       </div>
-                      <PairPlot sampleId={previewSample.id} xParam={pair.x} yParam={pair.y} />
-                      {!previewUsesEntry && (
-                        <p className="fsx-muted" style={{ maxWidth: 340 }}>
-                          The plot shows {previewSample.name} as currently compensated (
-                          {appliedLabel})
-                          {entry.kind === 'doc'
-                            ? '. Switch on the override to see this matrix applied.'
-                            : '.'}
-                        </p>
-                      )}
+                      <PairPlot
+                        sampleId={previewSample.id}
+                        xParam={pair.x}
+                        yParam={pair.y}
+                        engineId={preview.engineId}
+                        version={preview.version}
+                        size={singleSize(plotWidth)}
+                      />
+                      <PreviewNote
+                        preview={preview}
+                        applies={previewUsesEntry}
+                        matrix={entry.label}
+                        sample={previewSample.name}
+                        applied={appliedLabel}
+                        canOverride={entry.kind === 'doc'}
+                      />
                     </div>
                   )}
                 </div>
@@ -709,8 +793,17 @@ export function CompensationView() {
                         onChange={setPreviewPick}
                       />
                     </div>
+                    <PreviewNote
+                      preview={preview}
+                      applies={previewUsesEntry}
+                      matrix={entry.label}
+                      sample={previewSample.name}
+                      applied={appliedLabel}
+                      canOverride={entry.kind === 'doc'}
+                    />
                     <PairGrid
                       sampleId={previewSample.id}
+                      preview={preview}
                       detectors={entry.spec.detectors}
                       shown={shown}
                       labels={labels}
@@ -733,6 +826,43 @@ export function CompensationView() {
         )}
       </div>
     </div>
+  )
+}
+
+/** Square side of the single preview plot: the panel's width, capped so the plot stays on screen. */
+function singleSize(width: number): number {
+  const cap = Math.min(720, Math.max(300, (window.innerHeight || 800) - 180))
+  return Math.max(240, Math.min(Math.floor(width) || 340, cap))
+}
+
+/** What the preview shows when the data do not (yet) use the matrix on screen. */
+function PreviewNote({
+  preview,
+  applies,
+  matrix,
+  sample,
+  applied,
+  canOverride,
+}: {
+  preview: CompPreview
+  applies: boolean
+  matrix: string
+  sample: string
+  applied: string
+  canOverride: boolean
+}) {
+  if (preview.error)
+    return (
+      <p className="fsx-error fsx-comp-note" role="alert">
+        Cannot preview this matrix: {preview.error}
+      </p>
+    )
+  if (applies) return null
+  return (
+    <p className="fsx-muted fsx-comp-note">
+      Preview of {sample} with “{matrix}”. The data still use {applied}
+      {canOverride ? '; switch on the override to apply this matrix.' : '.'}
+    </p>
   )
 }
 
@@ -766,6 +896,7 @@ function PreviewPicker({
 /** Every detector pair as small multiples in matrix order; cell (r, c) plots row detector × column detector. */
 function PairGrid({
   sampleId,
+  preview,
   detectors,
   shown,
   labels,
@@ -773,12 +904,20 @@ function PairGrid({
   onPick,
 }: {
   sampleId: string
+  preview: CompPreview
   detectors: string[]
   shown: number[]
   labels: Record<string, string>
   active: { row: number; col: number } | null
   onPick: (row: number, col: number) => void
 }) {
+  const [ref, width] = useWidth()
+  const n = Math.max(1, shown.length)
+  // Cells share the width under the matrix; very wide panels stop at a readable maximum.
+  const cellSize = Math.max(
+    40,
+    Math.min(220, Math.floor((width - GRID_HEAD - GRID_GAP * (n + 1) - 4 * n) / n)),
+  )
   const head = (d: string) => (
     <>
       <span className="fsx-det">{d}</span>
@@ -786,10 +925,16 @@ function PairGrid({
     </>
   )
   return (
-    <div className="fsx-scroll fsx-pairgrid-scroll">
+    <div className="fsx-pairgrid-scroll" ref={ref}>
       <div
         className="fsx-pairgrid"
-        style={{ gridTemplateColumns: `auto repeat(${shown.length}, ${MINI}px)` }}
+        style={
+          {
+            gridTemplateColumns: `${GRID_HEAD}px repeat(${shown.length}, ${cellSize + 4}px)`,
+            gap: GRID_GAP,
+            '--fsx-cell': `${cellSize}px`,
+          } as CSSProperties
+        }
       >
         <span />
         {shown.map((c) => (
@@ -821,7 +966,14 @@ function PairGrid({
                   aria-label={`Select ${rn} into ${cn}`}
                   onClick={() => onPick(r, c)}
                 >
-                  <PairPlot sampleId={sampleId} xParam={rn} yParam={cn} compact={MINI} />
+                  <PairPlot
+                    sampleId={sampleId}
+                    xParam={rn}
+                    yParam={cn}
+                    engineId={preview.engineId}
+                    version={preview.version}
+                    compact={cellSize}
+                  />
                 </button>
               )
             }),

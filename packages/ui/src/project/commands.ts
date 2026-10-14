@@ -11,10 +11,32 @@ import { openDB } from 'idb'
 import { getDefaultStore } from 'jotai'
 import { commands } from '../commands/registry'
 import { removeSampleFromEngine, useRuntime } from '../runtime'
-import { selectedPopAtom, selectedSampleAtom, toastAtom } from '../shell/atoms'
+import { selectedGroupAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../shell/atoms'
 import { runImport } from '../views/workspace/importFlow'
 import { importReportAtom } from '../views/workspace/state'
-import { downloadBytes, pickFiles, safeFileName } from './download'
+import { askUnsaved, recentOpenAtom, savePromptAtom } from './dialogs'
+import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
+import {
+  baseName,
+  hasLocation,
+  isDirty,
+  markSaved,
+  type ProjectFile,
+  projectName,
+  startProject,
+  useProjectFile,
+} from './fileState'
+import {
+  canWrite,
+  chooseOpenSource,
+  chooseSaveTarget,
+  fileExists,
+  hasFsAccess,
+  type OpenSource,
+  readSource,
+  writeTarget,
+} from './files'
+import { markMissing, rememberRecent } from './recent'
 
 const store = getDefaultStore()
 const toast = (text: string) => store.set(toastAtom, { id: Date.now(), text })
@@ -25,39 +47,113 @@ async function unloadAll() {
   await Promise.all(ids.map((id) => removeSampleFromEngine(id)))
 }
 
+/** Selections and prompts that belonged to the previous project. */
+function clearProjectUi() {
+  store.set(selectedSampleAtom, null)
+  store.set(selectedGroupAtom, null)
+  store.set(savePromptAtom, false)
+}
+
+/** Before replacing the open project: offer to save unsaved changes. False = stay. */
+export async function confirmReplace(): Promise<boolean> {
+  const { doc } = useWorkspace.getState()
+  const fs = useProjectFile.getState()
+  if (!isDirty(doc, fs)) return true
+  const choice = await askUnsaved(projectName(fs.file, doc))
+  if (choice === 'cancel') return false
+  return choice === 'discard' || saveProject()
+}
+
 export async function newProject() {
+  if (!(await confirmReplace())) return
   await unloadAll()
   useWorkspace.getState().reset(newWorkspace())
-  store.set(selectedSampleAtom, null)
+  startProject(useWorkspace.getState().doc, null)
+  clearProjectUi()
   toast('New project')
 }
 
-export async function openProject(file?: File) {
-  const f = file ?? (await pickFiles(BUNDLE_EXT, false))[0]
-  if (!f) return
+/** Open a project (asks which when `src` is omitted), after offering to save the current one. */
+export async function openProject(src?: OpenSource): Promise<boolean> {
+  if (!(await confirmReplace())) return false
+  let picked: OpenSource | null = src ?? null
   try {
-    const doc = await importBundle(new Uint8Array(await f.arrayBuffer()))
+    picked ??= await chooseOpenSource()
+  } catch (e) {
+    toast(`Could not open: ${message(e)}`)
+    return false
+  }
+  if (!picked) return false
+  try {
+    const doc = await importBundle(await readSource(picked))
     await unloadAll()
     useWorkspace.getState().reset(doc)
-    store.set(selectedSampleAtom, null)
-    toast(`Opened ${doc.name}`)
+    startProject(useWorkspace.getState().doc, picked.file)
+    clearProjectUi()
+    void rememberRecent(picked.file)
+    toast(`Opened ${picked.file.name}`)
+    return true
   } catch (e) {
-    toast(`Could not open ${f.name}: ${message(e)}`)
+    toast(`Could not open ${picked.file.name}: ${message(e)}`)
+    return false
   }
 }
 
-export async function saveProject() {
+/** Reopen a recent project; a vanished file is flagged in the list. */
+export async function openRecent(file: ProjectFile): Promise<boolean> {
+  if (!(await fileExists(file))) {
+    markMissing(file)
+    toast(`${file.name} is missing`)
+    return false
+  }
+  return openProject({ file })
+}
+
+/** Open a `.flowstate` file given by path (double-click, second launch). */
+export const openPath = (path: string) => openProject({ file: { name: baseName(path), path } })
+
+/**
+ * Save to the project's file; the first time, or with `as`, ask where. Browsers without the
+ * File System Access API download instead. Resolves true once the project is on disk.
+ */
+export async function saveProject(as = false): Promise<boolean> {
+  const doc = useWorkspace.getState().doc
+  const cur = useProjectFile.getState().file
+  const suggested = cur?.name ?? `${safeFileName(doc.name)}${BUNDLE_EXT}`
   try {
-    const doc = useWorkspace.getState().doc
-    downloadBytes(
-      `${safeFileName(doc.name)}${BUNDLE_EXT}`,
-      await exportBundle(doc),
-      'application/zip',
-    )
-    toast('Project saved')
+    // Pick (or re-permit) the target before the slow export, while the key press still counts as a gesture.
+    let target: ProjectFile | undefined =
+      cur && hasLocation(cur) && !as && (await canWrite(cur)) ? cur : undefined
+    if (!target) {
+      const chosen = await chooseSaveTarget(suggested, cur)
+      if (chosen === null) return false
+      target = chosen
+    }
+    const bytes = await exportBundle(doc)
+    if (target) await writeTarget(target, bytes)
+    else downloadBytes(suggested, bytes, 'application/zip')
+    const file = target ?? { name: suggested }
+    markSaved(doc, file)
+    store.set(savePromptAtom, false)
+    void rememberRecent(file)
+    toast(`Saved ${file.name}`)
+    return true
   } catch (e) {
     toast(`Save failed: ${message(e)}`)
+    return false
   }
+}
+
+/** Data just arrived in a project that has never been saved: ask where to keep it (once). */
+export async function promptFirstSave() {
+  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } })
+    .userActivation
+  // The browser picker needs a fresh user gesture; otherwise offer a button instead of forcing a download.
+  if (inTauri() || (hasFsAccess() && activation?.isActive)) {
+    if (await saveProject(true)) return
+    if (inTauri()) return
+  }
+  store.set(savePromptAtom, true)
 }
 
 export async function exportPopulation(format: 'fcs' | 'csv') {
@@ -116,14 +212,27 @@ export function ensureProjectCommands() {
       title: 'Open project…',
       group: 'Workspace',
       shortcut: 'mod+o',
-      run: () => openProject(),
+      run: () => void openProject(),
+    },
+    {
+      id: 'project.recent',
+      title: 'Open recent…',
+      group: 'Workspace',
+      run: () => store.set(recentOpenAtom, true),
     },
     {
       id: 'project.save',
       title: 'Save project (.flowstate)',
       group: 'Workspace',
       shortcut: 'mod+s',
-      run: () => saveProject(),
+      run: () => void saveProject(),
+    },
+    {
+      id: 'project.saveAs',
+      title: 'Save project as…',
+      group: 'Workspace',
+      shortcut: 'mod+shift+s',
+      run: () => void saveProject(true),
     },
     {
       id: 'project.import',

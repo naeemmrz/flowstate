@@ -17,11 +17,19 @@ export interface Active {
   doc: LayoutDoc | null
   pageIndex: number
   sampleIds: string[]
+  /** The sample the current page is pinned to (null when it repeats for every sample). */
+  pinned: string | null
+  /** The sample pages that repeat for every sample are drawn for (the toolbar's choice). */
+  repeat: string | null
+  /** The sample the current page is drawn for. */
   iter: string | null
   sample: SampleDoc | undefined
 }
 
-/** The layout and page being edited, the samples it iterates over, and the sample currently drawn. */
+/**
+ * The layout and page being edited, the samples it iterates over, and the sample currently drawn
+ * (the page's own sample when it is pinned to one).
+ */
 export function useActive(): Active {
   const doc = useWorkspace((s) => s.doc)
   const activeId = useAtomValue(activeLayoutAtom)
@@ -44,16 +52,20 @@ export function useActive(): Active {
     () => (full ? doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === full.groupId) : []),
     [full, doc.sampleOrder, doc.samples],
   )
-  const iter =
+  const pinned = layout?.sample && doc.samples[layout.sample] ? layout.sample : null
+  const repeat =
     (iterAtom && sampleIds.includes(iterAtom) ? iterAtom : null) ??
     (selSample && sampleIds.includes(selSample) ? selSample : null) ??
     sampleIds[0] ??
     null
+  const iter = pinned ?? repeat
   return {
     layout,
     doc: full,
     pageIndex,
     sampleIds,
+    pinned,
+    repeat,
     iter,
     sample: iter ? doc.samples[iter] : undefined,
   }

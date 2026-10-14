@@ -211,11 +211,18 @@
   min-width: 0;
 }
 .fsx-comp-split > :first-child {
-  flex: 1 1 420px;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
+/* The single plot takes the rest of the row (or a row of its own under a wide matrix). */
 .fsx-comp-plot {
-  flex: 0 0 auto;
+  flex: 1 1 300px;
+  min-width: 260px;
+}
+.fsx-comp-note {
+  margin: 6px 0;
+  max-width: 640px;
 }
 
 /* Groups → matrices tree */
@@ -265,6 +272,30 @@
 }
 .fsx-ctree-label:hover,
 .fsx-ctree-leaf:hover {
+  background: var(--fs-bg-sunken);
+}
+.fsx-ctree-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fsx-ctree-del {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg-faint);
+  cursor: pointer;
+  opacity: 0;
+}
+.fsx-ctree-item:hover .fsx-ctree-del,
+.fsx-ctree-item:focus-within .fsx-ctree-del,
+.fsx-ctree-del:focus-visible {
+  opacity: 1;
+}
+.fsx-ctree-del:hover {
+  color: var(--fs-danger, #dc2626);
   background: var(--fs-bg-sunken);
 }
 .fsx-ctree-leaf[data-current="true"] {
@@ -330,9 +361,11 @@
   width: 100%;
   min-width: 0;
 }
+/* No vertical scroll of its own (the page scrolls); only a grid wider than the panel scrolls sideways. */
 .fsx-pairgrid-scroll {
-  max-height: 70vh;
-  max-width: 100%;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .fsx-pairgrid {
   display: grid;
@@ -346,7 +379,7 @@
   font-weight: 600;
   text-align: center;
   overflow: hidden;
-  max-width: 72px;
+  min-width: 0;
 }
 .fsx-pairgrid-rh {
   text-align: right;
@@ -354,8 +387,9 @@
   padding-right: 4px;
 }
 .fsx-pairgrid-diag {
-  width: 72px;
-  height: 72px;
+  width: var(--fsx-cell, 72px);
+  height: var(--fsx-cell, 72px);
+  justify-self: center;
   display: grid;
   place-items: center;
   font-size: 10px;

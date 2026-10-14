@@ -199,6 +199,11 @@ export type LayoutItem =
 export interface LayoutPageDoc {
   id: string
   items: LayoutItem[]
+  /**
+   * The sample this page is drawn for. Unset (or null) means the page repeats for every sample in
+   * the layout's group. Items bound to "the iterated sample" follow the page's sample.
+   */
+  sample?: string | null
 }
 
 /** A multi-page figure. Every page shares the page geometry and style. Population ids are the group's gate ids. */
@@ -215,13 +220,30 @@ export interface LayoutDoc {
  * One page of a layout, shaped like a single-page layout: what the canvas edits and the renderer
  * draws. `pageId` is unset only for ad-hoc sheets (tests, previews).
  */
-export type LayoutSheet = Omit<LayoutDoc, 'pages'> & { items: LayoutItem[]; pageId?: string }
+export type LayoutSheet = Omit<LayoutDoc, 'pages'> & {
+  items: LayoutItem[]
+  pageId?: string
+  /** The page's own sample (see `LayoutPageDoc.sample`). */
+  sample?: string | null
+}
 
 /** The sheet for a page of a layout (the first page when `pageId` is unknown). */
 export function layoutSheet(layout: LayoutDoc, pageId?: string | null): LayoutSheet {
   const { pages, ...rest } = layout
   const page = pages.find((p) => p.id === pageId) ?? pages[0]
-  return { ...rest, items: page?.items ?? [], pageId: page?.id ?? '' }
+  return { ...rest, items: page?.items ?? [], pageId: page?.id ?? '', sample: page?.sample ?? null }
+}
+
+/**
+ * The sample a sheet is drawn for: its page's own sample while that sample still exists, otherwise
+ * the iterated sample `iter`.
+ */
+export function sheetSample(
+  samples: Record<string, unknown>,
+  sheet: Pick<LayoutSheet, 'sample'>,
+  iter: string,
+): string {
+  return sheet.sample && samples[sheet.sample] ? sheet.sample : iter
 }
 
 /** Every page of a layout as sheets, in page order. */

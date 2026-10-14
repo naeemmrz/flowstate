@@ -62,7 +62,14 @@ export type Command =
   | { type: 'setSampleTransform'; sampleId: string; param: string; spec: TransformSpec | null }
   | { type: 'addCompensation'; comp: CompDoc }
   | { type: 'updateCompensation'; id: string; spec?: CompSpec; name?: string }
-  | { type: 'removeCompensation'; id: string }
+  | {
+      type: 'removeCompensation'
+      id: string
+      /** Per sample using it: the matrix it falls back to (absent means uncompensated). */
+      fallback?: Record<string, string | null>
+      /** Fallback matrices to create in the same undo step. */
+      add?: CompDoc[]
+    }
   | {
       type: 'assignCompensation'
       sampleIds: string[]
@@ -87,6 +94,19 @@ export type Command =
   | { type: 'removeLayoutPage'; id: string; pageId: string }
   /** Move a page to position `to` (0-based, in the order after removal). */
   | { type: 'moveLayoutPage'; id: string; pageId: string; to: number }
+  /** Pin a page to one sample, or (null) let it repeat for every sample in the group. */
+  | { type: 'setLayoutPageSample'; id: string; pageId: string; sample: string | null }
+  /**
+   * "Apply to all samples": pin page `pageId` to `sample` and insert `pages` (copies of it, each
+   * pinned to another sample) right after it, in one undo step.
+   */
+  | {
+      type: 'applyLayoutPageToSamples'
+      id: string
+      pageId: string
+      sample: string
+      pages: LayoutPageDoc[]
+    }
 
 export function reduce(doc: WorkspaceDoc, cmd: Command): void {
   switch (cmd.type) {
@@ -247,8 +267,12 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'removeCompensation':
       delete doc.compensations[cmd.id]
       doc.compensationOrder = doc.compensationOrder.filter((c) => c !== cmd.id)
+      for (const c of cmd.add ?? []) {
+        doc.compensations[c.id] = c
+        if (!doc.compensationOrder.includes(c.id)) doc.compensationOrder.push(c.id)
+      }
       for (const s of Object.values(doc.samples))
-        if (s.compensationId === cmd.id) s.compensationId = null
+        if (s.compensationId === cmd.id) s.compensationId = cmd.fallback?.[s.id] ?? null
       break
     case 'assignCompensation':
       if (cmd.add) {
@@ -328,6 +352,22 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (!l || from < 0) break
       const [page] = l.pages.splice(from, 1)
       if (page) l.pages.splice(Math.max(0, Math.min(cmd.to, l.pages.length)), 0, page)
+      break
+    }
+    case 'setLayoutPageSample': {
+      const page = doc.layouts[cmd.id]?.pages.find((p) => p.id === cmd.pageId)
+      if (!page) break
+      if (cmd.sample === null) delete page.sample
+      else page.sample = cmd.sample
+      break
+    }
+    case 'applyLayoutPageToSamples': {
+      const l = doc.layouts[cmd.id]
+      const at = l ? l.pages.findIndex((p) => p.id === cmd.pageId) : -1
+      const page = l?.pages[at]
+      if (!l || !page) break
+      page.sample = cmd.sample
+      l.pages.splice(at + 1, 0, ...cmd.pages)
       break
     }
   }

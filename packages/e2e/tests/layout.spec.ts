@@ -217,7 +217,7 @@ test.describe('layout editor', () => {
     )
   })
 
-  test('pages panel: add, duplicate, reorder, delete pages and iterate samples', async ({
+  test('pages panel: add, duplicate, reorder, delete pages and apply a page to all samples', async ({
     page,
   }) => {
     await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
@@ -261,18 +261,41 @@ test.describe('layout editor', () => {
     await expect(thumbs).toHaveCount(1)
     await expect(page.getByTestId('layout-page-delete')).toBeDisabled()
 
-    // Iteration thumbnails: one per sample; clicking one draws that sample.
-    const iters = page.getByTestId('layout-iter-thumb')
-    await expect(iters).toHaveCount(2)
-    await iters.nth(1).click()
-    await expect(iters.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    // Each page is labelled with the sample it shows; a repeating page shows the toolbar's sample.
+    const labels = page.getByTestId('layout-page-sample')
+    await expect(labels).toHaveText(['donor_a'])
+    const applyAll = page.getByTestId('layout-apply-all')
+    await expect(applyAll).toHaveAttribute(
+      'title',
+      'Generate this page for every sample in the group',
+    )
+
+    // Apply to all samples: one page per sample, in one undo step.
+    await applyAll.click()
+    await expect(thumbs).toHaveCount(2)
+    await expect(labels).toHaveText(['donor_a', 'donor_b'])
+    await expect(applyAll).toBeDisabled()
+    await page.keyboard.press('Control+z')
+    await expect(thumbs).toHaveCount(1)
+    await expect(applyAll).toBeEnabled()
+    await applyAll.click()
+    await expect(thumbs).toHaveCount(2)
+
+    // The new page draws its own sample, and the toolbar names it.
+    await thumbs.nth(1).click()
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(1)
     await expect
       .poll(async () => (await pageSvg(page).innerHTML()).includes('donor_b'), { timeout: 20_000 })
       .toBe(true)
+    const sampleSelect = page.getByTestId('layout-sample')
+    await expect(sampleSelect.locator('option:checked')).toHaveText('donor_b')
+    // Picking a sample that has its own page opens that page.
+    await sampleSelect.selectOption({ label: 'donor_a' })
+    await expect(thumbs.nth(0)).toHaveAttribute('aria-current', 'page')
 
-    // Every page for every sample ends up in the PDF.
+    // A repeating page is exported for every sample, a sample's own page once.
     await page.getByTestId('layout-page-new').click()
-    await expect(thumbs).toHaveCount(2)
+    await expect(thumbs).toHaveCount(3)
     const pdf = await download(page, 'export-pdf-all')
     const pdfPages = pdf.bytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []
     expect(pdfPages.length).toBe(4)

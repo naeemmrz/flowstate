@@ -1,6 +1,9 @@
 import { useWorkspace } from '@flowstate/state'
-import { useAtomValue } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
+import { saveProject } from '../project/commands'
+import { savePromptAtom } from '../project/dialogs'
+import { projectName, useDirty, useProjectFile } from '../project/fileState'
 import { toastAtom } from './atoms'
 import { useEngine } from './EngineProvider'
 
@@ -10,6 +13,9 @@ export function StatusBar() {
   const [failure, setFailure] = useState<string | null>(null)
   const doc = useWorkspace((s) => s.doc)
   const toast = useAtomValue(toastAtom)
+  const dirty = useDirty()
+  const file = useProjectFile((s) => s.file)
+  const [savePrompt, setSavePrompt] = useAtom(savePromptAtom)
   useEffect(() => {
     if (!engine) return
     let live = true
@@ -25,6 +31,31 @@ export function StatusBar() {
   const nEvents = doc.sampleOrder.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
   return (
     <footer className="fs-status" aria-live="polite">
+      <span
+        className="fs-status-project"
+        data-testid="project-name"
+        data-dirty={dirty}
+        title={file?.path ?? file?.name ?? 'Not saved to a file yet'}
+      >
+        {dirty && <span className="fs-dot fs-dot-dirty" role="img" aria-label="Unsaved changes" />}
+        {projectName(file, doc)}
+      </span>
+      {savePrompt && (
+        <span className="fs-status-prompt" data-testid="save-prompt">
+          Keep this project in a file:
+          <button type="button" className="fs-status-btn" onClick={() => void saveProject(true)}>
+            Save project…
+          </button>
+          <button
+            type="button"
+            className="fs-status-btn"
+            aria-label="Dismiss"
+            onClick={() => setSavePrompt(false)}
+          >
+            ×
+          </button>
+        </span>
+      )}
       <span className="fs-num">
         {nSamples} sample{nSamples === 1 ? '' : 's'} · {nEvents.toLocaleString()} events
       </span>

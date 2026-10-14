@@ -310,7 +310,7 @@ function SampleSelect({
       onChange={(e) => onChange(e.target.value || null)}
       aria-label="Sample"
     >
-      <option value="">Iterated sample</option>
+      <option value="">Page’s sample</option>
       {doc.sampleOrder.map((id) => (
         <option key={id} value={id}>
           {doc.samples[id]?.name ?? id}

@@ -3,6 +3,8 @@ import { useAtom, useSetAtom } from 'jotai'
 import { type CSSProperties, useEffect } from 'react'
 import { commands } from '../commands/registry'
 import { applyTheme, THEMES } from '../design-system/themes'
+import { ProjectDialogs } from '../project/ProjectDialogs'
+import { useProjectFiles } from '../project/useProjectFiles'
 import { useRuntimeSync, useStepSync } from '../runtime'
 import {
   inspectorOpenAtom,
@@ -46,6 +48,7 @@ export function AppShell() {
   const ws = useWorkspace()
   useShortcuts()
   useAutosave()
+  useProjectFiles()
   useRuntimeSync()
   useStepSync()
 
@@ -115,7 +118,7 @@ export function AppShell() {
         run: () =>
           setTheme((t) => {
             const ids = [...THEMES.map((x) => x.id), 'system' as const]
-            return ids[(ids.indexOf(t) + 1) % ids.length] ?? 'flowstate'
+            return ids[(ids.indexOf(t) + 1) % ids.length] ?? 'flowstate-dark'
           }),
       },
       ...THEMES.map((t) => ({
@@ -166,6 +169,7 @@ export function AppShell() {
       )}
       <StatusBar />
       <CommandPalette />
+      <ProjectDialogs />
     </div>
   )
 }

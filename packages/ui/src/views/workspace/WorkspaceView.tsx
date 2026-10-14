@@ -3,6 +3,8 @@ import { useAtom, useSetAtom } from 'jotai'
 import { FileUp, FolderPlus, Plus, Trash2 } from 'lucide-react'
 import { type DragEvent, type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useProjectCommands } from '../../project'
+import { RecentProjects } from '../../project/ProjectDialogs'
+import { useRecent } from '../../project/recent'
 import '../../project/ui.css'
 import { removeSampleFromEngine, useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
@@ -51,6 +53,7 @@ export function WorkspaceView() {
   const wspInput = useRef<HTMLInputElement>(null)
   const [wsp, setWsp] = useAtom(wspImportAtom)
   const engine = useRuntime((s) => s.engine)
+  const hasRecent = useRecent((s) => s.list.length > 0)
 
   const allSamples = useMemo(
     () => doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id] as SampleDoc] : [])),
@@ -275,7 +278,7 @@ export function WorkspaceView() {
         {allSamples.length === 0 ? (
           <div className="fsx-ws-drop">
             <FileUp size={32} />
-            <h2>Drop FCS files or folders here</h2>
+            <h2>Drop FCS files, folders or a .flowstate project here</h2>
             <p>
               Files are parsed locally in the engine; nothing is uploaded. Drag samples onto a group
               to organise them.
@@ -295,6 +298,12 @@ export function WorkspaceView() {
             >
               Try with sample data
             </button>
+            {hasRecent && (
+              <>
+                <h3 className="fs-recent-head">Recent projects</h3>
+                <RecentProjects />
+              </>
+            )}
           </div>
         ) : (
           <section

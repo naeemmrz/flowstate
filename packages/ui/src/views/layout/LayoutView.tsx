@@ -5,7 +5,7 @@ import { type CSSProperties, useCallback, useEffect, useRef, useState } from 're
 import { commands } from '../../commands/registry'
 import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { PanelResizer } from '../../shell/PanelResizer'
-import { duplicateItems, nudgeItems, removeItems, runExport } from './actions'
+import { duplicateItems, nudgeItems, removeItems, runExport, setPageSample } from './actions'
 import {
   activeLayoutAtom,
   activePageAtom,
@@ -51,7 +51,7 @@ export function LayoutView() {
   const env = useRenderEnv(2)
   const thumbEnv = useRenderEnv(1)
 
-  const { layout, doc: full, sampleIds, iter, sample } = useActive()
+  const { layout, doc: full, sampleIds, pinned, repeat, iter, sample } = useActive()
   const [pagesW, setPagesW] = useState(() => readWidth())
   const changePagesW = (w: number) => {
     setPagesW(w)
@@ -109,8 +109,25 @@ export function LayoutView() {
     if (selection.some((s) => !ids.has(s))) setSelection(selection.filter((s) => ids.has(s)))
   }, [layout, selection, setSelection])
 
-  const S = useRef({ layout, full, selection, iter, env, sampleIds })
-  S.current = { layout, full, selection, iter, env, sampleIds }
+  /**
+   * Show another sample. A repeating page just draws it; a pinned page opens the page pinned to
+   * that sample when there is one, otherwise it is re-pinned to it.
+   */
+  const showSample = (id: string) => {
+    const { layout: l, full: f, pinned: p } = S.current
+    if (!l || !f || !p) {
+      setIter(id)
+      return
+    }
+    const other = f.pages.find((pg) => pg.sample === id)
+    if (other) {
+      if (other.id !== l.pageId) setSelection([])
+      setPageId(other.id)
+    } else if (l.pageId) setPageSample(f, l.pageId, id)
+  }
+
+  const S = useRef({ layout, full, selection, iter, env, sampleIds, pinned, showSample })
+  S.current = { layout, full, selection, iter, env, sampleIds, pinned, showSample }
 
   useEffect(() => {
     const need = () => !!S.current.layout && S.current.selection.length > 0
@@ -207,11 +224,11 @@ export function LayoutView() {
       exp('png-all', 'Layout: export all pages and samples as PNG zip'),
     ])
     function step(d: number) {
-      const { sampleIds: ids, iter: cur } = S.current
+      const { sampleIds: ids, iter: cur, showSample: show } = S.current
       if (!cur || ids.length === 0) return
-      setIter(ids[(ids.indexOf(cur) + d + ids.length) % ids.length] as string)
+      show(ids[(ids.indexOf(cur) + d + ids.length) % ids.length] as string)
     }
-  }, [setSelection, setIter, setExp])
+  }, [setSelection, setExp])
 
   const createFromGating = () => {
     const s = (selSample && doc.samples[selSample]) || doc.samples[doc.sampleOrder[0] ?? '']
@@ -275,7 +292,9 @@ export function LayoutView() {
               full={full}
               env={env}
               iter={iter}
-              setIter={setIter}
+              repeat={repeat ?? iter}
+              pinned={!!pinned}
+              setIter={showSample}
               sampleIds={sampleIds}
               onFit={fitToWidth}
             />
@@ -285,7 +304,7 @@ export function LayoutView() {
                   full={full}
                   sheet={layout}
                   env={thumbEnv}
-                  iter={iter}
+                  iter={repeat ?? iter}
                   sampleIds={sampleIds}
                 />
               )}

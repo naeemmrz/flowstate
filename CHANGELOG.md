@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Project files: Ctrl+S saves back to the same `.flowstate` file, Ctrl+Shift+S saves as; unsaved-changes dot in the status bar and window title; Save / Don't save / Cancel before a project is replaced or the window closed; drop a `.flowstate` file to open it; double-click `.flowstate` files on Windows.
+- Asks where to save the project once data is first loaded; recent projects listed in the empty workspace and under "Open recent…".
+- Fluorescence channels open on a log scale by default (scatter stays linear).
+- Installer uses the FlowState logo.
+- Compensation: edited, blank and computed matrices can be deleted (the acquisition matrix stays); pair plots update live while editing; single plot fills the panel width, all-pairs grid fills the width under the matrix with a single scroll bar.
+- Layout editor: "Apply to all samples" creates one page per sample in the group; pages are labelled with their sample; the samples list is gone.
+- Themes: FlowState Dark (default), FlowState Light, High contrast, and System.
+
 ## 0.4.0
 
 - New FlowState logo and four logo-based themes (FlowState, FlowState Light, FlowState Dark, Paper) plus High contrast; a FlowState density colour map.

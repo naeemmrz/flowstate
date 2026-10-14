@@ -1,5 +1,5 @@
 /* FlowState design tokens. Themes come from the logo palette: deep navy, teal-cyan glow and the
-   magenta/orange/green of the cells. No data-theme = follow the system (light or navy). */
+   magenta/orange/green of the cells. No data-theme = follow the system (FlowState Light or Dark). */
 :root {
   --fs-focus: 0 0 0 2px var(--fs-bg), 0 0 0 4px var(--fs-accent);
   --fs-radius: 6px;
@@ -10,26 +10,26 @@
   --fs-row: 28px; /* density: compact 24 / default 28 / comfortable 32 */
   --fs-motion: 120ms;
   color-scheme: light;
-  --fs-bg: #eaf0f5;
-  --fs-bg-elev: #f7fafc;
-  --fs-bg-sunken: #dde6ee;
-  --fs-bg-rail: #e0e9f1;
-  --fs-fg: #0e1b3d;
-  --fs-fg-muted: #4a5b78;
-  --fs-fg-faint: #8494ae;
-  --fs-border: #d3dde8;
-  --fs-border-strong: #b6c4d5;
-  --fs-accent: #0b8f94;
+  --fs-bg: #f3efe6;
+  --fs-bg-elev: #fbf9f4;
+  --fs-bg-sunken: #e9e3d6;
+  --fs-bg-rail: #ece6d9;
+  --fs-fg: #1d2b4f;
+  --fs-fg-muted: #5b6377;
+  --fs-fg-faint: #979aa5;
+  --fs-border: #e0d9ca;
+  --fs-border-strong: #c9c0ad;
+  --fs-accent: #0e7c80;
   --fs-accent-fg: #ffffff;
-  --fs-accent-soft: #d3eeee;
-  --fs-success: #15803d;
+  --fs-accent-soft: #d8ebe8;
+  --fs-success: #4d7c0f;
   --fs-warning: #b45309;
-  --fs-danger: #c0264f;
-  --fs-plot-bg: #fbfdfe;
-  --fs-plot-dot: #14244d;
-  --fs-plot-grid: #e1e8ef;
+  --fs-danger: #b91c1c;
+  --fs-plot-bg: #ffffff;
+  --fs-plot-dot: #1d2b4f;
+  --fs-plot-grid: #e8e2d4;
   --fs-plot-cmap: viridis;
-  --fs-shadow: 0 1px 2px rgb(14 27 61 / 0.06), 0 8px 24px rgb(14 27 61 / 0.08);
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.07);
 }
 :root[data-density="compact"] {
   --fs-row: 24px;
@@ -63,7 +63,7 @@
     --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
   }
 }
-:root[data-theme="flowstate"] {
+:root[data-theme="flowstate-dark"] {
   color-scheme: dark;
   --fs-bg: #0e1b3d;
   --fs-bg-elev: #13234a;
@@ -87,52 +87,6 @@
   --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
 }
 :root[data-theme="flowstate-light"] {
-  color-scheme: light;
-  --fs-bg: #eaf0f5;
-  --fs-bg-elev: #f7fafc;
-  --fs-bg-sunken: #dde6ee;
-  --fs-bg-rail: #e0e9f1;
-  --fs-fg: #0e1b3d;
-  --fs-fg-muted: #4a5b78;
-  --fs-fg-faint: #8494ae;
-  --fs-border: #d3dde8;
-  --fs-border-strong: #b6c4d5;
-  --fs-accent: #0b8f94;
-  --fs-accent-fg: #ffffff;
-  --fs-accent-soft: #d3eeee;
-  --fs-success: #15803d;
-  --fs-warning: #b45309;
-  --fs-danger: #c0264f;
-  --fs-plot-bg: #fbfdfe;
-  --fs-plot-dot: #14244d;
-  --fs-plot-grid: #e1e8ef;
-  --fs-plot-cmap: viridis;
-  --fs-shadow: 0 1px 2px rgb(14 27 61 / 0.06), 0 8px 24px rgb(14 27 61 / 0.08);
-}
-:root[data-theme="flowstate-dark"] {
-  color-scheme: dark;
-  --fs-bg: #070b16;
-  --fs-bg-elev: #0d1322;
-  --fs-bg-sunken: #04070f;
-  --fs-bg-rail: #090e1c;
-  --fs-fg: #e4eef5;
-  --fs-fg-muted: #93a6bb;
-  --fs-fg-faint: #5a6d86;
-  --fs-border: #1a2438;
-  --fs-border-strong: #2a3852;
-  --fs-accent: #04f2df;
-  --fs-accent-fg: #002522;
-  --fs-accent-soft: #0b3338;
-  --fs-success: #4ade80;
-  --fs-warning: #fbbf24;
-  --fs-danger: #ff6fb5;
-  --fs-plot-bg: #03060c;
-  --fs-plot-dot: #04f2df;
-  --fs-plot-grid: #18223a;
-  --fs-plot-cmap: flowstate;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.6);
-}
-:root[data-theme="paper"] {
   color-scheme: light;
   --fs-bg: #f3efe6;
   --fs-bg-elev: #fbf9f4;

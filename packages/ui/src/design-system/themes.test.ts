@@ -10,17 +10,23 @@ vi.stubGlobal('localStorage', {
 
 describe('themes', () => {
   afterEach(() => store.clear())
-  it('has at most five presets and defaults to the logo theme', () => {
-    expect(THEMES.length).toBeLessThanOrEqual(5)
-    expect(DEFAULT_THEME).toBe('flowstate')
-    expect(loadTheme()).toBe('flowstate')
+  it('offers FlowState Dark, FlowState Light and High contrast, defaulting to Dark', () => {
+    expect(THEMES.map((t) => t.label)).toEqual([
+      'FlowState Dark',
+      'FlowState Light',
+      'High contrast',
+    ])
+    expect(DEFAULT_THEME).toBe('flowstate-dark')
+    expect(loadTheme()).toBe('flowstate-dark')
   })
   it('maps theme ids saved by earlier versions', () => {
     store.set('flowstate.theme', 'dark')
     expect(loadTheme()).toBe('flowstate-dark')
-    store.set('flowstate.theme', 'midnight')
-    expect(loadTheme()).toBe('flowstate')
+    store.set('flowstate.theme', 'flowstate')
+    expect(loadTheme()).toBe('flowstate-dark')
+    store.set('flowstate.theme', 'paper')
+    expect(loadTheme()).toBe('flowstate-light')
     store.set('flowstate.theme', 'nonsense')
-    expect(loadTheme()).toBe('flowstate')
+    expect(loadTheme()).toBe('flowstate-dark')
   })
 })

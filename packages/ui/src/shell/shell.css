@@ -140,6 +140,38 @@
 .fs-status-spacer {
   flex: 1;
 }
+.fs-status-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fs-fg);
+  max-width: 280px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fs-dot-dirty {
+  background: var(--fs-warning);
+}
+.fs-status-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fs-status-btn {
+  font: inherit;
+  font-size: 12px;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--fs-border-strong);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  cursor: pointer;
+}
+.fs-status-btn:hover {
+  background: var(--fs-bg-sunken);
+}
 .fs-status-engine {
   display: inline-flex;
   align-items: center;

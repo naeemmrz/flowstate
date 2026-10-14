@@ -1,4 +1,4 @@
-const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+export const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 /** Desktop: native save dialog + write. Resolves false when not running in Tauri; true when handled (even if cancelled). */
 export async function nativeSave(name: string, data: Uint8Array | string): Promise<boolean> {

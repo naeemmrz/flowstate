@@ -20,15 +20,24 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Files,
   SendToBack,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
 import type { RenderEnv } from '../../export'
-import { cancelExport, type ExportKind, moveItemsTo, runExport, zOrder } from './actions'
+import {
+  applyPageToAllSamples,
+  cancelExport,
+  type ExportKind,
+  moveItemsTo,
+  runExport,
+  zOrder,
+} from './actions'
 import { exportStateAtom, layoutSelectionAtom, zoomAtom } from './atoms'
 import { type AlignMode, align, distribute } from './geometry'
+import { samplesWithoutPage } from './items'
 
 const ALIGN: { mode: AlignMode; label: string; Icon: ComponentType<{ size?: number }> }[] = [
   { mode: 'left', label: 'Align left', Icon: AlignStartVertical },
@@ -60,6 +69,8 @@ export function LayoutToolbar({
   full,
   env,
   iter,
+  repeat,
+  pinned,
   setIter,
   sampleIds,
   onFit,
@@ -67,7 +78,12 @@ export function LayoutToolbar({
   layout: LayoutSheet
   full: LayoutDoc
   env: RenderEnv | null
+  /** The sample this page is drawn for. */
   iter: string
+  /** The sample pages that repeat for every sample are drawn for. */
+  repeat: string
+  /** Whether this page is pinned to its sample. */
+  pinned: boolean
   setIter: (id: string) => void
   sampleIds: string[]
   onFit: () => void
@@ -92,6 +108,8 @@ export function LayoutToolbar({
       patch: { page: { ...page, width: d.width, height: d.height } },
     })
   }
+  const pageId = layout.pageId ?? ''
+  const todo = samplesWithoutPage(full, pageId, sampleIds, repeat, doc.samples)
   const go = (d: number) => {
     const n = sampleIds.length
     if (n > 0) setIter(sampleIds[(idx + d + n) % n] as string)
@@ -111,7 +129,11 @@ export function LayoutToolbar({
         </button>
         <select
           aria-label="Sample"
-          title="Sample this layout is drawn for"
+          title={
+            pinned
+              ? 'Sample shown on this page (opens that sample’s page when it has one)'
+              : 'Sample this page is drawn for (the page repeats for every sample)'
+          }
           value={iter}
           onChange={(e) => setIter(e.target.value)}
           data-testid="layout-sample"
@@ -134,6 +156,22 @@ export function LayoutToolbar({
         <span className="fs-lay-muted fs-num">
           {idx + 1}/{sampleIds.length}
         </span>
+        {sampleIds.length > 1 && (
+          <button
+            type="button"
+            className="fs-lay-btn"
+            data-testid="layout-apply-all"
+            title={
+              todo.length > 0
+                ? 'Generate this page for every sample in the group'
+                : 'Every sample in the group already has its own page'
+            }
+            disabled={todo.length === 0}
+            onClick={() => applyPageToAllSamples(full, pageId, sampleIds, repeat)}
+          >
+            <Files size={13} /> Apply to all samples
+          </button>
+        )}
       </fieldset>
 
       <fieldset className="fs-lay-group" aria-label="Page">

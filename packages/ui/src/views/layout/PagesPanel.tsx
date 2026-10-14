@@ -6,7 +6,7 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useSetAtom } from 'jotai'
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Files, Pin, PinOff, Plus, Repeat, Trash2 } from 'lucide-react'
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -18,8 +18,16 @@ import {
 } from 'react'
 import type { RenderEnv } from '../../export'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
-import { addPage, duplicatePage, movePage, removePage } from './actions'
-import { activePageAtom, iterSampleAtom, layoutSelectionAtom } from './atoms'
+import {
+  addPage,
+  applyPageToAllSamples,
+  duplicatePage,
+  movePage,
+  removePage,
+  setPageSample,
+} from './actions'
+import { activePageAtom, layoutSelectionAtom } from './atoms'
+import { samplesWithoutPage } from './items'
 import { usePageSvg } from './useRender'
 
 const PAGE_MIME = 'application/x-flowstate-layout-page'
@@ -66,9 +74,9 @@ const Thumb = memo(function Thumb({
 })
 
 /**
- * PowerPoint-style page strip: live thumbnails, click to open, drag (or Alt+arrows) to reorder,
- * buttons and a right-click menu for new / duplicate / delete. When the layout repeats for several
- * samples, the samples are listed as read-only thumbnails of the current page.
+ * PowerPoint-style page strip: live thumbnails labelled with the sample each page shows, click to
+ * open, drag (or Alt+arrows) to reorder, buttons and a right-click menu for new / duplicate / delete
+ * and for generating the page for every sample.
  */
 export function PagesPanel({
   full,
@@ -85,7 +93,6 @@ export function PagesPanel({
 }) {
   const doc = useWorkspace((s) => s.doc)
   const setPage = useSetAtom(activePageAtom)
-  const setIter = useSetAtom(iterSampleAtom)
   const setSelection = useSetAtom(layoutSelectionAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; pageId: string } | null>(null)
   const [drop, setDrop] = useState<number | null>(null)
@@ -172,11 +179,42 @@ export function PagesPanel({
     if (to !== from) doMove(pageId, to)
   }
 
+  const pinnedTo = (sample: string | null | undefined) =>
+    sample && doc.samples[sample] ? sample : null
+
   const menuFor = (pageId: string): MenuEntry[] => {
     const i = full.pages.findIndex((p) => p.id === pageId)
+    const pinned = pinnedTo(full.pages[i]?.sample)
+    const todo = samplesWithoutPage(full, pageId, sampleIds, iter, doc.samples)
     return [
       { label: 'New page after', icon: <Plus size={13} />, onSelect: () => doAdd(i) },
       { label: 'Duplicate page', icon: <Copy size={13} />, onSelect: () => doDuplicate(pageId) },
+      ...(todo.length > 0
+        ? [
+            {
+              label: 'Apply to all samples',
+              icon: <Files size={13} />,
+              onSelect: () => applyPageToAllSamples(full, pageId, sampleIds, iter),
+            },
+          ]
+        : []),
+      ...(pinned
+        ? [
+            {
+              label: 'Repeat for every sample',
+              icon: <PinOff size={13} />,
+              onSelect: () => setPageSample(full, pageId, null),
+            },
+          ]
+        : sampleIds.length > 1
+          ? [
+              {
+                label: `Pin to ${doc.samples[iter]?.name ?? iter}`,
+                icon: <Pin size={13} />,
+                onSelect: () => setPageSample(full, pageId, iter),
+              },
+            ]
+          : []),
       null,
       ...(i > 0
         ? [{ label: 'Move up', icon: <ArrowUp size={13} />, onSelect: () => doMove(pageId, i - 1) }]
@@ -204,7 +242,6 @@ export function PagesPanel({
     ]
   }
 
-  const iterating = sampleIds.length > 1
   return (
     <aside className="fs-lay-pages" aria-label="Pages" data-testid="layout-pages">
       <header className="fs-lay-sec">
@@ -261,6 +298,14 @@ export function PagesPanel({
           ]
             .filter(Boolean)
             .join(' ')
+          const pinned = pinnedTo(p.sample)
+          const shown = pinned ?? iter
+          const name = doc.samples[shown]?.name ?? shown
+          const where = pinned
+            ? `shows ${name}`
+            : sampleIds.length > 1
+              ? `repeats for every sample (showing ${name})`
+              : `shows ${name}`
           return (
             <li
               key={p.id}
@@ -288,8 +333,8 @@ export function PagesPanel({
                 data-page={p.id}
                 data-testid="layout-page-thumb"
                 aria-current={active ? 'page' : undefined}
-                aria-label={`Page ${i + 1} of ${full.pages.length}`}
-                title={`Page ${i + 1} · drag or Alt+↑/↓ to reorder · right-click for more`}
+                aria-label={`Page ${i + 1} of ${full.pages.length}, ${where}`}
+                title={`Page ${i + 1} ${where} · drag or Alt+↑/↓ to reorder · right-click for more`}
                 onClick={() => open(p.id)}
                 onKeyDown={(e) => onKey(e, p.id, i)}
                 onContextMenu={(e: MouseEvent) => {
@@ -299,44 +344,18 @@ export function PagesPanel({
                 }}
               >
                 <Thumb env={env} sheet={layoutSheet(full, p.id)} sampleId={iter} />
+                <span
+                  className={`fs-lay-pname${pinned || sampleIds.length < 2 ? '' : ' is-repeat'}`}
+                  data-testid="layout-page-sample"
+                >
+                  {!pinned && sampleIds.length > 1 && <Repeat size={11} aria-hidden="true" />}
+                  {name}
+                </span>
               </button>
             </li>
           )
         })}
       </ol>
-
-      {iterating && (
-        <section className="fs-lay-iters" aria-label="Samples">
-          <header className="fs-lay-sec">
-            <span>Samples · page {index + 1}</span>
-          </header>
-          <p className="fs-lay-muted">
-            The layout repeats for each sample in the group. Click one to show it on the canvas.
-          </p>
-          <ul className="fs-lay-plist">
-            {sampleIds.map((sid) => {
-              const name = doc.samples[sid]?.name ?? sid
-              const on = sid === iter
-              return (
-                <li key={sid} className={`fs-lay-pitem${on ? ' is-active' : ''}`}>
-                  <button
-                    type="button"
-                    className="fs-lay-pbtn"
-                    data-testid="layout-iter-thumb"
-                    aria-pressed={on}
-                    aria-label={`Show sample ${name}`}
-                    title={`Show ${name} on the canvas`}
-                    onClick={() => setIter(sid)}
-                  >
-                    <Thumb env={env} sheet={sheet} sampleId={sid} />
-                    <span className="fs-lay-pname">{name}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
 
       {menu && (
         <ContextMenu

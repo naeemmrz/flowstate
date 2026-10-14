@@ -83,7 +83,7 @@ export function SettingsView() {
     setMaxPoints(DEFAULT_SETTINGS.maxEvents)
     setDotSize(DEFAULT_SETTINGS.pointSize)
     setShape(DEFAULT_SETTINGS.pointShape)
-    setTheme('flowstate')
+    setTheme('flowstate-dark')
   }
 
   const cards = [
@@ -91,8 +91,8 @@ export function SettingsView() {
     {
       id: 'system' as const,
       label: 'Match system',
-      blurb: 'FlowState Light by day, FlowState at night',
-      swatch: ['#eaf0f5', '#f7fafc', '#0e1b3d', '#2ee6d6'],
+      blurb: 'FlowState Light or Dark, following your system',
+      swatch: ['#f3efe6', '#0e7c80', '#0e1b3d', '#2ee6d6'],
     },
   ]
   return (

@@ -1,36 +1,18 @@
 import { useEffect, useState } from 'react'
 
-export type ThemeId =
-  | 'system'
-  | 'flowstate'
-  | 'flowstate-light'
-  | 'flowstate-dark'
-  | 'paper'
-  | 'contrast'
+export type ThemeId = 'system' | 'flowstate-dark' | 'flowstate-light' | 'contrast'
 
 /** Theme presets drawn from the FlowState logo: deep navy, teal-cyan glow, magenta/orange/green cells. */
 export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string[] }[] = [
   {
-    id: 'flowstate',
-    label: 'FlowState',
+    id: 'flowstate-dark',
+    label: 'FlowState Dark',
     blurb: 'Navy and teal, as in the logo',
     swatch: ['#0e1b3d', '#14244d', '#2ee6d6', '#f2c14e'],
   },
   {
     id: 'flowstate-light',
     label: 'FlowState Light',
-    blurb: 'Pale blue-grey with deep teal accents',
-    swatch: ['#eaf0f5', '#f7fafc', '#0b8f94', '#0e1b3d'],
-  },
-  {
-    id: 'flowstate-dark',
-    label: 'FlowState Dark',
-    blurb: 'Near-black with cyan accents for dim rooms',
-    swatch: ['#070b16', '#0d1322', '#04f2df', '#ff6fb5'],
-  },
-  {
-    id: 'paper',
-    label: 'Paper',
     blurb: 'Warm print-like neutral with a teal accent',
     swatch: ['#f3efe6', '#fbf9f4', '#0e7c80', '#1d2b4f'],
   },
@@ -42,13 +24,15 @@ export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string
   },
 ]
 
-export const DEFAULT_THEME: ThemeId = 'flowstate'
+export const DEFAULT_THEME: ThemeId = 'flowstate-dark'
 const KEY = 'flowstate.theme'
 /** Theme ids from earlier versions mapped to their closest current preset. */
 const LEGACY: Record<string, ThemeId> = {
   dark: 'flowstate-dark',
   light: 'flowstate-light',
-  midnight: 'flowstate',
+  midnight: 'flowstate-dark',
+  flowstate: 'flowstate-dark',
+  paper: 'flowstate-light',
 }
 
 export function loadTheme(): ThemeId {

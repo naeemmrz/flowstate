@@ -1,0 +1,75 @@
+/* Project dialogs (unsaved changes, recent projects) and the recent-projects list. */
+.fs-modal {
+  width: min(460px, calc(100vw - 32px));
+  padding: 18px 18px 14px;
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+  font: inherit;
+}
+.fs-modal::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+.fs-modal-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.fs-modal-body {
+  margin: 0 0 16px;
+  color: var(--fs-fg-muted);
+}
+.fs-modal-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.fs-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: min(520px, 100%);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fs-recent li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--fs-radius);
+  color: var(--fs-fg);
+}
+.fs-recent li:hover {
+  background: var(--fs-bg-sunken);
+}
+.fs-recent li[data-missing="true"] {
+  color: var(--fs-fg-faint);
+}
+.fs-recent-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fs-recent-path {
+  font-size: 11px;
+  color: var(--fs-fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-recent-head {
+  margin: 14px 0 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fs-fg-faint);
+}

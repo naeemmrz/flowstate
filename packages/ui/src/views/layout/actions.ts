@@ -21,7 +21,7 @@ import {
 } from '../../export'
 import type { ExportState } from './atoms'
 import { reorder, type ZMove } from './geometry'
-import { cloneItems } from './items'
+import { cloneItems, pageForSample, samplesWithoutPage } from './items'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
   useWorkspace.getState().dispatch(...a)
@@ -83,6 +83,7 @@ export function createLayout(name: string, groupId: string): LayoutDoc {
 }
 
 const clonePage = (p: LayoutPageDoc): LayoutPageDoc => ({
+  ...p,
   id: newId(),
   items: p.items.map((i) => ({ ...structuredClone(i), id: newId() })),
 })
@@ -132,6 +133,32 @@ export function removePage(layout: LayoutDoc, pageId: string): string | null {
 
 export function movePage(layout: LayoutDoc, pageId: string, to: number) {
   dispatch({ type: 'moveLayoutPage', id: layout.id, pageId, to })
+}
+
+/**
+ * "Apply to all samples": pin the page to the sample it shows (`iter` for a repeating page) and
+ * insert a copy pinned to each other sample of the group that has no page yet, right after it, as
+ * one undo step. Returns the new page ids.
+ */
+export function applyPageToAllSamples(
+  layout: LayoutDoc,
+  pageId: string,
+  sampleIds: string[],
+  iter: string,
+): string[] {
+  const { samples } = useWorkspace.getState().doc
+  const page = layout.pages.find((p) => p.id === pageId)
+  const todo = samplesWithoutPage(layout, pageId, sampleIds, iter, samples)
+  if (!page || todo.length === 0) return []
+  const from = page.sample && samples[page.sample] ? page.sample : iter
+  const pages = todo.map((sid) => pageForSample(page, from, sid))
+  dispatch({ type: 'applyLayoutPageToSamples', id: layout.id, pageId, sample: from, pages })
+  return pages.map((p) => p.id)
+}
+
+/** Pin a page to one sample, or (null) let it repeat for every sample. */
+export function setPageSample(layout: LayoutDoc, pageId: string, sample: string | null) {
+  dispatch({ type: 'setLayoutPageSample', id: layout.id, pageId, sample })
 }
 
 export type ExportKind = 'pdf' | 'svg' | 'png' | 'copy' | 'pdf-all' | 'png-all'

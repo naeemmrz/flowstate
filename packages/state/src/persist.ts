@@ -38,6 +38,17 @@ export async function clearAutosave(): Promise<void> {
   await (await db()).delete('project', 'autosave')
 }
 
+/** Small structured-clone values kept next to the autosave (file associations, recent handles). */
+export async function putStored(key: string, value: unknown): Promise<void> {
+  await (await db()).put('project', value, key)
+}
+export async function getStored<T>(key: string): Promise<T | undefined> {
+  return (await db()).get('project', key)
+}
+export async function deleteStored(key: string): Promise<void> {
+  await (await db()).delete('project', key)
+}
+
 /** Single-page layouts (top-level `items`) become one-page layouts; style gains new defaults. */
 function migrateLayout(raw: LayoutDoc): LayoutDoc {
   const { items, ...l } = raw as LayoutDoc & { items?: LayoutItem[] }

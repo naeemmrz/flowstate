@@ -1,8 +1,11 @@
 import { useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
+import { Trash2 } from 'lucide-react'
 import '../../project/ui.css'
 import { selectedSampleAtom } from '../../shell/atoms'
-import { compSummaryAtom, compTabAtom } from './state'
+import { deleteMatrix } from './actions'
+import { canDeleteComp } from './groups'
+import { compSummaryAtom, compTabAtom, selectedCompAtom } from './state'
 
 export function CompensationInspector() {
   const doc = useWorkspace((s) => s.doc)
@@ -10,6 +13,8 @@ export function CompensationInspector() {
   const summary = useAtomValue(compSummaryAtom)
   const sampleId = useAtomValue(selectedSampleAtom)
   const sample = sampleId ? doc.samples[sampleId] : undefined
+  const compId = useAtomValue(selectedCompAtom)
+  const comp = compId ? doc.compensations[compId] : undefined
 
   if (tab === 'transforms') {
     return (
@@ -54,6 +59,23 @@ export function CompensationInspector() {
             <li key={u}>{u}</li>
           ))}
         </ul>
+      )}
+      {canDeleteComp(comp) ? (
+        <button
+          type="button"
+          className="fsx-btn fsx-btn-danger"
+          style={{ marginTop: 12 }}
+          title="Delete this matrix (samples using it go back to the acquisition matrix)"
+          onClick={() => deleteMatrix(comp.id)}
+        >
+          <Trash2 size={14} /> Delete matrix
+        </button>
+      ) : (
+        summary.origin === 'acquisition' && (
+          <p className="fsx-faint">
+            The acquisition matrix comes from the FCS file and cannot be deleted.
+          </p>
+        )
       )}
     </>
   )
