@@ -183,8 +183,8 @@ describe('layouts', () => {
       id: 'm',
       name: 'new',
       spec: { detectors: ['A'], values: [1] },
-      origin: 'manual',
-    } as const
+      origin: 'manual' as const,
+    }
     const a1 = apply(a0.doc, {
       type: 'assignCompensation',
       sampleIds: ['a'],
