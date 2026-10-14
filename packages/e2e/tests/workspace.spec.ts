@@ -51,6 +51,7 @@ test('compensation and transforms views render for an imported sample', async ({
   })
 
   await page.keyboard.press('3')
+  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   await page.getByRole('button', { name: /New blank matrix/ }).click()
   await expect(page.getByRole('table', { name: 'Spillover matrix' })).toBeVisible()
   await expect(page.getByText('invertible', { exact: true })).toBeVisible()
@@ -99,7 +100,9 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
   await expect(matrix).toBeVisible()
-  await expect(page.getByLabel('Matrix', { exact: true })).toContainText('Acquisition - ')
+  await expect(page.getByRole('combobox', { name: 'Matrix', exact: true })).toContainText(
+    'Acquisition - ',
+  )
   const cell = matrix.getByRole('textbox').nth(1)
   await cell.fill('7.5')
   await expect(cell).toHaveValue('7.5')
