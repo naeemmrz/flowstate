@@ -5,7 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>FlowState</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+    <meta name="theme-color" content="#0e1b3d" />
+    <script>
+      // Apply the saved theme and text size before first paint (no flash of the wrong theme).
+      ;(() => {
+        try {
+          const root = document.documentElement
+          const legacy = { dark: 'flowstate-dark', light: 'flowstate-light', midnight: 'flowstate' }
+          const saved = localStorage.getItem('flowstate.theme') || 'flowstate'
+          const theme = legacy[saved] || saved
+          if (theme !== 'system') root.setAttribute('data-theme', theme)
+          const s = JSON.parse(localStorage.getItem('flowstate.settings') || '{}').state || {}
+          if (s.fontSize) root.style.setProperty('--fs-font-size', `${s.fontSize}px`)
+          if (s.density && s.density !== 'default') root.setAttribute('data-density', s.density)
+        } catch {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

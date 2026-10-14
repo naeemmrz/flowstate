@@ -16,7 +16,7 @@ export function AboutView() {
   }
   return (
     <div className="fs-about">
-      <Logo size={56} wordmark />
+      <Logo size={128} />
       <h2>FlowState</h2>
       <p>
         Version <strong data-testid="app-version">{APP_VERSION}</strong>
@@ -28,7 +28,9 @@ export function AboutView() {
         desktop.
       </p>
       <h3>Credits</h3>
-      <p>Created by Naeem Abdul Ghafoor (TRIG lab, University of Oxford).</p>
+      <p>
+        Created by <strong>Naeem Abdul Ghafoor</strong> (TRIG lab, University of Oxford).
+      </p>
       <p>
         Source code and releases:{' '}
         <a href={REPO_URL} target="_blank" rel="noreferrer">

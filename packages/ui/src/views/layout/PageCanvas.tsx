@@ -1,6 +1,6 @@
 import {
-  type LayoutDoc,
   type LayoutItem,
+  type LayoutSheet,
   newId,
   pageDims,
   type SampleDoc,
@@ -16,6 +16,7 @@ import {
 } from 'react'
 import type { RenderEnv } from '../../export'
 import { useEngine } from '../../shell/EngineProvider'
+import { setItems } from './actions'
 import { layoutSelectionAtom } from './atoms'
 import { type Box, type Guide, type Handle, snapMove, snapResize } from './geometry'
 import { plotItemFor } from './items'
@@ -41,7 +42,7 @@ function ItemSvg({
   iter,
 }: {
   env: RenderEnv | null
-  layout: LayoutDoc
+  layout: LayoutSheet
   item: LayoutItem
   iter: string | null
 }) {
@@ -73,7 +74,7 @@ export function PageCanvas({
   zoom,
   sample,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   env: RenderEnv | null
   iter: string | null
   zoom: number
@@ -99,7 +100,7 @@ export function PageCanvas({
       const b = boxes[it.id]
       return b ? ({ ...it, x: b.x, y: b.y, w: b.w, h: b.h } as LayoutItem) : it
     })
-    useWorkspace.getState().dispatch({ type: 'updateLayout', id: l.id, patch: { items } }, token)
+    setItems(l, items, token)
   }, [])
 
   const begin = (
@@ -254,9 +255,7 @@ export function PageCanvas({
     const { pop } = JSON.parse(raw) as { pop: string | null }
     const doc = useWorkspace.getState().doc
     const item = plotItemFor(doc, sample, pop, { x, y })
-    useWorkspace
-      .getState()
-      .dispatch({ type: 'updateLayout', id: layout.id, patch: { items: [...layout.items, item] } })
+    setItems(layout, [...layout.items, item])
     setSelection([item.id])
   }
 

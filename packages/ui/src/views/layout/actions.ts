@@ -1,4 +1,13 @@
-import { type LayoutDoc, type LayoutItem, newId, newLayout, useWorkspace } from '@flowstate/state'
+import {
+  type LayoutDoc,
+  type LayoutItem,
+  type LayoutPageDoc,
+  type LayoutSheet,
+  layoutSheets,
+  newId,
+  newLayout,
+  useWorkspace,
+} from '@flowstate/state'
 import {
   copyPngToClipboard,
   downloadBlob,
@@ -17,12 +26,14 @@ import { cloneItems } from './items'
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
   useWorkspace.getState().dispatch(...a)
 
-export function setItems(layout: LayoutDoc, items: LayoutItem[], coalesce?: string) {
-  dispatch({ type: 'updateLayout', id: layout.id, patch: { items } }, coalesce)
+/** Replace the items of the sheet's page. */
+export function setItems(layout: LayoutSheet, items: LayoutItem[], coalesce?: string) {
+  const pageId = layout.pageId || useWorkspace.getState().doc.layouts[layout.id]?.pages[0]?.id || ''
+  dispatch({ type: 'setLayoutItems', id: layout.id, pageId, items }, coalesce)
 }
 
 export function patchItem(
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   id: string,
   patch: Record<string, unknown>,
   coalesce?: string,
@@ -31,37 +42,37 @@ export function patchItem(
   setItems(layout, items, coalesce ?? `layout-item-${id}-${Object.keys(patch).join(',')}`)
 }
 
-export function addItem(layout: LayoutDoc, item: LayoutItem) {
+export function addItem(layout: LayoutSheet, item: LayoutItem) {
   setItems(layout, [...layout.items, item])
 }
 
-export function removeItems(layout: LayoutDoc, ids: string[]) {
+export function removeItems(layout: LayoutSheet, ids: string[]) {
   setItems(
     layout,
     layout.items.filter((i) => !ids.includes(i.id)),
   )
 }
 
-export function duplicateItems(layout: LayoutDoc, ids: string[]): string[] {
+export function duplicateItems(layout: LayoutSheet, ids: string[]): string[] {
   const src = layout.items.filter((i) => ids.includes(i.id))
   const copies = cloneItems(src)
   setItems(layout, [...layout.items, ...copies])
   return copies.map((c) => c.id)
 }
 
-export function nudgeItems(layout: LayoutDoc, ids: string[], dx: number, dy: number) {
+export function nudgeItems(layout: LayoutSheet, ids: string[], dx: number, dy: number) {
   const items = layout.items.map((i) =>
     ids.includes(i.id) ? ({ ...i, x: i.x + dx, y: i.y + dy } as LayoutItem) : i,
   )
   setItems(layout, items, `layout-nudge-${ids.join(',')}`)
 }
 
-export function moveItemsTo(layout: LayoutDoc, pos: Record<string, { x: number; y: number }>) {
+export function moveItemsTo(layout: LayoutSheet, pos: Record<string, { x: number; y: number }>) {
   const items = layout.items.map((i) => (pos[i.id] ? ({ ...i, ...pos[i.id] } as LayoutItem) : i))
   setItems(layout, items)
 }
 
-export function zOrder(layout: LayoutDoc, ids: string[], move: ZMove) {
+export function zOrder(layout: LayoutSheet, ids: string[], move: ZMove) {
   setItems(layout, reorder(layout.items, ids, move))
 }
 
@@ -71,15 +82,56 @@ export function createLayout(name: string, groupId: string): LayoutDoc {
   return l
 }
 
+const clonePage = (p: LayoutPageDoc): LayoutPageDoc => ({
+  id: newId(),
+  items: p.items.map((i) => ({ ...structuredClone(i), id: newId() })),
+})
+
 export function duplicateLayout(layout: LayoutDoc): LayoutDoc {
   const copy: LayoutDoc = {
     ...structuredClone(layout),
     id: newId(),
     name: `${layout.name} copy`,
-    items: layout.items.map((i) => ({ ...structuredClone(i), id: newId() })),
+    pages: layout.pages.map(clonePage),
   }
   dispatch({ type: 'addLayout', layout: copy })
   return copy
+}
+
+/** Add an empty page after `afterIndex` (default: at the end); returns its id. */
+export function addPage(layout: LayoutDoc, afterIndex?: number): string {
+  const page: LayoutPageDoc = { id: newId(), items: [] }
+  dispatch({
+    type: 'addLayoutPage',
+    id: layout.id,
+    page,
+    index: afterIndex === undefined ? layout.pages.length : afterIndex + 1,
+  })
+  return page.id
+}
+
+/** Copy a page (new item ids) right after it; returns the copy's id. */
+export function duplicatePage(layout: LayoutDoc, pageId: string): string | null {
+  const i = layout.pages.findIndex((p) => p.id === pageId)
+  const src = layout.pages[i]
+  if (!src) return null
+  const page = clonePage(src)
+  dispatch({ type: 'addLayoutPage', id: layout.id, page, index: i + 1 })
+  return page.id
+}
+
+/** Remove a page (the last remaining page is kept); returns the id of the page to show next. */
+export function removePage(layout: LayoutDoc, pageId: string): string | null {
+  if (layout.pages.length <= 1) return null
+  const i = layout.pages.findIndex((p) => p.id === pageId)
+  if (i < 0) return null
+  dispatch({ type: 'removeLayoutPage', id: layout.id, pageId })
+  const rest = layout.pages.filter((p) => p.id !== pageId)
+  return (rest[Math.min(i, rest.length - 1)] as LayoutPageDoc).id
+}
+
+export function movePage(layout: LayoutDoc, pageId: string, to: number) {
+  dispatch({ type: 'moveLayoutPage', id: layout.id, pageId, to })
 }
 
 export type ExportKind = 'pdf' | 'svg' | 'png' | 'copy' | 'pdf-all' | 'png-all'
@@ -91,7 +143,8 @@ export const cancelExport = () => controller?.abort()
 export async function runExport(
   kind: ExportKind,
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
+  full: LayoutDoc,
   iter: string,
   sampleIds: string[],
   setState: (s: ExportState) => void,
@@ -113,17 +166,23 @@ export async function runExport(
     else if (kind === 'pdf')
       downloadBlob(
         `${base}_${sampleName(iter)}.pdf`,
-        await exportPdf(env, layout, [iter], { signal: controller.signal, onProgress }),
+        await exportPdf(env, layoutSheets(full), [iter], { signal: controller.signal, onProgress }),
       )
     else if (kind === 'pdf-all')
       downloadBlob(
         `${base}.pdf`,
-        await exportPdf(env, layout, sampleIds, { signal: controller.signal, onProgress }),
+        await exportPdf(env, layoutSheets(full), sampleIds, {
+          signal: controller.signal,
+          onProgress,
+        }),
       )
     else
       downloadBlob(
         `${base}.zip`,
-        await exportPngZip(env, layout, sampleIds, { signal: controller.signal, onProgress }),
+        await exportPngZip(env, layoutSheets(full), sampleIds, {
+          signal: controller.signal,
+          onProgress,
+        }),
       )
     setState({
       busy: false,

@@ -1,4 +1,4 @@
-<p align="center"><img src="brand/logo.svg" alt="FlowState by TRIG" width="320"></p>
+<p align="center"><img src="brand/logo.png" alt="FlowState" width="240"></p>
 
 # FlowState
 

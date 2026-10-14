@@ -1,31 +1,38 @@
 import { useEffect, useState } from 'react'
 
-export type ThemeId = 'system' | 'dark' | 'light' | 'midnight' | 'paper' | 'contrast'
+export type ThemeId =
+  | 'system'
+  | 'flowstate'
+  | 'flowstate-light'
+  | 'flowstate-dark'
+  | 'paper'
+  | 'contrast'
 
+/** Theme presets drawn from the FlowState logo: deep navy, teal-cyan glow, magenta/orange/green cells. */
 export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string[] }[] = [
   {
-    id: 'dark',
-    label: 'Dark',
-    blurb: 'Neutral dark with bright cyan events',
-    swatch: ['#141518', '#1c1d21', '#60a5fa', '#7dd3fc'],
+    id: 'flowstate',
+    label: 'FlowState',
+    blurb: 'Navy and teal, as in the logo',
+    swatch: ['#0e1b3d', '#14244d', '#2ee6d6', '#f2c14e'],
   },
   {
-    id: 'light',
-    label: 'Light',
-    blurb: 'Soft off-white, easy on the eyes',
-    swatch: ['#f1f1ef', '#fafaf8', '#2563eb', '#1f2937'],
+    id: 'flowstate-light',
+    label: 'FlowState Light',
+    blurb: 'Pale blue-grey with deep teal accents',
+    swatch: ['#eaf0f5', '#f7fafc', '#0b8f94', '#0e1b3d'],
   },
   {
-    id: 'midnight',
-    label: 'Midnight',
-    blurb: 'Deep blue with teal accents and yellow events',
-    swatch: ['#0d1424', '#131c31', '#5eead4', '#fde047'],
+    id: 'flowstate-dark',
+    label: 'FlowState Dark',
+    blurb: 'Near-black with cyan accents for dim rooms',
+    swatch: ['#070b16', '#0d1322', '#04f2df', '#ff6fb5'],
   },
   {
     id: 'paper',
     label: 'Paper',
-    blurb: 'Warm sepia, low glare for long sessions',
-    swatch: ['#f4ecd8', '#fbf5e6', '#b45309', '#1e3a5f'],
+    blurb: 'Warm print-like neutral with a teal accent',
+    swatch: ['#f3efe6', '#fbf9f4', '#0e7c80', '#1d2b4f'],
   },
   {
     id: 'contrast',
@@ -35,12 +42,19 @@ export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string
   },
 ]
 
-export const DEFAULT_THEME: ThemeId = 'dark'
+export const DEFAULT_THEME: ThemeId = 'flowstate'
 const KEY = 'flowstate.theme'
+/** Theme ids from earlier versions mapped to their closest current preset. */
+const LEGACY: Record<string, ThemeId> = {
+  dark: 'flowstate-dark',
+  light: 'flowstate-light',
+  midnight: 'flowstate',
+}
 
 export function loadTheme(): ThemeId {
   try {
     const v = localStorage.getItem(KEY)
+    if (v && LEGACY[v]) return LEGACY[v] as ThemeId
     if (v === 'system' || THEMES.some((t) => t.id === v)) return v as ThemeId
   } catch {
     /* storage unavailable */

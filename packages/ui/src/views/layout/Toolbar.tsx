@@ -1,4 +1,10 @@
-import { type LayoutDoc, type PageSizeName, pageDims, useWorkspace } from '@flowstate/state'
+import {
+  type LayoutDoc,
+  type LayoutSheet,
+  type PageSizeName,
+  pageDims,
+  useWorkspace,
+} from '@flowstate/state'
 import { useAtom } from 'jotai'
 import {
   AlignCenterHorizontal,
@@ -34,12 +40,12 @@ const ALIGN: { mode: AlignMode; label: string; Icon: ComponentType<{ size?: numb
 ]
 
 const EXPORTS: { kind: ExportKind; label: string; id: string }[] = [
-  { kind: 'pdf', label: 'This page as PDF', id: 'export-pdf' },
+  { kind: 'pdf', label: 'All pages as PDF (this sample)', id: 'export-pdf' },
   { kind: 'svg', label: 'This page as SVG', id: 'export-svg' },
   { kind: 'png', label: 'This page as PNG', id: 'export-png' },
   { kind: 'copy', label: 'Copy page as PNG', id: 'export-copy' },
-  { kind: 'pdf-all', label: 'All samples as one PDF', id: 'export-pdf-all' },
-  { kind: 'png-all', label: 'All samples as PNG zip', id: 'export-png-all' },
+  { kind: 'pdf-all', label: 'All pages, all samples as one PDF', id: 'export-pdf-all' },
+  { kind: 'png-all', label: 'All pages, all samples as PNG zip', id: 'export-png-all' },
 ]
 
 const SIZES: { v: PageSizeName; label: string }[] = [
@@ -51,13 +57,15 @@ const SIZES: { v: PageSizeName; label: string }[] = [
 
 export function LayoutToolbar({
   layout,
+  full,
   env,
   iter,
   setIter,
   sampleIds,
   onFit,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
+  full: LayoutDoc
   env: RenderEnv | null
   iter: string
   setIter: (id: string) => void
@@ -75,7 +83,7 @@ export function LayoutToolbar({
   const sel = layout.items.filter((i) => selection.includes(i.id))
   const asItems = sel.map((i) => ({ id: i.id, box: { x: i.x, y: i.y, w: i.w, h: i.h } }))
 
-  const setPage = (patch: Partial<LayoutDoc['page']>) => {
+  const setPage = (patch: Partial<LayoutSheet['page']>) => {
     const page = { ...layout.page, ...patch }
     const d = pageDims(page)
     dispatch({
@@ -294,7 +302,7 @@ export function LayoutToolbar({
                 data-testid={e.id}
                 onClick={() => {
                   setMenu(false)
-                  if (env) void runExport(e.kind, env, layout, iter, sampleIds, setExp)
+                  if (env) void runExport(e.kind, env, layout, full, iter, sampleIds, setExp)
                 }}
               >
                 {e.label}

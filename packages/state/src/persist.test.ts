@@ -20,6 +20,13 @@ describe('migrate', () => {
     expect(l?.style.dotSize).toBe(1)
     expect(l?.style.fontFamily).toBe('X')
   })
+  it('single-page layouts become one-page layouts', () => {
+    const item = { id: 't', kind: 'text', x: 0, y: 0, w: 1, h: 1 }
+    const old = { schemaVersion: 2, layouts: { l1: { id: 'l1', style: {}, items: [item] } } }
+    const l = migrate(old).layouts.l1
+    expect(l?.pages).toEqual([{ id: 'l1-p1', items: [item] }])
+    expect(l && 'items' in l).toBe(false)
+  })
   it('unknown documents start fresh', () => {
     expect(migrate({ schemaVersion: 1 }).layoutOrder).toEqual([])
   })

@@ -39,6 +39,17 @@ const RAINBOW: Stops = [
   '#e8260c',
   '#8a0000',
 ]
+/** Logo palette: deep blue through teal and green to gold, orange and magenta; visible on navy. */
+const FLOWSTATE: Stops = [
+  '#2b5fb8',
+  '#1497c2',
+  '#2ee6d6',
+  '#6fe08a',
+  '#d8e04a',
+  '#f2c14e',
+  '#ff8a3d',
+  '#ff4fa3',
+]
 /** Light grey to black: dense regions print dark on white paper. */
 const GRAYSCALE: Stops = ['#d4d4d4', '#9a9a9a', '#5c5c5c', '#000000']
 
@@ -70,6 +81,7 @@ export const COLOR_MAP_LABELS: Record<ColorMapName, string> = {
   cividis: 'Cividis',
   rainbow: 'Legacy rainbow',
   grayscale: 'Grayscale (print)',
+  flowstate: 'FlowState',
 }
 
 export function colorMapFn(name: ColorMapName): (t: number) => [number, number, number] {
@@ -84,6 +96,8 @@ export function colorMapFn(name: ColorMapName): (t: number) => [number, number, 
       return ramp(RAINBOW)
     case 'grayscale':
       return ramp(GRAYSCALE)
+    case 'flowstate':
+      return ramp(FLOWSTATE)
   }
 }
 

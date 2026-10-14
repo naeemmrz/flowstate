@@ -76,6 +76,8 @@ export interface CompDoc {
   name: string
   spec: CompSpec
   origin: 'acquisition' | 'manual' | 'controls' | 'import'
+  /** Group the matrix was made for (edited copies, imports); absent for shared or legacy matrices. */
+  groupId?: string
 }
 
 export interface TableColumn {
@@ -94,7 +96,7 @@ export interface TableDoc {
 }
 
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
-export type ColorMapName = 'viridis' | 'inferno' | 'cividis' | 'rainbow' | 'grayscale'
+export type ColorMapName = 'viridis' | 'inferno' | 'cividis' | 'rainbow' | 'grayscale' | 'flowstate'
 
 /** Page geometry in points (1/72 inch); the same unit is used for item boxes and SVG user units. */
 export interface LayoutPage {
@@ -193,15 +195,38 @@ export type LayoutItem =
   | LayoutTableItem
   | LayoutLabelItem
 
-/** Items are drawn in array order (last on top). Population ids are the group's gate ids. */
+/** One page of a layout. Items are drawn in array order (last on top). */
+export interface LayoutPageDoc {
+  id: string
+  items: LayoutItem[]
+}
+
+/** A multi-page figure. Every page shares the page geometry and style. Population ids are the group's gate ids. */
 export interface LayoutDoc {
   id: string
   name: string
   groupId: string
   page: LayoutPage
   style: LayoutStyle
-  items: LayoutItem[]
+  pages: LayoutPageDoc[]
 }
+
+/**
+ * One page of a layout, shaped like a single-page layout: what the canvas edits and the renderer
+ * draws. `pageId` is unset only for ad-hoc sheets (tests, previews).
+ */
+export type LayoutSheet = Omit<LayoutDoc, 'pages'> & { items: LayoutItem[]; pageId?: string }
+
+/** The sheet for a page of a layout (the first page when `pageId` is unknown). */
+export function layoutSheet(layout: LayoutDoc, pageId?: string | null): LayoutSheet {
+  const { pages, ...rest } = layout
+  const page = pages.find((p) => p.id === pageId) ?? pages[0]
+  return { ...rest, items: page?.items ?? [], pageId: page?.id ?? '' }
+}
+
+/** Every page of a layout as sheets, in page order. */
+export const layoutSheets = (layout: LayoutDoc): LayoutSheet[] =>
+  layout.pages.map((p) => layoutSheet(layout, p.id))
 
 export const PAGE_POINTS: Record<Exclude<PageSizeName, 'custom'>, [number, number]> = {
   a4: [595, 842],
@@ -243,7 +268,7 @@ export function newLayout(id: string, name: string, groupId: string): LayoutDoc 
     groupId,
     page: { size: 'a4', orientation: 'landscape', width, height },
     style: { ...DEFAULT_LAYOUT_STYLE },
-    items: [],
+    pages: [{ id: `${id}-p1`, items: [] }],
   }
 }
 

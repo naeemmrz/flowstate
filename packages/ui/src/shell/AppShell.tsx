@@ -20,6 +20,7 @@ import { PanelResizer } from './PanelResizer'
 import { Rail } from './Rail'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
+import { applyUiSettings, useSettings } from './settings'
 import { TooltipLayer } from './TooltipLayer'
 import { useAutosave } from './useAutosave'
 import { useShortcuts } from './useShortcuts'
@@ -63,6 +64,12 @@ export function AppShell() {
   useEffect(() => {
     applyTheme(theme)
   }, [theme])
+
+  const density = useSettings((s) => s.density)
+  const fontSize = useSettings((s) => s.fontSize)
+  useEffect(() => {
+    applyUiSettings({ ...useSettings.getState(), density, fontSize })
+  }, [density, fontSize])
 
   useEffect(() => {
     const toast = (text: string) => setToast({ id: Date.now(), text })
@@ -108,7 +115,7 @@ export function AppShell() {
         run: () =>
           setTheme((t) => {
             const ids = [...THEMES.map((x) => x.id), 'system' as const]
-            return ids[(ids.indexOf(t) + 1) % ids.length] ?? 'dark'
+            return ids[(ids.indexOf(t) + 1) % ids.length] ?? 'flowstate'
           }),
       },
       ...THEMES.map((t) => ({

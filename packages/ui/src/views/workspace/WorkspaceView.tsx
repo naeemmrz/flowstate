@@ -21,8 +21,10 @@ import { importReportAtom, wsColumnsAtom, wsSelectionAtom } from './state'
 import { openWorkspaceFile, WspImportPanel } from './WspImport'
 import { wspImportAtom } from './wspState'
 import './workspace.css'
+import { confirmDelete } from '../../shell/settings'
 
 export function removeSamples(ids: string[]) {
+  if (!confirmDelete(ids.length === 1 ? 'this sample' : `${ids.length} samples`)) return
   const ws = useWorkspace.getState()
   for (const id of ids) {
     ws.dispatch({ type: 'removeSample', id })

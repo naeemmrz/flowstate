@@ -255,4 +255,73 @@ test.describe('gating', () => {
     await expect(page.getByTestId('gating-multi')).toHaveCount(0)
     await expect(page.getByTestId('gate-hitarea')).toBeVisible()
   })
+  test.describe('at 1280x720', () => {
+    test.use({ viewport: { width: 1280, height: 720 } })
+    const xr = async (page: Page) => {
+      const v = await page.locator('figure.fs-g-plot').first().getAttribute('data-xrange')
+      const [a, b] = (v ?? '').split(',').map(Number)
+      return { lo: a as number, w: (b as number) - (a as number) }
+    }
+    test('the plot is square and fits the stage; buttons, keys and ctrl+wheel zoom it', async ({
+      page,
+    }) => {
+      await loadDemo(page)
+      const canvas = page.locator('canvas.fs-g-canvas')
+      await expect(canvas).toBeVisible()
+      const cb = await canvas.boundingBox()
+      if (!cb) throw new Error('no canvas')
+      expect(Math.abs(cb.width - cb.height)).toBeLessThan(2)
+      expect(cb.y + cb.height).toBeLessThan(720)
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+        720,
+      )
+
+      await expect.poll(async () => (await xr(page)).w).toBeGreaterThan(0)
+      const r0 = await xr(page)
+      await page.getByTestId('zoom-in').click()
+      await expect.poll(async () => (await xr(page)).w).toBeCloseTo(r0.w / 1.25, -1)
+      await page.keyboard.press('Control+=')
+      await expect.poll(async () => (await xr(page)).w).toBeCloseTo(r0.w / 1.25 ** 2, -1)
+      await page.keyboard.press('Control+-')
+      await expect.poll(async () => (await xr(page)).w).toBeCloseTo(r0.w / 1.25, -1)
+      // ctrl+wheel near the left edge zooms in around the pointer: the left end barely moves.
+      const before = await xr(page)
+      await page.mouse.move(cb.x + 5, cb.y + cb.height / 2)
+      await page.keyboard.down('Control')
+      await page.mouse.wheel(0, -200)
+      await page.keyboard.up('Control')
+      await expect.poll(async () => (await xr(page)).w).toBeLessThan(before.w * 0.9)
+      const after = await xr(page)
+      expect(Math.abs(after.lo - before.lo)).toBeLessThan(before.w * 0.05)
+      await page.keyboard.press('Control+0')
+      await expect.poll(async () => (await xr(page)).w).toBeCloseTo(r0.w, -1)
+    })
+    test('the plot grid scrolls so every selected population is reachable', async ({ page }) => {
+      await loadDemo(page)
+      const draw = async (fx0: number, fy0: number, fx1: number, fy1: number) => {
+        await page.getByTestId('tool-rect').click()
+        const a = await at(page, fx0, fy0)
+        const b = await at(page, fx1, fy1)
+        await page.mouse.move(a.x, a.y)
+        await page.mouse.down()
+        await page.mouse.move(b.x, b.y, { steps: 8 })
+        await page.mouse.up()
+        await page.keyboard.press('Enter')
+      }
+      await draw(0.1, 0.1, 0.3, 0.3)
+      await draw(0.4, 0.1, 0.6, 0.3)
+      await draw(0.7, 0.1, 0.9, 0.3)
+      await draw(0.1, 0.6, 0.3, 0.9)
+      for (const g of ['Gate 1', 'Gate 2', 'Gate 3', 'Gate 4'])
+        await page.getByTestId(`tree-${g}`).click({ modifiers: ['Control'] })
+      const cells = page.getByTestId('gating-multi-cell')
+      await expect(cells).toHaveCount(5)
+      await expect(cells.last()).not.toBeInViewport()
+      const first = await cells.first().boundingBox()
+      if (!first) throw new Error('no cell')
+      await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2)
+      await page.mouse.wheel(0, 3000)
+      await expect(cells.last()).toBeInViewport()
+    })
+  })
 })

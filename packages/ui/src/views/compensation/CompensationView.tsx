@@ -1,6 +1,7 @@
+import type { CompSpec } from '@flowstate/schemas'
 import { type CompDoc, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { Download, FilePlus2, FileUp, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Copy, Download, FilePlus2, FileUp, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { downloadBytes, pickFiles, safeFileName } from '../../project'
 import '../../project/ui.css'
@@ -12,12 +13,15 @@ import {
   type ChannelFilter,
   type CompMode,
   canApply,
-  customMatrices,
-  dateName,
+  detectorLabels,
+  editedName,
   findAcquisitionDoc,
+  type GroupEntry,
+  groupEntries,
   groupMode,
   groupSamples,
   specKey,
+  visibleDetectors,
 } from './groups'
 import { MatrixEditor } from './MatrixEditor'
 import { PairPlot } from './PairPlot'
@@ -25,9 +29,9 @@ import { detectorNames, identity, parseMatrixText, serializeMatrixCsv } from './
 import {
   compCellAtom,
   compChannelsAtom,
-  compEditingAtom,
   compEntryAtom,
   compGroupAtom,
+  compPlotModeAtom,
   compSummaryAtom,
   compTabAtom,
   selectedCompAtom,
@@ -36,9 +40,9 @@ import { TransformsPanel } from './TransformsPanel'
 
 const MODE_HELP: Record<CompMode, string> = {
   acquisition:
-    'Uses the compensation matrix the instrument recorded when these files were acquired. The usual choice when the machine was set up with single-stain controls.',
-  none: 'No compensation is applied. Use this when none is needed, for example mass cytometry or data that is already unmixed.',
-  edit: 'Start from the acquisition matrix and adjust values. Your first change is saved as a new matrix named “{date} - {group}” and applied to the group; the acquisition matrix itself is never changed.',
+    'Uses the matrix the instrument recorded when these files were acquired. The usual choice when the machine was set up with single-stain controls.',
+  none: 'No compensation is applied to this group. Use this when none is needed, for example mass cytometry or data that is already unmixed.',
+  edit: 'An editable copy of the acquisition matrix. The data keep using the acquisition matrix until you switch on “Override acquisition matrix”.',
 }
 
 const CHANNELS: { id: ChannelFilter; label: string; tip: string }[] = [
@@ -47,15 +51,7 @@ const CHANNELS: { id: ChannelFilter; label: string; tip: string }[] = [
   { id: 'height', label: 'Height', tip: 'Show only Height (-H) detectors' },
 ]
 
-interface Entry {
-  key: string
-  label: string
-  kind: 'acq' | 'doc'
-  spec: ReturnType<typeof identity>
-  docId: string | null
-  /** Samples this matrix applies to (acquisition) or is applied to (document). */
-  sampleIds: string[]
-}
+const MINI = 72
 
 export function CompensationView() {
   const doc = useWorkspace((s) => s.doc)
@@ -63,12 +59,13 @@ export function CompensationView() {
   const [tab, setTab] = useAtom(compTabAtom)
   const [groupPick, setGroupPick] = useAtom(compGroupAtom)
   const [entryPick, setEntryPick] = useAtom(compEntryAtom)
-  const [editing, setEditing] = useAtom(compEditingAtom)
   const [channels, setChannels] = useAtom(compChannelsAtom)
+  const [plotMode, setPlotMode] = useAtom(compPlotModeAtom)
   const selectedSample = useAtomValue(selectedSampleAtom)
-  const cell = useAtomValue(compCellAtom)
+  const [cell, setCell] = useAtom(compCellAtom)
   const setSelectedComp = useSetAtom(selectedCompAtom)
   const setSummary = useSetAtom(compSummaryAtom)
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [showControls, setShowControls] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteText, setPasteText] = useState('')
@@ -85,47 +82,34 @@ export function CompensationView() {
     groups[0]?.id ??
     null
   const group = gid ? doc.groups[gid] : undefined
+  const groupName = group?.name ?? ''
   const samples = useMemo(() => (gid ? groupSamples(doc, gid) : []), [doc, gid])
   const variants = useMemo(() => acquisitionVariants(samples), [samples])
-  const mode: CompMode = gid && editing[gid] ? 'edit' : groupMode(doc, samples)
-  const groupName = group?.name ?? ''
-
-  const entries: Entry[] = useMemo(() => {
-    const { used, other } = customMatrices(doc, samples)
-    const acq = variants.map<Entry>((v) => ({
-      key: `acq:${v.key}`,
-      label: `Acquisition - ${groupName}`,
-      kind: 'acq',
-      spec: v.spec,
-      docId: null,
-      sampleIds: v.sampleIds,
-    }))
-    const custom = (list: typeof used, isUsed: boolean) =>
-      list.map<Entry>((c) => ({
-        key: `doc:${c.id}`,
-        label: c.name,
-        kind: 'doc',
-        spec: c.spec,
-        docId: c.id,
-        sampleIds: isUsed ? samples.filter((s) => s.compensationId === c.id).map((s) => s.id) : [],
-      }))
-    return [...custom(used, true), ...acq, ...custom(other, false)]
-  }, [doc, samples, variants, groupName])
+  const entriesByGroup = useMemo(() => {
+    const m: Record<string, GroupEntry[]> = {}
+    for (const g of groups) m[g.id] = groupEntries(doc, g.id)
+    return m
+  }, [doc, groups])
+  const entries = (gid && entriesByGroup[gid]) || []
+  const labels = useMemo(() => detectorLabels(samples), [samples])
 
   const entry =
     entries.find((e) => gid && e.key === entryPick[gid]) ??
-    entries.find((e) => e.kind === 'doc' && e.sampleIds.length > 0) ??
+    entries.find((e) => e.kind === 'doc' && e.inUse) ??
+    entries.find((e) => e.inUse) ??
     entries[0]
   const entryDoc = entry?.docId ? doc.compensations[entry.docId] : undefined
-  // Acquisition-origin documents are never edited in place.
-  const protectedEntry = entry?.kind === 'acq' || entryDoc?.origin === 'acquisition'
+  const applied = groupMode(doc, samples)
+  /** Which button is lit: an edited matrix is open, or the group's data are uncompensated / on acquisition. */
+  const mode: CompMode =
+    entry?.kind === 'doc' ? 'edit' : applied === 'none' ? 'none' : 'acquisition'
+  const overriding = !!entry && entry.kind === 'doc' && entry.inUse
 
   const previewSample: SampleDoc | undefined =
     samples.find((s) => s.id === previewPick) ??
     samples.find((s) => s.id === selectedSample) ??
-    samples.find((s) => entry?.sampleIds.includes(s.id)) ??
     samples[0]
-  // Edited matrices are diffed against the acquisition matrix they were derived from.
+  // Edited matrices are diffed against the acquisition matrix they were copied from.
   const reference =
     entry?.kind === 'doc'
       ? (samples.find((s) => s.id === previewSample?.id && s.spillover)?.spillover ??
@@ -141,14 +125,25 @@ export function CompensationView() {
             name: entry.label,
             origin: entry.kind === 'acq' ? 'acquisition' : (entryDoc?.origin ?? 'manual'),
             detectors: entry.spec.detectors.length,
-            users: samples.filter((s) => entry.sampleIds.includes(s.id)).map((s) => s.name),
+            users: entry.inUse
+              ? samples
+                  .filter((s) => {
+                    const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
+                    return entry.kind === 'doc'
+                      ? s.compensationId === entry.docId
+                      : c?.origin === 'acquisition' && specKey(c.spec) === specKey(entry.spec)
+                  })
+                  .map((s) => s.name)
+              : [],
           }
         : null,
     )
-  }, [entry, entryDoc, samples, setSelectedComp, setSummary])
+  }, [entry, entryDoc, samples, doc.compensations, setSelectedComp, setSummary])
 
-  const pickEntry = (key: string) => gid && setEntryPick((m) => ({ ...m, [gid]: key }))
-  const setEdit = (on: boolean) => gid && setEditing((m) => ({ ...m, [gid]: on }))
+  const pickEntry = (groupId: string, key: string) => {
+    setGroupPick(groupId)
+    setEntryPick((m) => ({ ...m, [groupId]: key }))
+  }
 
   /** Apply a matrix to samples, creating it in the same undo step when it is new. */
   const assign = (ids: string[], compId: string | null, add?: CompDoc) => {
@@ -165,7 +160,7 @@ export function CompensationView() {
     return ok.length
   }
 
-  const applyAcquisition = () => {
+  const applyAcquisition = (select = true) => {
     let n = 0
     for (const [i, v] of variants.entries()) {
       const existing = findAcquisitionDoc(doc, v.spec)
@@ -176,7 +171,7 @@ export function CompensationView() {
         n += assign(v.sampleIds, id, { id, name, spec: v.spec, origin: 'acquisition' })
       }
     }
-    setEdit(false)
+    if (select && gid && variants[0]) pickEntry(gid, `acq:${specKey(variants[0].spec)}`)
     const skipped = samples.length - n
     setNotice({
       kind: skipped ? 'bad' : 'ok',
@@ -189,59 +184,74 @@ export function CompensationView() {
       samples.map((s) => s.id),
       null,
     )
-    setEdit(false)
-    setNotice({ kind: 'ok', text: 'Compensation removed from this group' })
+    if (gid && entry?.kind === 'doc' && variants[0])
+      pickEntry(gid, `acq:${specKey(variants[0].spec)}`)
+    setNotice({ kind: 'ok', text: `Compensation removed from ${groupName}` })
   }
 
-  const addDoc = (name: string, spec: ReturnType<typeof identity>, origin: 'manual' | 'import') => {
+  const allNames = () => Object.values(doc.compensations).map((c) => c.name)
+
+  /** Add a matrix to this group without applying it (the override switch applies it). */
+  const addToGroup = (name: string, spec: CompSpec, origin: CompDoc['origin']) => {
+    if (!gid) return null
     const id = newId()
-    assign(
-      samples.map((s) => s.id),
-      id,
-      { id, name, spec, origin },
-    )
-    pickEntry(`doc:${id}`)
-    setEdit(true)
+    dispatch({ type: 'addCompensation', comp: { id, name, spec, origin, groupId: gid } })
+    pickEntry(gid, `doc:${id}`)
     return id
   }
 
-  const freshName = () =>
-    dateName(
-      groupName,
-      Object.values(doc.compensations).map((c) => c.name),
-    )
+  const startEdit = () => {
+    if (!gid || entry?.kind === 'doc') return
+    const base = entry?.spec ?? variants[0]?.spec
+    const spec = base ?? (samples[0] ? identity(detectorNames(samples[0].params)) : null)
+    if (!spec) return
+    addToGroup(editedName(allNames()), spec, 'manual')
+    setNotice({
+      kind: 'ok',
+      text: base
+        ? 'Editable copy created; the data still use the acquisition matrix until you override it'
+        : 'Blank matrix created from the group’s detectors',
+    })
+  }
 
-  const onEdit = (spec: ReturnType<typeof identity>, key: string) => {
-    if (!entry) return
-    if (protectedEntry) {
-      const id = newId()
-      assign(entry.sampleIds, id, { id, name: freshName(), spec, origin: 'manual' })
-      pickEntry(`doc:${id}`)
-      setEdit(true)
-    } else if (entry.docId) {
-      dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
+  const setOverride = (on: boolean) => {
+    if (!entry?.docId) return
+    if (on) {
+      const n = assign(
+        samples.map((s) => s.id),
+        entry.docId,
+      )
+      setNotice({ kind: 'ok', text: `${entry.label} applied to ${n} sample${n === 1 ? '' : 's'}` })
+    } else if (variants.length > 0) applyAcquisition(false)
+    else {
+      assign(
+        samples.map((s) => s.id),
+        null,
+      )
+      setNotice({ kind: 'ok', text: 'Override off: this group is uncompensated' })
     }
+  }
+
+  const onEdit = (spec: CompSpec, key: string) => {
+    if (entry?.docId)
+      dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
   }
 
   const importText = (text: string, name: string) => {
     const r = parseMatrixText(text)
     if (!r.ok) return setNotice({ kind: 'bad', text: `Could not read matrix: ${r.error}` })
-    addDoc(name, r.spec, 'import')
+    addToGroup(name, r.spec, 'import')
     setNotice({
       kind: 'ok',
-      text: `Imported ${r.spec.detectors.length}×${r.spec.detectors.length} matrix`,
+      text: `Imported ${r.spec.detectors.length}×${r.spec.detectors.length} matrix; switch on override to apply it`,
     })
   }
 
-  const applyEntry = () => {
-    if (!entry) return
-    if (entry.kind === 'acq' || entryDoc?.origin === 'acquisition') return applyAcquisition()
-    const n = assign(
-      samples.map((s) => s.id),
-      entry.docId,
-    )
-    setNotice({ kind: 'ok', text: `Applied to ${n} sample${n === 1 ? '' : 's'}` })
-  }
+  const appliedLabel = (() => {
+    if (applied === 'none') return 'No compensation'
+    const used = entries.filter((e) => e.inUse).map((e) => e.label)
+    return used.length ? used.join(', ') : 'Acquisition matrix'
+  })()
 
   const previewUsesEntry =
     !!entry &&
@@ -253,15 +263,17 @@ export function CompensationView() {
       return !!c && specKey(c.spec) === specKey(entry.spec)
     })()
 
+  const shown = entry ? visibleDetectors(entry.spec.detectors, channels) : []
   const pair = (() => {
     if (!entry || entry.spec.detectors.length < 2) return null
     const d = entry.spec.detectors
-    const row = cell?.row ?? 0
-    let col = cell?.col ?? 1
+    const row = cell?.row ?? shown[0] ?? 0
+    let col = cell?.col ?? shown[1] ?? 1
     if (col === row) col = (row + 1) % d.length
     if (!d[row] || !d[col]) return null
     return { x: d[row] as string, y: d[col] as string }
   })()
+  const nameOf = (d: string) => (labels[d] ? `${d} · ${labels[d]}` : d)
 
   const modeBtn = (m: CompMode, label: string, tip: string, disabled: boolean, run: () => void) => (
     <button
@@ -282,38 +294,77 @@ export function CompensationView() {
         <div className="fsx-toolbar">
           <strong>Groups</strong>
         </div>
-        <div role="listbox" aria-label="Groups">
+        <ul className="fsx-ctree" aria-label="Compensation by group">
           {groups.map((g) => {
             const ss = groupSamples(doc, g.id)
-            const m = editing[g.id] ? 'edit' : groupMode(doc, ss)
+            const m = groupMode(doc, ss)
+            const open = !collapsed[g.id]
+            const list = entriesByGroup[g.id] ?? []
             return (
-              <div
-                key={g.id}
-                role="option"
-                tabIndex={0}
-                className="fsx-comp-item"
-                aria-selected={gid === g.id}
-                onClick={() => setGroupPick(g.id)}
-                onKeyDown={(e) => e.key === 'Enter' && setGroupPick(g.id)}
-              >
-                <span className="fsx-comp-item-name" title={g.name}>
-                  {g.name}
-                </span>
-                <span className="fsx-muted">
-                  <span className="fsx-chip">
-                    {m === 'acquisition' ? 'acquisition' : m === 'none' ? 'none' : 'edited'}
-                  </span>{' '}
-                  {ss.length} sample{ss.length === 1 ? '' : 's'}
-                </span>
-              </div>
+              <li key={g.id} className="fsx-ctree-group">
+                <div className="fsx-ctree-row" data-current={gid === g.id}>
+                  <button
+                    type="button"
+                    className="fsx-ctree-twisty"
+                    aria-label={open ? `Collapse ${g.name}` : `Expand ${g.name}`}
+                    aria-expanded={open}
+                    onClick={() => setCollapsed((c) => ({ ...c, [g.id]: open }))}
+                  >
+                    {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="fsx-ctree-label"
+                    aria-pressed={gid === g.id}
+                    title={`${g.name}: ${ss.length} sample${ss.length === 1 ? '' : 's'}`}
+                    onClick={() => setGroupPick(g.id)}
+                  >
+                    <span className="fsx-comp-item-name">{g.name}</span>
+                    <span className="fsx-chip">
+                      {m === 'acquisition' ? 'acquisition' : m === 'none' ? 'none' : 'override'}
+                    </span>
+                  </button>
+                </div>
+                {open && (
+                  <ul aria-label={`Matrices of ${g.name}`}>
+                    {list.map((e) => {
+                      const current = gid === g.id && entry?.key === e.key
+                      return (
+                        <li key={e.key}>
+                          <button
+                            type="button"
+                            className="fsx-ctree-leaf"
+                            data-current={current}
+                            aria-pressed={current}
+                            title={
+                              e.inUse
+                                ? `${e.label}: applied to the data`
+                                : `${e.label}: not applied`
+                            }
+                            onClick={() => pickEntry(g.id, e.key)}
+                          >
+                            <span className="fsx-comp-item-name">{e.label}</span>
+                            {e.inUse && m !== 'none' && (
+                              <span className="fsx-chip fsx-chip-ok">in use</span>
+                            )}
+                          </button>
+                        </li>
+                      )
+                    })}
+                    {list.length === 0 && (
+                      <li className="fsx-faint fsx-ctree-empty">No matrix in these files</li>
+                    )}
+                  </ul>
+                )}
+              </li>
             )
           })}
           {groups.length === 0 && (
-            <div className="fsx-faint" style={{ padding: 8 }}>
+            <li className="fsx-faint" style={{ padding: 8 }}>
               Import samples to set up compensation.
-            </div>
+            </li>
           )}
-        </div>
+        </ul>
       </nav>
 
       <div className="fsx-comp-main">
@@ -355,32 +406,35 @@ export function CompensationView() {
         ) : (
           <div className="fsx-comp-body fsx-comp-col">
             <section className="fsx-comp-modes" aria-label={`Compensation of ${group.name}`}>
-              <div className="fsx-modes" role="toolbar" aria-label="Compensation mode">
-                {modeBtn(
-                  'acquisition',
-                  'Use acquisition matrix',
-                  'Use the matrix recorded by the instrument',
-                  variants.length === 0,
-                  applyAcquisition,
-                )}
-                {modeBtn(
-                  'none',
-                  'No compensation',
-                  'Apply no compensation to this group',
-                  false,
-                  applyNone,
-                )}
-                {modeBtn(
-                  'edit',
-                  'Edit matrix',
-                  'Adjust a matrix; changes are saved as a new matrix',
-                  false,
-                  () => setEdit(true),
-                )}
+              <div className="fsx-toolbar" style={{ border: 0, padding: 0 }}>
+                <div className="fsx-modes" role="toolbar" aria-label="Compensation mode">
+                  {modeBtn(
+                    'acquisition',
+                    'Use acquisition matrix',
+                    'Use the matrix recorded by the instrument',
+                    variants.length === 0,
+                    () => applyAcquisition(),
+                  )}
+                  {modeBtn(
+                    'none',
+                    'No compensation',
+                    'Apply no compensation to this group',
+                    false,
+                    applyNone,
+                  )}
+                  {modeBtn(
+                    'edit',
+                    'Edit matrix',
+                    'Make an editable copy of the acquisition matrix',
+                    false,
+                    startEdit,
+                  )}
+                </div>
+                <span className="fsx-muted" data-testid="comp-applied">
+                  Data use: <strong>{appliedLabel}</strong>
+                </span>
               </div>
-              <p className="fsx-muted fsx-comp-help">
-                {MODE_HELP[mode].replace('{date}', 'date').replace('{group}', group.name)}
-              </p>
+              <p className="fsx-muted fsx-comp-help">{MODE_HELP[mode]}</p>
               {variants.length === 0 && mode !== 'edit' && (
                 <p className="fsx-faint fsx-comp-help">
                   These files carry no acquisition matrix, so “Use acquisition matrix” is
@@ -389,56 +443,90 @@ export function CompensationView() {
               )}
             </section>
 
-            {mode === 'edit' && (
-              <>
-                <div className="fsx-toolbar fsx-comp-bar" role="toolbar" aria-label="Matrix">
-                  {entry && (
-                    <>
-                      <select
-                        className="fsx-input"
-                        aria-label="Matrix"
-                        value={entry.key}
-                        onChange={(e) => pickEntry(e.target.value)}
-                      >
-                        {entries.map((e) => (
-                          <option key={e.key} value={e.key}>
-                            {e.label}
-                            {e.kind === 'acq'
-                              ? ` (${e.sampleIds.length} sample${e.sampleIds.length === 1 ? '' : 's'})`
-                              : ''}
-                          </option>
-                        ))}
-                      </select>
-                      {entry.kind === 'doc' && entryDoc && entryDoc.origin !== 'acquisition' && (
-                        <input
-                          className="fsx-input"
-                          aria-label="Matrix name"
-                          value={entryDoc.name}
-                          onChange={(e) =>
-                            dispatch(
-                              { type: 'updateCompensation', id: entryDoc.id, name: e.target.value },
-                              `compname:${entryDoc.id}`,
-                            )
-                          }
-                        />
-                      )}
-                      <div className="fsx-modes" role="toolbar" aria-label="Detector type">
-                        {CHANNELS.map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            className="fsx-btn fsx-mode"
-                            aria-pressed={channels === c.id}
-                            title={c.tip}
-                            onClick={() => setChannels(c.id)}
-                          >
-                            {c.label}
-                          </button>
-                        ))}
-                      </div>
-                    </>
+            {mode === 'edit' && entryDoc && (
+              <label className="fsx-override" data-on={overriding}>
+                <input
+                  type="checkbox"
+                  aria-label="Override acquisition matrix"
+                  checked={overriding}
+                  onChange={(e) => setOverride(e.target.checked)}
+                />
+                <span className="fsx-override-title">OVERRIDE ACQUISITION MATRIX</span>
+                <span className="fsx-override-help">
+                  {overriding
+                    ? `On: “${entryDoc.name}” is applied to every sample in ${group.name}.`
+                    : `Off: the data still use ${variants.length ? 'the acquisition matrix' : 'no compensation'}. Switch on to apply “${entryDoc.name}”.`}
+                </span>
+              </label>
+            )}
+
+            <div className="fsx-toolbar fsx-comp-bar" role="toolbar" aria-label="Matrix">
+              {mode === 'edit' && entryDoc && (
+                <input
+                  className="fsx-input"
+                  aria-label="Matrix name"
+                  title="Rename this matrix"
+                  value={entryDoc.name}
+                  onChange={(e) =>
+                    dispatch(
+                      { type: 'updateCompensation', id: entryDoc.id, name: e.target.value },
+                      `compname:${entryDoc.id}`,
+                    )
+                  }
+                />
+              )}
+              {entry && (
+                <div className="fsx-modes" role="toolbar" aria-label="Detector type">
+                  {CHANNELS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="fsx-btn fsx-mode"
+                      aria-pressed={channels === c.id}
+                      title={c.tip}
+                      onClick={() => setChannels(c.id)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {entry && (
+                <div className="fsx-modes" role="toolbar" aria-label="Plots">
+                  <button
+                    type="button"
+                    className="fsx-btn fsx-mode"
+                    aria-pressed={plotMode === 'single'}
+                    title="One plot for the selected matrix cell"
+                    onClick={() => setPlotMode('single')}
+                  >
+                    Single plot
+                  </button>
+                  <button
+                    type="button"
+                    className="fsx-btn fsx-mode"
+                    aria-pressed={plotMode === 'all'}
+                    title="Every detector pair, laid out in matrix order"
+                    onClick={() => setPlotMode('all')}
+                  >
+                    All plots
+                  </button>
+                </div>
+              )}
+              <span className="fsx-spacer" />
+              {mode === 'edit' && (
+                <>
+                  {entryDoc && (
+                    <button
+                      type="button"
+                      className="fsx-btn"
+                      aria-label="Duplicate matrix"
+                      title="Make another editable copy of this matrix"
+                      onClick={() => addToGroup(editedName(allNames()), entryDoc.spec, 'manual')}
+                    >
+                      <Copy size={14} />
+                    </button>
                   )}
-                  <span className="fsx-spacer" />
                   <button
                     type="button"
                     className="fsx-btn"
@@ -447,7 +535,11 @@ export function CompensationView() {
                     disabled={!samples[0]}
                     onClick={() =>
                       samples[0] &&
-                      addDoc(freshName(), identity(detectorNames(samples[0].params)), 'manual')
+                      addToGroup(
+                        editedName(allNames()),
+                        identity(detectorNames(samples[0].params)),
+                        'manual',
+                      )
                     }
                   >
                     <FilePlus2 size={14} /> Blank
@@ -480,148 +572,261 @@ export function CompensationView() {
                   >
                     From controls…
                   </button>
-                  {entry && (
-                    <button
-                      type="button"
-                      className="fsx-btn"
-                      aria-label="Export matrix as CSV"
-                      title="Export this matrix as CSV"
-                      onClick={() =>
-                        downloadBytes(
-                          `${safeFileName(entry.label)}.csv`,
-                          serializeMatrixCsv(entry.spec),
-                          'text/csv',
-                        )
-                      }
-                    >
-                      <Download size={14} />
-                    </button>
-                  )}
-                  {entryDoc && entryDoc.origin !== 'acquisition' && (
-                    <button
-                      type="button"
-                      className="fsx-btn fsx-btn-danger"
-                      aria-label="Delete matrix"
-                      title="Delete this matrix (samples using it become uncompensated)"
-                      onClick={() => dispatch({ type: 'removeCompensation', id: entryDoc.id })}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
+                </>
+              )}
+              {entry && (
+                <button
+                  type="button"
+                  className="fsx-btn"
+                  aria-label="Export matrix as CSV"
+                  title="Export this matrix as CSV"
+                  onClick={() =>
+                    downloadBytes(
+                      `${safeFileName(entry.label)}.csv`,
+                      serializeMatrixCsv(entry.spec),
+                      'text/csv',
+                    )
+                  }
+                >
+                  <Download size={14} />
+                </button>
+              )}
+              {entryDoc && (
+                <button
+                  type="button"
+                  className="fsx-btn fsx-btn-danger"
+                  aria-label="Delete matrix"
+                  title="Delete this matrix (samples using it go back to the acquisition matrix)"
+                  onClick={() => {
+                    const wasUsed = entry?.inUse
+                    dispatch({ type: 'removeCompensation', id: entryDoc.id })
+                    if (gid) setEntryPick((m) => ({ ...m, [gid]: '' }))
+                    if (wasUsed && variants.length) applyAcquisition()
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
 
-                {pasteOpen && (
-                  <section style={{ width: '100%' }} aria-label="Paste matrix">
-                    <textarea
-                      className="fsx-paste"
-                      aria-label="Matrix text"
-                      placeholder="Header row of detector names, then one row per detector (CSV, TSV or FlowJo .mtx text)"
-                      value={pasteText}
-                      onChange={(e) => setPasteText(e.target.value)}
-                    />
-                    <div className="fsx-toolbar" style={{ border: 0, padding: '6px 0' }}>
-                      <button
-                        type="button"
-                        className="fsx-btn fsx-btn-primary"
-                        onClick={() => {
-                          importText(pasteText, freshName())
-                          setPasteText('')
-                          setPasteOpen(false)
-                        }}
-                      >
-                        Add matrix
-                      </button>
-                      <button type="button" className="fsx-btn" onClick={() => setPasteOpen(false)}>
-                        Cancel
-                      </button>
-                    </div>
-                  </section>
-                )}
-                {showControls && (
-                  <ControlsPanel
-                    samples={samples}
-                    onClose={() => setShowControls(false)}
-                    onDone={(id) => {
-                      pickEntry(`doc:${id}`)
-                      setShowControls(false)
+            {pasteOpen && mode === 'edit' && (
+              <section style={{ width: '100%' }} aria-label="Paste matrix">
+                <textarea
+                  className="fsx-paste"
+                  aria-label="Matrix text"
+                  placeholder="Header row of detector names, then one row per detector (CSV, TSV or FlowJo .mtx text)"
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                />
+                <div className="fsx-toolbar" style={{ border: 0, padding: '6px 0' }}>
+                  <button
+                    type="button"
+                    className="fsx-btn fsx-btn-primary"
+                    onClick={() => {
+                      importText(pasteText, editedName(allNames()))
+                      setPasteText('')
+                      setPasteOpen(false)
                     }}
-                  />
-                )}
+                  >
+                    Add matrix
+                  </button>
+                  <button type="button" className="fsx-btn" onClick={() => setPasteOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            )}
+            {showControls && (
+              <ControlsPanel
+                samples={samples}
+                groupId={group.id}
+                onClose={() => setShowControls(false)}
+                onDone={(id) => {
+                  pickEntry(group.id, `doc:${id}`)
+                  setShowControls(false)
+                }}
+              />
+            )}
 
-                {entry ? (
-                  <div className="fsx-comp-split">
+            {entry ? (
+              <>
+                <div className="fsx-comp-split">
+                  <div>
+                    {entry.kind === 'acq' && (
+                      <p className="fsx-faint fsx-comp-help" style={{ marginTop: 0 }}>
+                        The acquisition matrix is shown as recorded. Choose “Edit matrix” to make an
+                        editable copy.
+                      </p>
+                    )}
                     <MatrixEditor
                       spec={entry.spec}
                       reference={reference}
                       filter={channels}
+                      labels={labels}
+                      readOnly={entry.kind === 'acq'}
                       onChange={onEdit}
                     />
+                  </div>
+                  {plotMode === 'single' && previewSample && pair && (
                     <div className="fsx-comp-plot">
-                      {previewSample && pair && (
-                        <>
-                          <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>
-                            <h3 className="fsx-h" style={{ margin: 0 }}>
-                              {pair.x} × {pair.y}
-                            </h3>
-                            <span className="fsx-spacer" />
-                            {samples.length > 1 && (
-                              <select
-                                className="fsx-input"
-                                aria-label="Preview sample"
-                                title="Sample shown in the preview plot"
-                                value={previewSample.id}
-                                onChange={(e) => setPreviewPick(e.target.value)}
-                              >
-                                {samples.map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.name}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </div>
-                          <PairPlot sampleId={previewSample.id} xParam={pair.x} yParam={pair.y} />
-                          {!previewUsesEntry && (
-                            <p className="fsx-muted" style={{ maxWidth: 340 }}>
-                              {previewSample.name} is not using this matrix, so the plot shows
-                              different data. It is applied once you change a value.
-                              <br />
-                              <button
-                                type="button"
-                                className="fsx-btn"
-                                style={{ marginTop: 6 }}
-                                onClick={applyEntry}
-                              >
-                                Apply to {group.name}
-                              </button>
-                            </p>
-                          )}
-                        </>
+                      <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>
+                        <h3 className="fsx-h" style={{ margin: 0 }}>
+                          {nameOf(pair.x)} × {nameOf(pair.y)}
+                        </h3>
+                        <span className="fsx-spacer" />
+                        <PreviewPicker
+                          samples={samples}
+                          value={previewSample.id}
+                          onChange={setPreviewPick}
+                        />
+                      </div>
+                      <PairPlot sampleId={previewSample.id} xParam={pair.x} yParam={pair.y} />
+                      {!previewUsesEntry && (
+                        <p className="fsx-muted" style={{ maxWidth: 340 }}>
+                          The plot shows {previewSample.name} as currently compensated (
+                          {appliedLabel})
+                          {entry.kind === 'doc'
+                            ? '. Switch on the override to see this matrix applied.'
+                            : '.'}
+                        </p>
                       )}
                     </div>
-                  </div>
-                ) : (
-                  <div className="fs-empty" style={{ flex: 1, minHeight: 200 }}>
-                    <h2>No matrix yet</h2>
-                    <p>
-                      These files carry no acquisition matrix. Start a blank one, import a file, or
-                      compute one from single-stain controls.
-                    </p>
-                  </div>
+                  )}
+                </div>
+                {plotMode === 'all' && previewSample && (
+                  <section className="fsx-pairgrid-wrap" aria-label="All detector pairs">
+                    <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>
+                      <h3 className="fsx-h" style={{ margin: 0 }}>
+                        All pairs · {previewSample.name}
+                      </h3>
+                      <span className="fsx-faint">
+                        row detector on x, column detector on y · click a plot to select its cell
+                      </span>
+                      <span className="fsx-spacer" />
+                      <PreviewPicker
+                        samples={samples}
+                        value={previewSample.id}
+                        onChange={setPreviewPick}
+                      />
+                    </div>
+                    <PairGrid
+                      sampleId={previewSample.id}
+                      detectors={entry.spec.detectors}
+                      shown={shown}
+                      labels={labels}
+                      active={cell}
+                      onPick={(row, col) => setCell({ row, col })}
+                    />
+                  </section>
                 )}
               </>
-            )}
-
-            {mode !== 'edit' && entry && previewSample && pair && (
-              <div className="fsx-comp-plot">
-                <h3 className="fsx-h" style={{ marginTop: 0 }}>
-                  Preview · {previewSample.name}
-                </h3>
-                <PairPlot sampleId={previewSample.id} xParam={pair.x} yParam={pair.y} />
+            ) : (
+              <div className="fs-empty" style={{ flex: 1, minHeight: 200 }}>
+                <h2>No matrix yet</h2>
+                <p>
+                  These files carry no acquisition matrix. Choose “Edit matrix” to start a blank
+                  one, then import a file or compute one from single-stain controls.
+                </p>
               </div>
             )}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+function PreviewPicker({
+  samples,
+  value,
+  onChange,
+}: {
+  samples: SampleDoc[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  if (samples.length < 2) return null
+  return (
+    <select
+      className="fsx-input"
+      aria-label="Preview sample"
+      title="Sample shown in the preview plots"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {samples.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Every detector pair as small multiples in matrix order; cell (r, c) plots row detector × column detector. */
+function PairGrid({
+  sampleId,
+  detectors,
+  shown,
+  labels,
+  active,
+  onPick,
+}: {
+  sampleId: string
+  detectors: string[]
+  shown: number[]
+  labels: Record<string, string>
+  active: { row: number; col: number } | null
+  onPick: (row: number, col: number) => void
+}) {
+  const head = (d: string) => (
+    <>
+      <span className="fsx-det">{d}</span>
+      {labels[d] && <span className="fsx-stain">{labels[d]}</span>}
+    </>
+  )
+  return (
+    <div className="fsx-scroll fsx-pairgrid-scroll">
+      <div
+        className="fsx-pairgrid"
+        style={{ gridTemplateColumns: `auto repeat(${shown.length}, ${MINI}px)` }}
+      >
+        <span />
+        {shown.map((c) => (
+          <div key={`h${c}`} className="fsx-pairgrid-h" title={detectors[c]}>
+            {head(detectors[c] as string)}
+          </div>
+        ))}
+        {shown.map((r) => {
+          const rn = detectors[r] as string
+          return [
+            <div key={`r${r}`} className="fsx-pairgrid-h fsx-pairgrid-rh" title={rn}>
+              {head(rn)}
+            </div>,
+            ...shown.map((c) => {
+              const cn = detectors[c] as string
+              if (r === c)
+                return (
+                  <div key={`${r}-${c}`} className="fsx-pairgrid-diag" aria-hidden="true">
+                    {rn}
+                  </div>
+                )
+              return (
+                <button
+                  key={`${r}-${c}`}
+                  type="button"
+                  className="fsx-pairgrid-cell"
+                  data-active={active?.row === r && active?.col === c}
+                  title={`${rn} × ${cn}`}
+                  aria-label={`Select ${rn} into ${cn}`}
+                  onClick={() => onPick(r, c)}
+                >
+                  <PairPlot sampleId={sampleId} xParam={rn} yParam={cn} compact={MINI} />
+                </button>
+              )
+            }),
+          ]
+        })}
       </div>
     </div>
   )

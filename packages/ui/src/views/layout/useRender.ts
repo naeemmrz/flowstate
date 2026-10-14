@@ -1,4 +1,4 @@
-import type { LayoutDoc, LayoutItem } from '@flowstate/state'
+import type { LayoutItem, LayoutSheet } from '@flowstate/state'
 import { useWorkspace } from '@flowstate/state'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { domRaster, itemRenderKey, type RenderEnv, renderItem, renderPage } from '../../export'
@@ -29,7 +29,7 @@ export function useRenderEnv(scale: number): RenderEnv | null {
 /** SVG markup of one item. Keeps the previous drawing visible while a new one renders. */
 export function useItemSvg(
   env: RenderEnv | null,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   item: LayoutItem,
   iter: string | null,
 ): { html: string; busy: boolean } {
@@ -53,10 +53,10 @@ export function useItemSvg(
   return { html: state.html, busy: key !== '' && state.key !== key }
 }
 
-/** A whole page for one sample, rendered lazily (used for the next-sample preview). */
+/** A whole page for one sample, rendered lazily (used for page and iteration thumbnails). */
 export function usePageSvg(
   env: RenderEnv | null,
-  layout: LayoutDoc | null,
+  layout: LayoutSheet | null,
   sampleId: string | null,
   delay = 500,
 ): string | null {

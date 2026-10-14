@@ -10,8 +10,8 @@ export const compCellAtom = atom<{ row: number; col: number } | null>(null)
 export const compGroupAtom = atom<string | null>(null)
 /** Per group: the matrix entry being viewed (`acq:<key>` or `doc:<id>`). */
 export const compEntryAtom = atom<Record<string, string>>({})
-/** Per group: the user opened "Edit matrix" before any change was made. */
-export const compEditingAtom = atom<Record<string, boolean>>({})
+/** Preview beside the matrix: one plot for the selected cell, or every pair in matrix order. */
+export const compPlotModeAtom = atom<'single' | 'all'>('single')
 export const compChannelsAtom = atom<ChannelFilter>('both')
 /** What the inspector shows about the current matrix. */
 export const compSummaryAtom = atom<{

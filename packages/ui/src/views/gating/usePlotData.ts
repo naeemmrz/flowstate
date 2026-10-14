@@ -90,7 +90,8 @@ export function usePlotData(req: PlotRequest | null): {
             y: r.y,
             gates: r.gates,
             population: r.population,
-            max_points: r.kind === 'dot' ? r.maxPoints : 25000,
+            // Dot and density plots draw events (density colours each by its bin); contours only preview them.
+            max_points: r.kind === 'contour' ? 25000 : r.maxPoints,
             seed: 42,
           })
           if (!alive()) return

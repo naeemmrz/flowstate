@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const port = 4173
+// FS_E2E_PORT / FS_E2E_DIST let several suites run side by side (each on its own build and port).
+const port = Number(process.env.FS_E2E_PORT ?? 4173)
+const dist = process.env.FS_E2E_DIST ? ` --outDir ${process.env.FS_E2E_DIST}` : ''
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
@@ -8,7 +10,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL: `http://localhost:${port}`, trace: 'retain-on-failure' },
   webServer: {
-    command: `pnpm --filter @flowstate/web preview --port ${port} --strictPort`,
+    command: `pnpm --filter @flowstate/web preview --port ${port} --strictPort${dist}`,
     port,
     reuseExistingServer: !process.env.CI,
     cwd: '../..',

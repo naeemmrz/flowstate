@@ -157,10 +157,12 @@ export function layoutFromPlot(
   name: string,
 ): LayoutDoc {
   const l = newLayout(newId(), name, sample.groupId)
-  l.items = [
-    { ...textItem({ x: 36, y: 24 }, '{sample}'), w: 400 },
-    plotItemFor(doc, sample, population, { x: 36, y: 64 }),
-  ]
+  const [first] = l.pages
+  if (first)
+    first.items = [
+      { ...textItem({ x: 36, y: 24 }, '{sample}'), w: 400 },
+      plotItemFor(doc, sample, population, { x: 36, y: 64 }),
+    ]
   return l
 }
 

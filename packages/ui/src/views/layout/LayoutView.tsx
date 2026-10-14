@@ -1,12 +1,14 @@
 import { pageDims, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { FilePlus2 } from 'lucide-react'
-import { useCallback, useEffect, useRef } from 'react'
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
 import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
+import { PanelResizer } from '../../shell/PanelResizer'
 import { duplicateItems, nudgeItems, removeItems, runExport } from './actions'
 import {
   activeLayoutAtom,
+  activePageAtom,
   exportStateAtom,
   iterSampleAtom,
   layoutSelectionAtom,
@@ -15,16 +17,30 @@ import {
 import { layoutFromPlot } from './items'
 import './layout.css'
 import { PageCanvas } from './PageCanvas'
+import { PagesPanel } from './PagesPanel'
 import { Sidebar } from './Sidebar'
 import { LayoutToolbar } from './Toolbar'
 import { useActive } from './useActive'
-import { usePageSvg, useRenderEnv } from './useRender'
+import { useRenderEnv } from './useRender'
+
+const PAGES_W_KEY = 'fs.layout.pagesWidth'
+const PAGES_W_DEFAULT = 150
+
+function readWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(PAGES_W_KEY))
+    return Number.isFinite(v) && localStorage.getItem(PAGES_W_KEY) !== null ? v : PAGES_W_DEFAULT
+  } catch {
+    return PAGES_W_DEFAULT
+  }
+}
 
 export function LayoutView() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const setView = useSetAtom(viewAtom)
   const setActiveId = useSetAtom(activeLayoutAtom)
+  const setPageId = useSetAtom(activePageAtom)
   const [selection, setSelection] = useAtom(layoutSelectionAtom)
   const setIter = useSetAtom(iterSampleAtom)
   const [zoom, setZoom] = useAtom(zoomAtom)
@@ -35,12 +51,16 @@ export function LayoutView() {
   const env = useRenderEnv(2)
   const thumbEnv = useRenderEnv(1)
 
-  const { layout, sampleIds, iter, sample } = useActive()
-  const next =
-    iter && sampleIds.length > 1
-      ? (sampleIds[(sampleIds.indexOf(iter) + 1) % sampleIds.length] ?? null)
-      : null
-  const nextSvg = usePageSvg(thumbEnv, layout, next, 700)
+  const { layout, doc: full, sampleIds, iter, sample } = useActive()
+  const [pagesW, setPagesW] = useState(() => readWidth())
+  const changePagesW = (w: number) => {
+    setPagesW(w)
+    try {
+      localStorage.setItem(PAGES_W_KEY, String(w))
+    } catch {
+      // storage unavailable: the width just isn't remembered
+    }
+  }
 
   const pageW = layout ? pageDims(layout.page).width : 0
   const layoutId = layout?.id ?? null
@@ -89,8 +109,8 @@ export function LayoutView() {
     if (selection.some((s) => !ids.has(s))) setSelection(selection.filter((s) => ids.has(s)))
   }, [layout, selection, setSelection])
 
-  const S = useRef({ layout, selection, iter, env, sampleIds })
-  S.current = { layout, selection, iter, env, sampleIds }
+  const S = useRef({ layout, full, selection, iter, env, sampleIds })
+  S.current = { layout, full, selection, iter, env, sampleIds }
 
   useEffect(() => {
     const need = () => !!S.current.layout && S.current.selection.length > 0
@@ -104,8 +124,8 @@ export function LayoutView() {
       group: 'Workspace' as const,
       when: () => !!S.current.layout && !!S.current.env && !!S.current.iter,
       run: () => {
-        const { layout: l, env: e, iter: i, sampleIds: ids } = S.current
-        if (l && e && i) void runExport(kind, e, l, i, ids, setExp)
+        const { layout: l, full: f, env: e, iter: i, sampleIds: ids } = S.current
+        if (l && f && e && i) void runExport(kind, e, l, f, i, ids, setExp)
       },
     })
     return commands.registerAll([
@@ -180,11 +200,11 @@ export function LayoutView() {
         when: () => S.current.sampleIds.length > 1,
         run: () => step(1),
       },
-      exp('pdf', 'Layout: export page as PDF'),
+      exp('pdf', 'Layout: export all pages as PDF'),
       exp('svg', 'Layout: export page as SVG'),
       exp('png', 'Layout: export page as PNG'),
-      exp('pdf-all', 'Layout: export all samples as one PDF'),
-      exp('png-all', 'Layout: export all samples as PNG zip'),
+      exp('pdf-all', 'Layout: export all pages and samples as one PDF'),
+      exp('png-all', 'Layout: export all pages and samples as PNG zip'),
     ])
     function step(d: number) {
       const { sampleIds: ids, iter: cur } = S.current
@@ -204,6 +224,7 @@ export function LayoutView() {
     )
     dispatch({ type: 'addLayout', layout: l })
     setActiveId(l.id)
+    setPageId(null)
     setIter(s.id)
     setSelection([])
   }
@@ -229,9 +250,9 @@ export function LayoutView() {
 
   return (
     <div className="fs-lay">
-      <Sidebar layout={layout} iter={iter} />
+      <Sidebar layout={layout} full={full} iter={iter} />
       <div className="fs-lay-main">
-        {!layout || !iter ? (
+        {!layout || !full || !iter ? (
           <div className="fs-empty">
             <h2>Build a figure</h2>
             <p>
@@ -251,36 +272,46 @@ export function LayoutView() {
           <>
             <LayoutToolbar
               layout={layout}
+              full={full}
               env={env}
               iter={iter}
               setIter={setIter}
               sampleIds={sampleIds}
               onFit={fitToWidth}
             />
-            <div
-              ref={scroller}
-              className="fs-lay-scroll"
-              data-zoom={zoom}
-              data-testid="layout-scroll"
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) setSelection([])
-              }}
-            >
-              <PageCanvas layout={layout} env={env} iter={iter} zoom={zoom} sample={sample} />
-            </div>
-            {next && nextSvg && (
-              <button
-                type="button"
-                className="fs-lay-thumb"
-                title={`Next: ${doc.samples[next]?.name ?? ''}`}
-                aria-label={`Preview of next sample ${doc.samples[next]?.name ?? ''}; click to open`}
-                onClick={() => setIter(next)}
+            <div className="fs-lay-body" style={{ '--fs-pages-w': `${pagesW}px` } as CSSProperties}>
+              {pagesW > 0 && (
+                <PagesPanel
+                  full={full}
+                  sheet={layout}
+                  env={thumbEnv}
+                  iter={iter}
+                  sampleIds={sampleIds}
+                />
+              )}
+              <PanelResizer
+                side="left"
+                inline
+                width={pagesW}
+                onChange={changePagesW}
+                min={110}
+                max={360}
+                reset={PAGES_W_DEFAULT}
+                collapseBelow={70}
+                label="Resize pages panel"
+              />
+              <div
+                ref={scroller}
+                className="fs-lay-scroll"
+                data-zoom={zoom}
+                data-testid="layout-scroll"
+                onPointerDown={(e) => {
+                  if (e.target === e.currentTarget) setSelection([])
+                }}
               >
-                <span className="fs-lay-muted">Next: {doc.samples[next]?.name}</span>
-                {/* biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string */}
-                <span className="fs-lay-thumbimg" dangerouslySetInnerHTML={{ __html: nextSvg }} />
-              </button>
-            )}
+                <PageCanvas layout={layout} env={env} iter={iter} zoom={zoom} sample={sample} />
+              </div>
+            </div>
           </>
         )}
       </div>

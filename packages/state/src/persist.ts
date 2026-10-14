@@ -1,6 +1,12 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openDB } from 'idb'
-import { DEFAULT_LAYOUT_STYLE, newWorkspace, type WorkspaceDoc } from './document'
+import {
+  DEFAULT_LAYOUT_STYLE,
+  type LayoutDoc,
+  type LayoutItem,
+  newWorkspace,
+  type WorkspaceDoc,
+} from './document'
 
 const DB = 'flowstate'
 const db = () =>
@@ -32,6 +38,16 @@ export async function clearAutosave(): Promise<void> {
   await (await db()).delete('project', 'autosave')
 }
 
+/** Single-page layouts (top-level `items`) become one-page layouts; style gains new defaults. */
+function migrateLayout(raw: LayoutDoc): LayoutDoc {
+  const { items, ...l } = raw as LayoutDoc & { items?: LayoutItem[] }
+  const pages =
+    Array.isArray(l.pages) && l.pages.length > 0
+      ? l.pages
+      : [{ id: `${l.id}-p1`, items: items ?? [] }]
+  return { ...l, pages, style: { ...DEFAULT_LAYOUT_STYLE, ...l.style } }
+}
+
 /** Older documents are upgraded here; anything unknown starts a fresh workspace. */
 export function migrate(raw: unknown): WorkspaceDoc {
   const d = raw as Partial<WorkspaceDoc> | undefined
@@ -41,10 +57,7 @@ export function migrate(raw: unknown): WorkspaceDoc {
       ...newWorkspace(),
       ...d,
       layouts: Object.fromEntries(
-        Object.entries(d.layouts ?? {}).map(([k, l]) => [
-          k,
-          { ...l, style: { ...DEFAULT_LAYOUT_STYLE, ...l.style } },
-        ]),
+        Object.entries(d.layouts ?? {}).map(([k, l]) => [k, migrateLayout(l)]),
       ),
       layoutOrder: d.layoutOrder ?? [],
       steps: d.steps ?? {},

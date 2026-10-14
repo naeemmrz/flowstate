@@ -4,6 +4,9 @@ import { apply, type History, redo, reduce, undo } from './commands'
 import {
   DEFAULT_GROUP_ID,
   type GateDoc,
+  type LayoutDoc,
+  layoutSheet,
+  layoutSheets,
   newId,
   newLayout,
   newWorkspace,
@@ -142,29 +145,77 @@ describe('layouts', () => {
       id: 'l1',
       patch: {
         name: 'Fig 1b',
-        items: [
+        pages: [
           {
-            id: 't',
-            kind: 'text',
-            x: 1,
-            y: 2,
-            w: 30,
-            h: 12,
-            text: 'hi',
-            fontSize: 10,
-            bold: false,
-            color: '#000',
-            align: 'left',
+            id: 'p1',
+            items: [
+              {
+                id: 't',
+                kind: 'text',
+                x: 1,
+                y: 2,
+                w: 30,
+                h: 12,
+                text: 'hi',
+                fontSize: 10,
+                bold: false,
+                color: '#000',
+                align: 'left',
+              },
+            ],
           },
         ],
       },
     })
-    expect(a2.doc.layouts.l1?.items).toHaveLength(1)
+    expect(a2.doc.layouts.l1?.pages[0]?.items).toHaveLength(1)
     const a3 = apply(a2.doc, { type: 'removeLayout', id: 'l1' })
     expect(a3.doc.layouts.l1).toBeUndefined()
     expect(a3.doc.layoutOrder).toEqual([])
     const back = undo(a3.doc, { past: [a1.entry, a2.entry, a3.entry], future: [] })
     expect(back.doc).toEqual(a2.doc)
+  })
+
+  it('pages: add, set items, move, remove (never the last) with undo', () => {
+    const a0 = apply(newWorkspace(), {
+      type: 'addLayout',
+      layout: newLayout('l', 'F', DEFAULT_GROUP_ID),
+    })
+    const first = a0.doc.layouts.l?.pages[0]?.id as string
+    const a1 = apply(a0.doc, { type: 'addLayoutPage', id: 'l', page: { id: 'p2', items: [] } })
+    const a2 = apply(a1.doc, {
+      type: 'addLayoutPage',
+      id: 'l',
+      page: { id: 'p3', items: [] },
+      index: 0,
+    })
+    expect(a2.doc.layouts.l?.pages.map((p) => p.id)).toEqual(['p3', first, 'p2'])
+    const a3 = apply(a2.doc, { type: 'moveLayoutPage', id: 'l', pageId: 'p3', to: 2 })
+    expect(a3.doc.layouts.l?.pages.map((p) => p.id)).toEqual([first, 'p2', 'p3'])
+    const text = {
+      id: 't',
+      kind: 'text' as const,
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      text: 'x',
+      fontSize: 9,
+      bold: false,
+      color: '#000',
+      align: 'left' as const,
+    }
+    const a4 = apply(a3.doc, { type: 'setLayoutItems', id: 'l', pageId: 'p2', items: [text] })
+    const l4 = a4.doc.layouts.l as LayoutDoc
+    expect(layoutSheet(l4, 'p2').items).toHaveLength(1)
+    expect(layoutSheet(l4, first).items).toHaveLength(0)
+    expect(layoutSheet(l4, 'missing').pageId).toBe(first)
+    expect(layoutSheets(l4).map((s) => s.pageId)).toEqual([first, 'p2', 'p3'])
+    let d = a4.doc
+    for (const id of ['p2', 'p3', first])
+      d = apply(d, { type: 'removeLayoutPage', id: 'l', pageId: id }).doc
+    expect(d.layouts.l?.pages).toHaveLength(1)
+    const back = undo(a4.doc, { past: [a3.entry, a4.entry], future: [] })
+    expect(back.doc).toEqual(a3.doc)
   })
 
   it('page dimensions follow size and orientation', () => {

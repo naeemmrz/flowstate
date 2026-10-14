@@ -5,21 +5,25 @@ import { useRuntime } from '../../runtime'
 import { densityImage } from './colors'
 import { paramRange } from './transforms'
 
-const W = 340
-const H = 300
-const M = { l: 44, b: 26, t: 8, r: 8 }
+const FULL = { w: 340, h: 300, m: { l: 44, b: 26, t: 8, r: 8 } }
+const compactBox = (size: number) => ({ w: size, h: size, m: { l: 1, b: 1, t: 1, r: 1 } })
+type Box = typeof FULL
 
 /** Compensation preview: the sample's current (compensated) state for one parameter pair, live as the matrix changes. */
 export function PairPlot({
   sampleId,
   xParam,
   yParam,
+  compact,
 }: {
   sampleId: string
   xParam: string
   yParam: string
+  /** Small multiple of this many CSS pixels: no axes, rendered only once scrolled into view. */
+  compact?: number
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const [seen, setSeen] = useState(!compact)
   const engine = useRuntime((s) => s.engine)
   const eid = useRuntime((s) => s.engineIds[sampleId])
   const compV = useRuntime((s) => s.compVersion[sampleId] ?? 0)
@@ -30,10 +34,23 @@ export function PairPlot({
   const xT = JSON.stringify(transformFor(doc, sampleId, xParam))
   const yT = JSON.stringify(transformFor(doc, sampleId, yParam))
 
+  useEffect(() => {
+    const el = ref.current
+    if (seen || !el || typeof IntersectionObserver === 'undefined') return setSeen(true)
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es.some((e) => e.isIntersecting)) setSeen(true)
+      },
+      { rootMargin: '200px' },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [seen])
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: xT, yT and compV re-run the query on purpose
   useEffect(() => {
     const canvas = ref.current
-    if (!engine || !eid || !sample || !canvas) return
+    if (!engine || !eid || !sample || !canvas || !seen) return
     const xp = sample.params.find((p) => p.name === xParam)
     const yp = sample.params.find((p) => p.name === yParam)
     if (!xp || !yp) return
@@ -53,12 +70,24 @@ export function PairPlot({
           y: { param: yParam, transform: ty },
           x_range: ax.default_range,
           y_range: ay.default_range,
-          bins: [256, 256],
+          bins: compact ? [96, 96] : [256, 256],
           gates: [],
           population: null,
         })
         if (!live) return
-        draw(canvas, h, ax.default_range, ay.default_range, ax.ticks, ay.ticks, xParam, yParam)
+        const box = compact ? compactBox(compact) : FULL
+        draw(
+          canvas,
+          box,
+          h,
+          ax.default_range,
+          ay.default_range,
+          ax.ticks,
+          ay.ticks,
+          xParam,
+          yParam,
+          !compact,
+        )
         setState('idle')
       } catch (e) {
         if (!live) return
@@ -70,8 +99,21 @@ export function PairPlot({
       live = false
       clearTimeout(timer)
     }
-  }, [engine, eid, sample, xParam, yParam, xT, yT, compV])
+  }, [engine, eid, sample, xParam, yParam, xT, yT, compV, seen, compact])
 
+  if (compact)
+    return (
+      <canvas
+        ref={ref}
+        className="fsx-pair-mini"
+        width={compact}
+        height={compact}
+        style={{ width: compact, height: compact }}
+        aria-label={`${xParam} versus ${yParam}`}
+        role="img"
+        title={state === 'error' ? msg : `${xParam} × ${yParam}`}
+      />
+    )
   return (
     <div className="fsx-pair">
       <canvas ref={ref} aria-label={`${xParam} versus ${yParam}`} role="img" />
@@ -83,6 +125,7 @@ export function PairPlot({
 
 function draw(
   canvas: HTMLCanvasElement,
+  { w: W, h: H, m: M }: Box,
   h: { nx: number; ny: number; max: number; data: Float32Array },
   xr: [number, number],
   yr: [number, number],
@@ -90,6 +133,7 @@ function draw(
   yticks: Tick[],
   xName: string,
   yName: string,
+  axes: boolean,
 ) {
   const dpr = window.devicePixelRatio || 1
   canvas.width = W * dpr
@@ -113,6 +157,7 @@ function draw(
   ctx.drawImage(off, M.l, M.t, pw, ph)
   ctx.strokeStyle = border
   ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph)
+  if (!axes) return
   ctx.fillStyle = fg
   ctx.strokeStyle = fg
   ctx.font = '10px sans-serif'

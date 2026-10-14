@@ -51,8 +51,9 @@ test('compensation and transforms views render for an imported sample', async ({
   })
 
   await page.keyboard.press('3')
+  // no acquisition matrix in this file: Edit matrix starts a blank one under the group
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
-  await page.getByRole('button', { name: /New blank matrix/ }).click()
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
   await expect(page.getByRole('table', { name: 'Spillover matrix' })).toBeVisible()
   await expect(page.getByText('invertible', { exact: true })).toBeVisible()
 
@@ -97,18 +98,40 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
     'aria-pressed',
     'true',
   )
-  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  // the tree lists the group's acquisition matrix, in use and read-only
+  const tree = page.getByRole('list', { name: 'Compensation by group' })
+  await expect(tree.getByRole('button', { name: /Acquisition matrix.*in use/ })).toBeVisible()
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
   await expect(matrix).toBeVisible()
-  await expect(page.getByRole('combobox', { name: 'Matrix', exact: true })).toContainText(
-    'Acquisition - ',
-  )
+  await expect(matrix.getByRole('textbox').nth(1)).toBeDisabled()
+  // headers carry the marker/fluorophore as well as the detector
+  await expect(matrix.locator('.fsx-stain').first()).toBeVisible()
+
+  // Edit matrix makes a dated copy; the data keep the acquisition matrix until override is on
+  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
+  await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toBeVisible()
+  const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  await expect(override).not.toBeChecked()
   const cell = matrix.getByRole('textbox').nth(1)
   await cell.fill('7.5')
   await expect(cell).toHaveValue('7.5')
-  // the first change forks a dated copy; the acquisition matrix stays in the list untouched
-  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{4}-\d{2}-\d{2} - /)
   await expect(page.getByText('1 changed', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  await override.check()
+  await expect(override).toBeChecked()
+  await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_edited/)
+  await expect(tree.getByRole('button', { name: /\d{8}_edited.*in use/ })).toBeVisible()
+  await override.uncheck()
+  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+
+  // all pairs in matrix order; clicking one selects its cell
+  await page.getByRole('button', { name: 'All plots', exact: true }).click()
+  const grid = page.getByRole('region', { name: 'All detector pairs' })
+  await expect(grid.getByRole('button').first()).toBeVisible()
+  await grid.getByRole('button').nth(2).click()
+  await page.getByRole('button', { name: 'Single plot', exact: true }).click()
+
   await page.getByRole('button', { name: 'Height', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Height', exact: true })).toHaveAttribute(
     'aria-pressed',

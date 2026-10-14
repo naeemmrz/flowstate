@@ -11,6 +11,7 @@ import {
   axisValues,
   chainGates,
   defaultView,
+  fittedRange,
   fmtPct,
   gatesOnPlot,
   nextGateName,
@@ -158,5 +159,16 @@ describe('formatting', () => {
     expect(fmtPct(100, 100)).toBe('100%')
     expect(fmtPct(0, 100)).toBe('0%')
     expect(fmtPct(1, 0)).toBe('–')
+  })
+})
+
+describe('fittedRange lower bound', () => {
+  it('rounds a small negative minimum on its own scale', () => {
+    const sample = {
+      params: [{ name: 'FSC-A', range: 1_000_000, p01: -240, p99: 150_000 }],
+    } as unknown as Parameters<typeof fittedRange>[0]
+    expect(fittedRange(sample, { param: 'FSC-A', transform: { type: 'linear' } } as never)).toEqual(
+      [-300, 200_000],
+    )
   })
 })

@@ -7,6 +7,7 @@ import {
   distToSegment,
   dragShape,
   drawDensityMarkers,
+  drawDensityPoints,
   drawPointMarkers,
   ellipseFromDrag,
   ellipsePolygon,
@@ -372,5 +373,26 @@ describe('point markers', () => {
     const q = rec()
     drawPointMarkers(q.ctx, [5, 5], 'square', 2)
     expect(q.calls.rect[0]).toEqual([4, 4, 2, 2])
+  })
+  it('pseudocolour points: each event drawn with its bin colour, dense colours last', () => {
+    const c = rec()
+    const fills: string[] = []
+    const ctx = {
+      ...c.ctx,
+      set fillStyle(v: string) {
+        fills.push(v)
+      },
+      get fillStyle() {
+        return fills.at(-1) ?? ''
+      },
+    }
+    // 2x2 bins over a 20x20 area: top-left bin dark, bottom-right bin bright, others empty.
+    const pts = [2, 2, 3, 3, 15, 15, 12, 2]
+    expect(drawDensityPoints(ctx, pts, 20, 20, img(), 2, 2, 'circle', 4)).toBe(4)
+    expect(c.calls.arc).toHaveLength(4)
+    expect(c.calls.rect).toHaveLength(0)
+    expect((c.calls.arc[0] as number[])[2]).toBeCloseTo(2)
+    // the event in an empty bin takes the lowest colour; the bright colour is painted last
+    expect(fills).toEqual(['rgb(10,20,30)', 'rgb(200,200,0)'])
   })
 })

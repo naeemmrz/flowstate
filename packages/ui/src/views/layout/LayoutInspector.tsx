@@ -1,10 +1,10 @@
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import {
   type ColorMapName,
-  type LayoutDoc,
   type LayoutItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
+  type LayoutSheet,
   type LayoutStat,
   type LayoutTableItem,
   type PageSizeName,
@@ -155,7 +155,7 @@ function PopSelect({
   value,
   onChange,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   value: string | null
   onChange: (v: string | null) => void
 }) {
@@ -180,7 +180,7 @@ function PopSelect({
   )
 }
 
-function Geometry({ layout, item }: { layout: LayoutDoc; item: LayoutItem }) {
+function Geometry({ layout, item }: { layout: LayoutSheet; item: LayoutItem }) {
   const set = (k: 'x' | 'y' | 'w' | 'h') => (v: number) =>
     patchItem(layout, item.id, { [k]: k === 'w' || k === 'h' ? Math.max(20, v) : v })
   return (
@@ -199,7 +199,7 @@ function PlotEditor({
   params,
   sampleId,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   item: LayoutPlotItem
   params: ParamInfo[]
   sampleId: string
@@ -326,7 +326,7 @@ function OverlayEditor({
   params,
   sampleId,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   item: LayoutOverlayItem
   params: ParamInfo[]
   sampleId: string
@@ -432,7 +432,7 @@ function TableEditor({
   item,
   params,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   item: LayoutTableItem
   params: ParamInfo[]
 }) {
@@ -512,7 +512,7 @@ function ItemEditor({
   sampleId,
   params,
 }: {
-  layout: LayoutDoc
+  layout: LayoutSheet
   item: LayoutItem
   sampleId: string
   params: ParamInfo[]
@@ -607,14 +607,14 @@ function ItemEditor({
   )
 }
 
-function PageSettings({ layout }: { layout: LayoutDoc }) {
+function PageSettings({ layout }: { layout: LayoutSheet }) {
   const dispatch = useWorkspace((s) => s.dispatch)
-  const setStyle = (p: Partial<LayoutDoc['style']>) =>
+  const setStyle = (p: Partial<LayoutSheet['style']>) =>
     dispatch(
       { type: 'updateLayout', id: layout.id, patch: { style: { ...layout.style, ...p } } },
       `layout-style-${layout.id}-${Object.keys(p).join(',')}`,
     )
-  const setPage = (p: Partial<LayoutDoc['page']>) => {
+  const setPage = (p: Partial<LayoutSheet['page']>) => {
     const page = { ...layout.page, ...p }
     const d = pageDims(page)
     dispatch(

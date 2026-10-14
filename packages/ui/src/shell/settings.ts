@@ -1,0 +1,129 @@
+import type { PointShape } from '@flowstate/plot-engine'
+import type { ParamInfo, TransformSpec } from '@flowstate/schemas'
+import { type ColorMapName, defaultTransform } from '@flowstate/state'
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { colorMapLut } from '../export/colormaps'
+
+export type UiDensity = 'compact' | 'default' | 'comfortable'
+export type FluorTransform = 'logicle' | 'biex' | 'asinh' | 'log'
+export type ScatterTransform = 'linear' | 'log'
+
+/** User preferences (per browser / per desktop install), persisted in localStorage. */
+export interface Settings {
+  density: UiDensity
+  fontSize: number
+  pointShape: PointShape
+  pointSize: number
+  maxEvents: number
+  /** `auto` follows the theme's own density colour map. */
+  colorMap: 'auto' | ColorMapName
+  fluorTransform: FluorTransform
+  scatterTransform: ScatterTransform
+  autosaveMs: number
+  confirmDelete: boolean
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  density: 'default',
+  fontSize: 13,
+  pointShape: 'circle',
+  pointSize: 1.6,
+  maxEvents: 1_000_000,
+  colorMap: 'auto',
+  fluorTransform: 'logicle',
+  scatterTransform: 'linear',
+  autosaveMs: 800,
+  confirmDelete: false,
+}
+
+interface SettingsStore extends Settings {
+  set: (patch: Partial<Settings>) => void
+  reset: () => void
+}
+
+const safeStorage = createJSONStorage(() => {
+  try {
+    return localStorage
+  } catch {
+    const mem = new Map<string, string>()
+    return {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+      removeItem: (k: string) => void mem.delete(k),
+    }
+  }
+})
+
+export const useSettings = create<SettingsStore>()(
+  persist(
+    (set) => ({
+      ...DEFAULT_SETTINGS,
+      set: (patch) => set(patch),
+      reset: () => set(DEFAULT_SETTINGS),
+    }),
+    {
+      name: 'flowstate.settings',
+      storage: safeStorage,
+      version: 1,
+      partialize: ({ set: _s, reset: _r, ...rest }) => rest,
+      merge: (persisted, current) => ({ ...current, ...(persisted as Partial<Settings>) }),
+    },
+  ),
+)
+
+export const settings = (): Settings => useSettings.getState()
+
+/** Push the interface settings (density, font size) on to the document root. */
+export function applyUiSettings(s: Settings = settings()): void {
+  const root = document.documentElement
+  if (s.density === 'default') root.removeAttribute('data-density')
+  else root.setAttribute('data-density', s.density)
+  root.style.setProperty('--fs-font-size', `${s.fontSize}px`)
+}
+
+/** Density colour map in effect: the explicit choice, or the theme's own (`--fs-plot-cmap`). */
+export function densityColorMap(): ColorMapName {
+  const c = settings().colorMap
+  if (c !== 'auto') return c
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--fs-plot-cmap').trim()
+  return (v || 'viridis') as ColorMapName
+}
+export const densityLut = (): Uint8Array => colorMapLut(densityColorMap())
+
+function preferred(p: ParamInfo): TransformSpec | null {
+  const s = settings()
+  const range = p.range > 0 ? p.range : 262144
+  if (p.kind === 'scatter')
+    return s.scatterTransform === 'log' ? { type: 'log', decades: 4.5, top: range } : null
+  if (p.kind !== 'fluor') return null
+  switch (s.fluorTransform) {
+    case 'logicle':
+      return null
+    case 'biex':
+      return { type: 'biex', max_range: range, positive: 4.5, negative: 0, width: -10 }
+    case 'asinh':
+      return { type: 'asinh', cofactor: 150 }
+    case 'log':
+      return { type: 'log', decades: 4.5, top: range }
+  }
+}
+
+/**
+ * Per-parameter transforms to store on a newly imported sample when the preferred defaults differ
+ * from the built-in ones (existing samples are never re-transformed, so their gates stay put).
+ */
+export function preferredTransforms(params: ParamInfo[]): Record<string, TransformSpec> {
+  const out: Record<string, TransformSpec> = {}
+  for (const p of params) {
+    const t = preferred(p)
+    if (t && JSON.stringify(t) !== JSON.stringify(defaultTransform(p))) out[p.name] = t
+  }
+  return out
+}
+
+/** Ask before deleting when the user turned confirmation on; otherwise go ahead (undo is available). */
+export function confirmDelete(what: string): boolean {
+  if (!settings().confirmDelete) return true
+  return window.confirm(`Delete ${what}? You can undo this with Ctrl+Z.`)
+}

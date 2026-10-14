@@ -35,16 +35,39 @@ function Cell(props: {
   )
 }
 
+function DetectorHeader({
+  name,
+  stain,
+  scope,
+}: {
+  name: string
+  stain: string | undefined
+  scope: 'row' | 'col'
+}) {
+  return (
+    <th scope={scope} title={stain ? `${name} · ${stain}` : name} className="fsx-det-h">
+      <span className="fsx-det">{name}</span>
+      {stain && <span className="fsx-stain">{stain}</span>}
+    </th>
+  )
+}
+
 export function MatrixEditor({
   spec,
   reference,
   filter,
+  labels,
+  readOnly,
   onChange,
 }: {
   spec: CompSpec
   /** Acquisition matrix to highlight differences against. */
   reference: CompSpec | null
   filter: ChannelFilter
+  /** Marker/fluorophore per detector, shown under the detector name. */
+  labels: Record<string, string>
+  /** Show the values without allowing edits (the acquisition matrix). */
+  readOnly?: boolean
   /** Called with the edited matrix and a key that coalesces edits of one cell into one undo step. */
   onChange: (spec: CompSpec, key: string) => void
 }) {
@@ -81,7 +104,7 @@ export function MatrixEditor({
             {validation.error}
           </span>
         )}
-        {reference && (
+        {reference && !readOnly && (
           <>
             <label className="fsx-muted">
               <input
@@ -111,9 +134,12 @@ export function MatrixEditor({
             <tr>
               <th />
               {shown.map((c) => (
-                <th key={spec.detectors[c]} scope="col">
-                  {spec.detectors[c]}
-                </th>
+                <DetectorHeader
+                  key={spec.detectors[c]}
+                  name={spec.detectors[c] as string}
+                  stain={labels[spec.detectors[c] as string]}
+                  scope="col"
+                />
               ))}
             </tr>
           </thead>
@@ -122,7 +148,7 @@ export function MatrixEditor({
               const rowName = spec.detectors[r] as string
               return (
                 <tr key={rowName}>
-                  <th scope="row">{rowName}</th>
+                  <DetectorHeader name={rowName} stain={labels[rowName]} scope="row" />
                   {shown.map((c) => {
                     const colName = spec.detectors[c] as string
                     const value = spec.values[r * n + c] ?? 0
@@ -138,7 +164,7 @@ export function MatrixEditor({
                       >
                         <Cell
                           value={value}
-                          disabled={diag}
+                          disabled={diag || !!readOnly}
                           label={`${rowName} into ${colName}, percent`}
                           cell={`${r}-${c}`}
                           onFocus={() => setActive({ row: r, col: c })}

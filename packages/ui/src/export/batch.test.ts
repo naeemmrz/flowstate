@@ -1,0 +1,107 @@
+import type { Engine } from '@flowstate/engine'
+import {
+  DEFAULT_GROUP_ID,
+  type LayoutItem,
+  layoutSheets,
+  newLayout,
+  newWorkspace,
+  reduce,
+  type SampleDoc,
+} from '@flowstate/state'
+import { strFromU8, unzipSync } from 'fflate'
+import { describe, expect, it } from 'vitest'
+import { exportPngZip } from './batch'
+import type { RenderEnv } from './data'
+
+const sample = (id: string, name: string): SampleDoc => ({
+  id,
+  name,
+  nEvents: 10,
+  params: [],
+  keywords: {},
+  spillover: null,
+  fcsKey: id,
+  groupId: DEFAULT_GROUP_ID,
+  compensationId: null,
+  transforms: {},
+  tags: {},
+})
+
+const text = (id: string, body: string): LayoutItem => ({
+  id,
+  kind: 'text',
+  x: 10,
+  y: 10,
+  w: 200,
+  h: 20,
+  text: body,
+  fontSize: 10,
+  bold: false,
+  color: '#000000',
+  align: 'left',
+})
+
+describe('multi-page export', () => {
+  it('renders every page for every sample, sample by sample, pages in order', async () => {
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample: sample('a', 'Donor A') })
+    reduce(doc, { type: 'addSample', sample: sample('b', 'Donor B') })
+    const layout = newLayout('l', 'Fig', DEFAULT_GROUP_ID)
+    layout.pages = [
+      { id: 'p1', items: [text('t1', 'first page')] },
+      { id: 'p2', items: [text('t2', 'second page')] },
+    ]
+    const rendered: string[] = []
+    const env: RenderEnv = {
+      engine: {} as Engine,
+      doc,
+      engineIdOf: () => undefined,
+      compVersionOf: () => 0,
+      scale: 1,
+      raster: {
+        async density() {
+          return ''
+        },
+        async dots() {
+          return ''
+        },
+        async svgToPng(svg: string) {
+          rendered.push(svg.includes('first page') ? 'p1' : 'p2')
+          return new Blob([svg])
+        },
+      },
+    }
+    const zip = await exportPngZip(env, layoutSheets(layout), ['a', 'b'])
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()))
+    expect(Object.keys(files)).toEqual([
+      'Donor A_p1.png',
+      'Donor A_p2.png',
+      'Donor B_p1.png',
+      'Donor B_p2.png',
+    ])
+    expect(rendered).toEqual(['p1', 'p2', 'p1', 'p2'])
+    expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('second page')
+  })
+
+  it('a single sheet keeps the one-file-per-sample names', async () => {
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample: sample('a', 'Donor A') })
+    const layout = newLayout('l', 'Fig', DEFAULT_GROUP_ID)
+    const env = {
+      engine: {} as Engine,
+      doc,
+      engineIdOf: () => undefined,
+      compVersionOf: () => 0,
+      scale: 1,
+      raster: {
+        density: async () => '',
+        dots: async () => '',
+        svgToPng: async (svg: string) => new Blob([svg]),
+      },
+    } as RenderEnv
+    const [sheet] = layoutSheets(layout)
+    if (!sheet) throw new Error('no page')
+    const zip = await exportPngZip(env, sheet, ['a'])
+    expect(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer())))).toEqual(['Donor A.png'])
+  })
+})

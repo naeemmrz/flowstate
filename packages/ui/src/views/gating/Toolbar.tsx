@@ -12,6 +12,8 @@ import {
   Plus,
   Ruler,
   Square,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { formatShortcut } from '../../commands/registry'
@@ -53,6 +55,8 @@ interface Props {
   editForSample: boolean
   onEditForSample: (v: boolean) => void
   onFit: () => void
+  /** Zoom the plot axes in or out around the centre; reset returns to the default ranges. */
+  onZoom: (dir: 'in' | 'out' | 'reset') => void
   onPrev: () => void
   onNext: () => void
   sampleName: string
@@ -147,10 +151,45 @@ export function Toolbar(p: Props) {
       >
         <Maximize2 size={13} /> Fit
       </button>
+      <fieldset className="fs-g-seg" aria-label="Zoom">
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          title={`Zoom out (${formatShortcut('mod+-')}, or ${formatShortcut('mod')}+scroll on the plot)`}
+          aria-label="Zoom out"
+          data-testid="zoom-out"
+          disabled={p.disabled}
+          onClick={() => p.onZoom('out')}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          title={`Reset zoom (${formatShortcut('mod+0')})`}
+          aria-label="Reset zoom"
+          data-testid="zoom-reset"
+          disabled={p.disabled}
+          onClick={() => p.onZoom('reset')}
+        >
+          1:1
+        </button>
+        <button
+          type="button"
+          className="fs-g-toolbtn"
+          title={`Zoom in (${formatShortcut('mod+=')}, or ${formatShortcut('mod')}+scroll on the plot)`}
+          aria-label="Zoom in"
+          data-testid="zoom-in"
+          disabled={p.disabled}
+          onClick={() => p.onZoom('in')}
+        >
+          <ZoomIn size={15} />
+        </button>
+      </fieldset>
       <span className="fs-g-spacer" />
       <label
         className="fs-g-events"
-        title="Most events drawn per dot plot. Density plots and all statistics always use every event."
+        title="Most events drawn per plot (density plots colour each drawn event by local density). Densities and all statistics always use every event."
       >
         <span className="fs-g-dim fs-num">
           {p.shown === null || p.populationTotal === null

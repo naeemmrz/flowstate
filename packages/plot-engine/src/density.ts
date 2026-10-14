@@ -253,3 +253,67 @@ export function drawPointMarkers(
   }
   ctx.fill()
 }
+
+/**
+ * Pseudocolour points: draw events (interleaved x,y in pixels over a w×h area) as circles or
+ * squares, each coloured by the density of the bin it falls in. `img` is an RGBA image as made by
+ * `densityImage` (row 0 at the top). Events are drawn in density order so dense cores sit on top;
+ * one path per colour keeps this fast for large event counts. Returns the number of points drawn.
+ */
+export function drawDensityPoints(
+  ctx: MarkerCtx,
+  px: ArrayLike<number>,
+  w: number,
+  h: number,
+  img: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  shape: PointShape,
+  size: number,
+): number {
+  const buckets = new Map<number, number[]>()
+  let floorKey = -1
+  for (let i = 0; i + 1 < px.length; i += 2) {
+    const x = px[i] as number
+    const y = px[i + 1] as number
+    const ix = Math.min(nx - 1, Math.max(0, Math.floor((x / w) * nx)))
+    const iy = Math.min(ny - 1, Math.max(0, Math.floor((y / h) * ny)))
+    const o = (iy * nx + ix) * 4
+    let key: number
+    if ((img[o + 3] ?? 0) === 0) {
+      // An event in a bin that smoothing left empty still gets the lowest colour of the ramp.
+      if (floorKey < 0) floorKey = lowestKey(img)
+      key = floorKey
+    } else key = ((img[o] ?? 0) << 16) | ((img[o + 1] ?? 0) << 8) | (img[o + 2] ?? 0)
+    let b = buckets.get(key)
+    if (!b) {
+      b = []
+      buckets.set(key, b)
+    }
+    b.push(x, y)
+  }
+  const lum = (k: number) => ((k >> 16) & 255) + ((k >> 8) & 255) + (k & 255)
+  const keys = [...buckets.keys()].sort((a, b) => lum(a) - lum(b))
+  let n = 0
+  for (const k of keys) {
+    const pts = buckets.get(k) as number[]
+    ctx.fillStyle = `rgb(${(k >> 16) & 255},${(k >> 8) & 255},${k & 255})`
+    drawPointMarkers(ctx, pts, shape, size)
+    n += pts.length / 2
+  }
+  return n
+}
+
+function lowestKey(img: ArrayLike<number>): number {
+  let best = -1
+  let bestLum = Number.POSITIVE_INFINITY
+  for (let o = 0; o + 3 < img.length; o += 4) {
+    if ((img[o + 3] ?? 0) === 0) continue
+    const l = (img[o] ?? 0) + (img[o + 1] ?? 0) + (img[o + 2] ?? 0)
+    if (l < bestLum) {
+      bestLum = l
+      best = ((img[o] ?? 0) << 16) | ((img[o + 1] ?? 0) << 8) | (img[o + 2] ?? 0)
+    }
+  }
+  return best < 0 ? 0x808080 : best
+}

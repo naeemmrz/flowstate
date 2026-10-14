@@ -1,11 +1,11 @@
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
-  type LayoutDoc,
   type LayoutItem,
   type LayoutLabelItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
+  type LayoutSheet,
   type LayoutStat,
   type LayoutTableItem,
   type LayoutTextItem,
@@ -70,7 +70,7 @@ export function popName(env: RenderEnv, sampleId: string, pop: string | null): s
 
 export function expandTokens(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   sampleId: string,
   s: string,
 ): string {
@@ -85,7 +85,7 @@ export function expandTokens(
 
 async function renderPlot(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutPlotItem,
   iter: string,
 ): Promise<string> {
@@ -176,7 +176,13 @@ async function renderPlot(
     if (it.plotKind === 'contour') {
       grid = { counts: h.data, nx: h.nx, ny: h.ny, max: h.max }
     } else {
+      // Pseudocolour: events drawn in the chosen shape and size, coloured by their bin's density.
+      const pts = await loadPoints(env, c, it.x_dim, yDim, chain, it.population, 100000)
       imageHref = await env.raster.density({
+        points: pts.data,
+        xr: xInfo.range,
+        yr: yInfo.range,
+        size: (it.dotSize ?? style.dotSize) * sc,
         counts: h.data,
         nx: h.nx,
         ny: h.ny,
@@ -206,7 +212,7 @@ async function renderPlot(
 
 async function renderOverlay(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutOverlayItem,
   iter: string,
 ): Promise<string> {
@@ -258,7 +264,7 @@ async function renderOverlay(
 
 async function renderTable(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutTableItem,
   iter: string,
 ): Promise<string> {
@@ -307,7 +313,7 @@ async function renderTable(
 
 async function renderLabel(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutLabelItem,
   iter: string,
 ): Promise<string> {
@@ -334,7 +340,7 @@ async function renderLabel(
 /** SVG fragment of one item in its own coordinates (origin top-left). Never throws: errors become a note in the box. */
 export async function renderItem(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutItem,
   iter: string,
 ): Promise<string> {
@@ -375,7 +381,7 @@ export async function renderItem(
 /** Identity of a rendered fragment: anything that changes the drawing (not the item's position). */
 export function itemRenderKey(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   it: LayoutItem,
   iter: string,
 ): string {
@@ -413,7 +419,7 @@ export interface RenderedPage {
   height: number
 }
 
-export function pageSvgFromFragments(layout: LayoutDoc, fragments: string[]): RenderedPage {
+export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): RenderedPage {
   const { width, height } = pageDims(layout.page)
   const body = layout.items
     .map((it, i) => `<g transform="translate(${n2(it.x)} ${n2(it.y)})">${fragments[i] ?? ''}</g>`)
@@ -425,7 +431,7 @@ export function pageSvgFromFragments(layout: LayoutDoc, fragments: string[]): Re
 /** Render a whole page for one sample. Items are rendered one after another (the engine is single-threaded). */
 export async function renderPage(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   sampleId: string,
 ): Promise<RenderedPage> {
   const fragments: string[] = []

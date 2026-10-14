@@ -1,6 +1,14 @@
 import { newWorkspace, type SampleDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
-import { acquisitionVariants, dateName, groupMode, specKey, visibleDetectors } from './groups'
+import {
+  acquisitionVariants,
+  detectorLabels,
+  editedName,
+  groupEntries,
+  groupMode,
+  specKey,
+  visibleDetectors,
+} from './groups'
 
 const spec = (v: number) => ({ detectors: ['A-A', 'B-A'], values: [1, v, 0, 1] })
 const sample = (id: string, sp: ReturnType<typeof spec> | null, comp: string | null) =>
@@ -37,10 +45,44 @@ describe('compensation groups', () => {
     expect(visibleDetectors(d, 'area')).toEqual([0, 2, 4])
     expect(visibleDetectors(d, 'height')).toEqual([1, 3, 4])
   })
-  it('names edited matrices by date and group, avoiding clashes', () => {
-    const now = new Date('2026-10-14T10:00:00Z')
-    expect(dateName('Ctrl', [], now)).toBe('2026-10-14 - Ctrl')
-    expect(dateName('Ctrl', ['2026-10-14 - Ctrl'], now)).toBe('2026-10-14 - Ctrl (2)')
+  it('names edited matrices YYYYMMDD_edited, avoiding clashes', () => {
+    const now = new Date(2026, 9, 14, 10)
+    expect(editedName([], now)).toBe('20261014_edited')
+    expect(editedName(['20261014_edited'], now)).toBe('20261014_edited_2')
+    expect(editedName(['20261014_edited', '20261014_edited_2'], now)).toBe('20261014_edited_3')
+  })
+  it('lists a group as acquisition matrix plus its own edited copies, flagging the one in use', () => {
+    const doc = newWorkspace()
+    doc.groups.g = { ...doc.groups[doc.groupOrder[0] as string], id: 'g', name: 'G' } as never
+    doc.compensations.x = { id: 'x', name: 'Acq', spec: spec(0.1), origin: 'acquisition' }
+    doc.compensations.e = { id: 'e', name: 'ed', spec: spec(0.3), origin: 'manual', groupId: 'g' }
+    doc.compensations.o = {
+      id: 'o',
+      name: 'other',
+      spec: spec(0.3),
+      origin: 'manual',
+      groupId: 'h',
+    }
+    doc.compensationOrder = ['x', 'e', 'o']
+    doc.samples.a = sample('a', spec(0.1), 'x')
+    let es = groupEntries(doc, 'g')
+    expect(es.map((e) => [e.label, e.inUse])).toEqual([
+      ['Acquisition matrix', true],
+      ['ed', false],
+    ])
+    doc.samples.a = sample('a', spec(0.1), 'e')
+    es = groupEntries(doc, 'g')
+    expect(es.map((e) => e.inUse)).toEqual([false, true])
+  })
+  it('labels detectors with their marker', () => {
+    const s = {
+      params: [
+        { name: 'BL1-A', stain: 'CD3 FITC' },
+        { name: 'FSC-A', stain: null },
+        { name: 'RL1-A', stain: 'RL1-A' },
+      ],
+    } as unknown as SampleDoc
+    expect(detectorLabels([s])).toEqual({ 'BL1-A': 'CD3 FITC' })
   })
   it('keys specs stably', () => {
     expect(specKey(spec(0.1))).toBe(specKey(spec(0.1)))

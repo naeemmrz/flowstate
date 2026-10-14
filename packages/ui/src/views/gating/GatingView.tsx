@@ -68,6 +68,10 @@ import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
 import { axesKeyOf, HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
 import './gating.css'
+import { confirmDelete } from '../../shell/settings'
+
+/** Zoom factor of one zoom step (buttons and keyboard). */
+const ZOOM_STEP = 1.25
 
 export function GatingView() {
   const engine = useEngine()
@@ -346,7 +350,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }
   const deleteGate = (id: string) => {
     const g = group.gates[id]
-    if (!g) return
+    if (!g || !confirmDelete(`gate "${g.name}"`)) return
     const gone = new Set([id, ...descendants(group.gates, id)])
     dispatch({ type: 'removeGate', groupId: group.id, gateId: id })
     if (selGate && gone.has(selGate)) setSelGate(null)
@@ -582,6 +586,95 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     setView({ ...s.view, y: s.view.y ?? s.yDim, xRange: xr, yRange: yr ?? s.view.yRange })
   }, [engine, setView])
 
+  // ---------- zoom ----------
+  /**
+   * Zoom the plot's axes by `factor` (>1 zooms in) around a point given as fractions of the plot
+   * (y = 0 at the bottom; default the centre). 'reset' returns to the default ranges. Repeated
+   * zoom steps coalesce into one undo entry.
+   */
+  const zoom = useCallback(
+    (how: number | 'reset', at?: { fx: number; fy: number }) => {
+      const s = S.current
+      const { xAxis: xa, yAxis: ya } = s.bounds
+      if (!xa || !ya) return
+      const y = s.isHist ? s.view.y : (s.view.y ?? s.yDim)
+      const put = (xRange: [number, number] | null, yRange: [number, number] | null) =>
+        dispatch(
+          {
+            type: 'setView',
+            groupId: s.group.id,
+            popKey: popKey(s.pop),
+            view: { ...s.view, y, xRange, yRange },
+          },
+          'gating-zoom',
+        )
+      if (how === 'reset') return put(null, s.isHist ? s.view.yRange : null)
+      const f = Math.min(8, Math.max(1 / 8, how))
+      const around = (r: [number, number], t: number): [number, number] => {
+        const c = r[0] + t * (r[1] - r[0])
+        return [c - (c - r[0]) / f, c + (r[1] - c) / f]
+      }
+      put(
+        around(xa.range, at?.fx ?? 0.5),
+        s.isHist ? s.view.yRange : around(ya.range, at?.fy ?? 0.5),
+      )
+    },
+    [dispatch],
+  )
+  const onZoom = useCallback(
+    (dir: 'in' | 'out' | 'reset') =>
+      zoom(dir === 'reset' ? 'reset' : dir === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP),
+    [zoom],
+  )
+  // Ctrl/Cmd +/-/0 zoom the active plot instead of the page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      const dir =
+        e.key === '=' || e.key === '+'
+          ? 'in'
+          : e.key === '-' || e.key === '_'
+            ? 'out'
+            : e.key === '0'
+              ? 'reset'
+              : null
+      if (!dir) return
+      e.preventDefault()
+      const t = e.target as HTMLElement | null
+      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return
+      onZoom(dir)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onZoom])
+  // Ctrl/Cmd + wheel (and trackpad pinch) over a plot zooms around the pointer.
+  const [mainEl, setMainEl] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const el = mainEl
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const fig = (e.target as Element | null)?.closest('.fs-g-plot')
+      if (!fig) return
+      e.preventDefault()
+      const cell = fig.closest('.fs-g-cell')
+      if (cell && !cell.hasAttribute('data-active')) return
+      const r = fig.querySelector('canvas')?.getBoundingClientRect()
+      const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+      const at =
+        r && r.width > 0 && r.height > 0
+          ? {
+              fx: clamp01((e.clientX - r.left) / r.width),
+              fy: clamp01(1 - (e.clientY - r.top) / r.height),
+            }
+          : undefined
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+      zoom(Math.exp(-dy * 0.0025), at)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [mainEl, zoom])
+
   const setKind = (k: PlotKindLite) => setView({ ...view, y: view.y ?? yDim, kind: k })
 
   // ---------- samples ----------
@@ -777,7 +870,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         />
         {counts.error && <p className="fs-g-error fs-g-sideerr">{counts.error}</p>}
       </aside>
-      <section className="fs-g-main">
+      <section className="fs-g-main" ref={setMainEl}>
         <Toolbar
           tool={tool}
           onTool={setTool}
@@ -786,6 +879,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           editForSample={editSample}
           onEditForSample={setEditSample}
           onFit={() => void fitAxes()}
+          onZoom={onZoom}
           onPrev={() => flip(-1)}
           onNext={() => flip(1)}
           sampleName={sample.name}

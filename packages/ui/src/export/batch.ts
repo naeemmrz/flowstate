@@ -1,4 +1,4 @@
-import type { LayoutDoc } from '@flowstate/state'
+import type { LayoutSheet } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import type { RenderEnv } from './data'
@@ -30,31 +30,48 @@ export class ExportCancelled extends Error {
   }
 }
 
+/** Sheets to render: one page, or every page of a layout in order. */
+type Sheets = LayoutSheet | LayoutSheet[]
+const asList = (s: Sheets): LayoutSheet[] => (Array.isArray(s) ? s : [s])
+
+interface Rendered {
+  sampleId: string
+  /** 0-based page index within the layout. */
+  pageIndex: number
+  page: RenderedPage
+}
+
+/** Render every page for every sample: sample by sample, each sample's pages in page order. */
 async function pagesFor(
   env: RenderEnv,
-  layout: LayoutDoc,
+  sheets: Sheets,
   sampleIds: string[],
   opts: BatchOptions,
   label: string,
-): Promise<{ sampleId: string; page: RenderedPage }[]> {
-  const out: { sampleId: string; page: RenderedPage }[] = []
+): Promise<Rendered[]> {
+  const list = asList(sheets)
+  const out: Rendered[] = []
   const e = forFile(env)
-  for (const [i, sid] of sampleIds.entries()) {
-    if (opts.signal?.aborted) throw new ExportCancelled()
-    opts.onProgress?.({
-      done: i,
-      total: sampleIds.length,
-      label: `${label}: ${e.doc.samples[sid]?.name ?? sid}`,
-    })
+  const total = sampleIds.length * list.length
+  for (const sid of sampleIds) {
     await ensureLoaded(sid)
-    out.push({ sampleId: sid, page: await renderPage(e, layout, sid) })
+    for (const [p, sheet] of list.entries()) {
+      if (opts.signal?.aborted) throw new ExportCancelled()
+      const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
+      opts.onProgress?.({
+        done: out.length,
+        total,
+        label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
+      })
+      out.push({ sampleId: sid, pageIndex: p, page: await renderPage(e, sheet, sid) })
+    }
   }
   return out
 }
 
 export async function exportSvg(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   sampleId: string,
 ): Promise<Blob> {
   const page = await renderPage(forFile(env), layout, sampleId)
@@ -63,17 +80,17 @@ export async function exportSvg(
 
 export async function exportPng(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: LayoutSheet,
   sampleId: string,
 ): Promise<Blob> {
   const page = await renderPage(forFile(env), layout, sampleId)
   return env.raster.svgToPng(page.svg, page.width, page.height, PNG_SCALE)
 }
 
-/** One PDF page per sample, in the order given. */
+/** One PDF page per sample and layout page: each sample's pages in order, samples in the order given. */
 export async function exportPdf(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: Sheets,
   sampleIds: string[],
   opts: BatchOptions = {},
 ): Promise<Blob> {
@@ -87,22 +104,23 @@ export async function exportPdf(
   return blob
 }
 
-/** A zip with one PNG per sample. */
+/** A zip with one PNG per sample and layout page. */
 export async function exportPngZip(
   env: RenderEnv,
-  layout: LayoutDoc,
+  layout: Sheets,
   sampleIds: string[],
   opts: BatchOptions = {},
 ): Promise<Blob> {
   const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering')
   const files: Record<string, Uint8Array> = {}
-  for (const [i, { sampleId, page }] of pages.entries()) {
+  const multi = asList(layout).length > 1
+  for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     opts.onProgress?.({ done: i, total: pages.length, label: `Encoding PNG ${i + 1}` })
     const png = await env.raster.svgToPng(page.svg, page.width, page.height, PNG_SCALE)
-    let name = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}.png`
-    for (let k = 2; files[name]; k++)
-      name = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}_${k}.png`
+    const stem = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}${multi ? `_p${pageIndex + 1}` : ''}`
+    let name = `${stem}.png`
+    for (let k = 2; files[name]; k++) name = `${stem}_${k}.png`
     files[name] = new Uint8Array(await png.arrayBuffer())
   }
   opts.onProgress?.({ done: pages.length, total: pages.length, label: 'Done' })

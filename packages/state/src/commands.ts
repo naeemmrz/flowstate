@@ -5,6 +5,8 @@ import {
   DEFAULT_GROUP_ID,
   type GateDoc,
   type LayoutDoc,
+  type LayoutItem,
+  type LayoutPageDoc,
   newGroup,
   type PlotView,
   type SampleDoc,
@@ -78,6 +80,13 @@ export type Command =
   | { type: 'addLayout'; layout: LayoutDoc }
   | { type: 'updateLayout'; id: string; patch: Partial<Omit<LayoutDoc, 'id'>> }
   | { type: 'removeLayout'; id: string }
+  /** Replace the items of one page of a layout. */
+  | { type: 'setLayoutItems'; id: string; pageId: string; items: LayoutItem[] }
+  /** Insert a page (at `index`, default the end). */
+  | { type: 'addLayoutPage'; id: string; page: LayoutPageDoc; index?: number }
+  | { type: 'removeLayoutPage'; id: string; pageId: string }
+  /** Move a page to position `to` (0-based, in the order after removal). */
+  | { type: 'moveLayoutPage'; id: string; pageId: string; to: number }
 
 export function reduce(doc: WorkspaceDoc, cmd: Command): void {
   switch (cmd.type) {
@@ -295,6 +304,32 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       delete doc.layouts[cmd.id]
       doc.layoutOrder = doc.layoutOrder.filter((l) => l !== cmd.id)
       break
+    case 'setLayoutItems': {
+      const page = doc.layouts[cmd.id]?.pages.find((p) => p.id === cmd.pageId)
+      if (page) page.items = cmd.items
+      break
+    }
+    case 'addLayoutPage': {
+      const l = doc.layouts[cmd.id]
+      if (!l) break
+      const at = Math.max(0, Math.min(cmd.index ?? l.pages.length, l.pages.length))
+      l.pages.splice(at, 0, cmd.page)
+      break
+    }
+    case 'removeLayoutPage': {
+      const l = doc.layouts[cmd.id]
+      // A layout always keeps at least one page.
+      if (l && l.pages.length > 1) l.pages = l.pages.filter((p) => p.id !== cmd.pageId)
+      break
+    }
+    case 'moveLayoutPage': {
+      const l = doc.layouts[cmd.id]
+      const from = l ? l.pages.findIndex((p) => p.id === cmd.pageId) : -1
+      if (!l || from < 0) break
+      const [page] = l.pages.splice(from, 1)
+      if (page) l.pages.splice(Math.max(0, Math.min(cmd.to, l.pages.length)), 0, page)
+      break
+    }
   }
   doc.rev += 1
 }

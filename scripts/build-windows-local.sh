@@ -6,5 +6,6 @@ cd "$(dirname "$0")/.."
 source env.sh >/dev/null 2>&1; unset GH_CONFIG_DIR
 export XWIN_CACHE_DIR=$PWD/.tools/xwin CARGO_NET_OFFLINE=true
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8} CARGO_BUILD_JOBS=${SLURM_CPUS_PER_TASK:-8}
+pnpm run build:wasm
 cd apps/desktop/src-tauri
 ../../../.tools/tauri-cli/node_modules/.bin/tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis

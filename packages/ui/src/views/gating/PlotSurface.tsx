@@ -3,6 +3,7 @@ import {
   contourSegments,
   densityImage,
   drawDensityMarkers,
+  drawDensityPoints,
   drawPointMarkers,
   layoutTicks,
   type Mapper,
@@ -14,6 +15,7 @@ import {
 import type { Dim } from '@flowstate/schemas'
 import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
@@ -68,6 +70,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const [size, setSize] = useState({ w: 640, h: 480 })
   const theme = useThemeVersion()
   const shape = useAtomValue(pointShapeAtom)
+  const cmap = useSettings((s) => s.colorMap)
 
   useLayoutEffect(() => {
     const el = wrap.current
@@ -80,15 +83,16 @@ export function PlotSurface(p: PlotSurfaceProps) {
     return () => ro.disconnect()
   }, [])
 
-  const box: PlotBox = useMemo(
-    () => ({
-      x: MARGIN.left,
-      y: MARGIN.top,
-      w: Math.max(60, size.w - MARGIN.left - MARGIN.right),
-      h: Math.max(60, size.h - MARGIN.top - MARGIN.bottom),
-    }),
-    [size],
-  )
+  const square = p.y !== null
+  const box: PlotBox = useMemo(() => {
+    const avW = Math.max(60, size.w - MARGIN.left - MARGIN.right)
+    const avH = Math.max(60, size.h - MARGIN.top - MARGIN.bottom)
+    // 2-D plots stay square and centred so the whole plot fits the stage at any window shape.
+    const side = Math.min(avW, avH)
+    return square
+      ? { x: MARGIN.left + Math.floor((avW - side) / 2), y: MARGIN.top, w: side, h: side }
+      : { x: MARGIN.left, y: MARGIN.top, w: avW, h: avH }
+  }, [size, square])
   const ready = p.xAxis !== null && p.yAxis !== null
   const mapper = useMemo(
     () => (p.xAxis && p.yAxis ? makeMapper(box, p.xAxis.range, p.yAxis.range) : null),
@@ -120,15 +124,18 @@ export function PlotSurface(p: PlotSurfaceProps) {
     const ink = cssVar(w, '--fs-fg', '#222')
     const accent = cssVar(w, '--fs-accent', '#2563eb')
 
-    const dots = (pts: Float32Array, color: string, size: number) => {
+    const toPixels = (pts: Float32Array) => {
       const px: number[] = []
       for (let i = 0; i + 1 < pts.length; i += 2) {
         const x = local.px(pts[i] as number)
         const y = local.py(pts[i + 1] as number)
         if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
       }
+      return px
+    }
+    const dots = (pts: Float32Array, color: string, size: number) => {
       ctx.fillStyle = color
-      drawPointMarkers(ctx, px, shape, size)
+      drawPointMarkers(ctx, toPixels(pts), shape, size)
     }
 
     if (d.hist1d) {
@@ -158,7 +165,26 @@ export function PlotSurface(p: PlotSurfaceProps) {
       const sm = smooth2d(h.data, h.nx, h.ny, 1)
       let smMax = 0
       for (const v of sm) smMax = Math.max(smMax, v)
-      const img = densityImage(sm, h.nx, h.ny, smMax, { ramp: 'sqrt', floor: 0.06 })
+      const img = densityImage(sm, h.nx, h.ny, smMax, {
+        ramp: 'sqrt',
+        floor: 0.06,
+        lut: densityLut(),
+      })
+      if (d.points) {
+        // Pseudocolour: every drawn event takes the colour of its bin, in the chosen shape and size.
+        drawDensityPoints(
+          ctx,
+          toPixels(d.points),
+          box.w,
+          box.h,
+          img,
+          h.nx,
+          h.ny,
+          shape,
+          p.dotSize ?? DOT_SIZE_DEFAULT,
+        )
+        return
+      }
       drawDensityMarkers(
         ctx,
         img,
@@ -210,7 +236,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
       )
       ctx.globalAlpha = 1
     }
-  }, [p.data, p.kind, p.dotSize, shape, mapper, box, axesKey, theme])
+  }, [p.data, p.kind, p.dotSize, shape, cmap, mapper, box, axesKey, theme])
 
   const xt = p.xAxis
   const yt = p.yAxis
@@ -218,7 +244,13 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const yTicks = mapper && yt ? layoutTicks(yt.ticks, mapper.py, yt.range[0], yt.range[1], 22) : []
 
   return (
-    <figure className="fs-g-plot" ref={wrap} aria-label={p.label ?? 'Plot'}>
+    <figure
+      className="fs-g-plot"
+      ref={wrap}
+      aria-label={p.label ?? 'Plot'}
+      data-xrange={p.xAxis ? p.xAxis.range.join(',') : undefined}
+      data-yrange={p.yAxis ? p.yAxis.range.join(',') : undefined}
+    >
       {p.busy && <div className="fs-g-progress" role="progressbar" aria-label="Updating plot" />}
       <canvas
         ref={canvas}
@@ -287,7 +319,10 @@ export function PlotSurface(p: PlotSurfaceProps) {
       >
         {p.xControl}
       </div>
-      <div className="fs-g-axis fs-g-axis-y" style={{ left: 2, top: box.y, height: box.h }}>
+      <div
+        className="fs-g-axis fs-g-axis-y"
+        style={{ left: box.x - MARGIN.left + 2, top: box.y, height: box.h }}
+      >
         {p.yControl}
       </div>
       {!ready && !p.error && <div className="fs-g-overlay-msg">Preparing axes…</div>}

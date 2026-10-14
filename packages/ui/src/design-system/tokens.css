@@ -1,33 +1,35 @@
-/* FlowState design tokens. Light palette on :root; dark overrides under both the explicit
-   data-theme switch and the system preference. body always gets an explicit background. */
+/* FlowState design tokens. Themes come from the logo palette: deep navy, teal-cyan glow and the
+   magenta/orange/green of the cells. No data-theme = follow the system (light or navy). */
 :root {
-  color-scheme: light;
-  --fs-bg: #f1f1ef;
-  --fs-bg-elev: #fafaf8;
-  --fs-bg-sunken: #e8e8e4;
-  --fs-bg-rail: #e9e9e6;
-  --fs-fg: #1b1c1f;
-  --fs-fg-muted: #5e616b;
-  --fs-fg-faint: #9a9da6;
-  --fs-border: #e2e3e7;
-  --fs-border-strong: #c9cbd2;
-  --fs-accent: #2563eb;
-  --fs-accent-fg: #ffffff;
-  --fs-accent-soft: #e4ecfd;
-  --fs-success: #15803d;
-  --fs-warning: #b45309;
-  --fs-danger: #b91c1c;
-  --fs-plot-bg: #fbfbf9;
-  --fs-plot-dot: #1f2937;
-  --fs-plot-grid: #e5e7eb;
   --fs-focus: 0 0 0 2px var(--fs-bg), 0 0 0 4px var(--fs-accent);
   --fs-radius: 6px;
   --fs-radius-lg: 10px;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.08);
   --fs-font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --fs-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-font-size: 13px;
   --fs-row: 28px; /* density: compact 24 / default 28 / comfortable 32 */
   --fs-motion: 120ms;
+  color-scheme: light;
+  --fs-bg: #eaf0f5;
+  --fs-bg-elev: #f7fafc;
+  --fs-bg-sunken: #dde6ee;
+  --fs-bg-rail: #e0e9f1;
+  --fs-fg: #0e1b3d;
+  --fs-fg-muted: #4a5b78;
+  --fs-fg-faint: #8494ae;
+  --fs-border: #d3dde8;
+  --fs-border-strong: #b6c4d5;
+  --fs-accent: #0b8f94;
+  --fs-accent-fg: #ffffff;
+  --fs-accent-soft: #d3eeee;
+  --fs-success: #15803d;
+  --fs-warning: #b45309;
+  --fs-danger: #c0264f;
+  --fs-plot-bg: #fbfdfe;
+  --fs-plot-dot: #14244d;
+  --fs-plot-grid: #e1e8ef;
+  --fs-plot-cmap: viridis;
+  --fs-shadow: 0 1px 2px rgb(14 27 61 / 0.06), 0 8px 24px rgb(14 27 61 / 0.08);
 }
 :root[data-density="compact"] {
   --fs-row: 24px;
@@ -37,95 +39,121 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme]) {
     color-scheme: dark;
-    --fs-bg: #141518;
-    --fs-bg-elev: #1c1d21;
-    --fs-bg-sunken: #0f1012;
-    --fs-bg-rail: #18191d;
-    --fs-fg: #e8e9ec;
-    --fs-fg-muted: #a2a5ad;
-    --fs-fg-faint: #6b6e78;
-    --fs-border: #2a2c32;
-    --fs-border-strong: #3a3d45;
-    --fs-accent: #60a5fa;
-    --fs-accent-fg: #0b1020;
-    --fs-accent-soft: #1b2a4a;
-    --fs-success: #4ade80;
-    --fs-warning: #fbbf24;
-    --fs-danger: #f87171;
-    --fs-plot-bg: #0b0c0e;
-    --fs-plot-dot: #7dd3fc;
-    --fs-plot-grid: #2a2c32;
-    --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+    --fs-bg: #0e1b3d;
+    --fs-bg-elev: #13234a;
+    --fs-bg-sunken: #0a1532;
+    --fs-bg-rail: #0b1736;
+    --fs-fg: #e6f1f7;
+    --fs-fg-muted: #9fb6cc;
+    --fs-fg-faint: #6884a3;
+    --fs-border: #22386a;
+    --fs-border-strong: #33518a;
+    --fs-accent: #2ee6d6;
+    --fs-accent-fg: #04201f;
+    --fs-accent-soft: #123f58;
+    --fs-success: #5ee08a;
+    --fs-warning: #f2c14e;
+    --fs-danger: #ff6b8b;
+    --fs-plot-bg: #08122c;
+    --fs-plot-dot: #2ee6d6;
+    --fs-plot-grid: #1d3160;
+    --fs-plot-cmap: flowstate;
+    --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
   }
 }
-:root[data-theme="dark"] {
+:root[data-theme="flowstate"] {
   color-scheme: dark;
-  --fs-bg: #141518;
-  --fs-bg-elev: #1c1d21;
-  --fs-bg-sunken: #0f1012;
-  --fs-bg-rail: #18191d;
-  --fs-fg: #e8e9ec;
-  --fs-fg-muted: #a2a5ad;
-  --fs-fg-faint: #6b6e78;
-  --fs-border: #2a2c32;
-  --fs-border-strong: #3a3d45;
-  --fs-accent: #60a5fa;
-  --fs-accent-fg: #0b1020;
-  --fs-accent-soft: #1b2a4a;
-  --fs-success: #4ade80;
-  --fs-warning: #fbbf24;
-  --fs-danger: #f87171;
-  --fs-plot-bg: #0b0c0e;
-  --fs-plot-dot: #7dd3fc;
-  --fs-plot-grid: #2a2c32;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+  --fs-bg: #0e1b3d;
+  --fs-bg-elev: #13234a;
+  --fs-bg-sunken: #0a1532;
+  --fs-bg-rail: #0b1736;
+  --fs-fg: #e6f1f7;
+  --fs-fg-muted: #9fb6cc;
+  --fs-fg-faint: #6884a3;
+  --fs-border: #22386a;
+  --fs-border-strong: #33518a;
+  --fs-accent: #2ee6d6;
+  --fs-accent-fg: #04201f;
+  --fs-accent-soft: #123f58;
+  --fs-success: #5ee08a;
+  --fs-warning: #f2c14e;
+  --fs-danger: #ff6b8b;
+  --fs-plot-bg: #08122c;
+  --fs-plot-dot: #2ee6d6;
+  --fs-plot-grid: #1d3160;
+  --fs-plot-cmap: flowstate;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
 }
-
-/* Extra presets (data-theme = midnight | paper | contrast). dark and light are defined above. */
-:root[data-theme="midnight"] {
+:root[data-theme="flowstate-light"] {
+  color-scheme: light;
+  --fs-bg: #eaf0f5;
+  --fs-bg-elev: #f7fafc;
+  --fs-bg-sunken: #dde6ee;
+  --fs-bg-rail: #e0e9f1;
+  --fs-fg: #0e1b3d;
+  --fs-fg-muted: #4a5b78;
+  --fs-fg-faint: #8494ae;
+  --fs-border: #d3dde8;
+  --fs-border-strong: #b6c4d5;
+  --fs-accent: #0b8f94;
+  --fs-accent-fg: #ffffff;
+  --fs-accent-soft: #d3eeee;
+  --fs-success: #15803d;
+  --fs-warning: #b45309;
+  --fs-danger: #c0264f;
+  --fs-plot-bg: #fbfdfe;
+  --fs-plot-dot: #14244d;
+  --fs-plot-grid: #e1e8ef;
+  --fs-plot-cmap: viridis;
+  --fs-shadow: 0 1px 2px rgb(14 27 61 / 0.06), 0 8px 24px rgb(14 27 61 / 0.08);
+}
+:root[data-theme="flowstate-dark"] {
   color-scheme: dark;
-  --fs-bg: #0d1424;
-  --fs-bg-elev: #131c31;
-  --fs-bg-sunken: #090e1a;
-  --fs-bg-rail: #101830;
-  --fs-fg: #e6ecf8;
-  --fs-fg-muted: #9fb0cf;
-  --fs-fg-faint: #62739a;
-  --fs-border: #223052;
-  --fs-border-strong: #33456f;
-  --fs-accent: #5eead4;
-  --fs-accent-fg: #04201c;
-  --fs-accent-soft: #123a45;
+  --fs-bg: #070b16;
+  --fs-bg-elev: #0d1322;
+  --fs-bg-sunken: #04070f;
+  --fs-bg-rail: #090e1c;
+  --fs-fg: #e4eef5;
+  --fs-fg-muted: #93a6bb;
+  --fs-fg-faint: #5a6d86;
+  --fs-border: #1a2438;
+  --fs-border-strong: #2a3852;
+  --fs-accent: #04f2df;
+  --fs-accent-fg: #002522;
+  --fs-accent-soft: #0b3338;
   --fs-success: #4ade80;
   --fs-warning: #fbbf24;
-  --fs-danger: #fb7185;
-  --fs-plot-bg: #080c18;
-  --fs-plot-dot: #fde047;
-  --fs-plot-grid: #1e2a47;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+  --fs-danger: #ff6fb5;
+  --fs-plot-bg: #03060c;
+  --fs-plot-dot: #04f2df;
+  --fs-plot-grid: #18223a;
+  --fs-plot-cmap: flowstate;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.6);
 }
 :root[data-theme="paper"] {
   color-scheme: light;
-  --fs-bg: #f4ecd8;
-  --fs-bg-elev: #fbf5e6;
-  --fs-bg-sunken: #ebe2c9;
-  --fs-bg-rail: #eee5cc;
-  --fs-fg: #3b3a33;
-  --fs-fg-muted: #6b6a5c;
-  --fs-fg-faint: #9c9a86;
-  --fs-border: #ddd3b8;
-  --fs-border-strong: #c7bb9a;
-  --fs-accent: #b45309;
-  --fs-accent-fg: #fffaf0;
-  --fs-accent-soft: #f5e1c0;
+  --fs-bg: #f3efe6;
+  --fs-bg-elev: #fbf9f4;
+  --fs-bg-sunken: #e9e3d6;
+  --fs-bg-rail: #ece6d9;
+  --fs-fg: #1d2b4f;
+  --fs-fg-muted: #5b6377;
+  --fs-fg-faint: #979aa5;
+  --fs-border: #e0d9ca;
+  --fs-border-strong: #c9c0ad;
+  --fs-accent: #0e7c80;
+  --fs-accent-fg: #ffffff;
+  --fs-accent-soft: #d8ebe8;
   --fs-success: #4d7c0f;
   --fs-warning: #b45309;
   --fs-danger: #b91c1c;
-  --fs-plot-bg: #fdf8ea;
-  --fs-plot-dot: #1e3a5f;
-  --fs-plot-grid: #e6dcc0;
+  --fs-plot-bg: #ffffff;
+  --fs-plot-dot: #1d2b4f;
+  --fs-plot-grid: #e8e2d4;
+  --fs-plot-cmap: viridis;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.07);
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
@@ -147,6 +175,7 @@
   --fs-plot-bg: #000000;
   --fs-plot-dot: #ffffff;
   --fs-plot-grid: #4a4a4a;
+  --fs-plot-cmap: flowstate;
   --fs-shadow: 0 0 0 1px #6b6b6b;
 }
 
@@ -166,7 +195,7 @@ body {
   background: var(--fs-bg);
   color: var(--fs-fg);
   font-family: var(--fs-font);
-  font-size: 13px;
+  font-size: var(--fs-font-size);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;

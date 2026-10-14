@@ -2,8 +2,9 @@ import type { Engine } from '@flowstate/engine'
 import type { ParamInfo } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
-  type LayoutDoc,
   type LayoutItem,
+  type LayoutSheet,
+  layoutSheet,
   newLayout,
   newWorkspace,
   reduce,
@@ -207,7 +208,7 @@ describe('renderPage', () => {
   it('draws every item kind with axis labels, gates and expanded tokens', async () => {
     clearRenderCache()
     const env = makeEnv()
-    const layout: LayoutDoc = {
+    const layout: LayoutSheet = {
       ...newLayout('l1', 'Figure 1', DEFAULT_GROUP_ID),
       items: [
         item({
@@ -328,7 +329,7 @@ describe('renderPage', () => {
 
   it('shows a placeholder, not an exception, when the sample is not loaded', async () => {
     const env = { ...makeEnv(), engineIdOf: () => undefined }
-    const layout: LayoutDoc = {
+    const layout: LayoutSheet = {
       ...newLayout('l1', 'F', DEFAULT_GROUP_ID),
       items: [
         item({
@@ -399,7 +400,7 @@ describe('plot style options', () => {
         return 'data:image/png;base64,X'
       },
     }
-    const layout = newLayout('l', 'L', DEFAULT_GROUP_ID)
+    const layout = layoutSheet(newLayout('l', 'L', DEFAULT_GROUP_ID))
     const mk = (id: string, plotKind: 'dot' | 'density', extra: object) =>
       item({
         id,

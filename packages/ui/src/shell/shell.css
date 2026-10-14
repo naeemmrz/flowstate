@@ -1,7 +1,9 @@
 .fs-shell {
   display: grid;
-  grid-template-columns: 48px 1fr auto;
-  grid-template-rows: 1fr 26px;
+  /* minmax(0, …): a tall view scrolls inside the stage instead of stretching the window
+     (which clipped the bottom of the rail and hid the plots' scrollbars). */
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) 26px;
   grid-template-areas: "rail stage inspector" "status status status";
   height: 100%;
   overflow: hidden;
@@ -15,6 +17,10 @@
   flex-direction: column;
   align-items: center;
   padding: 6px 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
 .fs-rail ul {
   list-style: none;
@@ -54,6 +60,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 .fs-stage-tabs {
   height: 36px;
@@ -91,6 +98,7 @@
   background: var(--fs-bg);
   padding: 0 12px 12px;
   overflow: auto;
+  min-height: 0;
 }
 .fs-panel-header {
   height: 36px;
@@ -440,7 +448,96 @@
 .fs-brand {
   display: grid;
   place-items: center;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 9px;
+}
+.fs-logo {
+  display: block;
+  border-radius: 22%;
+  user-select: none;
+}
+.fs-brand:hover .fs-logo {
+  filter: brightness(1.12)
+    drop-shadow(0 0 6px color-mix(in srgb, var(--fs-accent) 45%, transparent));
+}
+.fs-settings-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.fs-settings section {
+  margin-bottom: 4px;
+}
+.fs-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--fs-border);
+}
+.fs-set-label {
+  font-weight: 600;
+}
+.fs-set-hint {
+  color: var(--fs-fg-muted);
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+.fs-set-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.fs-set-control input[type="range"] {
+  accent-color: var(--fs-accent);
+  width: 160px;
+}
+.fs-set-value {
+  min-width: 36px;
+  color: var(--fs-fg-muted);
+}
+.fs-seg {
+  display: inline-flex;
+  border: 0;
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  background: var(--fs-bg-sunken);
+  border-radius: var(--fs-radius);
+}
+.fs-seg button {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  padding: 4px 10px;
+  border-radius: calc(var(--fs-radius) - 2px);
+  cursor: pointer;
+}
+.fs-seg button[aria-pressed="true"] {
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+.fs-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.fs-switch input {
+  accent-color: var(--fs-accent);
+  width: 16px;
+  height: 16px;
+}
+.fs-set-footer {
+  margin-top: 20px;
 }
 
 /* collapsed side columns must not leak content */
@@ -483,7 +580,7 @@
 /* about */
 .fs-about {
   max-width: 640px;
-  padding: 24px;
+  padding: 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 12px;

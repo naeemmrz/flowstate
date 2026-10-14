@@ -6,10 +6,13 @@ import { matchControls } from './spillover'
 /** Inline panel: pick the unstained and single-stain controls, then compute a spillover matrix. */
 export function ControlsPanel({
   samples,
+  groupId,
   onDone,
   onClose,
 }: {
   samples: SampleDoc[]
+  /** Group the computed matrix is listed under. */
+  groupId?: string
   onDone: (compId: string) => void
   onClose: () => void
 }) {
@@ -55,6 +58,7 @@ export function ControlsPanel({
           name: `From controls (${new Date().toLocaleDateString()})`,
           spec,
           origin: 'controls',
+          ...(groupId ? { groupId } : {}),
         },
       })
       onDone(id)

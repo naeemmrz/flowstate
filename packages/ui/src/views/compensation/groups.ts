@@ -42,22 +42,63 @@ export function groupMode(doc: WorkspaceDoc, samples: SampleDoc[]): CompMode {
   return allAcq ? 'acquisition' : 'edit'
 }
 
-/** Matrices other than acquisition ones: those used by the group first, then the rest. */
-export function customMatrices(
-  doc: WorkspaceDoc,
-  samples: SampleDoc[],
-): { used: CompDoc[]; other: CompDoc[] } {
+/** A matrix listed under a group in the compensation tree. */
+export interface GroupEntry {
+  key: string
+  label: string
+  kind: 'acq' | 'doc'
+  spec: CompSpec
+  docId: string | null
+  /** Acquisition: samples carrying this matrix. Document: group samples it is applied to. */
+  sampleIds: string[]
+  /** Group samples whose data currently use this matrix. */
+  inUse: boolean
+}
+
+const isAcqDoc = (c: CompDoc | undefined): boolean => c?.origin === 'acquisition'
+
+/**
+ * The matrices of a group, acquisition first: one entry per unique acquisition matrix, then the
+ * group's edited/imported matrices, then shared matrices (no group) and any other matrix a sample of
+ * the group uses.
+ */
+export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
+  const samples = groupSamples(doc, groupId)
+  const variants = acquisitionVariants(samples)
+  const usedBy = (pred: (c: CompDoc | undefined) => boolean) =>
+    samples.filter((s) => pred(s.compensationId ? doc.compensations[s.compensationId] : undefined))
+  const acq = variants.map<GroupEntry>((v, i) => {
+    const users = usedBy((c) => isAcqDoc(c) && !!c && specKey(c.spec) === v.key).filter((s) =>
+      v.sampleIds.includes(s.id),
+    )
+    return {
+      key: `acq:${v.key}`,
+      label: variants.length > 1 ? `Acquisition matrix (${i + 1})` : 'Acquisition matrix',
+      kind: 'acq',
+      spec: v.spec,
+      docId: null,
+      sampleIds: v.sampleIds,
+      inUse: users.length > 0,
+    }
+  })
   const usedIds = new Set(samples.map((s) => s.compensationId).filter((x): x is string => !!x))
-  const acqKeys = new Set(samples.flatMap((s) => (s.spillover ? [specKey(s.spillover)] : [])))
-  const all = doc.compensationOrder
+  const docs = doc.compensationOrder
     .map((id) => doc.compensations[id])
-    .filter((c): c is CompDoc => !!c)
-    // an acquisition-origin doc whose spec is a variant of this group is shown as that variant
-    .filter((c) => !(c.origin === 'acquisition' && acqKeys.has(specKey(c.spec))))
-  return {
-    used: all.filter((c) => usedIds.has(c.id)),
-    other: all.filter((c) => !usedIds.has(c.id) && c.origin !== 'acquisition'),
-  }
+    .filter((c): c is CompDoc => !!c && !isAcqDoc(c))
+    .filter((c) => c.groupId === groupId || c.groupId === undefined || usedIds.has(c.id))
+  const own = docs.map<GroupEntry>((c) => {
+    const users = samples.filter((s) => s.compensationId === c.id).map((s) => s.id)
+    return {
+      key: `doc:${c.id}`,
+      label: c.name,
+      kind: 'doc',
+      spec: c.spec,
+      docId: c.id,
+      sampleIds: users,
+      inUse: users.length > 0,
+    }
+  })
+  return [...acq, ...own]
 }
 
 /** An existing acquisition-origin matrix equal to `spec`, so switching back to acquisition reuses it. */
@@ -66,10 +107,21 @@ export const findAcquisitionDoc = (doc: WorkspaceDoc, spec: CompSpec): CompDoc |
     (c) => c.origin === 'acquisition' && specKey(c.spec) === specKey(spec),
   )
 
-export function dateName(groupName: string, existing: string[], now = new Date()): string {
-  const base = `${now.toISOString().slice(0, 10)} - ${groupName}`
+/** `YYYYMMDD_edited`, with `_2`, `_3`, ... when that name is taken. */
+export function editedName(existing: string[], now = new Date()): string {
+  const d = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+  const base = `${d}_edited`
   if (!existing.includes(base)) return base
-  for (let i = 2; ; i++) if (!existing.includes(`${base} (${i})`)) return `${base} (${i})`
+  for (let i = 2; ; i++) if (!existing.includes(`${base}_${i}`)) return `${base}_${i}`
+}
+
+/** Header label for a detector: name plus its marker/fluorophore ($PnS) when the files carry one. */
+export function detectorLabels(samples: SampleDoc[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const s of samples)
+    for (const p of s.params)
+      if (p.stain?.trim() && p.stain !== p.name && !out[p.name]) out[p.name] = p.stain.trim()
+  return out
 }
 
 const isArea = (n: string) => /-A$/.test(n)

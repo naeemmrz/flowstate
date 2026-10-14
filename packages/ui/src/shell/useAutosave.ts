@@ -1,5 +1,6 @@
 import { loadAutosave, saveAutosave, useWorkspace } from '@flowstate/state'
 import { useEffect, useRef } from 'react'
+import { settings } from './settings'
 
 /** Restore the last session on start, then persist the document shortly after every change. */
 export function useAutosave(): void {
@@ -19,7 +20,10 @@ export function useAutosave(): void {
     const unsub = useWorkspace.subscribe((s, prev) => {
       if (!restored.current || s.doc === prev.doc) return
       clearTimeout(timer)
-      timer = setTimeout(() => void saveAutosave(s.doc).catch(() => undefined), 800)
+      timer = setTimeout(
+        () => void saveAutosave(s.doc).catch(() => undefined),
+        settings().autosaveMs,
+      )
     })
     return () => {
       live = false

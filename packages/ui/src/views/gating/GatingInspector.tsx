@@ -6,6 +6,7 @@ import { Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useGateCounts } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom } from '../../shell/atoms'
+import { confirmDelete } from '../../shell/settings'
 import {
   DOT_SIZE_RANGE,
   dotSizeAtom,
@@ -315,6 +316,7 @@ function GateProps() {
           type="button"
           className="fs-g-textbtn fs-g-danger"
           onClick={() => {
+            if (!confirmDelete(`gate "${gate.name}"`)) return
             const gone = new Set([gate.id, ...descendants(group.gates, gate.id)])
             dispatch({ type: 'removeGate', groupId: group.id, gateId: gate.id })
             setSelGate(null)

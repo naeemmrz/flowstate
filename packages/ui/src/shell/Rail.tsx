@@ -31,9 +31,15 @@ export function Rail() {
   return (
     <Tooltip.Provider delayDuration={300}>
       <nav className="fs-rail" aria-label="Primary">
-        <div className="fs-brand" data-tip="FlowState · TRIG">
-          <Logo size={30} />
-        </div>
+        <button
+          type="button"
+          className="fs-brand"
+          data-tip="About FlowState"
+          aria-label="About FlowState"
+          onClick={() => setView('about')}
+        >
+          <Logo size={34} />
+        </button>
         <ul>
           {items.map(({ view: v, label, key, Icon }) => (
             <li key={v}>

@@ -10,6 +10,7 @@ import {
 } from '@flowstate/state'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
+import { preferredTransforms } from '../shell/settings'
 
 export type SampleStatus = 'loading' | 'ready' | 'missing' | 'error'
 
@@ -102,7 +103,7 @@ export async function importFiles(
             fcsKey: id,
             groupId,
             compensationId: compId,
-            transforms: {},
+            transforms: preferredTransforms(info.params),
             tags: {},
           },
         })

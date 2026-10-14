@@ -1,6 +1,7 @@
 import {
   densityImage,
   drawDensityMarkers,
+  drawDensityPoints,
   drawPointMarkers,
   type PointShape,
   smooth2d,
@@ -18,6 +19,12 @@ export interface DensityArgs {
   shape?: PointShape
   /** Marker size multiplier (1 = default). */
   sizeMul?: number
+  /** Events (interleaved x,y in scale space) to draw as pseudocolour points instead of bin markers. */
+  points?: Float32Array
+  xr?: [number, number]
+  yr?: [number, number]
+  /** Point diameter in output pixels (with `points`). */
+  size?: number
 }
 export interface DotsArgs {
   /** Interleaved x,y in scale space. */
@@ -57,6 +64,20 @@ export const domRaster: Rasterizer = {
     let max = 0
     for (const v of smoothed) max = Math.max(max, v)
     const img = densityImage(smoothed, a.nx, a.ny, max, { lut: a.lut, ramp: 'sqrt', floor: 0.06 })
+    if (a.points && a.xr && a.yr) {
+      const sx = big.width / (a.xr[1] - a.xr[0] || 1)
+      const sy = big.height / (a.yr[1] - a.yr[0] || 1)
+      const px: number[] = []
+      for (let i = 0; i + 1 < a.points.length; i += 2) {
+        const x = ((a.points[i] as number) - a.xr[0]) * sx
+        const y = big.height - ((a.points[i + 1] as number) - a.yr[0]) * sy
+        if (x < 0 || y < 0 || x > big.width || y > big.height) continue
+        px.push(x, y)
+      }
+      const size = a.size ?? 1.5
+      drawDensityPoints(bctx, px, big.width, big.height, img, a.nx, a.ny, a.shape ?? 'circle', size)
+      return big.toDataURL('image/png')
+    }
     if (a.shape) {
       drawDensityMarkers(bctx, img, a.nx, a.ny, big.width, big.height, a.shape, a.sizeMul ?? 1)
       return big.toDataURL('image/png')

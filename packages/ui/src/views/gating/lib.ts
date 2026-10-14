@@ -207,5 +207,8 @@ export function fittedRange(sample: SampleDoc, d: Dim): [number, number] | null 
   if (!(p.p99 > 0) || p.p99 >= range * 0.5) return null
   const hi = p.p99 * 1.25
   const mag = 10 ** Math.floor(Math.log10(hi))
-  return [Math.min(0, Math.floor((p.p01 * 1.1) / mag) * mag), Math.ceil(hi / mag) * mag]
+  // Round the lower bound on its own scale so a few slightly negative events don't drop it a whole decade.
+  const lo = p.p01 * 1.1
+  const loMag = lo < 0 ? 10 ** Math.floor(Math.log10(-lo)) : 1
+  return [lo < 0 ? Math.floor(lo / loMag) * loMag : 0, Math.ceil(hi / mag) * mag]
 }

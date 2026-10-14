@@ -109,7 +109,7 @@ test.describe('layout editor', () => {
       .getByRole('list', { name: 'Populations' })
       .getByText('Gate 1', { exact: true })
       .dragTo(page.getByTestId('layout-page'), {
-        targetPosition: { x: 520, y: 120 },
+        targetPosition: { x: 360, y: 120 },
       })
     await expect(page.getByTestId('layout-item-plot')).toHaveCount(2)
     // WebKit can keep an HTML5 drag session open briefly after a synthetic drop; let it end before pointer drags.
@@ -215,5 +215,66 @@ test.describe('layout editor', () => {
     await expect(page.locator('.fs-lay-item.is-selected')).toHaveCount(
       await page.locator('.fs-lay-item').count(),
     )
+  })
+
+  test('pages panel: add, duplicate, reorder, delete pages and iterate samples', async ({
+    page,
+  }) => {
+    await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
+    await openLayout(page)
+    const thumbs = page.getByTestId('layout-page-thumb')
+    await expect(thumbs).toHaveCount(1)
+    await expect(page.getByText(/^Next:/)).toHaveCount(0)
+
+    // A new page is empty and becomes the current page.
+    await page.getByTestId('layout-page-new').click()
+    await expect(thumbs).toHaveCount(2)
+    await expect(thumbs.nth(1)).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(0)
+
+    // Back to page 1, duplicate it: the copy lands after it with the same items.
+    await thumbs.nth(0).click()
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(1)
+    await page.getByTestId('layout-page-duplicate').click()
+    await expect(thumbs).toHaveCount(3)
+    await expect(thumbs.nth(1)).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(1)
+    const copyId = await thumbs.nth(1).getAttribute('data-page')
+
+    // Drag the empty page (last) to the top.
+    const emptyId = await thumbs.nth(2).getAttribute('data-page')
+    await thumbs.nth(2).dragTo(thumbs.nth(0), { targetPosition: { x: 20, y: 4 } })
+    await expect(thumbs.nth(0)).toHaveAttribute('data-page', emptyId ?? '')
+    // Alt+Down moves the focused page one step; undo puts it back.
+    await thumbs.nth(0).focus()
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(thumbs.nth(1)).toHaveAttribute('data-page', emptyId ?? '')
+    await page.keyboard.press('Control+z')
+    await expect(thumbs.nth(0)).toHaveAttribute('data-page', emptyId ?? '')
+
+    // Right-click the copy and delete it; the last page can never be deleted.
+    await page.locator(`[data-page="${copyId}"]`).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Delete page' }).click()
+    await expect(thumbs).toHaveCount(2)
+    await thumbs.nth(0).focus()
+    await page.keyboard.press('Delete')
+    await expect(thumbs).toHaveCount(1)
+    await expect(page.getByTestId('layout-page-delete')).toBeDisabled()
+
+    // Iteration thumbnails: one per sample; clicking one draws that sample.
+    const iters = page.getByTestId('layout-iter-thumb')
+    await expect(iters).toHaveCount(2)
+    await iters.nth(1).click()
+    await expect(iters.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('donor_b'), { timeout: 20_000 })
+      .toBe(true)
+
+    // Every page for every sample ends up in the PDF.
+    await page.getByTestId('layout-page-new').click()
+    await expect(thumbs).toHaveCount(2)
+    const pdf = await download(page, 'export-pdf-all')
+    const pdfPages = pdf.bytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []
+    expect(pdfPages.length).toBe(4)
   })
 })

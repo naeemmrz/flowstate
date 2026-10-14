@@ -1,18 +1,37 @@
-import { type GateDoc, type LayoutDoc, pageDims, useWorkspace } from '@flowstate/state'
-import { useAtom } from 'jotai'
+import {
+  type GateDoc,
+  type LayoutDoc,
+  type LayoutSheet,
+  pageDims,
+  useWorkspace,
+} from '@flowstate/state'
+import { useAtom, useSetAtom } from 'jotai'
 import { BarChart3, ChartLine, Copy, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { treeRows } from '../gating/lib'
 import { addItem, createLayout, duplicateLayout } from './actions'
-import { activeLayoutAtom, layoutSelectionAtom } from './atoms'
+import { activeLayoutAtom, activePageAtom, layoutSelectionAtom } from './atoms'
 import { findFreeSlot } from './geometry'
 import { labelItemFor, overlayItemFor, plotItemFor, tableItemFor, textItem } from './items'
 import { POP_DRAG_MIME } from './PageCanvas'
 
-export function Sidebar({ layout, iter }: { layout: LayoutDoc | null; iter: string | null }) {
+export function Sidebar({
+  layout,
+  full,
+  iter,
+}: {
+  layout: LayoutSheet | null
+  full: LayoutDoc | null
+  iter: string | null
+}) {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
-  const [, setActive] = useAtom(activeLayoutAtom)
+  const [, setActiveLayout] = useAtom(activeLayoutAtom)
+  const setPage = useSetAtom(activePageAtom)
+  const setActive = (id: string | null) => {
+    setActiveLayout(id)
+    setPage(null)
+  }
   const [, setSelection] = useAtom(layoutSelectionAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
   const sample = iter ? doc.samples[iter] : undefined
@@ -100,13 +119,14 @@ export function Sidebar({ layout, iter }: { layout: LayoutDoc | null; iter: stri
             )
           })}
         </ul>
-        {layout && (
+        {layout && full && (
           <div className="fs-lay-row">
             <button
               type="button"
               className="fs-lay-btn"
+              title="Duplicate this layout with all its pages"
               onClick={() => {
-                const c = duplicateLayout(layout)
+                const c = duplicateLayout(full)
                 setActive(c.id)
               }}
             >

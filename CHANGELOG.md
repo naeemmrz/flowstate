@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- New FlowState logo and four logo-based themes (FlowState, FlowState Light, FlowState Dark, Paper) plus High contrast; a FlowState density colour map.
+- About page reachable from every view; Settings with working defaults (point shape and size, events per plot, density colours, default scales, autosave, delete confirmation, interface density and text size).
+- Circle/square point shapes now render correctly in gating and layout plots; density plots draw events coloured by density.
+- Gating: zoom (Ctrl +/-/0, Ctrl+wheel, toolbar), square plot that fits the window, scrollable multi-plot grid, tighter default axis fitting.
+- Layout editor: PowerPoint-style pages panel (thumbnails, reorder, add, duplicate, delete, per-sample previews); multi-page PDF export.
+- Compensation: Groups -> group -> matrices tree, YYYYMMDD_edited copies, OVERRIDE ACQUISITION MATRIX switch, single/all pair plots, marker names in matrix headers.
+- Web build now ships a freshly built engine.
+
 ## 0.3.0
 
 - Point style: circle/square markers with a size control that now works (density plots draw markers); overlay legend inside/outside.

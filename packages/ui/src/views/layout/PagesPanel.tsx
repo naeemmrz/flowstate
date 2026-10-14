@@ -1,0 +1,351 @@
+import {
+  type LayoutDoc,
+  type LayoutSheet,
+  layoutSheet,
+  pageDims,
+  useWorkspace,
+} from '@flowstate/state'
+import { useSetAtom } from 'jotai'
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react'
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { RenderEnv } from '../../export'
+import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
+import { addPage, duplicatePage, movePage, removePage } from './actions'
+import { activePageAtom, iterSampleAtom, layoutSelectionAtom } from './atoms'
+import { usePageSvg } from './useRender'
+
+const PAGE_MIME = 'application/x-flowstate-layout-page'
+
+/** True once the element has scrolled into view (thumbnails render lazily). */
+function useSeen<T extends Element>(): [React.RefObject<T | null>, boolean] {
+  const ref = useRef<T>(null)
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || seen) return
+    if (typeof IntersectionObserver === 'undefined') return setSeen(true)
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) setSeen(true)
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [seen])
+  return [ref, seen]
+}
+
+/** Live SVG thumbnail of one page drawn for one sample. */
+const Thumb = memo(function Thumb({
+  env,
+  sheet,
+  sampleId,
+}: {
+  env: RenderEnv | null
+  sheet: LayoutSheet
+  sampleId: string | null
+}) {
+  const [ref, seen] = useSeen<HTMLSpanElement>()
+  const svg = usePageSvg(seen ? env : null, sheet, sampleId, 350)
+  const { width, height } = pageDims(sheet.page)
+  return (
+    <span
+      ref={ref}
+      className="fs-lay-pthumb"
+      style={{ aspectRatio: `${width} / ${height}` }}
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string
+      dangerouslySetInnerHTML={svg ? { __html: svg } : undefined}
+    />
+  )
+})
+
+/**
+ * PowerPoint-style page strip: live thumbnails, click to open, drag (or Alt+arrows) to reorder,
+ * buttons and a right-click menu for new / duplicate / delete. When the layout repeats for several
+ * samples, the samples are listed as read-only thumbnails of the current page.
+ */
+export function PagesPanel({
+  full,
+  sheet,
+  env,
+  iter,
+  sampleIds,
+}: {
+  full: LayoutDoc
+  sheet: LayoutSheet
+  env: RenderEnv | null
+  iter: string
+  sampleIds: string[]
+}) {
+  const doc = useWorkspace((s) => s.doc)
+  const setPage = useSetAtom(activePageAtom)
+  const setIter = useSetAtom(iterSampleAtom)
+  const setSelection = useSetAtom(layoutSelectionAtom)
+  const [menu, setMenu] = useState<{ x: number; y: number; pageId: string } | null>(null)
+  const [drop, setDrop] = useState<number | null>(null)
+  const listRef = useRef<HTMLOListElement>(null)
+  const current = sheet.pageId ?? ''
+  const index = Math.max(
+    0,
+    full.pages.findIndex((p) => p.id === current),
+  )
+
+  const open = (pageId: string) => {
+    if (pageId !== current) setSelection([])
+    setPage(pageId)
+  }
+  const focusSoon = (pageId: string) =>
+    requestAnimationFrame(() =>
+      listRef.current?.querySelector<HTMLElement>(`[data-page="${pageId}"]`)?.focus(),
+    )
+  const doAdd = (after = index) => {
+    const id = addPage(full, after)
+    open(id)
+    focusSoon(id)
+  }
+  const doDuplicate = (pageId: string) => {
+    const id = duplicatePage(full, pageId)
+    if (id) {
+      open(id)
+      focusSoon(id)
+    }
+  }
+  const doRemove = (pageId: string) => {
+    const next = removePage(full, pageId)
+    if (next) {
+      open(next)
+      focusSoon(next)
+    }
+  }
+  const doMove = (pageId: string, to: number) => {
+    if (to < 0 || to >= full.pages.length) return
+    movePage(full, pageId, to)
+    focusSoon(pageId)
+  }
+
+  const onKey = (e: KeyboardEvent, pageId: string, i: number) => {
+    const target =
+      e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : e.key === 'Home' ? 0 : null
+    if (target !== null || e.key === 'End') {
+      e.preventDefault()
+      e.stopPropagation()
+      const to = e.key === 'End' ? full.pages.length - 1 : (target as number)
+      if (to < 0 || to >= full.pages.length) return
+      if (e.altKey) doMove(pageId, to)
+      else {
+        const p = full.pages[to]
+        if (p) {
+          open(p.id)
+          focusSoon(p.id)
+        }
+      }
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
+      e.stopPropagation()
+      doRemove(pageId)
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      open(pageId)
+    }
+  }
+
+  const dropIndex = (e: DragEvent<HTMLLIElement>, i: number) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    return e.clientY < r.top + r.height / 2 ? i : i + 1
+  }
+  const onDrop = (e: DragEvent) => {
+    const pageId = e.dataTransfer.getData(PAGE_MIME)
+    const at = drop
+    setDrop(null)
+    if (!pageId || at === null) return
+    e.preventDefault()
+    const from = full.pages.findIndex((p) => p.id === pageId)
+    if (from < 0) return
+    // `at` is a gap index in the current order; the move command indexes after removal.
+    const to = at > from ? at - 1 : at
+    if (to !== from) doMove(pageId, to)
+  }
+
+  const menuFor = (pageId: string): MenuEntry[] => {
+    const i = full.pages.findIndex((p) => p.id === pageId)
+    return [
+      { label: 'New page after', icon: <Plus size={13} />, onSelect: () => doAdd(i) },
+      { label: 'Duplicate page', icon: <Copy size={13} />, onSelect: () => doDuplicate(pageId) },
+      null,
+      ...(i > 0
+        ? [{ label: 'Move up', icon: <ArrowUp size={13} />, onSelect: () => doMove(pageId, i - 1) }]
+        : []),
+      ...(i < full.pages.length - 1
+        ? [
+            {
+              label: 'Move down',
+              icon: <ArrowDown size={13} />,
+              onSelect: () => doMove(pageId, i + 1),
+            },
+          ]
+        : []),
+      ...(full.pages.length > 1
+        ? [
+            null,
+            {
+              label: 'Delete page',
+              icon: <Trash2 size={13} />,
+              danger: true,
+              onSelect: () => doRemove(pageId),
+            },
+          ]
+        : []),
+    ]
+  }
+
+  const iterating = sampleIds.length > 1
+  return (
+    <aside className="fs-lay-pages" aria-label="Pages" data-testid="layout-pages">
+      <header className="fs-lay-sec">
+        <span>Pages</span>
+        <span className="fs-lay-pages-tools">
+          <button
+            type="button"
+            className="fs-lay-iconbtn"
+            title="New page after this one"
+            aria-label="New page"
+            data-testid="layout-page-new"
+            onClick={() => doAdd()}
+          >
+            <Plus size={14} />
+          </button>
+          <button
+            type="button"
+            className="fs-lay-iconbtn"
+            title="Duplicate this page"
+            aria-label="Duplicate page"
+            data-testid="layout-page-duplicate"
+            onClick={() => doDuplicate(current)}
+          >
+            <Copy size={13} />
+          </button>
+          <button
+            type="button"
+            className="fs-lay-iconbtn"
+            title={full.pages.length > 1 ? 'Delete this page' : 'A layout keeps at least one page'}
+            aria-label="Delete page"
+            data-testid="layout-page-delete"
+            disabled={full.pages.length <= 1}
+            onClick={() => doRemove(current)}
+          >
+            <Trash2 size={13} />
+          </button>
+        </span>
+      </header>
+      <ol
+        ref={listRef}
+        className="fs-lay-plist"
+        aria-label="Layout pages"
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null)
+        }}
+      >
+        {full.pages.map((p, i) => {
+          const active = p.id === current
+          const cls = [
+            'fs-lay-pitem',
+            active ? 'is-active' : '',
+            drop === i ? 'drop-before' : '',
+            drop === i + 1 && i === full.pages.length - 1 ? 'drop-after' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+          return (
+            <li
+              key={p.id}
+              className={cls}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(PAGE_MIME, p.id)
+                e.dataTransfer.effectAllowed = 'move'
+              }}
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes(PAGE_MIME)) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                setDrop(dropIndex(e, i))
+              }}
+              onDrop={onDrop}
+              onDragEnd={() => setDrop(null)}
+            >
+              <span className="fs-lay-pnum" aria-hidden="true">
+                {i + 1}
+              </span>
+              <button
+                type="button"
+                className="fs-lay-pbtn"
+                data-page={p.id}
+                data-testid="layout-page-thumb"
+                aria-current={active ? 'page' : undefined}
+                aria-label={`Page ${i + 1} of ${full.pages.length}`}
+                title={`Page ${i + 1} · drag or Alt+↑/↓ to reorder · right-click for more`}
+                onClick={() => open(p.id)}
+                onKeyDown={(e) => onKey(e, p.id, i)}
+                onContextMenu={(e: MouseEvent) => {
+                  e.preventDefault()
+                  open(p.id)
+                  setMenu({ x: e.clientX, y: e.clientY, pageId: p.id })
+                }}
+              >
+                <Thumb env={env} sheet={layoutSheet(full, p.id)} sampleId={iter} />
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+
+      {iterating && (
+        <section className="fs-lay-iters" aria-label="Samples">
+          <header className="fs-lay-sec">
+            <span>Samples · page {index + 1}</span>
+          </header>
+          <p className="fs-lay-muted">
+            The layout repeats for each sample in the group. Click one to show it on the canvas.
+          </p>
+          <ul className="fs-lay-plist">
+            {sampleIds.map((sid) => {
+              const name = doc.samples[sid]?.name ?? sid
+              const on = sid === iter
+              return (
+                <li key={sid} className={`fs-lay-pitem${on ? ' is-active' : ''}`}>
+                  <button
+                    type="button"
+                    className="fs-lay-pbtn"
+                    data-testid="layout-iter-thumb"
+                    aria-pressed={on}
+                    aria-label={`Show sample ${name}`}
+                    title={`Show ${name} on the canvas`}
+                    onClick={() => setIter(sid)}
+                  >
+                    <Thumb env={env} sheet={sheet} sampleId={sid} />
+                    <span className="fs-lay-pname">{name}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuFor(menu.pageId)}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </aside>
+  )
+}
