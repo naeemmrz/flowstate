@@ -6,7 +6,13 @@ import { Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useGateCounts } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom } from '../../shell/atoms'
-import { editForSampleAtom, renamingGateAtom } from './atoms'
+import {
+  DOT_SIZE_RANGE,
+  dotSizeAtom,
+  editForSampleAtom,
+  pointShapeAtom,
+  renamingGateAtom,
+} from './atoms'
 import { fmtCount, fmtPct, TRANSFORM_LABELS } from './lib'
 
 function Num({
@@ -46,7 +52,7 @@ function Num({
 }
 
 /** Properties of the selected gate: name, colour, geometry, axes, per-sample override, statistics. */
-export function GatingInspector() {
+function GateProps() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const [selSample] = useAtom(selectedSampleAtom)
@@ -319,5 +325,60 @@ export function GatingInspector() {
         </button>
       </div>
     </div>
+  )
+}
+
+/** Appearance of the points in dot and density plots: shape and size. */
+function PlotStyle() {
+  const [shape, setShape] = useAtom(pointShapeAtom)
+  const [size, setSize] = useAtom(dotSizeAtom)
+  return (
+    <section className="fs-g-insp" aria-label="Plot style">
+      <h4 className="fs-g-insp-h">Plot style</h4>
+      <div className="fs-g-field">
+        <span>Point shape</span>
+        <fieldset
+          className="fs-g-seg"
+          aria-label="Point shape"
+          title="Shape of points in dot and density plots"
+        >
+          {(['circle', 'square'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className="fs-g-toolbtn"
+              aria-pressed={shape === k}
+              title={k === 'circle' ? 'Round points' : 'Square points'}
+              onClick={() => setShape(k)}
+            >
+              {k === 'circle' ? 'Circle' : 'Square'}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <label className="fs-g-field">
+        <span>Point size</span>
+        <input
+          type="range"
+          aria-label="Point size"
+          title="Size of points in dot and density plots"
+          min={DOT_SIZE_RANGE.min}
+          max={DOT_SIZE_RANGE.max}
+          step={0.1}
+          value={size}
+          onChange={(e) => setSize(Number(e.target.value))}
+        />
+        <span className="fs-num">{size.toFixed(1)}</span>
+      </label>
+    </section>
+  )
+}
+
+export function GatingInspector() {
+  return (
+    <>
+      <GateProps />
+      <PlotStyle />
+    </>
   )
 }

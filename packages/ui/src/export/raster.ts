@@ -1,4 +1,10 @@
-import { densityImage, smooth2d } from '@flowstate/plot-engine'
+import {
+  densityImage,
+  drawDensityMarkers,
+  drawPointMarkers,
+  type PointShape,
+  smooth2d,
+} from '@flowstate/plot-engine'
 
 export interface DensityArgs {
   counts: ArrayLike<number>
@@ -8,6 +14,10 @@ export interface DensityArgs {
   lut: Uint8Array
   outW: number
   outH: number
+  /** Draw each bin as a marker of this shape; unset keeps the smooth raster. */
+  shape?: PointShape
+  /** Marker size multiplier (1 = default). */
+  sizeMul?: number
 }
 export interface DotsArgs {
   /** Interleaved x,y in scale space. */
@@ -19,6 +29,7 @@ export interface DotsArgs {
   /** Dot edge in output pixels. */
   size: number
   color: string
+  shape?: PointShape
 }
 
 /** Turns plot data into images. The DOM implementation is below; tests inject a fake. */
@@ -46,6 +57,10 @@ export const domRaster: Rasterizer = {
     let max = 0
     for (const v of smoothed) max = Math.max(max, v)
     const img = densityImage(smoothed, a.nx, a.ny, max, { lut: a.lut, ramp: 'sqrt', floor: 0.06 })
+    if (a.shape) {
+      drawDensityMarkers(bctx, img, a.nx, a.ny, big.width, big.height, a.shape, a.sizeMul ?? 1)
+      return big.toDataURL('image/png')
+    }
     sctx.putImageData(new ImageData(img, a.nx, a.ny), 0, 0)
     bctx.imageSmoothingEnabled = true
     bctx.imageSmoothingQuality = 'high'
@@ -59,13 +74,14 @@ export const domRaster: Rasterizer = {
     ctx.fillStyle = a.color
     const sx = c.width / (a.xr[1] - a.xr[0] || 1)
     const sy = c.height / (a.yr[1] - a.yr[0] || 1)
-    const s = Math.max(1, a.size)
+    const px: number[] = []
     for (let i = 0; i + 1 < a.points.length; i += 2) {
       const x = ((a.points[i] as number) - a.xr[0]) * sx
       const y = c.height - ((a.points[i + 1] as number) - a.yr[0]) * sy
       if (x < 0 || y < 0 || x > c.width || y > c.height) continue
-      ctx.fillRect(x - s / 2, y - s / 2, s, s)
+      px.push(x, y)
     }
+    drawPointMarkers(ctx, px, a.shape ?? 'square', a.size)
     return c.toDataURL('image/png')
   },
   async svgToPng(svg, width, height, scale) {

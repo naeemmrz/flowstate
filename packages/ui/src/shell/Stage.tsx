@@ -1,4 +1,5 @@
-import { useAtomValue } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
+import type { CSSProperties } from 'react'
 import { AnalysisView } from '../views/analysis/AnalysisView'
 import { CompensationView } from '../views/compensation/CompensationView'
 import { GatingView } from '../views/gating/GatingView'
@@ -6,7 +7,9 @@ import { LayoutView } from '../views/layout/LayoutView'
 import { QcView } from '../views/qc/QcView'
 import { TablesView } from '../views/tables/TablesView'
 import { WorkspaceView } from '../views/workspace/WorkspaceView'
-import { type View, viewAtom } from './atoms'
+import { AboutView } from './AboutView'
+import { LEFT_DEFAULTS, leftWidthsAtom, type View, viewAtom } from './atoms'
+import { PanelResizer } from './PanelResizer'
 import { SettingsView } from './SettingsView'
 
 export const viewTitles: Record<View, string> = {
@@ -18,6 +21,7 @@ export const viewTitles: Record<View, string> = {
   analysis: 'Advanced analysis',
   qc: 'QC & CyTOF',
   settings: 'Settings',
+  about: 'About',
 }
 
 function Body({ view }: { view: View }) {
@@ -36,6 +40,8 @@ function Body({ view }: { view: View }) {
       return <AnalysisView />
     case 'qc':
       return <QcView />
+    case 'about':
+      return <AboutView />
     default:
       return <SettingsView />
   }
@@ -43,13 +49,32 @@ function Body({ view }: { view: View }) {
 
 export function Stage() {
   const view = useAtomValue(viewAtom)
+  const [lefts, setLefts] = useAtom(leftWidthsAtom)
+  const dflt = LEFT_DEFAULTS[view]
+  const leftW = dflt === undefined ? undefined : (lefts[view] ?? dflt)
   return (
     <main className="fs-stage" aria-label={viewTitles[view]}>
       <header className="fs-stage-tabs">
         <span className="fs-tab fs-tab-active">{viewTitles[view]}</span>
       </header>
-      <div className="fs-stage-body">
+      <div
+        className="fs-stage-body"
+        style={leftW === undefined ? undefined : ({ '--fs-left-w': `${leftW}px` } as CSSProperties)}
+      >
         <Body view={view} />
+        {leftW !== undefined && dflt !== undefined && (
+          <PanelResizer
+            side="left"
+            width={leftW}
+            min={140}
+            max={560}
+            collapseBelow={90}
+            reset={dflt}
+            onChange={(w) => setLefts({ [view]: w })}
+            label="Resize left panel"
+            style={{ left: leftW - 3, bottom: 0 }}
+          />
+        )}
       </div>
     </main>
   )

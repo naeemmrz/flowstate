@@ -2,6 +2,8 @@ import {
   contourLevels,
   contourSegments,
   densityImage,
+  drawDensityMarkers,
+  drawPointMarkers,
   layoutTicks,
   type Mapper,
   makeMapper,
@@ -10,7 +12,9 @@ import {
   smooth2d,
 } from '@flowstate/plot-engine'
 import type { Dim } from '@flowstate/schemas'
+import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
 export const MARGIN = { left: 66, right: 18, top: 14, bottom: 50 }
@@ -63,6 +67,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [size, setSize] = useState({ w: 640, h: 480 })
   const theme = useThemeVersion()
+  const shape = useAtomValue(pointShapeAtom)
 
   useLayoutEffect(() => {
     const el = wrap.current
@@ -116,13 +121,14 @@ export function PlotSurface(p: PlotSurfaceProps) {
     const accent = cssVar(w, '--fs-accent', '#2563eb')
 
     const dots = (pts: Float32Array, color: string, size: number) => {
-      ctx.fillStyle = color
+      const px: number[] = []
       for (let i = 0; i + 1 < pts.length; i += 2) {
         const x = local.px(pts[i] as number)
         const y = local.py(pts[i + 1] as number)
-        if (x >= 0 && x <= box.w && y >= 0 && y <= box.h)
-          ctx.fillRect(x - size / 2, y - size / 2, size, size)
+        if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
       }
+      ctx.fillStyle = color
+      drawPointMarkers(ctx, px, shape, size)
     }
 
     if (d.hist1d) {
@@ -149,14 +155,20 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     if (d.hist2d && p.kind === 'density') {
       const h = d.hist2d
-      const img = densityImage(h.data, h.nx, h.ny, h.max, { ramp: 'sqrt' })
-      const off = document.createElement('canvas')
-      off.width = h.nx
-      off.height = h.ny
-      off.getContext('2d')?.putImageData(new ImageData(img, h.nx, h.ny), 0, 0)
-      ctx.imageSmoothingEnabled = true
-      ctx.imageSmoothingQuality = 'high'
-      ctx.drawImage(off, 0, 0, box.w, box.h)
+      const sm = smooth2d(h.data, h.nx, h.ny, 1)
+      let smMax = 0
+      for (const v of sm) smMax = Math.max(smMax, v)
+      const img = densityImage(sm, h.nx, h.ny, smMax, { ramp: 'sqrt', floor: 0.06 })
+      drawDensityMarkers(
+        ctx,
+        img,
+        h.nx,
+        h.ny,
+        box.w,
+        box.h,
+        shape,
+        (p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT,
+      )
       return
     }
     if (d.hist2d && p.kind === 'contour') {
@@ -192,11 +204,13 @@ export function PlotSurface(p: PlotSurfaceProps) {
       dots(
         d.points,
         p.kind === 'dot' ? cssVar(w, '--fs-plot-dot', ink) : cssVar(w, '--fs-fg-faint', '#999'),
-        p.kind === 'dot' ? (p.dotSize ?? 1.6) : 1.4,
+        p.kind === 'dot'
+          ? (p.dotSize ?? DOT_SIZE_DEFAULT)
+          : 1.4 * ((p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT),
       )
       ctx.globalAlpha = 1
     }
-  }, [p.data, p.kind, p.dotSize, mapper, box, axesKey, theme])
+  }, [p.data, p.kind, p.dotSize, shape, mapper, box, axesKey, theme])
 
   const xt = p.xAxis
   const yt = p.yAxis

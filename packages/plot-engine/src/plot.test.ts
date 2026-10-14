@@ -6,6 +6,8 @@ import {
   densityImage,
   distToSegment,
   dragShape,
+  drawDensityMarkers,
+  drawPointMarkers,
   ellipseFromDrag,
   ellipsePolygon,
   gateColor,
@@ -318,5 +320,57 @@ describe('scaleShape', () => {
       x: [-2, 6],
       y: [null, 2],
     })
+  })
+})
+
+describe('point markers', () => {
+  const rec = () => {
+    const calls = { rect: [] as number[][], arc: [] as number[][] }
+    return {
+      calls,
+      ctx: {
+        fillStyle: '' as string,
+        fillRect: (...a: number[]) => calls.rect.push(a),
+        beginPath: () => {},
+        moveTo: () => {},
+        arc: (...a: number[]) => calls.arc.push(a),
+        fill: () => {},
+      },
+    }
+  }
+  const img = () => {
+    const a = new Uint8ClampedArray(2 * 2 * 4)
+    a.set([10, 20, 30, 255], 0)
+    a.set([200, 200, 0, 255], 12)
+    return a
+  }
+  it('draws one marker per non-empty bin, circles or squares', () => {
+    const c = rec()
+    expect(drawDensityMarkers(c.ctx, img(), 2, 2, 20, 20, 'circle')).toBe(2)
+    expect(c.calls.arc).toHaveLength(2)
+    const s = rec()
+    drawDensityMarkers(s.ctx, img(), 2, 2, 20, 20, 'square')
+    expect(s.calls.rect).toHaveLength(2)
+    expect(s.calls.arc).toHaveLength(0)
+  })
+  it('the size multiplier scales the marker', () => {
+    const a = rec()
+    const b = rec()
+    drawDensityMarkers(a.ctx, img(), 2, 2, 20, 20, 'circle', 1)
+    drawDensityMarkers(b.ctx, img(), 2, 2, 20, 20, 'circle', 2)
+    expect((b.calls.arc[0] as number[])[2]).toBeCloseTo(
+      ((a.calls.arc[0] as number[])[2] as number) * 2,
+    )
+  })
+  it('point size changes the drawn radius, including sizes below one pixel', () => {
+    const a = rec()
+    const b = rec()
+    drawPointMarkers(a.ctx, [5, 5], 'circle', 0.6)
+    drawPointMarkers(b.ctx, [5, 5], 'circle', 3)
+    expect((a.calls.arc[0] as number[])[2]).toBeCloseTo(0.3)
+    expect((b.calls.arc[0] as number[])[2]).toBeCloseTo(1.5)
+    const q = rec()
+    drawPointMarkers(q.ctx, [5, 5], 'square', 2)
+    expect(q.calls.rect[0]).toEqual([4, 4, 2, 2])
   })
 })

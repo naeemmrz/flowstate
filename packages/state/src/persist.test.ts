@@ -10,6 +10,16 @@ describe('migrate', () => {
     expect(d.layoutOrder).toEqual([])
     expect(d.groups).toBeDefined()
   })
+  it('fills layout style fields added later (point shape)', () => {
+    const old = {
+      schemaVersion: 2,
+      layouts: { l1: { id: 'l1', style: { dotSize: 1, fontFamily: 'X' }, items: [] } },
+    }
+    const l = migrate(old).layouts.l1
+    expect(l?.style.pointShape).toBe('circle')
+    expect(l?.style.dotSize).toBe(1)
+    expect(l?.style.fontFamily).toBe('X')
+  })
   it('unknown documents start fresh', () => {
     expect(migrate({ schemaVersion: 1 }).layoutOrder).toEqual([])
   })

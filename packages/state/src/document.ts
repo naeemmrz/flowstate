@@ -111,6 +111,8 @@ export interface LayoutStyle {
   tickFont: number
   gateLabelFont: number
   dotSize: number
+  /** Marker shape for dot and density plots. */
+  pointShape: 'circle' | 'square'
   colorMap: ColorMapName
   showGates: boolean
   showGateLabels: boolean
@@ -137,6 +139,8 @@ export interface LayoutPlotItem extends LayoutItemBase {
   title: string | null
   /** Dot size override in points for dot plots; unset uses the layout style. */
   dotSize?: number | null
+  /** Marker shape override for dot and density plots; unset uses the layout style. */
+  pointShape?: 'circle' | 'square' | null
 }
 
 export interface OverlaySeries {
@@ -151,6 +155,8 @@ export interface LayoutOverlayItem extends LayoutItemBase {
   xRange: [number, number] | null
   series: OverlaySeries[]
   title: string | null
+  /** Legend inside the plot box (default) or outside it, at the top right. */
+  legend?: 'inside' | 'outside'
 }
 
 export interface LayoutTextItem extends LayoutItemBase {
@@ -218,6 +224,7 @@ export const DEFAULT_LAYOUT_STYLE: LayoutStyle = {
   tickFont: 8,
   gateLabelFont: 8,
   dotSize: 0.7,
+  pointShape: 'circle',
   colorMap: 'viridis',
   showGates: true,
   showGateLabels: true,

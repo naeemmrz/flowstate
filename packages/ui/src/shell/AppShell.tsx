@@ -27,9 +27,9 @@ import { useShortcuts } from './useShortcuts'
 const views: [View, string, string][] = [
   ['workspace', 'Go to Workspace', '1'],
   ['gating', 'Go to Gating', '2'],
-  ['layout', 'Go to Layout editor', '3'],
+  ['compensation', 'Go to Compensation & transforms', '3'],
   ['tables', 'Go to Table editor', '4'],
-  ['compensation', 'Go to Compensation & transforms', '5'],
+  ['layout', 'Go to Layout editor', '5'],
   ['analysis', 'Go to Advanced analysis', '6'],
   ['qc', 'Go to QC & CyTOF', '7'],
 ]
@@ -47,6 +47,18 @@ export function AppShell() {
   useAutosave()
   useRuntimeSync()
   useStepSync()
+
+  // The browser's own menu (Save, Print, More tools…) has no place in the app; text fields keep theirs.
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      const t = e.target
+      if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName)))
+        return
+      e.preventDefault()
+    }
+    document.addEventListener('contextmenu', onMenu)
+    return () => document.removeEventListener('contextmenu', onMenu)
+  }, [])
 
   useEffect(() => {
     applyTheme(theme)
@@ -75,6 +87,12 @@ export function AppShell() {
         group: 'Navigate',
         shortcut: 'mod+,',
         run: () => setView('settings'),
+      },
+      {
+        id: 'view.about',
+        title: 'About FlowState',
+        group: 'Navigate',
+        run: () => setView('about'),
       },
       {
         id: 'view.inspector',

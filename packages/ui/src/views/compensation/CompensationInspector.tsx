@@ -2,14 +2,13 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import '../../project/ui.css'
 import { selectedSampleAtom } from '../../shell/atoms'
-import { compTabAtom, selectedCompAtom } from './state'
+import { compSummaryAtom, compTabAtom } from './state'
 
 export function CompensationInspector() {
   const doc = useWorkspace((s) => s.doc)
   const tab = useAtomValue(compTabAtom)
-  const compId = useAtomValue(selectedCompAtom)
+  const summary = useAtomValue(compSummaryAtom)
   const sampleId = useAtomValue(selectedSampleAtom)
-  const comp = compId ? doc.compensations[compId] : undefined
   const sample = sampleId ? doc.samples[sampleId] : undefined
 
   if (tab === 'transforms') {
@@ -32,8 +31,7 @@ export function CompensationInspector() {
       </>
     )
   }
-  if (!comp) return <p className="fsx-faint">Select a matrix to see where it is used.</p>
-  const users = Object.values(doc.samples).filter((s) => s.compensationId === comp.id)
+  if (!summary) return <p className="fsx-faint">Select a group to see its compensation.</p>
   return (
     <>
       <h3 className="fsx-h" style={{ marginTop: 0 }}>
@@ -41,19 +39,19 @@ export function CompensationInspector() {
       </h3>
       <dl className="fsx-kv">
         <dt>Name</dt>
-        <dd>{comp.name}</dd>
+        <dd>{summary.name}</dd>
         <dt>Origin</dt>
-        <dd>{comp.origin}</dd>
+        <dd>{summary.origin}</dd>
         <dt>Detectors</dt>
-        <dd className="fs-num">{comp.spec.detectors.length}</dd>
+        <dd className="fs-num">{summary.detectors}</dd>
       </dl>
       <h3 className="fsx-h">Applied to</h3>
-      {users.length === 0 ? (
+      {summary.users.length === 0 ? (
         <p className="fsx-faint">No samples use this matrix yet.</p>
       ) : (
         <ul style={{ margin: 0, paddingLeft: 16 }}>
-          {users.map((s) => (
-            <li key={s.id}>{s.name}</li>
+          {summary.users.map((u) => (
+            <li key={u}>{u}</li>
           ))}
         </ul>
       )}

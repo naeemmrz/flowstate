@@ -1,0 +1,49 @@
+import { newWorkspace, type SampleDoc } from '@flowstate/state'
+import { describe, expect, it } from 'vitest'
+import { acquisitionVariants, dateName, groupMode, specKey, visibleDetectors } from './groups'
+
+const spec = (v: number) => ({ detectors: ['A-A', 'B-A'], values: [1, v, 0, 1] })
+const sample = (id: string, sp: ReturnType<typeof spec> | null, comp: string | null) =>
+  ({
+    id,
+    name: id,
+    groupId: 'g',
+    spillover: sp,
+    compensationId: comp,
+    params: [],
+  }) as unknown as SampleDoc
+
+describe('compensation groups', () => {
+  it('collapses identical acquisition matrices into one variant', () => {
+    const v = acquisitionVariants([
+      sample('a', spec(0.1), null),
+      sample('b', spec(0.1), null),
+      sample('c', spec(0.2), null),
+      sample('d', null, null),
+    ])
+    expect(v.map((x) => x.sampleIds)).toEqual([['a', 'b'], ['c']])
+  })
+  it('derives the group mode', () => {
+    const doc = newWorkspace()
+    doc.compensations.x = { id: 'x', name: 'x', spec: spec(0.1), origin: 'acquisition' }
+    doc.compensations.y = { id: 'y', name: 'y', spec: spec(0.5), origin: 'manual' }
+    expect(groupMode(doc, [sample('a', spec(0.1), null)])).toBe('none')
+    expect(groupMode(doc, [sample('a', spec(0.1), 'x')])).toBe('acquisition')
+    expect(groupMode(doc, [sample('a', spec(0.1), 'y')])).toBe('edit')
+  })
+  it('filters Height / Area detectors', () => {
+    const d = ['FSC-A', 'FSC-H', 'VL1-A', 'VL1-H', 'Time']
+    expect(visibleDetectors(d, 'both')).toEqual([0, 1, 2, 3, 4])
+    expect(visibleDetectors(d, 'area')).toEqual([0, 2, 4])
+    expect(visibleDetectors(d, 'height')).toEqual([1, 3, 4])
+  })
+  it('names edited matrices by date and group, avoiding clashes', () => {
+    const now = new Date('2026-10-14T10:00:00Z')
+    expect(dateName('Ctrl', [], now)).toBe('2026-10-14 - Ctrl')
+    expect(dateName('Ctrl', ['2026-10-14 - Ctrl'], now)).toBe('2026-10-14 - Ctrl (2)')
+  })
+  it('keys specs stably', () => {
+    expect(specKey(spec(0.1))).toBe(specKey(spec(0.1)))
+    expect(specKey(spec(0.1))).not.toBe(specKey(spec(0.2)))
+  })
+})

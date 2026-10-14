@@ -176,4 +176,25 @@ describe('layouts', () => {
       height: 200,
     })
   })
+
+  it('assignCompensation can create the matrix in the same undo step', () => {
+    const a0 = apply(newWorkspace(), { type: 'addSample', sample: sample('a') })
+    const comp = {
+      id: 'm',
+      name: 'new',
+      spec: { detectors: ['A'], values: [1] },
+      origin: 'manual',
+    } as const
+    const a1 = apply(a0.doc, {
+      type: 'assignCompensation',
+      sampleIds: ['a'],
+      compensationId: 'm',
+      add: comp,
+    })
+    expect(a1.doc.samples.a?.compensationId).toBe('m')
+    expect(a1.doc.compensationOrder).toEqual(['m'])
+    const back = undo(a1.doc, { past: [a0.entry, a1.entry], future: [] })
+    expect(back.doc.compensations.m).toBeUndefined()
+    expect(back.doc.samples.a?.compensationId).toBeNull()
+  })
 })

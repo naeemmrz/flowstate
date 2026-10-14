@@ -1,5 +1,6 @@
 import type { Gate } from '@flowstate/schemas'
 import {
+  DEFAULT_LAYOUT_STYLE,
   type LayoutDoc,
   type LayoutItem,
   type LayoutLabelItem,
@@ -156,6 +157,7 @@ async function renderPlot(
       outW,
       outH,
       size: (it.dotSize ?? style.dotSize) * sc,
+      shape: it.pointShape ?? style.pointShape ?? 'circle',
       color: dotColor(style.colorMap),
     })
   } else {
@@ -182,6 +184,8 @@ async function renderPlot(
         lut: colorMapLut(style.colorMap),
         outW,
         outH,
+        shape: it.pointShape ?? style.pointShape ?? 'circle',
+        sizeMul: (it.dotSize ?? style.dotSize) / DEFAULT_LAYOUT_STYLE.dotSize,
       })
     }
   }
@@ -248,6 +252,7 @@ async function renderOverlay(
     title: titleText || null,
     x: { ...xInfo, label: p0 ? paramLabel(p0) : it.x_dim.param },
     series,
+    legend: it.legend ?? 'inside',
   })
 }
 

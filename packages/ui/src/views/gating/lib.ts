@@ -198,3 +198,14 @@ export function withAxisValues(shape: Shape, axis: 0 | 1, values: number[]): Sha
       return shape
   }
 }
+
+/** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
+export function fittedRange(sample: SampleDoc, d: Dim): [number, number] | null {
+  const p = sample.params.find((q) => q.name === d.param)
+  if (!p || d.transform.type !== 'linear') return null
+  const range = p.range > 0 ? p.range : 262144
+  if (!(p.p99 > 0) || p.p99 >= range * 0.5) return null
+  const hi = p.p99 * 1.25
+  const mag = 10 ** Math.floor(Math.log10(hi))
+  return [Math.min(0, Math.floor((p.p01 * 1.1) / mag) * mag), Math.ceil(hi / mag) * mag]
+}

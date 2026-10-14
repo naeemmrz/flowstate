@@ -13,6 +13,8 @@ interface Props {
   fixedLabel?: string
   onPick: (param: string) => void
   onTransform: (t: TransformSpec, asDefault: boolean) => void
+  /** Respond to the X / Y keyboard shortcuts (only one plot at a time should). */
+  listenKeys?: boolean
 }
 
 type Open = null | 'param' | 'transform'
@@ -33,18 +35,26 @@ function useOutside(ref: RefObject<HTMLElement | null>, on: boolean, close: () =
   }, [ref, on, close])
 }
 
-export function AxisControl({ axis, dim, params, fixedLabel, onPick, onTransform }: Props) {
+export function AxisControl({
+  axis,
+  dim,
+  params,
+  fixedLabel,
+  onPick,
+  onTransform,
+  listenKeys = true,
+}: Props) {
   const [open, setOpen] = useState<Open>(null)
   const [pickerFor, setPickerFor] = useAtom(axisPickerAtom)
   const root = useRef<HTMLDivElement>(null)
   useOutside(root, open !== null, () => setOpen(null))
 
   useEffect(() => {
-    if (pickerFor === axis && !fixedLabel) {
+    if (listenKeys && pickerFor === axis && !fixedLabel) {
       setOpen('param')
       setPickerFor(null)
     }
-  }, [pickerFor, axis, fixedLabel, setPickerFor])
+  }, [listenKeys, pickerFor, axis, fixedLabel, setPickerFor])
 
   const info = params.find((p) => p.name === dim.param)
   const label = fixedLabel ?? (info ? paramLabel(info) : dim.param)

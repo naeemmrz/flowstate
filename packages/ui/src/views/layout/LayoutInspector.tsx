@@ -250,14 +250,27 @@ function PlotEditor({
           ))}
         </select>
       </Field>
-      {item.y_dim !== null && item.plotKind === 'dot' && (
-        <Num
-          label="Dot size"
-          value={item.dotSize ?? layout.style.dotSize}
-          min={0.2}
-          step={0.2}
-          onChange={(v) => patch({ dotSize: Math.max(0.2, v) })}
-        />
+      {item.y_dim !== null && (item.plotKind === 'dot' || item.plotKind === 'density') && (
+        <>
+          <Num
+            label="Point size"
+            value={item.dotSize ?? layout.style.dotSize}
+            min={0.2}
+            step={0.1}
+            onChange={(v) => patch({ dotSize: Math.max(0.2, v) })}
+          />
+          <Field label="Point shape">
+            <select
+              value={item.pointShape ?? layout.style.pointShape ?? 'circle'}
+              onChange={(e) => patch({ pointShape: e.target.value })}
+              aria-label="Point shape"
+              title="Shape of points in dot and density plots"
+            >
+              <option value="circle">Circle</option>
+              <option value="square">Square</option>
+            </select>
+          </Field>
+        </>
       )}
       <Field label="Title">
         <input
@@ -338,6 +351,17 @@ function OverlayEditor({
           aria-label="Title"
           onChange={(e) => patch({ title: e.target.value === '' ? null : e.target.value })}
         />
+      </Field>
+      <Field label="Legend">
+        <select
+          value={item.legend ?? 'inside'}
+          onChange={(e) => patch({ legend: e.target.value })}
+          aria-label="Legend position"
+          title="Show the legend inside the plot or outside it at the top right"
+        >
+          <option value="inside">Inside plot</option>
+          <option value="outside">Outside (top right)</option>
+        </select>
       </Field>
       <h4 className="fs-lay-h">Series</h4>
       {item.series.map((s, i) => (
@@ -693,12 +717,22 @@ function PageSettings({ layout }: { layout: LayoutDoc }) {
           onChange={(v) => setStyle({ gateLabelFont: v })}
         />
         <Num
-          label="Dot size"
+          label="Point size"
           value={s.dotSize}
           min={0.2}
           step={0.1}
           onChange={(v) => setStyle({ dotSize: v })}
         />
+        <Field label="Point shape">
+          <select
+            value={s.pointShape ?? 'circle'}
+            onChange={(e) => setStyle({ pointShape: e.target.value as 'circle' | 'square' })}
+            aria-label="Default point shape"
+          >
+            <option value="circle">Circle</option>
+            <option value="square">Square</option>
+          </select>
+        </Field>
       </div>
       <label className="fs-lay-check">
         <input

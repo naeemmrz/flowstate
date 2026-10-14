@@ -13,6 +13,8 @@ export function PanelResizer({
   label,
   style,
   inline,
+  reset = 280,
+  collapseBelow,
 }: {
   side: 'left' | 'right'
   width: number
@@ -22,10 +24,17 @@ export function PanelResizer({
   label: string
   style?: CSSProperties
   inline?: boolean
+  /** Width restored on double-click. */
+  reset?: number
+  /** Dragging narrower than this collapses the panel to 0. */
+  collapseBelow?: number
 }) {
   const start = useRef({ x: 0, w: 0 })
   const [drag, setDrag] = useState(false)
-  const clamp = (w: number) => Math.min(max, Math.max(min, Math.round(w)))
+  const clamp = (w: number) => {
+    if (collapseBelow !== undefined && w < collapseBelow) return 0
+    return Math.min(max, Math.max(min, Math.round(w)))
+  }
   const down = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     e.preventDefault()
@@ -46,7 +55,7 @@ export function PanelResizer({
       aria-orientation="vertical"
       aria-label={label}
       aria-valuenow={width}
-      aria-valuemin={min}
+      aria-valuemin={collapseBelow !== undefined ? 0 : min}
       aria-valuemax={max}
       tabIndex={0}
       data-tip="Drag to resize · double-click to reset"
@@ -56,7 +65,7 @@ export function PanelResizer({
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      onDoubleClick={() => onChange(clamp(280))}
+      onDoubleClick={() => onChange(clamp(reset))}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10
         const dir = side === 'right' ? -1 : 1

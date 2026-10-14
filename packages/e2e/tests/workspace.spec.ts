@@ -50,7 +50,7 @@ test('compensation and transforms views render for an imported sample', async ({
     timeout: 30_000,
   })
 
-  await page.keyboard.press('5')
+  await page.keyboard.press('3')
   await page.getByRole('button', { name: /New blank matrix/ }).click()
   await expect(page.getByRole('table', { name: 'Spillover matrix' })).toBeVisible()
   await expect(page.getByText('invertible', { exact: true })).toBeVisible()
@@ -91,14 +91,26 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await expect(row).toBeVisible({ timeout: 30_000 })
   await expect(row).toContainText('acquisition')
 
-  await page.keyboard.press('5')
-  await page.getByRole('option', { name: /acquisition/ }).click()
+  await page.keyboard.press('3')
+  await expect(page.getByRole('button', { name: 'Use acquisition matrix' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
   await expect(matrix).toBeVisible()
+  await expect(page.getByLabel('Matrix', { exact: true })).toContainText('Acquisition - ')
   const cell = matrix.getByRole('textbox').nth(1)
   await cell.fill('7.5')
   await expect(cell).toHaveValue('7.5')
+  // the first change forks a dated copy; the acquisition matrix stays in the list untouched
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{4}-\d{2}-\d{2} - /)
   await expect(page.getByText(/changed/)).toContainText('1 changed')
+  await page.getByRole('button', { name: 'Height', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Height', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await expect(page.getByRole('img').first()).toBeVisible({ timeout: 20_000 })
 
   await page.getByRole('button', { name: 'Table editor' }).click()

@@ -1,3 +1,4 @@
+import type { PointShape } from '@flowstate/plot-engine'
 import { atom } from 'jotai'
 
 export type GateTool = 'select' | 'rect' | 'polygon' | 'ellipse' | 'quadrant' | 'range' | 'magnetic'
@@ -15,4 +16,11 @@ export const labelOffsetsAtom = atom<Record<string, [number, number]>>({})
 export const maxPointsAtom = atom(1_000_000)
 /** Dot size in CSS pixels for dot plots. */
 export const dotSizeAtom = atom(1.6)
+/** Marker shape for dot and density plots. */
+export const pointShapeAtom = atom<PointShape>('circle')
+/** The size at which density markers have their default span (dot-size atom value). */
+export const DOT_SIZE_DEFAULT = 1.6
 export const DOT_SIZE_RANGE = { min: 0.6, max: 6, step: 0.4 } as const
+/** Populations picked together (Ctrl/Shift+click in the tree); two or more switch the stage to a plot grid. */
+export const MULTI_ROOT = '__root__'
+export const multiPopsAtom = atom<string[]>([])

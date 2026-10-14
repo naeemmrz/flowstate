@@ -6,8 +6,8 @@ import { useProjectCommands } from '../../project'
 import '../../project/ui.css'
 import { removeSampleFromEngine, useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
-import { collectDroppedFiles, SAMPLE_DRAG_MIME } from './dnd'
-import { runImport } from './importFlow'
+import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
+import { runGroupedImport, runImport } from './importFlow'
 import {
   findDuplicates,
   keywordNames,
@@ -90,8 +90,11 @@ export function WorkspaceView() {
     e.preventDefault()
     setDropping(false)
     if (e.dataTransfer.types.includes(SAMPLE_DRAG_MIME)) return
-    const { fcs, skipped } = await collectDroppedFiles(e.dataTransfer)
-    await doImport(fcs, skipped)
+    const dropped = await collectDroppedGroups(e.dataTransfer)
+    if (dropped.groups.length === 0) return doImport(dropped.loose, dropped.skipped)
+    const { report, groupId: gid } = await runGroupedImport(dropped, groupId ?? DEFAULT_GROUP_ID)
+    setReport(report)
+    if (gid) setGroupId(gid)
   }
 
   const click = (e: React.MouseEvent, id: string) => {

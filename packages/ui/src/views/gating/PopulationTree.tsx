@@ -1,7 +1,14 @@
 import { gateColor } from '@flowstate/plot-engine'
 import type { GateDoc } from '@flowstate/state'
 import { ChevronRight, Trash2 } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type MouseEvent as RMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { childrenOf, fmtCount, fmtPct, treeRows } from './lib'
 
 interface Props {
@@ -13,6 +20,9 @@ interface Props {
   selectedGate: string | null
   /** Population whose events the plot shows (null = all events). */
   viewing: string | null
+  /** Populations picked together; ids, with `__root__` for All events. */
+  multi: readonly string[]
+  onMulti: (ids: string[], clicked?: string) => void
   onSelectRoot: () => void
   onSelectGate: (id: string) => void
   onDrill: (id: string) => void
@@ -36,6 +46,32 @@ export function PopulationTree(p: Props) {
   useEffect(() => {
     if (p.selectedGate) setFocusId(p.selectedGate)
   }, [p.selectedGate])
+
+  const anchor = useRef<string>(ROOT)
+  const viewingId = p.viewing ?? ROOT
+  /** Ctrl/Cmd toggles one population in the set, Shift picks the range from the last click. Returns true when handled. */
+  const multiClick = (e: RMouseEvent, id: string): boolean => {
+    const ctrl = e.ctrlKey || e.metaKey
+    if (!ctrl && !e.shiftKey) {
+      anchor.current = id
+      if (p.multi.length) p.onMulti([])
+      return false
+    }
+    const base = p.multi.length > 0 ? [...p.multi] : [viewingId]
+    let next: string[]
+    if (e.shiftKey) {
+      const a = order.indexOf(anchor.current)
+      const b = order.indexOf(id)
+      const [lo, hi] = a <= b ? [a, b] : [b, a]
+      next = order.slice(Math.max(0, lo), hi + 1)
+    } else {
+      next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id]
+      anchor.current = id
+    }
+    p.onMulti(next.length > 1 ? next : [], id)
+    setFocusId(id)
+    return true
+  }
 
   const toggle = (id: string) =>
     setCollapsed((s) => {
@@ -104,6 +140,7 @@ export function PopulationTree(p: Props) {
     <div
       className="fs-g-tree"
       role="tree"
+      aria-multiselectable="true"
       aria-label="Populations"
       aria-busy={p.pending}
       onKeyDown={onKeyDown}
@@ -112,15 +149,28 @@ export function PopulationTree(p: Props) {
       <div
         role="treeitem"
         aria-level={1}
-        aria-selected={p.selectedGate === null && p.viewing === null}
+        aria-selected={
+          p.multi.length > 0
+            ? p.multi.includes(ROOT)
+            : p.selectedGate === null && p.viewing === null
+        }
         aria-current={p.viewing === null ? 'true' : undefined}
         tabIndex={focusId === ROOT ? 0 : -1}
         ref={(el) => {
           if (el) refs.current.set(ROOT, el)
         }}
         className="fs-g-row fs-g-row-root"
-        data-selected={p.selectedGate === null && p.viewing === null ? '' : undefined}
-        onClick={() => {
+        data-selected={
+          p.multi.length > 0
+            ? p.multi.includes(ROOT)
+              ? ''
+              : undefined
+            : p.selectedGate === null && p.viewing === null
+              ? ''
+              : undefined
+        }
+        onClick={(e) => {
+          if (multiClick(e, ROOT)) return
           setFocusId(ROOT)
           p.onSelectRoot()
         }}
@@ -133,7 +183,7 @@ export function PopulationTree(p: Props) {
       </div>
       {rows.map(({ gate: g, depth }, k) => {
         const kids = childrenOf(p.gates, g.id).length > 0
-        const isSel = p.selectedGate === g.id
+        const isSel = p.multi.length > 0 ? p.multi.includes(g.id) : p.selectedGate === g.id
         const color = g.color ?? gateColor(k)
         return (
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handling lives on the tree container (roving focus)
@@ -154,7 +204,8 @@ export function PopulationTree(p: Props) {
             data-viewing={p.viewing === g.id ? '' : undefined}
             data-testid={`tree-${g.name}`}
             style={{ paddingLeft: 8 + depth * 14 }}
-            onClick={() => {
+            onClick={(e) => {
+              if (multiClick(e, g.id)) return
               setFocusId(g.id)
               p.onSelectGate(g.id)
             }}

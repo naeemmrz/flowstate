@@ -41,7 +41,9 @@ import {
   dotSizeAtom,
   editForSampleAtom,
   type GateTool,
+  MULTI_ROOT,
   maxPointsAtom,
+  multiPopsAtom,
   renamingGateAtom,
   toolAtom,
 } from './atoms'
@@ -51,6 +53,7 @@ import { GateLayer } from './GateLayer'
 import {
   chainGates,
   defaultView,
+  fittedRange,
   gatesOnPlot,
   nextGateName,
   popKey,
@@ -58,6 +61,7 @@ import {
   sameDim,
   sameTransform,
 } from './lib'
+import { MultiPlots } from './MultiPlots'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
 import { StatsStrip } from './StatsStrip'
@@ -117,6 +121,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const setAxisPicker = useSetAtom(axisPickerAtom)
   const [maxPoints, setMaxPoints] = useAtom(maxPointsAtom)
   const [dotSize, setDotSize] = useAtom(dotSizeAtom)
+  const [multiRaw, setMulti] = useAtom(multiPopsAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
 
   const group = doc.groups[sample.groupId] as GroupDoc
@@ -134,21 +139,29 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   )
 
   const pop = selPop && group.gates[selPop] ? selPop : null
+  // Multi-population grid: ids that still exist; fewer than two means the single large plot.
+  const multi = useMemo(
+    () => multiRaw.filter((id) => id === MULTI_ROOT || group.gates[id]),
+    [multiRaw, group.gates],
+  )
+  const multiOn = multi.length > 1
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear once when the body (group) mounts
+  useEffect(() => setMulti([]), [])
+  const onMulti = (ids: string[], clicked?: string) => {
+    setMulti(ids)
+    if (ids.length < 2) return
+    // The plot of the population just clicked becomes the active one.
+    const to = clicked && ids.includes(clicked) ? clicked : (ids[ids.length - 1] ?? MULTI_ROOT)
+    setSelPop(to === MULTI_ROOT ? null : to)
+    setSelGate(null)
+  }
   const view = useMemo(() => resolveView(doc, sample, group, pop), [doc, sample, group, pop])
   const isHist = view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, sample, pop).y ?? view.x
 
   const paramRange = (name: string) => sample.params.find((p) => p.name === name)?.range ?? 262144
   /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
-  const fitted = (d: Dim): [number, number] | null => {
-    const p = sample.params.find((q) => q.name === d.param)
-    if (!p || d.transform.type !== 'linear') return null
-    const range = p.range > 0 ? p.range : 262144
-    if (!(p.p99 > 0) || p.p99 >= range * 0.5) return null
-    const hi = p.p99 * 1.25
-    const mag = 10 ** Math.floor(Math.log10(hi))
-    return [Math.min(0, Math.floor((p.p01 * 1.1) / mag) * mag), Math.ceil(hi / mag) * mag]
-  }
+  const fitted = (d: Dim) => fittedRange(sample, d)
   const xAxis = useAxis(engine, view.x, paramRange(view.x.param), view.xRange ?? fitted(view.x))
   const yAxisReal = useAxis(
     engine,
@@ -742,6 +755,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           tailored={tailored}
           selectedGate={selGate}
           viewing={pop}
+          multi={multi}
+          onMulti={onMulti}
           pending={counts.pending}
           onSelectRoot={selectRoot}
           onSelectGate={selectGate}
@@ -787,72 +802,114 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           dotSize={dotSize}
           onDotSize={setDotSize}
         />
-        <div className="fs-g-plotwrap">
-          {!engineId ? (
-            <div className="fs-empty">
-              <p>{status === 'loading' ? 'Loading sample…' : 'Preparing sample…'}</p>
-            </div>
-          ) : (
-            <PlotSurface
-              x={view.x}
-              y={isHist ? null : yDim}
-              kind={plotKind}
-              xAxis={xAxis}
-              yAxis={yAxis}
-              data={data}
-              busy={busy || counts.pending}
-              error={error}
-              label={`${path} plot`}
-              onBox={onBox}
-              dotSize={dotSize}
-              xControl={
-                <AxisControl
-                  axis="x"
-                  dim={view.x}
-                  params={params}
-                  onPick={(n) => setAxisParam('x', n)}
-                  onTransform={(t, d) => applyTransform('x', t, d)}
-                />
-              }
-              yControl={
-                <AxisControl
-                  axis="y"
-                  dim={yDim}
-                  params={params}
-                  {...(isHist ? { fixedLabel: '% of max' } : {})}
-                  onPick={(n) => setAxisParam('y', n)}
-                  onTransform={(t, d) => applyTransform('y', t, d)}
-                />
-              }
-            >
-              {(m, host) => (
-                <GateLayer
-                  m={m}
-                  host={host}
-                  histogram={isHist}
-                  gates={shownGates}
-                  tailored={tailored}
-                  counts={counts.data?.counts}
-                  total={counts.data?.total}
-                  parentCount={countOf(pop)}
-                  tool={tool}
-                  selectedId={selGate}
-                  renamingId={renaming}
-                  onSelect={(id) => setSelGate(id)}
-                  onDrill={drill}
-                  onCreate={createGate}
-                  onCreateQuad={createQuad}
-                  onEdit={editGates}
-                  onStartRename={(id) => setRenaming(id)}
-                  onRename={renameGate}
-                  onCancelTool={() => setTool('select')}
-                  onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
-                  magnetic={magnetic}
-                />
-              )}
-            </PlotSurface>
-          )}
-        </div>
+        {multiOn && engineId ? (
+          <MultiPlots
+            pops={multi.map((id) => (id === MULTI_ROOT ? null : id))}
+            shared={{
+              engine,
+              engineId,
+              sample,
+              group,
+              compVersion,
+              allGates,
+              engineGates,
+              tailored,
+              counts: counts.data?.counts,
+              total: counts.data?.total,
+              maxPoints,
+              dotSize,
+              tool,
+              selectedGate: selGate,
+              renamingGate: renaming,
+              activePop: pop,
+              seedPop: multi[0] === MULTI_ROOT ? null : (multi[0] ?? null),
+              handlers: {
+                onSelect: (id) => setSelGate(id),
+                onDrill: drill,
+                onCreate: createGate,
+                onCreateQuad: createQuad,
+                onEdit: editGates,
+                onStartRename: (id) => setRenaming(id),
+                onRename: renameGate,
+                onCancelTool: () => setTool('select'),
+                onContextMenu: (id, x, y) => id && setMenu({ id, x, y }),
+                magnetic,
+              },
+              onActivate: (p) => {
+                setSelPop(p)
+                setSelGate(null)
+              },
+              onTransform: applyTransform,
+            }}
+          />
+        ) : (
+          <div className="fs-g-plotwrap">
+            {!engineId ? (
+              <div className="fs-empty">
+                <p>{status === 'loading' ? 'Loading sample…' : 'Preparing sample…'}</p>
+              </div>
+            ) : (
+              <PlotSurface
+                x={view.x}
+                y={isHist ? null : yDim}
+                kind={plotKind}
+                xAxis={xAxis}
+                yAxis={yAxis}
+                data={data}
+                busy={busy || counts.pending}
+                error={error}
+                label={`${path} plot`}
+                onBox={onBox}
+                dotSize={dotSize}
+                xControl={
+                  <AxisControl
+                    axis="x"
+                    dim={view.x}
+                    params={params}
+                    onPick={(n) => setAxisParam('x', n)}
+                    onTransform={(t, d) => applyTransform('x', t, d)}
+                  />
+                }
+                yControl={
+                  <AxisControl
+                    axis="y"
+                    dim={yDim}
+                    params={params}
+                    {...(isHist ? { fixedLabel: '% of max' } : {})}
+                    onPick={(n) => setAxisParam('y', n)}
+                    onTransform={(t, d) => applyTransform('y', t, d)}
+                  />
+                }
+              >
+                {(m, host) => (
+                  <GateLayer
+                    m={m}
+                    host={host}
+                    histogram={isHist}
+                    gates={shownGates}
+                    tailored={tailored}
+                    counts={counts.data?.counts}
+                    total={counts.data?.total}
+                    parentCount={countOf(pop)}
+                    tool={tool}
+                    selectedId={selGate}
+                    renamingId={renaming}
+                    onSelect={(id) => setSelGate(id)}
+                    onDrill={drill}
+                    onCreate={createGate}
+                    onCreateQuad={createQuad}
+                    onEdit={editGates}
+                    onStartRename={(id) => setRenaming(id)}
+                    onRename={renameGate}
+                    onCancelTool={() => setTool('select')}
+                    onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
+                    magnetic={magnetic}
+                  />
+                )}
+              </PlotSurface>
+            )}
+          </div>
+        )}
         <StatsStrip
           engine={engine}
           engineId={engineId}

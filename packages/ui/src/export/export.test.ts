@@ -15,7 +15,7 @@ import { clearRenderCache, type RenderEnv } from './data'
 import type { Rasterizer } from './raster'
 import { renderPage } from './render'
 import { labelTspans } from './svgText'
-import { plotTileSvg, wrapText } from './tile'
+import { overlayTileSvg, plotTileSvg, wrapText } from './tile'
 
 const param = (
   index: number,
@@ -347,5 +347,76 @@ describe('renderPage', () => {
     }
     const { svg } = await renderPage(env, layout, 's1')
     expect(svg).toContain('Sample not loaded')
+  })
+})
+
+describe('plot style options', () => {
+  const style = newLayout('l', 'L', DEFAULT_GROUP_ID).style
+  const lin = { kind: 'linear', min: 0, max: 262144 } as never
+  const bins = new Float32Array(64).fill(1)
+  const spec = (legend: 'inside' | 'outside') => ({
+    w: 300,
+    h: 200,
+    style,
+    title: null,
+    x: { range: [0, 1] as [number, number], ticks: [], label: 'X' },
+    series: [
+      { color: '#E69F00', label: 'Alpha cells', bins },
+      { color: '#0072B2', label: 'Beta cells', bins },
+    ],
+    legend,
+  })
+  const legendX = (svg: string) => {
+    const m = /<text x="([\d.]+)"[^>]*>Alpha cells/.exec(svg)
+    return Number(m?.[1])
+  }
+  it('outside legend sits right of the plot box, inside sits within it', () => {
+    const inside = overlayTileSvg(spec('inside'))
+    const outside = overlayTileSvg(spec('outside'))
+    const boxRight = (svg: string) => {
+      const m = /<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/.exec(svg)
+      return Number(m?.[1]) + Number(m?.[2])
+    }
+    expect(legendX(inside)).toBeLessThan(boxRight(inside))
+    expect(legendX(outside)).toBeGreaterThan(boxRight(outside))
+    expect(boxRight(outside)).toBeLessThan(boxRight(inside)) // plot narrows to make room
+  })
+  it('passes point shape and a scaled marker size to the rasteriser', async () => {
+    const env = makeEnv()
+    const seen: { shape?: string; size?: number; sizeMul?: number }[] = []
+    env.raster = {
+      ...env.raster,
+      async dots(a) {
+        seen.push({ shape: a.shape, size: a.size })
+        return 'data:image/png;base64,D'
+      },
+      async density(a) {
+        seen.push({ shape: a.shape, sizeMul: a.sizeMul })
+        return 'data:image/png;base64,X'
+      },
+    }
+    const layout = newLayout('l', 'L', DEFAULT_GROUP_ID)
+    const mk = (id: string, plotKind: 'dot' | 'density', extra: object) =>
+      item({
+        id,
+        kind: 'plot',
+        sample: null,
+        population: null,
+        x_dim: { param: 'FSC-A', transform: lin },
+        y_dim: { param: 'SSC-A', transform: lin },
+        plotKind,
+        xRange: null,
+        yRange: null,
+        title: null,
+        ...extra,
+      })
+    layout.items = [
+      mk('a', 'dot', { dotSize: 2, pointShape: 'square' }),
+      mk('b', 'density', { dotSize: 1.4 }),
+    ]
+    await renderPage(env, layout, 's1')
+    expect(seen[0]).toEqual({ shape: 'square', size: 2 * env.scale })
+    expect(seen[1]?.shape).toBe('circle')
+    expect(seen[1]?.sizeMul).toBeCloseTo(1.4 / 0.7)
   })
 })

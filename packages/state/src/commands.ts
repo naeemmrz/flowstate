@@ -61,7 +61,13 @@ export type Command =
   | { type: 'addCompensation'; comp: CompDoc }
   | { type: 'updateCompensation'; id: string; spec?: CompSpec; name?: string }
   | { type: 'removeCompensation'; id: string }
-  | { type: 'assignCompensation'; sampleIds: string[]; compensationId: string | null }
+  | {
+      type: 'assignCompensation'
+      sampleIds: string[]
+      compensationId: string | null
+      /** Create this matrix in the same undo step (its id is usually `compensationId`). */
+      add?: CompDoc
+    }
   | { type: 'addStep'; step: StepDoc }
   | { type: 'updateStep'; id: string; summary?: unknown; columns?: string[] }
   | { type: 'removeStep'; id: string }
@@ -236,6 +242,10 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         if (s.compensationId === cmd.id) s.compensationId = null
       break
     case 'assignCompensation':
+      if (cmd.add) {
+        doc.compensations[cmd.add.id] = cmd.add
+        if (!doc.compensationOrder.includes(cmd.add.id)) doc.compensationOrder.push(cmd.add.id)
+      }
       for (const id of cmd.sampleIds) {
         const s = doc.samples[id]
         if (s) s.compensationId = cmd.compensationId

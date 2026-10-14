@@ -170,3 +170,86 @@ export function contourSegments(
   }
   return segs
 }
+
+export type PointShape = 'circle' | 'square'
+
+/** The slice of CanvasRenderingContext2D the marker drawing needs (lets tests pass a recorder). */
+export interface MarkerCtx {
+  fillStyle: string | CanvasGradient | CanvasPattern
+  fillRect(x: number, y: number, w: number, h: number): void
+  beginPath(): void
+  arc(x: number, y: number, r: number, a0: number, a1: number): void
+  moveTo(x: number, y: number): void
+  fill(): void
+}
+
+/** Marker diameter for one density bin, in cell widths, per shape (before the size multiplier). */
+export const DENSITY_MARKER_SPAN: Record<PointShape, number> = { circle: 1.5, square: 1.15 }
+
+/**
+ * Draw each non-empty density bin of an RGBA image (as made by `densityImage`, row 0 at the top)
+ * as a circle or square marker over a w×h area. `sizeMul` scales the marker (1 = default).
+ * Returns the number of markers drawn.
+ */
+export function drawDensityMarkers(
+  ctx: MarkerCtx,
+  img: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  w: number,
+  h: number,
+  shape: PointShape,
+  sizeMul = 1,
+): number {
+  const cw = w / nx
+  const ch = h / ny
+  const span = DENSITY_MARKER_SPAN[shape] * Math.max(0.05, sizeMul)
+  const dw = Math.max(0.5, cw * span)
+  const dh = Math.max(0.5, ch * span)
+  // Low-density markers first so dense cores are drawn on top.
+  const order: { o: number; k: number }[] = []
+  for (let k = 0; k < nx * ny; k++) if ((img[k * 4 + 3] ?? 0) > 0) order.push({ o: k * 4, k })
+  const lum = (o: number) => (img[o] ?? 0) + (img[o + 1] ?? 0) + (img[o + 2] ?? 0)
+  order.sort((a, b) => lum(a.o) - lum(b.o))
+  let last = -1
+  for (const { o, k } of order) {
+    const key = ((img[o] ?? 0) << 16) | ((img[o + 1] ?? 0) << 8) | (img[o + 2] ?? 0)
+    if (key !== last) {
+      ctx.fillStyle = `rgb(${img[o]},${img[o + 1]},${img[o + 2]})`
+      last = key
+    }
+    const cx = ((k % nx) + 0.5) * cw
+    const cy = (Math.floor(k / nx) + 0.5) * ch
+    if (shape === 'square') ctx.fillRect(cx - dw / 2, cy - dh / 2, dw, dh)
+    else {
+      ctx.beginPath()
+      ctx.moveTo(cx + dw / 2, cy)
+      ctx.arc(cx, cy, dw / 2, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  return order.length
+}
+
+/** Fill points (interleaved x,y already in pixels) as circles or squares of the given diameter. */
+export function drawPointMarkers(
+  ctx: MarkerCtx,
+  px: ArrayLike<number>,
+  shape: PointShape,
+  size: number,
+): void {
+  const s = Math.max(0.3, size)
+  if (shape === 'square') {
+    for (let i = 0; i + 1 < px.length; i += 2)
+      ctx.fillRect((px[i] as number) - s / 2, (px[i + 1] as number) - s / 2, s, s)
+    return
+  }
+  ctx.beginPath()
+  for (let i = 0; i + 1 < px.length; i += 2) {
+    const x = px[i] as number
+    const y = px[i + 1] as number
+    ctx.moveTo(x + s / 2, y)
+    ctx.arc(x, y, s / 2, 0, Math.PI * 2)
+  }
+  ctx.fill()
+}

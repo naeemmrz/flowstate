@@ -5,6 +5,7 @@ import {
   BarChart3,
   FlaskConical,
   FolderTree,
+  Info,
   LayoutTemplate,
   Settings,
   Sigma,
@@ -18,9 +19,9 @@ const items: { view: View; label: string; key: string; Icon: ComponentType<{ siz
   [
     { view: 'workspace', label: 'Workspace', key: '1', Icon: FolderTree },
     { view: 'gating', label: 'Gating', key: '2', Icon: Activity },
-    { view: 'layout', label: 'Layout editor', key: '3', Icon: LayoutTemplate },
+    { view: 'compensation', label: 'Compensation & transforms', key: '3', Icon: Sigma },
     { view: 'tables', label: 'Table editor', key: '4', Icon: Table2 },
-    { view: 'compensation', label: 'Compensation & transforms', key: '5', Icon: Sigma },
+    { view: 'layout', label: 'Layout editor', key: '5', Icon: LayoutTemplate },
     { view: 'analysis', label: 'Advanced analysis', key: '6', Icon: FlaskConical },
     { view: 'qc', label: 'QC & CyTOF', key: '7', Icon: BarChart3 },
   ]
@@ -73,6 +74,24 @@ export function Rail() {
             <Tooltip.Portal>
               <Tooltip.Content side="right" className="fs-tooltip" sideOffset={6}>
                 Settings
+              </Tooltip.Content>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger asChild>
+              <button
+                type="button"
+                className="fs-rail-btn"
+                aria-label="About"
+                aria-current={view === 'about' ? 'page' : undefined}
+                onClick={() => setView('about')}
+              >
+                <Info size={20} />
+              </button>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Content side="right" className="fs-tooltip" sideOffset={6}>
+                About
               </Tooltip.Content>
             </Tooltip.Portal>
           </Tooltip.Root>

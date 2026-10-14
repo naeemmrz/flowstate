@@ -1,7 +1,7 @@
 import type { CompSpec } from '@flowstate/schemas'
-import { type CompDoc, useWorkspace } from '@flowstate/state'
 import { useAtom } from 'jotai'
 import { useMemo, useState } from 'react'
+import { type ChannelFilter, visibleDetectors } from './groups'
 import { diffMatrices, fmtPercent, heatBackground, setCell, validateSpillover } from './spillover'
 import { compCellAtom } from './state'
 
@@ -35,26 +35,36 @@ function Cell(props: {
   )
 }
 
-export function MatrixEditor({ comp, reference }: { comp: CompDoc; reference: CompSpec | null }) {
-  const dispatch = useWorkspace((s) => s.dispatch)
+export function MatrixEditor({
+  spec,
+  reference,
+  filter,
+  onChange,
+}: {
+  spec: CompSpec
+  /** Acquisition matrix to highlight differences against. */
+  reference: CompSpec | null
+  filter: ChannelFilter
+  /** Called with the edited matrix and a key that coalesces edits of one cell into one undo step. */
+  onChange: (spec: CompSpec, key: string) => void
+}) {
   const [active, setActive] = useAtom(compCellAtom)
   const [showDiff, setShowDiff] = useState(true)
-  const spec = comp.spec
   const n = spec.detectors.length
+  const shown = useMemo(() => visibleDetectors(spec.detectors, filter), [spec.detectors, filter])
   const validation = useMemo(() => validateSpillover(spec), [spec])
   const diffs = useMemo(() => (reference ? diffMatrices(spec, reference) : []), [spec, reference])
   const diffSet = useMemo(() => new Set(diffs.map((d) => `${d.row}-${d.col}`)), [diffs])
 
   const onKey = (e: React.KeyboardEvent, r: number, c: number) => {
-    const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], Enter: [1, 0] }[e.key as 'ArrowUp'] as
-      | [number, number]
-      | undefined
-    if (!move) return
+    const dir = { ArrowUp: -1, ArrowDown: 1, Enter: 1 }[e.key as 'ArrowUp']
+    if (!dir) return
     e.preventDefault()
-    const el = (e.currentTarget.closest('table') as HTMLElement).querySelector<HTMLInputElement>(
-      `[data-cell="${r + move[0]}-${c + move[1]}"]`,
-    )
-    el?.focus()
+    const next = shown[shown.indexOf(r) + dir]
+    if (next === undefined) return
+    ;(e.currentTarget.closest('table') as HTMLElement)
+      .querySelector<HTMLInputElement>(`[data-cell="${next}-${c}"]`)
+      ?.focus()
   }
 
   return (
@@ -86,9 +96,7 @@ export function MatrixEditor({ comp, reference }: { comp: CompDoc; reference: Co
               <button
                 type="button"
                 className="fsx-btn"
-                onClick={() =>
-                  dispatch({ type: 'updateCompensation', id: comp.id, spec: reference })
-                }
+                onClick={() => onChange(reference, 'reset')}
               >
                 Reset to acquisition
               </button>
@@ -102,50 +110,46 @@ export function MatrixEditor({ comp, reference }: { comp: CompDoc; reference: Co
           <thead>
             <tr>
               <th />
-              {spec.detectors.map((d) => (
-                <th key={d} scope="col">
-                  {d}
+              {shown.map((c) => (
+                <th key={spec.detectors[c]} scope="col">
+                  {spec.detectors[c]}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {spec.detectors.map((rowName, r) => (
-              <tr key={rowName}>
-                <th scope="row">{rowName}</th>
-                {spec.detectors.map((colName, c) => {
-                  const value = spec.values[r * n + c] ?? 0
-                  const diag = r === c
-                  return (
-                    <td
-                      key={colName}
-                      style={{ background: heatBackground(value, diag) }}
-                      data-diff={showDiff && diffSet.has(`${r}-${c}`)}
-                      data-active={active?.row === r && active?.col === c}
-                      onKeyDown={(e) => onKey(e, r, c)}
-                    >
-                      <Cell
-                        value={value}
-                        disabled={diag}
-                        label={`${rowName} into ${colName}, percent`}
-                        cell={`${r}-${c}`}
-                        onFocus={() => setActive({ row: r, col: c })}
-                        onCommit={(v) =>
-                          dispatch(
-                            {
-                              type: 'updateCompensation',
-                              id: comp.id,
-                              spec: setCell(spec, r, c, v),
-                            },
-                            `comp:${comp.id}:${r}:${c}`,
-                          )
-                        }
-                      />
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
+            {shown.map((r) => {
+              const rowName = spec.detectors[r] as string
+              return (
+                <tr key={rowName}>
+                  <th scope="row">{rowName}</th>
+                  {shown.map((c) => {
+                    const colName = spec.detectors[c] as string
+                    const value = spec.values[r * n + c] ?? 0
+                    const diag = r === c
+                    return (
+                      <td
+                        key={colName}
+                        style={{ background: heatBackground(value, diag) }}
+                        data-diff={showDiff && diffSet.has(`${r}-${c}`)}
+                        data-active={active?.row === r && active?.col === c}
+                        onKeyDown={(e) => onKey(e, r, c)}
+                        onClick={() => setActive({ row: r, col: c })}
+                      >
+                        <Cell
+                          value={value}
+                          disabled={diag}
+                          label={`${rowName} into ${colName}, percent`}
+                          cell={`${r}-${c}`}
+                          onFocus={() => setActive({ row: r, col: c })}
+                          onCommit={(v) => onChange(setCell(spec, r, c, v), `cell:${r}:${c}`)}
+                        />
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

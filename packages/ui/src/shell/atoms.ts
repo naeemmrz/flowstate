@@ -10,11 +10,65 @@ export type View =
   | 'analysis'
   | 'qc'
   | 'settings'
+  | 'about'
 export const viewAtom = atom<View>('workspace')
 export const paletteOpenAtom = atom(false)
 export const inspectorOpenAtom = atom(true)
 export const themeAtom = atom<ThemeId>(loadTheme())
-export const inspectorWidthAtom = atom<number>(280)
+const INSPECTOR_KEY = 'fs.panel.inspector'
+const readWidth = (key: string, dflt: number): number => {
+  try {
+    const n = Number(localStorage.getItem(key))
+    return Number.isFinite(n) && n > 0 ? n : dflt
+  } catch {
+    return dflt
+  }
+}
+const baseInspectorW = atom<number>(readWidth(INSPECTOR_KEY, 280))
+/** Right panel width, persisted in localStorage. */
+export const inspectorWidthAtom = atom(
+  (get) => get(baseInspectorW),
+  (_get, set, w: number) => {
+    set(baseInspectorW, w)
+    try {
+      localStorage.setItem(INSPECTOR_KEY, String(w))
+    } catch {
+      /* storage unavailable */
+    }
+  },
+)
+
+/** Default left-panel widths of the views that own a left column. */
+export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
+  workspace: 208,
+  gating: 272,
+  compensation: 236,
+  tables: 220,
+  layout: 220,
+  qc: 240,
+}
+const LEFT_KEY = 'fs.panel.left'
+const readLeft = (): Partial<Record<View, number>> => {
+  try {
+    return JSON.parse(localStorage.getItem(LEFT_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+const baseLeftW = atom<Partial<Record<View, number>>>(readLeft())
+/** Per-view left panel width (0 = collapsed), persisted in localStorage. */
+export const leftWidthsAtom = atom(
+  (get) => get(baseLeftW),
+  (get, set, patch: Partial<Record<View, number>>) => {
+    const next = { ...get(baseLeftW), ...patch }
+    set(baseLeftW, next)
+    try {
+      localStorage.setItem(LEFT_KEY, JSON.stringify(next))
+    } catch {
+      /* storage unavailable */
+    }
+  },
+)
 export const toastAtom = atom<{ id: number; text: string } | null>(null)
 
 /** Ephemeral selection (not saved in the document). */

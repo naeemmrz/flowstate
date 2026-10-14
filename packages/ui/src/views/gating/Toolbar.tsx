@@ -169,13 +169,21 @@ export function Toolbar(p: Props) {
           }}
         />
       </label>
-      <fieldset className="fs-g-seg" aria-label="Dot size" title="Dot size (dot plots)">
+      <fieldset
+        className="fs-g-seg"
+        aria-label="Point size"
+        title="Point size (dot and density plots)"
+      >
         <button
           type="button"
           className="fs-g-toolbtn"
-          aria-label="Smaller dots"
-          title="Smaller dots"
-          disabled={p.disabled || p.kind !== 'dot' || p.dotSize <= DOT_SIZE_RANGE.min}
+          aria-label="Smaller points"
+          title="Smaller points"
+          disabled={
+            p.disabled ||
+            (p.kind !== 'dot' && p.kind !== 'density') ||
+            p.dotSize <= DOT_SIZE_RANGE.min
+          }
           onClick={() => p.onDotSize(Math.max(DOT_SIZE_RANGE.min, p.dotSize - DOT_SIZE_RANGE.step))}
         >
           <Minus size={13} />
@@ -184,9 +192,13 @@ export function Toolbar(p: Props) {
         <button
           type="button"
           className="fs-g-toolbtn"
-          aria-label="Larger dots"
-          title="Larger dots"
-          disabled={p.disabled || p.kind !== 'dot' || p.dotSize >= DOT_SIZE_RANGE.max}
+          aria-label="Larger points"
+          title="Larger points"
+          disabled={
+            p.disabled ||
+            (p.kind !== 'dot' && p.kind !== 'density') ||
+            p.dotSize >= DOT_SIZE_RANGE.max
+          }
           onClick={() => p.onDotSize(Math.min(DOT_SIZE_RANGE.max, p.dotSize + DOT_SIZE_RANGE.step))}
         >
           <Plus size={13} />

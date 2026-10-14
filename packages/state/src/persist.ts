@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openDB } from 'idb'
-import { newWorkspace, type WorkspaceDoc } from './document'
+import { DEFAULT_LAYOUT_STYLE, newWorkspace, type WorkspaceDoc } from './document'
 
 const DB = 'flowstate'
 const db = () =>
@@ -40,7 +40,12 @@ export function migrate(raw: unknown): WorkspaceDoc {
     return {
       ...newWorkspace(),
       ...d,
-      layouts: d.layouts ?? {},
+      layouts: Object.fromEntries(
+        Object.entries(d.layouts ?? {}).map(([k, l]) => [
+          k,
+          { ...l, style: { ...DEFAULT_LAYOUT_STYLE, ...l.style } },
+        ]),
+      ),
       layoutOrder: d.layoutOrder ?? [],
       steps: d.steps ?? {},
       stepOrder: d.stepOrder ?? [],

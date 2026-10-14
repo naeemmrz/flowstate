@@ -1,7 +1,7 @@
 /* Gating view. Uses only tokens from design-system/tokens.css. */
 .fs-g-root {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: var(--fs-left-w, 272px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -162,10 +162,20 @@ fieldset.fs-g-swatches {
 }
 .fs-g-samplename {
   padding: 0 8px;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* the full file name, wrapping rather than truncating */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.fs-g-samplebtn .fs-g-rowname {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.fs-g-samplebtn {
+  height: auto;
+  min-height: var(--fs-row);
+  padding-block: 3px;
 }
 
 /* plot */
@@ -713,4 +723,61 @@ fieldset.fs-g-swatches {
   stroke: var(--fs-accent);
   stroke-dasharray: 4 3;
   pointer-events: none;
+}
+
+.fs-g-insp-h {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fs-fg-muted);
+}
+
+/* multi-population grid */
+.fs-g-multiwrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--fs-bg-elev);
+}
+.fs-g-multi {
+  position: absolute;
+  inset: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* two rows fill the stage; further rows scroll */
+  grid-auto-rows: calc(50% - 4px);
+  gap: 8px;
+}
+.fs-g-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  overflow: hidden;
+}
+.fs-g-cell[data-active] {
+  border-color: var(--fs-accent);
+}
+.fs-g-cellhead {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--fs-border);
+}
+.fs-g-cellname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-g-cell > .fs-g-plot {
+  flex: 1;
 }

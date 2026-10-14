@@ -270,11 +270,22 @@ export interface OverlayTileSpec {
   title: string | null
   x: AxisSpec
   series: OverlaySeriesSpec[]
+  legend?: 'inside' | 'outside'
 }
 
 /** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
+/** Width reserved right of the plot for an outside legend. */
+export function legendReserve(p: Pick<OverlayTileSpec, 'w' | 'style' | 'series'>): number {
+  const fs = p.style.tickFont
+  const longest = Math.max(0, ...p.series.map((s) => s.label.length))
+  return Math.min(p.w * 0.45, longest * fs * 0.52 + 30)
+}
+
 export function overlayTileSvg(p: OverlayTileSpec): string {
-  const box = plotBoxOf(p.w, p.h, p.style, !!p.title)
+  const outside = p.legend === 'outside' && p.series.length >= 2
+  const reserve = outside ? legendReserve(p) : 0
+  const full = plotBoxOf(p.w, p.h, p.style, !!p.title)
+  const box = { ...full, w: Math.max(20, full.w - reserve) }
   const m = makeMapper(box, p.x.range, HIST_AXIS_SPEC.range)
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
@@ -291,11 +302,16 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   if (p.series.length >= 2) {
     const fs = p.style.tickFont
     let y = box.y + 6 + fs
-    const x = box.x + box.w - 6
+    // Inside: right-aligned in the box. Outside: left-aligned just right of the box, top aligned.
+    const x = outside ? box.x + box.w + 8 : box.x + box.w - 6
     for (const s of p.series) {
       out.push(
-        `<line x1="${n2(x - 16)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x - 4)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`,
-        text(x - 20, y, s.label, fs, { anchor: 'end' }),
+        outside
+          ? `<line x1="${n2(x)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x + 12)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`
+          : `<line x1="${n2(x - 16)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x - 4)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`,
+        outside
+          ? text(x + 16, y, s.label, fs, { anchor: 'start' })
+          : text(x - 20, y, s.label, fs, { anchor: 'end' }),
       )
       y += fs * 1.35
     }

@@ -1,6 +1,6 @@
 .fsx-comp {
   display: grid;
-  grid-template-columns: 236px 1fr;
+  grid-template-columns: var(--fs-left-w, 236px) 1fr;
   height: 100%;
   min-height: 0;
 }
@@ -172,4 +172,48 @@
   border: 1px solid var(--fs-border-strong);
   border-radius: var(--fs-radius);
   padding: 6px;
+}
+.fsx-comp-col {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.fsx-modes {
+  display: inline-flex;
+  gap: 2px;
+  background: var(--fs-bg-sunken);
+  padding: 2px;
+  border-radius: var(--fs-radius);
+}
+.fsx-mode {
+  border: 0;
+  background: transparent;
+}
+.fsx-mode[aria-pressed="true"] {
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+.fsx-comp-help {
+  margin: 6px 0 0;
+  max-width: 640px;
+}
+.fsx-comp-bar {
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+}
+.fsx-comp-split {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fsx-comp-split > :first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+.fsx-comp-plot {
+  flex: 0 0 auto;
 }

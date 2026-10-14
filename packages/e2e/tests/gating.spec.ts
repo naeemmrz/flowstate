@@ -216,4 +216,43 @@ test.describe('gating', () => {
     expect(await page.locator('circle.fs-g-handle').count()).toBeGreaterThan(30)
     expect(errors).toEqual([])
   })
+  test('ctrl/shift-click in the tree switches to a plot grid; a plain click returns to one plot', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    const draw = async (fx0: number, fy0: number, fx1: number, fy1: number) => {
+      await page.getByTestId('tool-rect').click()
+      const a = await at(page, fx0, fy0)
+      const b = await at(page, fx1, fy1)
+      await page.mouse.move(a.x, a.y)
+      await page.mouse.down()
+      await page.mouse.move(b.x, b.y, { steps: 8 })
+      await page.mouse.up()
+      await page.keyboard.press('Enter')
+    }
+    await draw(0.27, 0.1, 0.52, 0.26)
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    await draw(0.6, 0.4, 0.9, 0.8)
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    await expect(page.getByTestId('gating-multi')).toHaveCount(0)
+
+    // Ctrl+click adds populations: the stage becomes a grid with one plot per selection.
+    await page.getByTestId('tree-Gate 1').click({ modifiers: ['Control'] })
+    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+    await page.getByTestId('tree-Gate 2').click({ modifiers: ['Control'] })
+    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(3)
+    // Ctrl+click again removes one.
+    await page.getByTestId('tree-Gate 2').click({ modifiers: ['Control'] })
+    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+
+    // Shift+click selects the whole range from the last click.
+    await page.getByTestId('tree-Gate 1').click({ modifiers: ['Control'] })
+    await page.getByTestId('tree-Gate 2').click({ modifiers: ['Shift'] })
+    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+
+    // A plain click goes back to the single large plot.
+    await page.getByTestId('tree-Gate 1').click()
+    await expect(page.getByTestId('gating-multi')).toHaveCount(0)
+    await expect(page.getByTestId('gate-hitarea')).toBeVisible()
+  })
 })
