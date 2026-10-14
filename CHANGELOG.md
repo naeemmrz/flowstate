@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Point style: circle/square markers with a size control that now works (density plots draw markers); overlay legend inside/outside.
+- Gating: full file names in the toolbar; Ctrl/Shift-select populations for a scrollable 2x2 plot grid.
+- Compensation redesigned: per-group acquisition matrices, Use acquisition / None / Edit modes, pair plot for the selected cell, Height/Area toggle, automatic "{date} - {group}" copy on first edit.
+- Dropping a folder creates a group named after it.
+- Rail order: Workspace, Gating, Compensation, Tables, Layout, Analysis, QC; draggable dividers between panels; themed scrollbars.
+- About page with credits and update check; native browser context menu suppressed.
+- Release built locally (Windows installer cross-compiled; web zip). macOS and Linux installers are not part of this release.
+
 ## 0.2.0
 
 - Five colour themes (Dark default, Light, Midnight, Paper, High contrast) with plot colours tuned per theme.

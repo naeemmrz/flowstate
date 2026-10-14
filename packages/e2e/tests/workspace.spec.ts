@@ -108,7 +108,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await expect(cell).toHaveValue('7.5')
   // the first change forks a dated copy; the acquisition matrix stays in the list untouched
   await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{4}-\d{2}-\d{2} - /)
-  await expect(page.getByText(/changed/)).toContainText('1 changed')
+  await expect(page.getByText('1 changed', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Height', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Height', exact: true })).toHaveAttribute(
     'aria-pressed',

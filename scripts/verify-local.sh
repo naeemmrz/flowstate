@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Local stand-in for CI: Rust fmt/clippy/tests, web lint/typecheck/unit tests/build. Run inside a Slurm allocation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source env.sh >/dev/null 2>&1; unset GH_CONFIG_DIR
+export CARGO_NET_OFFLINE=true RAYON_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
+cargo fmt --all --check
+cargo clippy --workspace --exclude flowstate-desktop --all-targets -- -D warnings
+cargo nextest run --workspace --exclude flowstate-desktop
+pnpm exec biome check packages apps
+pnpm exec tsc -b
+pnpm --filter "./packages/**" --filter "!@flowstate/e2e" -r --if-present test
+pnpm --filter @flowstate/web build

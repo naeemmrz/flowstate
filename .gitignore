@@ -39,3 +39,4 @@ packages/engine/wasm/
 dist-types/
 demo/out/
 demo/tour/
+dist-release/
