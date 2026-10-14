@@ -22,10 +22,10 @@ export function AboutView() {
         Version <strong data-testid="app-version">{APP_VERSION}</strong>
       </p>
       <p>
-        Flow cytometry analysis for conventional and mass cytometry: gating, compensation,
-        statistics, layouts, dimensionality reduction, clustering, QC and FlowJo workspace import.
-        The compute engine is written in Rust and runs in the browser (WebAssembly) and on the
-        desktop.
+        A modern, open-access tool for analysing and visualising flow cytometry data, from
+        conventional fluorescence to mass cytometry: gating, compensation, statistics, figures,
+        dimensionality reduction, clustering and QC. Runs on Windows, macOS and Linux, and in the
+        browser; your data stay on your computer.
       </p>
       <h3>Credits</h3>
       <p>

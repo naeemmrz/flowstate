@@ -1,6 +1,6 @@
 [package]
 name = "flowstate-transform"
-description = "Display/scale transforms: linear, log, logicle, FlowJo biex, arcsinh, hyperlog"
+description = "Display/scale transforms: linear, log, logicle, biexponential, arcsinh, hyperlog"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

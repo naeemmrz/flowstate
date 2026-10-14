@@ -1,6 +1,6 @@
 [package]
 name = "flowstate-desktop"
-description = "FlowState desktop app (Tauri v2). Built in CI only; needs webkit2gtk on Linux."
+description = "FlowState desktop app (Tauri v2) for Windows, macOS and Linux; needs webkit2gtk on Linux."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

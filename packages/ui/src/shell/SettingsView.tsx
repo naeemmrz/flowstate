@@ -229,7 +229,7 @@ export function SettingsView() {
             onChange={(e) => update({ fluorTransform: e.target.value as FluorTransform })}
           >
             <option value="logicle">Logicle</option>
-            <option value="biex">Biexponential (FlowJo)</option>
+            <option value="biex">Biexponential</option>
             <option value="asinh">Arcsinh</option>
             <option value="log">Log</option>
           </select>

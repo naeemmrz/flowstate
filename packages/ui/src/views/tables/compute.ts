@@ -185,7 +185,7 @@ export function serializeTable(
   return `${[header, ...rows.map((r) => join([r.sample.name, ...r.cells]))].join('\r\n')}\r\n`
 }
 
-/** Counts and % of parent for every gate, FlowJo "population statistics" style. */
+/** Counts and % of parent for every gate. */
 export function templateCountsAndParent(
   gates: Record<string, GateDoc>,
   order: string[],

@@ -1,6 +1,6 @@
 # Architecture
 
-See the full plan for rationale. In one paragraph: a column-major f32 `EventFrame` lives in the
+In one paragraph: a column-major f32 `EventFrame` lives in the
 Rust core; `flowstate-core` is the only public API; `flowstate-wasm` (browser, inside a Worker)
 and the Tauri app (desktop, native) are thin transports; the TypeScript UI talks to one `Engine`
 interface and never knows which transport it has. The saved document is an immutable

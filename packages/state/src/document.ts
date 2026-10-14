@@ -14,7 +14,7 @@ export const DEFAULT_GROUP_ID = 'all-samples'
 
 export type PlotKind = 'density' | 'contour' | 'dot' | 'histogram'
 
-/** Axes and style remembered per population (FlowJo: the plot you see when you open that population). */
+/** Axes and style remembered per population: the plot you see when you open that population. */
 export interface PlotView {
   x: Dim
   y: Dim | null
@@ -35,7 +35,7 @@ export interface GroupDoc {
   gates: Record<string, GateDoc>
   gateOrder: string[]
   views: Record<string, PlotView>
-  /** Per-sample geometry that overrides the group gate (FlowJo "tailored" gates). */
+  /** Per-sample geometry that overrides the group gate ("tailored" gates). */
   tailored: Record<string, Record<string, Shape>>
 }
 

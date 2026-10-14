@@ -115,7 +115,7 @@ export const TRANSFORM_LABELS: Record<TransformSpec['type'], string> = {
   linear: 'Linear',
   log: 'Log',
   logicle: 'Logicle',
-  biex: 'Biexponential (FlowJo)',
+  biex: 'Biexponential',
   asinh: 'Arcsinh',
 }
 

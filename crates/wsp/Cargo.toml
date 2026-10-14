@@ -1,6 +1,6 @@
 [package]
 name = "flowstate-wsp"
-description = "FlowJo .wsp and GatingML 2.0 import into the FlowState engine gate/transform model"
+description = "Workspace import (FlowJo .wsp and Gating-ML 2.0) into the FlowState gate and transform model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

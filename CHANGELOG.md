@@ -44,7 +44,7 @@
 First functional release.
 
 - FCS reading (2.0/3.0/3.1; integer, float, double; all byte orders; `$PnE`/`$PnG`) and writing; CSV export.
-- Transforms: linear, log, logicle, FlowJo biexponential, arcsinh.
+- Transforms: linear, log, logicle, biexponential, arcsinh.
 - Compensation: matrix editor, CSV import/export, auto-compensation from single stains.
 - Gating: rectangle, polygon, ellipse, quadrant, range and boolean gates; population tree with live counts;
   group gates with per-sample tailoring; undo/redo; density, contour, dot and histogram plots.

@@ -1,7 +1,7 @@
 import type { Gate, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import type { GateDoc, WorkspaceDoc } from './document'
 
-/** FlowJo-like defaults: scatter/time linear, fluorescence logicle, mass cytometry arcsinh(5). */
+/** Built-in scales: scatter/time linear, fluorescence logicle, mass cytometry arcsinh(5). New imports use the preferred scales from Settings. */
 export function defaultTransform(p: ParamInfo): TransformSpec {
   const range = p.range > 0 ? p.range : 262144
   switch (p.kind) {

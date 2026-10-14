@@ -5,7 +5,7 @@ export const TRANSFORM_TYPES: { type: TransformType; label: string }[] = [
   { type: 'linear', label: 'Linear' },
   { type: 'log', label: 'Log' },
   { type: 'logicle', label: 'Logicle' },
-  { type: 'biex', label: 'Biexponential (FlowJo)' },
+  { type: 'biex', label: 'Biexponential' },
   { type: 'asinh', label: 'Arcsinh' },
 ]
 
@@ -71,7 +71,7 @@ const isColour = (p: ParamInfo) => p.kind === 'fluor' || p.kind === 'mass'
 export const PRESETS: Preset[] = [
   {
     id: 'biex',
-    label: 'FlowJo default biex',
+    label: 'Biexponential (standard)',
     make: (p) => (isColour(p) ? defaultSpecFor('biex', paramRange(p)) : null),
   },
   {

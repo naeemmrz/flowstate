@@ -27,7 +27,7 @@ const CIVIDIS: Stops = [
   '#e4cf5b',
   '#ffea46',
 ]
-/** FlowJo's legacy blue-to-red pseudocolour ramp. */
+/** Classic blue-to-red pseudocolour ramp. */
 const RAINBOW: Stops = [
   '#1a1aa6',
   '#1f5bff',
