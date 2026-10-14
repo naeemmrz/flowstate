@@ -383,7 +383,11 @@ describe('plot style options', () => {
   })
   it('passes point shape and a scaled marker size to the rasteriser', async () => {
     const env = makeEnv()
-    const seen: { shape?: string; size?: number; sizeMul?: number }[] = []
+    const seen: {
+      shape?: string | undefined
+      size?: number | undefined
+      sizeMul?: number | undefined
+    }[] = []
     env.raster = {
       ...env.raster,
       async dots(a) {
