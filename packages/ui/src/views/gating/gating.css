@@ -1197,3 +1197,107 @@ fieldset.fs-g-swatches {
     padding: 0 5px;
   }
 }
+
+/* actions under the population tree */
+.fs-g-sideactions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* gating presets: save / apply dialogs */
+.fs-preset {
+  display: grid;
+  gap: 10px;
+  min-width: min(560px, 100%);
+}
+.fs-preset .fs-hint {
+  margin: 0;
+}
+.fs-preset-name {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+.fs-preset .fs-preset-name > span {
+  color: var(--fs-fg-muted);
+}
+.fs-preset-name input,
+.fs-preset-name select,
+.fs-preset-table input,
+.fs-preset-table select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 4px;
+  background: var(--fs-bg);
+  color: var(--fs-fg);
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+}
+.fs-preset-table select[aria-invalid="true"] {
+  border-color: var(--fs-danger);
+}
+.fs-preset-scope {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.fs-preset-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.fs-preset-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--fs-fg-muted);
+  padding: 2px 6px 4px 0;
+  border-bottom: 1px solid var(--fs-border);
+}
+.fs-preset-table td {
+  padding: 3px 6px 3px 0;
+  vertical-align: middle;
+}
+.fs-preset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fs-preset-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+}
+.fs-preset-list li[aria-current="true"] {
+  background: var(--fs-accent-soft);
+}
+.fs-preset-list label {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.fs-preset-title {
+  font-weight: 500;
+}
+.fs-preset-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}

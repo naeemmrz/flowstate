@@ -6,7 +6,8 @@ import { axisValues, FAR, isFar, withAxisValues } from './lib'
 /**
  * Re-express one axis of a shape from one transform to another through raw values, so the gate keeps
  * selecting (approximately, for polygon edges) the same events. Ellipses become polygons because an
- * ellipse is not closed under a non-affine change of scale.
+ * ellipse is not closed under a non-affine change of scale. `factor` scales the raw values on the way
+ * (a gate moved to data acquired at a different voltage or brightness).
  */
 export async function reexpressShape(
   engine: Engine,
@@ -14,6 +15,7 @@ export async function reexpressShape(
   axis: 0 | 1,
   from: TransformSpec,
   to: TransformSpec,
+  factor = 1,
 ): Promise<Shape> {
   const base = shape.kind === 'ellipse' ? (toPolygon(shape) ?? shape) : shape
   const values = axisValues(base, axis)
@@ -21,7 +23,7 @@ export async function reexpressShape(
   // Polygon vertices beyond the axis (±FAR) stay beyond it on any scale.
   const near = values.filter((v) => !isFar(v))
   const raw = await engine.convert(from, near, true)
-  const conv = await engine.convert(to, raw, false)
+  const conv = await engine.convert(to, factor === 1 ? raw : raw.map((v) => v * factor), false)
   if (conv.some((v) => !Number.isFinite(v))) {
     throw new Error('Some gate coordinates cannot be expressed on the new scale')
   }

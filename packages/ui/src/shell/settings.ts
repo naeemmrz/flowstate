@@ -47,7 +47,7 @@ interface SettingsStore extends Settings {
   reset: () => void
 }
 
-const safeStorage = createJSONStorage(() => {
+export const safeStorage = createJSONStorage(() => {
   try {
     return localStorage
   } catch {

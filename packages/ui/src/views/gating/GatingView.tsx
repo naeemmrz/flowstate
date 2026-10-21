@@ -24,6 +24,8 @@ import {
 } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
+  BookmarkPlus,
+  BookOpen,
   ClipboardCopy,
   ClipboardPaste,
   Combine,
@@ -89,6 +91,7 @@ import { MultiPlots } from './MultiPlots'
 import { NewGateDialog } from './NewGateDialog'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
+import { ApplyPresetDialog, SavePresetDialog } from './PresetDialogs'
 import {
   fitSamplesOf,
   fitsAxis,
@@ -98,6 +101,7 @@ import {
   useFitSamples,
   usePopFit,
 } from './popFit'
+import type { AppliedPreset, GatingPreset } from './presets'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
 import {
@@ -182,6 +186,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const [multiRaw, setMulti] = useAtom(multiPopsAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const [coordsOpen, setCoordsOpen] = useState(false)
+  const [presetDialog, setPresetDialog] = useState<'save' | 'apply' | null>(null)
 
   const group = doc.groups[sample.groupId] as GroupDoc
   const engineId = useRuntime((s) => s.engineIds[sample.id])
@@ -532,6 +537,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     say(
       `Pasted ${gates[0].name}${gates.length > 1 ? ` and ${gates.length - 1} child gates` : ''} into ${where}`,
     )
+  }
+  const applyPresetGates = (r: AppliedPreset, p: GatingPreset) => {
+    const g = S.current.group
+    const key = `preset-${p.id}-${Date.now()}`
+    dispatch({ type: 'addGates', groupId: g.id, gates: r.gates }, key, {
+      label: `Apply gating preset ${p.name}`,
+    })
+    for (const [k, view] of Object.entries(r.views))
+      dispatch({ type: 'setView', groupId: g.id, popKey: k, view }, key)
+    say(`Added ${r.gates.length} gate${r.gates.length === 1 ? '' : 's'} from “${p.name}”`)
   }
   const reparent = (id: string, parent: string | null) => {
     const g = group.gates[id]
@@ -1113,6 +1128,19 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         },
       },
       {
+        id: 'gating.savePreset',
+        title: 'Save gating strategy as a preset…',
+        group: 'Gating',
+        when: () => Object.keys(S.current.group.gates).length > 0,
+        run: () => setPresetDialog('save'),
+      },
+      {
+        id: 'gating.applyPreset',
+        title: 'Apply gating preset…',
+        group: 'Gating',
+        run: () => setPresetDialog('apply'),
+      },
+      {
         id: 'gating.newGateCoords',
         title: 'New gate from coordinates…',
         group: 'Gating',
@@ -1203,16 +1231,38 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             onCancel={() => setBoolFor(null)}
           />
         ) : (
-          allGates.length > 0 && (
+          <div className="fs-g-sideactions">
+            {allGates.length > 0 && (
+              <button
+                type="button"
+                className="fs-g-textbtn fs-g-boolbtn"
+                title="Make a boolean gate (AND / OR / NOT) from populations"
+                onClick={() => setBoolFor(selGate ? [selGate] : [])}
+              >
+                <Combine size={13} /> Combine populations…
+              </button>
+            )}
+            {allGates.length > 0 && (
+              <button
+                type="button"
+                className="fs-g-textbtn fs-g-boolbtn"
+                title="Save these gates as a preset to apply to other experiments"
+                data-testid="preset-save-open"
+                onClick={() => setPresetDialog('save')}
+              >
+                <BookmarkPlus size={13} /> Save gating strategy…
+              </button>
+            )}
             <button
               type="button"
               className="fs-g-textbtn fs-g-boolbtn"
-              title="Make a boolean gate (AND / OR / NOT) from populations"
-              onClick={() => setBoolFor(selGate ? [selGate] : [])}
+              title="Add the gates of a saved gating strategy, matched to this experiment's channels"
+              data-testid="preset-apply-open"
+              onClick={() => setPresetDialog('apply')}
             >
-              <Combine size={13} /> Combine populations…
+              <BookOpen size={13} /> Apply gating preset…
             </button>
-          )
+          </div>
         )}
         {counts.error && <p className="fs-g-error fs-g-sideerr">{counts.error}</p>}
       </aside>
@@ -1374,6 +1424,35 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           y={menu.y}
           items={menuItems(menu.id)}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {presetDialog === 'save' && (
+        <SavePresetDialog
+          engine={engine}
+          engineId={engineId ?? null}
+          doc={doc}
+          sample={sample}
+          group={group}
+          selGate={selGate && group.gates[selGate] ? selGate : null}
+          onSaved={(p) => {
+            setPresetDialog(null)
+            say(
+              `Saved the gating strategy “${p.name}” (${p.gates.length} gate${p.gates.length === 1 ? '' : 's'})`,
+            )
+          }}
+          onClose={() => setPresetDialog(null)}
+        />
+      )}
+      {presetDialog === 'apply' && (
+        <ApplyPresetDialog
+          engine={engine}
+          engineId={engineId ?? null}
+          doc={doc}
+          sample={sample}
+          group={group}
+          initialParent={pop && group.gates[pop] ? pop : null}
+          onApply={applyPresetGates}
+          onClose={() => setPresetDialog(null)}
         />
       )}
       {coordsOpen && (

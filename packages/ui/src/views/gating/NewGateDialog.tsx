@@ -1,7 +1,7 @@
 import type { Engine } from '@flowstate/engine'
 import { ellipseFromDrag, rangeFromDrag, rectFromDrag } from '@flowstate/plot-engine'
 import type { Dim, Shape } from '@flowstate/schemas'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Modal } from '../../design-system/components'
 import { parseNumber } from './lib'
 
@@ -26,8 +26,19 @@ export function NewGateDialog({
   const [v, setV] = useState({ x0: '', x1: '', y0: '', y1: '' })
   const [err, setErr] = useState<string | null>(null)
   const needY = kind !== 'range'
+  // Enter pressed again while the values are converted must not create a second gate.
+  const busy = useRef(false)
 
   const submit = async () => {
+    if (busy.current) return
+    busy.current = true
+    try {
+      await create()
+    } finally {
+      busy.current = false
+    }
+  }
+  const create = async () => {
     const n = (s: string) => parseNumber(s) ?? Number.NaN
     const raw = [n(v.x0), n(v.x1), n(v.y0), n(v.y1)]
     if (!raw.slice(0, needY ? 4 : 2).every(Number.isFinite))

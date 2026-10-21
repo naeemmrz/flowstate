@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+Gating presets
+- "Save gating strategy…" under the population tree saves the gates as a named preset (for example "Tregs"), kept in the app so it can be used in any project. Each channel is saved with the marker it measures (named from the file's stain names, editable).
+- "Apply gating preset…" adds a preset's gates to the current group: each marker is matched to a channel of this experiment by stain name (with common aliases such as Live/Dead dyes, IL2RA for CD25), and any match can be changed or left out. Gates are moved to follow voltage or brightness differences, estimated per channel on the current sample, with a report of what moved; one undo removes it all.
+- Presets can be exported to a file and imported, to share them or move them between computers.
+- "New gate from coordinates" no longer creates the gate twice when Enter is pressed while it is being made.
+
 ## 0.6.2
 
 Correctness
