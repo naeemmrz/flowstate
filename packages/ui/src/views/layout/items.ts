@@ -119,7 +119,7 @@ export const textItem = (at: { x: number; y: number }, text = 'Text'): LayoutTex
   h: 28,
   text,
   fontSize: 14,
-  bold: true,
+  bold: false,
   color: '#111111',
   align: 'left',
 })

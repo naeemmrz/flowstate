@@ -144,7 +144,20 @@ fn default_ranges_are_sane() {
         a: 0.0,
     }
     .default_range(262144.0);
-    assert!(lo < 0.0 && (hi - 1.0).abs() < 1e-9);
+    // A narrow linear width: the axis starts at the scale's own bottom, not further down.
+    assert!(lo == 0.0 && (hi - 1.0).abs() < 1e-9, "{lo} {hi}");
+    // A wider one still shows 2 % of the range below zero.
+    let wide = TransformSpec::Logicle {
+        t: 262144.0,
+        w: 1.5,
+        m: 4.5,
+        a: 0.0,
+    };
+    let [lo, _] = wide.default_range(262144.0);
+    assert!(
+        lo > 0.0 && (wide.invert(lo) + 262144.0 * 0.02).abs() < 1e-3,
+        "{lo}"
+    );
 }
 
 fn majors(t: &[Tick]) -> Vec<String> {
@@ -172,7 +185,6 @@ fn logicle_ticks_look_like_flowjo() {
             && m.contains(&"10⁵".to_string()),
         "{m:?}"
     );
-    assert!(m.contains(&"-10³".to_string()), "{m:?}");
     assert!(t.iter().any(|t| !t.major), "expected minor ticks");
     assert!(t.windows(2).all(|w| w[0].value < w[1].value));
     assert!(

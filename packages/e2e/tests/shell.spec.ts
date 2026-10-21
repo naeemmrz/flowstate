@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('shell renders, palette opens, Rust engine answers', async ({ page }) => {
+test('shell renders, engine starts, palette runs a command', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible()
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
@@ -8,9 +8,9 @@ test('shell renders, palette opens, Rust engine answers', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+k')
   const palette = page.getByRole('dialog', { name: 'Command palette' })
   await expect(palette).toBeVisible()
-  await page.keyboard.type('say hello')
+  await page.keyboard.type('open settings')
   await page.keyboard.press('Enter')
-  await expect(page.getByTestId('toast')).toContainText('Hello, FlowState!')
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
 })
 
 test('About is reachable from every view at a small window size; settings persist', async ({

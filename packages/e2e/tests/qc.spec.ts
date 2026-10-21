@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
@@ -99,8 +100,63 @@ test('QC settings are validated inline and the QC tab owns its messages', async 
     (await file.path()) as string,
     'utf8',
   )
-  expect(text.split('\n')[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin')
+  expect(text.split('\n')[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin,channel')
   expect(text).toContain('summary,demo_pbmc')
   await page.screenshot({ path: shots('qc_report.png'), fullPage: true })
+  expect(errors).toEqual([])
+})
+
+const donors = [1, 2, 3, 4].map((i) =>
+  path.resolve(import.meta.dirname, `../../../demo/beta/data/panel_donor${i}.fcs`),
+)
+
+test('signal drift: no false positives on stable panels', async ({ page }) => {
+  test.skip(!donors.every((f) => existsSync(f)), 'demo/beta/data panel donors not generated')
+  test.setTimeout(300_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles(donors)
+  for (const i of [1, 2, 3, 4])
+    await expect(page.getByText(`panel_donor${i}`).first()).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: /^QC (group|all) \(4\)/ }).click()
+  for (const i of [1, 2, 3, 4]) {
+    await page
+      .getByRole('button', { name: new RegExp(`panel_donor${i}`) })
+      .first()
+      .click()
+    const card = page.getByTestId('qc-report').locator('.fsq-card', { hasText: 'Signal drift' })
+    await expect(card.locator('.fsq-card-v')).toHaveText('0', { timeout: 120_000 })
+    await expect(page.getByTestId('qc-drift-channels')).toHaveCount(0)
+  }
+  await page.screenshot({ path: shots('qc_drift_donors.png'), fullPage: true })
+  expect(errors).toEqual([])
+})
+
+test('debarcoding kept anyway stays marked as low confidence', async ({ page }) => {
+  const errors: string[] = []
+  await openQc(page, errors)
+  await page.getByRole('tab', { name: /CyTOF tools/ }).click()
+  await page.getByRole('tab', { name: 'Debarcoding' }).click()
+  const boxes = page.getByRole('group', { name: 'Barcode channels' }).getByRole('checkbox')
+  for (let i = 0; i < 6; i++) await boxes.nth(i).check()
+  await page.getByRole('button', { name: /^Debarcode demo_pbmc/ }).click()
+  await page
+    .getByRole('alertdialog', { name: 'Check barcode channels' })
+    .getByRole('button', { name: 'Debarcode anyway' })
+    .click()
+  const banner = page.getByTestId('debarcode-low-confidence')
+  await expect(banner).toBeVisible({ timeout: 60_000 })
+  await expect(banner).toContainText('Low confidence')
+  await page.getByRole('button', { name: /Create gates per barcode/ }).click()
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  await expect(page.getByText(/Barcode \d+ \(low confidence\)/).first()).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await expect(page.getByTestId('debarcode-low-confidence')).toBeVisible()
+  await page.screenshot({ path: shots('cytof_debarcode_low_confidence.png') })
   expect(errors).toEqual([])
 })

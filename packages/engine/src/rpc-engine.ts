@@ -17,16 +17,23 @@ import type {
   AnalysisRunOptions,
   AutoCompRequest,
   BeadNormResult,
+  ByteSource,
   DebarcodeRequest,
   DebarcodeResult,
   Engine,
   Hist1DRequest,
   Hist2DRequest,
+  LoadOptions,
   PointsRequest,
   StatsRequest,
   Transport,
   WspImport,
 } from './types'
+
+/** First read of a streamed load (HEADER and, almost always, TEXT). */
+const HEAD = 256 * 1024
+/** Piece of the DATA segment sent per engine call. */
+const CHUNK = 16 * 1024 * 1024
 
 const f32 = (b: Uint8Array): Float32Array => {
   const copy = new Uint8Array(b.byteLength)
@@ -53,6 +60,30 @@ export class RpcEngine implements Engine {
   async loadFcs(name: string, bytes: Uint8Array) {
     const { value } = await this.call<unknown>('load_fcs', { name }, bytes)
     return SampleInfo.parse(value)
+  }
+  async loadFcsFrom(name: string, src: ByteSource, opts: LoadOptions = {}) {
+    // HEADER says where TEXT ends; the head handed over must hold all of it
+    const first = await src.read(0, Math.min(src.size, HEAD))
+    const textEnd = Number.parseInt(new TextDecoder().decode(first.subarray(18, 26)).trim(), 10)
+    const head =
+      textEnd >= first.byteLength && textEnd < src.size ? await src.read(0, textEnd + 1) : first
+    const { value: b } = await this.call<{ token: string; data_begin: number; data_end: number }>(
+      'load_fcs_begin',
+      { size: src.size, every: opts.every && opts.every > 1 ? opts.every : null },
+      head,
+    )
+    try {
+      for (let at = b.data_begin; at < b.data_end; at += CHUNK) {
+        const end = Math.min(b.data_end, at + CHUNK)
+        await this.call('load_fcs_chunk', { token: b.token }, await src.read(at, end))
+        opts.onProgress?.(end / src.size)
+      }
+      const { value } = await this.call<unknown>('load_fcs_end', { token: b.token, name })
+      return SampleInfo.parse(value)
+    } catch (e) {
+      await this.call('load_fcs_abort', { token: b.token }).catch(() => undefined)
+      throw e
+    }
   }
   async unloadSample(sample: string) {
     await this.call('unload_sample', { sample })

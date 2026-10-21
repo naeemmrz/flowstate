@@ -22,6 +22,8 @@ export interface Settings {
   scatterTransform: ScatterTransform
   autosaveMs: number
   confirmDelete: boolean
+  /** Gating stage: one large plot, or a 2×2 grid (selected population plus its children). */
+  gatingLayout: 'single' | 'grid'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scatterTransform: 'linear',
   autosaveMs: 800,
   confirmDelete: false,
+  gatingLayout: 'grid',
 }
 
 interface SettingsStore extends Settings {

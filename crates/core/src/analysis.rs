@@ -256,14 +256,8 @@ fn recompute_comp(
     s: &mut crate::rpc::Sample,
     spec: &flowstate_compensation::CompSpec,
 ) -> Result<(), RpcError> {
-    let cols = flowstate_compensation::apply(&s.data.frame, spec).map_err(err)?;
-    for (idx, data) in cols {
-        if let Some(c) = s.data.frame.column(idx) {
-            s.caches
-                .comp
-                .insert(c.meta.name.clone(), std::sync::Arc::new(data));
-        }
-    }
+    let plan = crate::rpc::comp_plan(&s.data.frame, spec).map_err(err)?;
+    s.caches.comp_plan = (!plan.is_empty()).then_some(plan);
     Ok(())
 }
 

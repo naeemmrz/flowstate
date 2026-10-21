@@ -10,19 +10,26 @@ import { describe, expect, it } from 'vitest'
 import {
   axisValues,
   booleanParent,
+  capEdgePiles,
   chainGates,
   checkName,
+  clampBodyDrag,
+  clampToView,
   cleanName,
   copyGates,
   defaultView,
   fittedRange,
   fmtPct,
   gatesOnPlot,
+  gridPops,
+  intoViewOffset,
   nextGateName,
+  outsideView,
   pasteInto,
   resolveView,
   sig4,
   treeRows,
+  viewIncluding,
   withAxisValues,
 } from './lib'
 
@@ -255,5 +262,97 @@ describe('copy / paste and boolean parents', () => {
     expect(booleanParent(gates, 'not', ['b'])).toBe('a')
     expect(booleanParent(gates, 'and', ['b', 'n'])).toBe('a')
     expect(booleanParent(gates, 'or', ['b', 'c'])).toBeNull()
+  })
+})
+
+describe('gates outside the visible window', () => {
+  const xr: [number, number] = [0, 100]
+  const yr: [number, number] = [0, 100]
+  const tri: Shape = {
+    kind: 'polygon',
+    points: [
+      [150, 150],
+      [180, 150],
+      [160, 190],
+    ],
+  }
+  it('knows when nothing of a gate is inside the window (open sides reach to infinity)', () => {
+    expect(outsideView(tri, xr, yr)).toBe(true)
+    expect(outsideView({ kind: 'rect', x: [-50, 10], y: [20, 30] }, xr, yr)).toBe(false)
+    expect(outsideView({ kind: 'rect', x: [120, null], y: [null, 30] }, xr, yr)).toBe(true)
+    expect(outsideView({ kind: 'rect', x: [null, 50], y: [null, -1] }, xr, yr)).toBe(true)
+    expect(outsideView({ kind: 'range', x: [null, 20] }, xr, yr)).toBe(false)
+    const ell: Shape = { kind: 'ellipse', cx: 110, cy: 50, a: 12, b: 2, angle: 0 }
+    expect(outsideView(ell, xr, yr)).toBe(false)
+    expect(outsideView({ ...ell, angle: Math.PI / 2 }, xr, yr)).toBe(true)
+  })
+  it('brings an off-view gate back along the axes where it is outside', () => {
+    expect(intoViewOffset(tri, xr, yr)).toEqual([50 - 165, 50 - 170])
+    expect(intoViewOffset({ kind: 'rect', x: [10, 20], y: [300, null] }, xr, yr)).toEqual([0, -250])
+    expect(intoViewOffset({ kind: 'range', x: [-40, -20] }, xr, yr)).toEqual([80, 0])
+  })
+  it('widens the window to include a gate', () => {
+    const v = viewIncluding(tri, xr, yr)
+    expect(v.x[0]).toBe(0)
+    expect(v.x[1]).toBeGreaterThan(180)
+    expect(v.y[1]).toBeGreaterThan(190)
+    expect(viewIncluding({ kind: 'rect', x: [10, null], y: [10, 20] }, xr, yr)).toEqual({
+      x: [0, 100],
+      y: [0, 100],
+    })
+  })
+  it('clamps handle drags just past the edge and keeps a dragged body partly inside', () => {
+    expect(clampToView([500, -500], xr, yr)).toEqual([102, -2])
+    expect(clampToView([40, 60], xr, yr)).toEqual([40, 60])
+    const sq: Shape = { kind: 'rect', x: [10, 30], y: [10, 30] }
+    // Dragging far to the right stops with 5% of the window still covered.
+    const to = clampBodyDrag(sq, [20, 20], [1000, 20], xr, yr)
+    expect(to[0] - 20 + 10).toBeCloseTo(95)
+    expect(to[1]).toBe(20)
+    // Open sides never stop a drag on that side.
+    const open: Shape = { kind: 'rect', x: [10, null], y: [null, null] }
+    expect(clampBodyDrag(open, [0, 0], [-1000, 1000], xr, yr)).toEqual([-1000, 1000])
+    expect(clampBodyDrag(open, [0, 0], [1000, 0], xr, yr)[0]).toBeCloseTo(85)
+  })
+  it('fills the default grid with the population and the ones under it, children first', () => {
+    const gates = [
+      g('a', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      g('a1', 'a', { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      g('b', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      g('a2', 'a', { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      g('a11', 'a1', { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      g('a12', 'a1', { kind: 'rect', x: [0, 1], y: [0, 1] }),
+    ]
+    expect(gridPops(gates, null)).toEqual([null, 'a', 'b', 'a1'])
+    expect(gridPops(gates, 'a')).toEqual(['a', 'a1', 'a2', 'a11'])
+    expect(gridPops(gates, 'b')).toEqual(['b'])
+  })
+})
+
+describe('off-scale piles in densities', () => {
+  it('caps clamped edge bins at their inward neighbour and leaves the rest', () => {
+    // 3×3, row-major from the bottom row; a pile in the left column.
+    const raw = [900, 2, 1, 800, 5, 1, 700, 3, 1]
+    const out = capEdgePiles(raw, 3, 3, { clampedLow: true }, {})
+    expect([...out]).toEqual([2, 2, 1, 5, 5, 1, 3, 3, 1])
+    expect([...capEdgePiles(raw, 3, 3, {}, {})]).toEqual(raw)
+    expect([...capEdgePiles([9, 9, 1, 1], 2, 2, {}, { clampedLow: true })]).toEqual([1, 1, 1, 1])
+  })
+})
+
+describe('boolean gate placement', () => {
+  const r: GateDoc['shape'] = { kind: 'rect', x: [0, 1], y: [0, 1] }
+  const gates = {
+    cd3: g('cd3', null, r),
+    cd4: g('cd4', 'cd3', r),
+    treg: g('treg', 'cd4', r),
+    cd8: g('cd8', 'cd3', r),
+  }
+  it('puts an AND inside the outermost operand that contains the others', () => {
+    expect(booleanParent(gates, 'and', ['cd4', 'treg'])).toBe('cd4')
+    expect(booleanParent(gates, 'and', ['cd4', 'cd8'])).toBe('cd3')
+    // AND NOT: the negated operand only bounds the scope through its parent.
+    expect(booleanParent(gates, 'and', ['cd4', 'treg'], [false, true])).toBe('cd4')
+    expect(booleanParent(gates, 'or', ['cd4', 'treg'])).toBe('cd3')
   })
 })

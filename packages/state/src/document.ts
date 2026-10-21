@@ -27,6 +27,8 @@ export interface GateDoc extends Gate {
   color?: string
   /** Quadrant gates created together share a quad id so their split lines move together. */
   quadId?: string
+  /** Analysis run (step id) a cluster or embedding gate was made from; deleting the run removes it. */
+  stepId?: string
 }
 
 export interface GroupDoc {
@@ -52,6 +54,8 @@ export interface SampleDoc {
   compensationId: string | null
   transforms: Record<string, TransformSpec>
   tags: Record<string, string>
+  /** Loaded as a subsample: every n-th event of the stored file (`nEvents` counts the kept ones). */
+  every?: number
 }
 
 /** A recorded analysis step that produces derived parameters; replayed in order when a project is reopened. */
@@ -95,6 +99,12 @@ export interface TableDoc {
   name: string
   groupId: string
   columns: TableColumn[]
+  /** Fixed decimals (0-6) for non-count values in the grid and exports; absent = 4 significant digits. */
+  decimals?: number
+  /** Export headers carry the full population path instead of the short on-screen name. */
+  headerPaths?: boolean
+  /** Export text is ASCII only ("·" becomes "-"), for Prism and older tools. */
+  asciiHeaders?: boolean
 }
 
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
@@ -120,7 +130,23 @@ export interface LayoutStyle {
   colorMap: ColorMapName
   showGates: boolean
   showGateLabels: boolean
+  /** Page defaults for axis titles and tick labels (unset: shown); plots may override them. */
+  showXLabel?: boolean
+  showYLabel?: boolean
+  showXTicks?: boolean
+  showYTicks?: boolean
 }
+
+/** Per-plot axis text overrides; unset (or null) follows the layout style. */
+export interface LayoutAxisToggles {
+  showXLabel?: boolean | null
+  showYLabel?: boolean | null
+  showXTicks?: boolean | null
+  showYTicks?: boolean | null
+}
+
+/** Axis limits in data units (before the axis transform); a null end is fitted automatically. */
+export type AxisLimits = [number | null, number | null]
 
 export interface LayoutItemBase {
   id: string
@@ -131,7 +157,7 @@ export interface LayoutItemBase {
 }
 
 /** Plot of a population (the events inside it). `sample: null` means "the sample being iterated". */
-export interface LayoutPlotItem extends LayoutItemBase {
+export interface LayoutPlotItem extends LayoutItemBase, LayoutAxisToggles {
   kind: 'plot'
   sample: string | null
   population: string | null
@@ -145,6 +171,15 @@ export interface LayoutPlotItem extends LayoutItemBase {
   dotSize?: number | null
   /** Marker shape override for dot and density plots; unset uses the layout style. */
   pointShape?: 'circle' | 'square' | null
+  /** Colour map and gate display overrides; unset uses the layout style. */
+  colorMap?: ColorMapName | null
+  showGates?: boolean | null
+  showGateLabels?: boolean | null
+  /** Axis limits in data units; they win over `xRange` / `yRange` (scale units). */
+  xLim?: AxisLimits | null
+  yLim?: AxisLimits | null
+  /** Histogram y scale: % of max (default), counts, or % of total events. */
+  histNorm?: HistNorm | null
 }
 
 export interface OverlaySeries {
@@ -153,7 +188,7 @@ export interface OverlaySeries {
   color: string
   label: string | null
 }
-export interface LayoutOverlayItem extends LayoutItemBase {
+export interface LayoutOverlayItem extends LayoutItemBase, LayoutAxisToggles {
   kind: 'overlay'
   x_dim: Dim
   xRange: [number, number] | null
@@ -161,7 +196,13 @@ export interface LayoutOverlayItem extends LayoutItemBase {
   title: string | null
   /** Legend inside the plot box (default) or outside it, at the top right. */
   legend?: 'inside' | 'outside'
+  /** X axis limits in data units; they win over `xRange`. */
+  xLim?: AxisLimits | null
+  /** Y scale: each series as % of its max (default), counts, or % of its total. */
+  histNorm?: HistNorm | null
 }
+
+export type HistNorm = 'max' | 'count' | 'total'
 
 export interface LayoutTextItem extends LayoutItemBase {
   kind: 'text'
@@ -180,6 +221,8 @@ export interface LayoutTableItem extends LayoutItemBase {
   stats: LayoutStat[]
   param: string | null
   fontSize: number
+  /** Fixed decimals (0-6) for non-count values, as in Tables; unset = 4 significant digits. */
+  decimals?: number | null
 }
 
 /** Population name with its count and % of parent. */
@@ -333,7 +376,7 @@ export function newWorkspace(name = 'Untitled'): WorkspaceDoc {
     rev: 0,
     samples: {},
     sampleOrder: [],
-    groups: { [DEFAULT_GROUP_ID]: newGroup(DEFAULT_GROUP_ID, 'All Samples') },
+    groups: { [DEFAULT_GROUP_ID]: newGroup(DEFAULT_GROUP_ID, 'All samples') },
     groupOrder: [DEFAULT_GROUP_ID],
     compensations: {},
     compensationOrder: [],

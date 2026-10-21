@@ -320,3 +320,49 @@ fn cached_columns_round_trip() {
         .is_err()
     );
 }
+
+#[test]
+fn mem_uses_asinh_of_raw_values_not_the_display_transform() {
+    let mut s = Session::new();
+    let (id, _, fl, _) = setup(&mut s);
+    let names: Vec<&str> = fl.iter().map(|d| d["param"].as_str().unwrap()).collect();
+    // same markers shown on a logicle scale: MEM must still be computed on asinh(x / 150)
+    let shown: Vec<Value> = names
+        .iter()
+        .map(|p| json!({"param": p, "transform": {"type":"logicle","t":262144.0,"w":0.5,"m":4.5,"a":0.0}}))
+        .collect();
+    let (r, _) = call(
+        &mut s,
+        "run_analysis",
+        &req("kmeans", &id, &shown, 1_000_000, json!({"k":4})),
+        &[],
+    );
+    let labels: Vec<u32> = column(&mut s, &id, "kmeans")
+        .iter()
+        .map(|&v| v as u32)
+        .collect();
+    let raw: Vec<Vec<f32>> = names.iter().map(|p| column(&mut s, &id, p)).collect();
+    // fitted events = every event with finite features, in file order
+    let keep: Vec<usize> = (0..labels.len())
+        .filter(|&i| labels[i] >= 1 && raw.iter().all(|c| c[i].is_finite()))
+        .collect();
+    let d = names.len();
+    let mut t = Vec::with_capacity(keep.len() * d);
+    for &i in &keep {
+        for c in &raw {
+            t.push((c[i] / 150.0).asinh());
+        }
+    }
+    let lab: Vec<u32> = keep.iter().map(|&i| labels[i] - 1).collect();
+    let want = flowstate_algos_cluster::mem_scores(&t, keep.len(), d, &lab).unwrap();
+    let got: Vec<f32> = r["clusters"]["mem"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap() as f32)
+        .collect();
+    assert_eq!(got.len(), want.scores.len());
+    for (g, w) in got.iter().zip(&want.scores) {
+        assert!((g - w).abs() < 1e-3, "{got:?} vs {:?}", want.scores);
+    }
+}

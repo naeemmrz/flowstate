@@ -66,8 +66,14 @@
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 10px;
 }
+.fs-an-cards > li {
+  display: flex;
+}
 .fs-an-card {
   display: grid;
+  grid-template-rows: 18px auto 1fr;
+  align-content: start;
+  align-items: start;
   gap: 6px;
   width: 100%;
   height: 100%;
@@ -206,7 +212,8 @@
   opacity: 0.55;
 }
 .fs-an-select-sm {
-  max-width: 150px;
+  min-width: 11ch;
+  max-width: 190px;
 }
 .fs-an-input-sm {
   width: 56px;
@@ -838,6 +845,10 @@
 .fs-an-abund th.fs-an-abund-name {
   text-align: left;
   font-weight: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--fs-fg);
+  font-size: inherit;
   max-width: 22ch;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -927,4 +938,31 @@
 }
 .fs-an-fieldset .fs-an-paramrow .fs-an-select {
   margin-left: auto;
+}
+.fs-an-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.fs-an-empty .fs-hint {
+  margin: 0;
+}
+.fs-an-deplist {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+}
+.fs-an-cancelled {
+  color: var(--fs-fg-muted);
+}
+.fs-an-restarted {
+  display: block;
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+}
+.fs-an-stage {
+  color: var(--fs-fg-muted);
 }

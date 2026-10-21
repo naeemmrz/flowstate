@@ -5,9 +5,10 @@
 //! `run_analysis` chains all three in-process.
 //!
 //! Wire format (little-endian):
-//! - prepare -> json `{token, d, scaled, chunks: [{sample, n_all, n_pick}]}`, bin per chunk
-//!   `f32[n_all * d]` features then `u32[n_pick]` indices (into the chunk's members) of the fitted events.
-//! - fit <- json `{kind, name, seed, options, d, chunks: [{n_all, n_pick}]}` + the prepare bin;
+//! - prepare -> json `{token, d, scaled, chunks: [{sample, n_all, n_pick, n_mem}]}`, bin per chunk
+//!   `f32[n_all * d]` features, `u32[n_pick]` indices (into the chunk's members) of the fitted events,
+//!   then `f32[n_mem]` (`n_pick * d`) MEM values of the fitted events.
+//! - fit <- json `{kind, name, seed, options, d, chunks: [{n_all, n_pick, n_mem}]}` + the prepare bin;
 //!   -> json (summary fields + `names`), bin per output column, per chunk `f32[n_all]`.
 //! - commit <- json `{token, names}` + the fit bin -> `{columns, new_params}`.
 
@@ -15,6 +16,7 @@ use std::collections::HashMap;
 
 use flowstate_algos_cluster as cl;
 use flowstate_algos_dr as dr;
+use flowstate_fcs::ParamKind;
 use flowstate_gating::DimSource;
 use flowstate_transform::TransformSpec;
 use serde::Deserialize;
@@ -54,6 +56,14 @@ pub struct FitSpec {
 pub struct FitChunk {
     pub all_feat: Vec<f32>,
     pub pick: Vec<u32>,
+    /// `pick.len() * d` values for MEM: asinh(x / cofactor) of the compensated linear values,
+    /// independent of the display transform. Empty = use the features.
+    pub mem_feat: Vec<f32>,
+}
+
+/// cytoMEM cofactors: 5 for mass channels, 150 for fluorescence (and anything else).
+pub fn mem_cofactor(kind: ParamKind) -> f32 {
+    if kind == ParamKind::Mass { 5.0 } else { 150.0 }
 }
 
 /// Fit outputs: per column, per chunk, one value per population member (NaN = not computed).
@@ -148,17 +158,36 @@ fn prepare_chunks(
         let s = sess.sample(&input.sample)?;
         let sets = Session::sets(s, &input.gates)?;
         let mask = Session::mask(&sets, &input.population)?;
-        let cols = {
+        let (cols, lin) = {
             let mut src = Source {
                 data: &s.data,
                 caches: &mut s.caches,
             };
             let mut v = Vec::with_capacity(d);
+            let mut lin = Vec::with_capacity(d);
             for dim in &req.params {
                 v.push(src.column(dim).map_err(|e| RpcError::new("column", e))?);
+                let raw = DimT {
+                    param: dim.param.clone(),
+                    transform: TransformSpec::Linear,
+                };
+                lin.push(src.column(&raw).map_err(|e| RpcError::new("column", e))?);
             }
-            v
+            (v, lin)
         };
+        let cofactors: Vec<f32> = req
+            .params
+            .iter()
+            .map(|dim| {
+                let kind = s
+                    .data
+                    .params
+                    .iter()
+                    .find(|p| p.name == dim.param)
+                    .map(|p| p.kind);
+                mem_cofactor(kind.unwrap_or(ParamKind::Fluor))
+            })
+            .collect();
         let n = s.data.frame.n_events();
         let members: Vec<u32> = match mask {
             Some(m) => m.iter_ones().map(|i| i as u32).collect(),
@@ -179,7 +208,19 @@ fn prepare_chunks(
         } else {
             (0..finite.len() as u32).collect()
         };
-        chunks.push(FitChunk { all_feat, pick });
+        let mut mem_feat = Vec::with_capacity(pick.len() * d);
+        for &p in &pick {
+            let i = finite[p as usize] as usize;
+            for (c, &cof) in lin.iter().zip(&cofactors) {
+                let v = (c[i] / cof).asinh();
+                mem_feat.push(if v.is_finite() { v } else { 0.0 });
+            }
+        }
+        chunks.push(FitChunk {
+            all_feat,
+            pick,
+            mem_feat,
+        });
         pending.chunks.push((input.sample.clone(), finite, n));
     }
     let scaled = wants_scaling(&req.params, &req.spec.options);
@@ -355,6 +396,14 @@ pub fn fit(
         }
     }
     let n = feats.len() / d;
+    let mem_feats: Vec<f32> = if chunks.iter().all(|c| c.mem_feat.len() == c.pick.len() * d) {
+        chunks
+            .iter()
+            .flat_map(|c| c.mem_feat.iter().copied())
+            .collect()
+    } else {
+        feats.clone()
+    };
     let n_total: usize = chunks.iter().map(|c| c.all_feat.len() / d).sum();
     if n < 10 {
         return Err(err(
@@ -529,7 +578,8 @@ pub fn fit(
         );
         propagated = true;
         let sum = cl::cluster_medians(&feats, n, d, fit_l).map_err(fit_err)?;
-        let mem = cl::mem_scores(&feats, n, d, fit_l).map_err(fit_err)?;
+        // MEM on asinh(x / cofactor) of the raw values, as cytoMEM (not the display transform)
+        let mem = cl::mem_scores(&mem_feats, n, d, fit_l).map_err(fit_err)?;
         // sizes over every labelled event, not just the fitted ones
         let mut counts = vec![0u64; sum.n_clusters];
         for v in all_l {
@@ -657,9 +707,11 @@ pub(crate) fn prepare(sess: &mut Session, req: RunReq) -> Result<RpcOut, RpcErro
         for p in &c.pick {
             bin.extend_from_slice(&p.to_le_bytes());
         }
-        meta.push(
-            json!({ "sample": sample, "n_all": c.all_feat.len() / d, "n_pick": c.pick.len() }),
-        );
+        push_f32(&mut bin, &c.mem_feat);
+        meta.push(json!({
+            "sample": sample, "n_all": c.all_feat.len() / d, "n_pick": c.pick.len(),
+            "n_mem": c.mem_feat.len(),
+        }));
     }
     let token = sess.put_job(pending);
     RpcOut::with_bin(
@@ -672,6 +724,8 @@ pub(crate) fn prepare(sess: &mut Session, req: RunReq) -> Result<RpcOut, RpcErro
 struct ChunkShape {
     n_all: usize,
     n_pick: usize,
+    #[serde(default)]
+    n_mem: usize,
 }
 
 #[derive(Deserialize)]
@@ -697,7 +751,12 @@ pub fn fit_rpc(
         if pick.iter().any(|&p| p as usize >= c.n_all) {
             return Err(RpcError::new("bad_request", "fit index out of range"));
         }
-        chunks.push(FitChunk { all_feat, pick });
+        let mem_feat = read_f32(bin, &mut at, c.n_mem)?;
+        chunks.push(FitChunk {
+            all_feat,
+            pick,
+            mem_feat,
+        });
     }
     let f = fit(&req.spec, req.d, &chunks, progress)?;
     let mut out = Vec::new();

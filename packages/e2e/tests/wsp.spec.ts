@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
@@ -98,6 +99,10 @@ test('gates on parameters the mapped sample lacks are flagged before import and 
   await expect(importBtn).toBeDisabled()
   await expect(review.getByTestId('wsp-blocked')).toBeVisible()
   await review.getByLabel('Import anyway, skipping those gates').check()
+  // a different file (200,000 events in the workspace): needs its own confirmation
+  await expect(review.getByTestId('wsp-mismatch')).toContainText('in the workspace')
+  await expect(importBtn).toBeDisabled()
+  await review.getByLabel('Use this file anyway').check()
   await expect(importBtn).toBeEnabled()
   await importBtn.click()
   const table = page.getByRole('table', { name: 'Verification' })
@@ -233,4 +238,114 @@ test('import review fits a 1280x720 window and a disabled import looks disabled'
     getComputedStyle(document.documentElement).getPropertyValue('--fs-accent').trim(),
   )
   expect(bg).not.toBe(accent)
+})
+
+const diamond = (name: string) => ({
+  name,
+  mimeType: 'application/octet-stream',
+  buffer: readFileSync(path.join(root, 'fcs/small/test_data_diamond_01.fcs')),
+})
+
+test('quadrants with thresholds on tied integer values partition events and match FlowJo exactly', async ({
+  page,
+}) => {
+  // Sample B has tailored quads at channel_A = 30000 and channel_B = 70000: 4 events sit on them.
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([diamond('diamond_A.fcs'), diamond('diamond_B.fcs')])
+  await expect(page.getByRole('row', { name: /^Select diamond_B/ })).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.getByTestId('wsp-input').setInputFiles(path.join(root, 'wsp/tailored_quad_ties.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  // both samples are in All Samples and Stim: one group is kept, both memberships are reported
+  await expect(review.getByTestId('wsp-groups-note')).toContainText(
+    '2 samples are in more than one',
+  )
+  await expect(review.getByRole('table', { name: 'Sample mapping' })).toContainText('All Samples')
+  await review.getByRole('button', { name: /^Import into 2 samples/ }).click()
+  const table = page.getByRole('table', { name: 'Verification' })
+  await expect(table).toBeVisible({ timeout: 60_000 })
+  const summary = page.getByTestId('wsp-summary')
+  await expect(summary).toContainText('10 exact')
+  await expect(summary).toContainText('0 differ')
+  await expect(summary).not.toContainText('differ slightly')
+  const row = (q: string) =>
+    table.getByRole('row').filter({ hasText: 'diamond_B' }).filter({ hasText: q })
+  for (const [q, n] of [
+    ['Q1', '10,000'],
+    ['Q2', '50,001'],
+    ['Q3', '89,999'],
+    ['Q4', '50,000'],
+  ])
+    await expect(row(q)).toContainText(n)
+  await page.getByRole('button', { name: 'Close' }).click()
+  // the tailored sample says so, and can go back to the group's gates
+  const b = page.getByRole('row', { name: /^Select diamond_B/ })
+  await expect(b.getByTestId('tailored-badge')).toHaveText('tailored 4')
+  await expect(
+    page.getByRole('row', { name: /^Select diamond_A/ }).getByTestId('tailored-badge'),
+  ).toHaveCount(0)
+  await b.click()
+  const tailored = page.getByTestId('tailored-gates')
+  await expect(tailored).toContainText('This sample has its own version of 4 gates')
+  await tailored.getByRole('button', { name: 'Revert to group gate' }).first().click()
+  await expect(b.getByTestId('tailored-badge')).toHaveText('tailored 3')
+  expect(errors).toEqual([])
+})
+
+test('a workspace sample mapped to a file with another event count needs confirmation', async ({
+  page,
+}) => {
+  await start(page, ['data_set_simple_line_100.fcs'])
+  await page
+    .getByTestId('wsp-input')
+    .setInputFiles(path.join(root, 'wsp/simple_diamond_example_quad_gate.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  await review.getByRole('combobox').first().selectOption({ index: 1 })
+  await expect(review.getByTestId('wsp-mismatch')).toContainText(
+    '100 events in the FCS file, 200,000 in the workspace',
+  )
+  await expect(review.getByTestId('wsp-identity')).toContainText('1 FCS file does not match')
+  const importBtn = review.getByRole('button', { name: /^Import into 1 sample/ })
+  await expect(importBtn).toBeDisabled()
+  await review.getByLabel('Use this file anyway').check()
+  await expect(importBtn).toBeEnabled()
+  // choosing no file clears the question
+  await review.getByRole('combobox').first().selectOption({ index: 0 })
+  await expect(review.getByTestId('wsp-mismatch')).toHaveCount(0)
+})
+
+test('a FlowJo workspace handed to "Import FCS files" opens the workspace review', async ({
+  page,
+}) => {
+  await start(page, ['data_set_simple_line_100.fcs'])
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles(path.join(root, 'wsp/single_ellipse_51_events.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  await expect(review).toContainText('matched by')
+  await expect(page.getByText('Not an FCS file')).toHaveCount(0)
+  await review.getByRole('button', { name: /^Import into 1 sample/ }).click()
+  await expect(page.getByTestId('wsp-summary')).toContainText('2 exact', { timeout: 60_000 })
+})
+
+test('Gating-ML with no gate that can be created cannot be imported, and says why', async ({
+  page,
+}) => {
+  await start(page, ['facscalibur_hts.fcs'])
+  await page
+    .getByTestId('wsp-input')
+    .setInputFiles(path.join(root, 'wsp/gml/gml_ellipsoid3d_gate.xml'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  await expect(review.getByTestId('wsp-nothing')).toContainText('Nothing to import')
+  await expect(review.getByRole('button', { name: /^Import into 1 sample/ })).toBeDisabled()
 })

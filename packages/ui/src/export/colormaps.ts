@@ -80,7 +80,7 @@ export const COLOR_MAP_LABELS: Record<ColorMapName, string> = {
   inferno: 'Inferno',
   cividis: 'Cividis',
   rainbow: 'Legacy rainbow',
-  grayscale: 'Grayscale (print)',
+  grayscale: 'Greyscale (print)',
   flowstate: 'FlowState',
 }
 

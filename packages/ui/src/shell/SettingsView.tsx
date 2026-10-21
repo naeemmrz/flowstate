@@ -19,17 +19,29 @@ import {
 const EVENT_PRESETS = [10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000]
 const AUTOSAVE = [
   [300, 'Immediately (0.3 s)'],
-  [800, 'After 1 second'],
+  [800, 'After 0.8 seconds'],
   [3000, 'After 3 seconds'],
   [10000, 'After 10 seconds'],
 ] as const
 
-function Row({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+function Row({
+  label,
+  hint,
+  hintId,
+  children,
+}: {
+  label: string
+  hint: string
+  hintId?: string
+  children: ReactNode
+}) {
   return (
     <div className="fs-set-row">
       <div>
         <div className="fs-set-label">{label}</div>
-        <div className="fs-set-hint">{hint}</div>
+        <div className="fs-set-hint" id={hintId}>
+          {hint}
+        </div>
       </div>
       <div className="fs-set-control">{children}</div>
     </div>
@@ -92,7 +104,7 @@ export function SettingsView() {
       id: 'system' as const,
       label: 'Match system',
       blurb: 'FlowState Light or Dark, following your system',
-      swatch: ['#f3efe6', '#0e7c80', '#0e1b3d', '#2ee6d6'],
+      swatch: ['#f3efe6', '#0b6e72', '#0e1b3d', '#2ee6d6'],
     },
   ]
   return (
@@ -268,11 +280,16 @@ export function SettingsView() {
         </Row>
         <Row
           label="Confirm deletions"
+          hintId="set-confirm-hint"
           hint="Ask before deleting samples or gates (undo always works)"
         >
           <label className="fs-switch" data-tip="Ask before deleting">
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={s.confirmDelete}
+              aria-label="Confirm deletions"
+              aria-describedby="set-confirm-hint"
               checked={s.confirmDelete}
               onChange={(e) => update({ confirmDelete: e.target.checked })}
             />

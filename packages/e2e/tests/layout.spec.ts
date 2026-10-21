@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
 
@@ -85,7 +85,7 @@ test.describe('layout editor', () => {
 
     // PNG at the chosen resolution, recorded in the file (pHYs, pixels per metre).
     await page.getByTestId('layout-export').click()
-    await page.getByLabel('PNG resolution').selectOption('150')
+    await page.getByLabel('Export resolution').selectOption('150')
     await page.getByTestId('layout-export').click()
     const png = await download(page, 'export-png')
     expect(png.bytes.subarray(1, 4).toString('ascii')).toBe('PNG')
@@ -389,5 +389,207 @@ test.describe('layout editor', () => {
         expect(
           a.x < b.x + b.w - 1 && a.x + a.w > b.x + 1 && a.y < b.y + b.h - 1 && a.y + a.h > b.y + 1,
         ).toBe(false)
+  })
+
+  /** Set the page zoom with the toolbar: reset to 100%, then 10% steps. */
+  async function setZoom(page: Page, z: number) {
+    await page.getByRole('button', { name: 'Reset zoom' }).click()
+    const steps = Math.round((z - 1) / 0.1)
+    const btn = page.getByRole('button', { name: steps > 0 ? 'Zoom in' : 'Zoom out' })
+    for (let i = 0; i < Math.abs(steps); i++) await btn.click()
+    await expect(page.getByTestId('layout-scroll')).toHaveAttribute('data-zoom', String(z))
+  }
+
+  /** Drag the item so its left edge lands `off` screen pixels right of `target`'s left edge. */
+  async function dragLeftTo(page: Page, item: Locator, target: Locator, off: number) {
+    const a = await item.boundingBox()
+    const b = await target.boundingBox()
+    if (!a || !b) throw new Error('item missing')
+    const x0 = a.x + 20
+    const y0 = a.y + 20
+    await page.mouse.move(x0, y0)
+    await page.mouse.down()
+    await page.mouse.move(x0 + (b.x + off - a.x) / 2, y0 + 7, { steps: 4 })
+    await page.mouse.move(x0 + (b.x + off - a.x), y0 + 13, { steps: 4 })
+    await page.mouse.up()
+    return (await item.boundingBox())?.x ?? Number.NaN
+  }
+
+  for (const zoom of [0.5, 2]) {
+    test(`snapping is the same 6 screen pixels at zoom ${zoom}`, async ({ page }, testInfo) => {
+      testInfo.fixme(
+        testInfo.project.name === 'webkit',
+        'Known issue: in Playwright WebKit a pointer drag on a layout item does not move it',
+      )
+      await loadDemo(page)
+      await openLayout(page)
+      await page.getByTestId('layout-add-plot').click()
+      const items = page.getByTestId('layout-item-plot')
+      await expect(items).toHaveCount(2)
+      // Two small plots near the top left, so both stay on screen at any zoom.
+      for (const [i, x, y] of [
+        [0, 100, 100],
+        [1, 250, 220],
+      ] as const) {
+        await items.nth(i).click()
+        for (const [k, v] of [
+          ['W', 80],
+          ['H', 80],
+          ['X', x],
+          ['Y', y],
+        ] as const) {
+          await page.getByLabel(k, { exact: true }).fill(String(v))
+          await page.getByLabel(k, { exact: true }).blur()
+        }
+      }
+      await setZoom(page, zoom)
+      await page.getByTestId('layout-scroll').evaluate((el) => el.scrollTo(0, 0))
+      const [first, second] = [items.nth(0), items.nth(1)]
+      // 4 px away: snaps exactly onto the first plot's left edge, with a guide while dragging.
+      const left = (await first.boundingBox())?.x ?? 0
+      expect(Math.abs((await dragLeftTo(page, second, first, 4)) - left)).toBeLessThan(0.6)
+      // 11 px away: stays where it was dropped (to the nearest point).
+      const x = await dragLeftTo(page, second, first, 11)
+      expect(Math.abs(x - left - 11)).toBeLessThanOrEqual(zoom + 0.6)
+    })
+  }
+
+  test('a multi-selection resizes as a group, edits together and copies', async ({
+    page,
+  }, testInfo) => {
+    testInfo.fixme(
+      testInfo.project.name === 'webkit',
+      'Known issue: in Playwright WebKit a pointer drag on a layout item does not move it',
+    )
+    await loadDemo(page)
+    await openLayout(page)
+    await page.getByTestId('layout-add-plot').click()
+    const items = page.getByTestId('layout-item-plot')
+    await expect(items).toHaveCount(2)
+    await page.keyboard.press('Control+a')
+    await expect(page.getByTestId('layout-groupbox')).toBeVisible()
+    await expect(page.getByTestId('layout-multi-inspector')).toBeVisible()
+    const before = await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
+    const group0 = await page.getByTestId('layout-groupbox').boundingBox()
+    const h = await page.getByTestId('layout-group-handle-e').boundingBox()
+    if (!h || !group0) throw new Error('no handle')
+    // Alt: no snapping, so the group grows by exactly the drag.
+    await page.keyboard.down('Alt')
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(h.x + h.width / 2 - group0.width * 0.25, h.y + h.height / 2, {
+      steps: 6,
+    })
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+    const after = await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
+    for (const [i, w] of after.entries()) expect(w / (before[i] ?? 1)).toBeCloseTo(0.75, 1)
+    // One undo step restores both.
+    await page.keyboard.press('Control+z')
+    await expect
+      .poll(() => items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width)))
+      .toEqual(before)
+
+    // Hiding the X axis title on both plots.
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('>FSC-A<'), { timeout: 20_000 })
+      .toBe(true)
+    await page.keyboard.press('Control+a')
+    await page.getByTestId('layout-showXLabel').uncheck()
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('>FSC-A<'), { timeout: 20_000 })
+      .toBe(false)
+    expect(await pageSvg(page).innerHTML()).toContain('>SSC-A<')
+    // Limits typed in data units apply to every selected plot.
+    await page.getByTestId('layout-xLim-max').fill('150K')
+    await page.getByTestId('layout-xLim-max').press('Enter')
+    await expect(page.getByTestId('layout-xLim-max')).toHaveValue('150K')
+
+    // Copy, paste and duplicate from the toolbar.
+    await page.getByTestId('layout-copy').click()
+    await page.getByTestId('layout-paste').click()
+    await expect(items).toHaveCount(4)
+    await page.getByTestId('layout-duplicate').click()
+    await expect(items).toHaveCount(6)
+    await page.keyboard.press('Control+d')
+    await expect(items).toHaveCount(8)
+  })
+
+  test('gating strategy: one plot per gate on its parent, in hierarchy order', async ({ page }) => {
+    await loadDemo(page)
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
+    const hit = page.getByTestId('gate-hitarea')
+    const rect = async (x0: number, y0: number, x1: number, y1: number) => {
+      await page.getByTestId('tool-rect').click()
+      const box = await hit.boundingBox()
+      if (!box) throw new Error('plot not rendered')
+      await page.mouse.move(box.x + x0 * box.width, box.y + (1 - y0) * box.height)
+      await page.mouse.down()
+      await page.mouse.move(box.x + x1 * box.width, box.y + (1 - y1) * box.height, { steps: 6 })
+      await page.mouse.up()
+      await page.keyboard.press('Enter')
+    }
+    const axes = async (x: string, y: string) => {
+      for (const [key, name] of [
+        ['x', x],
+        ['y', y],
+      ] as const) {
+        await page.keyboard.press(key)
+        await page
+          .getByRole('dialog', { name: 'Choose parameter' })
+          .getByRole('combobox')
+          .fill(name)
+        await page.keyboard.press('Enter')
+      }
+      await expect(page.getByLabel(new RegExp(`^X axis: ${x}`))).toBeVisible()
+    }
+    const AXES = [
+      ['FSC-A', 'SSC-A'],
+      ['CD3', 'CD19'],
+      ['CD4', 'CD8'],
+      ['CD14', 'Live'],
+    ]
+    for (const [i, [x, y]] of AXES.entries()) {
+      if (i > 0) {
+        await page.getByTestId(`tree-Gate ${i}`).dblclick()
+        await axes(x as string, y as string)
+      }
+      await rect(0.2, 0.1, 0.7, 0.6)
+      await expect(page.getByTestId(`tree-Gate ${i + 1}`)).toBeVisible()
+    }
+
+    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByTestId('layout-strategy-side').click()
+    await expect(page.getByTestId('strategy-create')).toContainText('4 plots')
+    await page.getByTestId('strategy-create').click()
+    const plots = page.getByTestId('layout-item-plot')
+    await expect(plots).toHaveCount(4)
+    // Left to right, top to bottom: "Parent → Gate" on the gate's axes.
+    const boxes = await plots.evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return [Math.round(r.y), Math.round(r.x)]
+      }),
+    )
+    const sorted = [...boxes].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0))
+    expect(boxes).toEqual(sorted)
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('Gate 3 → Gate 4'), {
+        timeout: 30_000,
+      })
+      .toBe(true)
+    const groups = await pageSvg(page).evaluate((svg) =>
+      [...svg.querySelectorAll(':scope > g')]
+        .map((g) => g.textContent ?? '')
+        .filter((t) => t.includes('→')),
+    )
+    const parents = ['All events', 'Gate 1', 'Gate 2', 'Gate 3']
+    expect(groups).toHaveLength(4)
+    for (const [i, t] of groups.entries()) {
+      expect(t).toContain(`${parents[i]} → Gate ${i + 1}`)
+      expect(t).toContain(AXES[i]?.[0] as string)
+      expect(t).toContain(AXES[i]?.[1] as string)
+    }
+    expect(await pageSvg(page).innerHTML()).toContain('gating strategy')
   })
 })

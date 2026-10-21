@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -17,7 +18,8 @@ import {
 } from 'lucide-react'
 import { type ComponentType, useEffect, useRef, useState } from 'react'
 import { formatShortcut } from '../../commands/registry'
-import { DOT_SIZE_RANGE, type GateTool } from './atoms'
+import { useMenu } from '../../design-system/components'
+import type { GateTool } from './atoms'
 import type { PlotKindLite } from './usePlotData'
 
 const TOOLS: {
@@ -67,15 +69,12 @@ interface Props {
   canResize: boolean
   onGrow: () => void
   onShrink: () => void
-  maxPoints: number
-  onMaxPoints: (n: number) => void
-  /** Short notice for the user (e.g. an out-of-range value was clamped). */
-  onMessage: (text: string) => void
   /** Events actually drawn and the population size they were drawn from. */
   shown: number | null
   populationTotal: number | null
-  dotSize: number
-  onDotSize: (n: number) => void
+  /** One large plot, or the 2×2 grid. */
+  layout: 'single' | 'grid'
+  onLayout: (v: 'single' | 'grid') => void
 }
 
 export function Toolbar(p: Props) {
@@ -112,47 +111,6 @@ export function Toolbar(p: Props) {
           </button>
         ))}
       </fieldset>
-      <fieldset className="fs-g-seg" aria-label="Resize gate">
-        <button
-          type="button"
-          className="fs-g-toolbtn"
-          aria-label="Shrink selected gate"
-          title="Shrink the selected gate"
-          disabled={p.disabled || !p.canResize}
-          onClick={p.onShrink}
-        >
-          <Minus size={15} />
-        </button>
-        <button
-          type="button"
-          className="fs-g-toolbtn"
-          aria-label="Grow selected gate"
-          title="Grow the selected gate"
-          disabled={p.disabled || !p.canResize}
-          onClick={p.onGrow}
-        >
-          <Plus size={15} />
-        </button>
-      </fieldset>
-      <button
-        type="button"
-        className="fs-g-textbtn"
-        aria-pressed={p.editForSample}
-        title="Edit gates for this sample only (creates a tailored copy)"
-        disabled={p.disabled}
-        onClick={() => p.onEditForSample(!p.editForSample)}
-      >
-        <Link2Off size={13} /> This sample only
-      </button>
-      <button
-        type="button"
-        className="fs-g-textbtn"
-        title="Fit axes to data (F)"
-        disabled={p.disabled}
-        onClick={p.onFit}
-      >
-        <Maximize2 size={13} /> Fit
-      </button>
       <fieldset className="fs-g-seg" aria-label="Zoom">
         <button
           type="button"
@@ -187,52 +145,36 @@ export function Toolbar(p: Props) {
         >
           <ZoomIn size={15} />
         </button>
-      </fieldset>
-      <span className="fs-g-spacer" />
-      <div
-        className="fs-g-events"
-        title="Most events drawn per plot (density plots colour each drawn event by local density). Densities and all statistics always use every event."
-      >
-        <span className="fs-g-dim fs-num">
-          {p.shown === null || p.populationTotal === null
-            ? 'Events'
-            : `${p.shown.toLocaleString()} of ${p.populationTotal.toLocaleString()}`}
-        </span>
-        <MaxPointsInput value={p.maxPoints} onChange={p.onMaxPoints} onMessage={p.onMessage} />
-      </div>
-      <fieldset
-        className="fs-g-seg"
-        aria-label="Point size"
-        title="Point size (dot and density plots)"
-      >
         <button
           type="button"
-          className="fs-g-toolbtn"
-          aria-label="Smaller points"
-          title="Smaller points"
-          disabled={
-            p.disabled ||
-            (p.kind !== 'dot' && p.kind !== 'density') ||
-            p.dotSize <= DOT_SIZE_RANGE.min
-          }
-          onClick={() => p.onDotSize(Math.max(DOT_SIZE_RANGE.min, p.dotSize - DOT_SIZE_RANGE.step))}
+          className="fs-g-textbtn"
+          title="Fit axes to data (F)"
+          disabled={p.disabled}
+          onClick={p.onFit}
         >
-          <Minus size={13} />
+          <Maximize2 size={13} /> Fit
         </button>
-        <span className="fs-g-samplename fs-num">{p.dotSize.toFixed(1)}</span>
+      </fieldset>
+      <fieldset className="fs-g-seg" aria-label="Plot layout">
         <button
           type="button"
-          className="fs-g-toolbtn"
-          aria-label="Larger points"
-          title="Larger points"
-          disabled={
-            p.disabled ||
-            (p.kind !== 'dot' && p.kind !== 'density') ||
-            p.dotSize >= DOT_SIZE_RANGE.max
-          }
-          onClick={() => p.onDotSize(Math.min(DOT_SIZE_RANGE.max, p.dotSize + DOT_SIZE_RANGE.step))}
+          className="fs-g-textbtn"
+          aria-pressed={p.layout === 'single'}
+          title="One large plot of the selected population"
+          data-testid="layout-single"
+          onClick={() => p.onLayout('single')}
         >
-          <Plus size={13} />
+          1 plot
+        </button>
+        <button
+          type="button"
+          className="fs-g-textbtn"
+          aria-pressed={p.layout === 'grid'}
+          title="2×2 grid: the selected population and the populations gated from it"
+          data-testid="layout-grid"
+          onClick={() => p.onLayout('grid')}
+        >
+          2×2
         </button>
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Sample">
@@ -263,6 +205,75 @@ export function Toolbar(p: Props) {
           <ChevronRight size={15} />
         </button>
       </fieldset>
+      <span className="fs-g-spacer" />
+      <span
+        className="fs-g-dim fs-num fs-g-shown"
+        title="Events drawn in this plot of the population's events. Set the most per plot in the inspector; densities and statistics always use every event."
+      >
+        {p.shown === null || p.populationTotal === null
+          ? ''
+          : `${p.shown.toLocaleString()} of ${p.populationTotal.toLocaleString()} events`}
+      </span>
+      <MoreMenu {...p} />
+    </div>
+  )
+}
+
+/** Less-used controls, behind one menu so the toolbar fits two rows. */
+function MoreMenu(p: Props) {
+  const menu = useMenu()
+  return (
+    <div className="fs-g-more">
+      <button
+        type="button"
+        className="fs-g-textbtn fs-g-morebtn"
+        {...menu.buttonProps}
+        data-testid="gating-more"
+        title="More gate options"
+        disabled={p.disabled}
+        onClick={() => menu.setOpen((o) => !o)}
+      >
+        More <ChevronDown size={13} />
+      </button>
+      {menu.open && (
+        // biome-ignore lint/a11y/useAriaPropsSupportedByRole: menuProps sets role="menu"
+        <div className="fs-g-menu" {...menu.menuProps} aria-label="More gate options">
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={p.editForSample}
+            title="Edit gates for this sample only (creates a tailored copy)"
+            onClick={() => {
+              menu.close()
+              p.onEditForSample(!p.editForSample)
+            }}
+          >
+            <Link2Off size={13} /> Edit gates for this sample only
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!p.canResize}
+            onClick={() => {
+              menu.close()
+              p.onShrink()
+            }}
+          >
+            <Minus size={13} /> Shrink selected gate
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!p.canResize}
+            onClick={() => {
+              menu.close()
+              p.onGrow()
+            }}
+          >
+            <Plus size={13} /> Grow selected gate
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -270,7 +281,10 @@ export function Toolbar(p: Props) {
 export const MAX_POINTS_RANGE = { min: 1000, max: 10_000_000 } as const
 
 /** Events-per-plot field: commits on Enter / blur, clamping out-of-range values with a notice. */
-function MaxPointsInput({
+/** Thousands separators that the parser below reads back (independent of the locale). */
+const group = (n: number) => n.toLocaleString('en-US')
+
+export function MaxPointsInput({
   value,
   onChange,
   onMessage,
@@ -279,18 +293,18 @@ function MaxPointsInput({
   onChange: (n: number) => void
   onMessage: (text: string) => void
 }) {
-  const [text, setText] = useState(String(value))
-  useEffect(() => setText(String(value)), [value])
+  const [text, setText] = useState(group(value))
+  useEffect(() => setText(group(value)), [value])
   const { min, max } = MAX_POINTS_RANGE
   const cancelled = useRef(false)
   const commit = () => {
     if (cancelled.current) {
       cancelled.current = false
-      return setText(String(value))
+      return setText(group(value))
     }
     const raw = Number(text.replace(/[,\s_]/g, ''))
     if (text.trim() === '' || !Number.isFinite(raw)) {
-      setText(String(value))
+      setText(group(value))
       onMessage(
         `Events per plot must be a number between ${min.toLocaleString()} and ${max.toLocaleString()}`,
       )
@@ -301,7 +315,7 @@ function MaxPointsInput({
       onMessage(
         `Events per plot set to ${v.toLocaleString()} (allowed ${min.toLocaleString()}–${max.toLocaleString()})`,
       )
-    setText(String(v))
+    setText(group(v))
     if (v !== value) onChange(v)
   }
   return (

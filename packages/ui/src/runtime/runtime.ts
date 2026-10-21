@@ -1,6 +1,7 @@
 import type { Engine } from '@flowstate/engine'
 import {
   DEFAULT_GROUP_ID,
+  fcsSource,
   gatesForSample,
   loadFcs,
   newId,
@@ -8,8 +9,10 @@ import {
   toEngineGates,
   useWorkspace,
 } from '@flowstate/state'
+import { getDefaultStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
+import { selectedSampleAtom } from '../shell/atoms'
 import { preferredTransformDefaults } from '../shell/settings'
 
 export type SampleStatus = 'loading' | 'ready' | 'missing' | 'error'
@@ -27,6 +30,8 @@ interface RuntimeState {
   importProgress: { name: string; index: number; total: number } | null
   /** Cancel asked for: imports stop after the current file. */
   importCancel: boolean
+  /** Samples being (re)loaded from the project store, as "index of total", with the fraction read. */
+  loading: { name: string; index: number; total: number; fraction: number } | null
 }
 
 export const useRuntime = create<RuntimeState>(() => ({
@@ -38,6 +43,7 @@ export const useRuntime = create<RuntimeState>(() => ({
   importing: 0,
   importProgress: null,
   importCancel: false,
+  loading: null,
 }))
 
 const set = useRuntime.setState
@@ -108,6 +114,103 @@ function capacityProblem(engine: Engine, need: number, except?: string): string 
     return `this exceeds what the browser engine can hold (${limit}). Use the desktop app or a subsample.`
   return `together with the ${loaded.n} sample${loaded.n === 1 ? '' : 's'} already loaded (${fmtMB(loaded.bytes)}) this exceeds what the browser engine can hold (${limit}). Remove samples first, or use the desktop app or a subsample.`
 }
+
+/**
+ * Resident memory of the browser engine per byte of event data ($TOT × $PAR × 4): the decoded
+ * columns plus bounded caches (compensated detectors in use, transformed columns). Files are
+ * streamed in, so their bytes are never held next to the columns. Measured on a 5M × 47 file
+ * (940 MB): the tab holds about 1.3× after load and plotting; caches can add up to 1×.
+ */
+export const RESIDENT_FACTOR = 1.8
+/** Resident memory the browser engine can use in practice (wasm32 heap within one tab). */
+export const MEMORY_BUDGET = 2.5e9
+
+export interface MemoryCheck {
+  name: string
+  events: number
+  params: number
+  /** Estimated resident bytes for this file, and for the samples already loaded. */
+  estimate: number
+  loaded: number
+  budget: number
+  /** Suggested subsample: keep every n-th event. */
+  every: number
+}
+export type MemoryChoice = 'load' | 'subsample' | 'skip'
+let memoryPrompt: ((c: MemoryCheck) => Promise<MemoryChoice>) | null = null
+/** How the user is asked before loading a file that would exceed the memory budget (set by the UI). */
+export function registerMemoryPrompt(f: (c: MemoryCheck) => Promise<MemoryChoice>): () => void {
+  memoryPrompt = f
+  return () => {
+    if (memoryPrompt === f) memoryPrompt = null
+  }
+}
+
+/** Estimated resident bytes of a sample in the engine. */
+export const residentBytes = (events: number, params: number) =>
+  events * params * 4 * RESIDENT_FACTOR
+
+/** Every n-th event to keep (1 = all), or null when the user chose not to load the file. */
+async function memoryChoice(
+  engine: Engine,
+  name: string,
+  size: { tot: number; par: number },
+): Promise<number | null> {
+  if (engine.kind !== 'wasm' || !memoryPrompt) return 1
+  const estimate = residentBytes(size.tot, size.par)
+  const loaded = loadedBytes().bytes * RESIDENT_FACTOR
+  if (estimate + loaded <= MEMORY_BUDGET) return 1
+  const room = Math.max(MEMORY_BUDGET - loaded, MEMORY_BUDGET / 10)
+  const every = Math.max(2, Math.ceil(estimate / room))
+  const choice = await memoryPrompt({
+    name,
+    events: size.tot,
+    params: size.par,
+    estimate,
+    loaded,
+    budget: MEMORY_BUDGET,
+    every,
+  })
+  return choice === 'skip' ? null : choice === 'subsample' ? every : 1
+}
+
+/*
+ * Files are decoded by the engine one at a time: a second large file never streams in while the
+ * first one is still held in transit, and reloads report "n of N".
+ */
+let loadChain: Promise<unknown> = Promise.resolve()
+let loadsQueued = 0
+let loadsStarted = 0
+function serial<T>(job: () => Promise<T>): Promise<T> {
+  const run = loadChain.then(job, job)
+  loadChain = run.catch(() => undefined)
+  return run
+}
+/** Run a reload in the queue, publishing "Loading <name> (n of N)" while it runs. */
+function queuedLoad(name: string, job: (progress: (f: number) => void) => Promise<void>) {
+  loadsQueued++
+  return serial(async () => {
+    const index = ++loadsStarted
+    set({ loading: { name, index, total: loadsQueued, fraction: 0 } })
+    const progress = (fraction: number) =>
+      set((s) => (s.loading ? { loading: { ...s.loading, fraction } } : {}))
+    try {
+      await job(progress)
+    } finally {
+      if (loadsStarted === loadsQueued) {
+        loadsQueued = 0
+        loadsStarted = 0
+        set({ loading: null })
+      }
+    }
+  })
+}
+
+/** A file read piece by piece. */
+const fileSource = (file: Blob) => ({
+  size: file.size,
+  read: async (a: number, b: number) => new Uint8Array(await file.slice(a, b).arrayBuffer()),
+})
 
 const HEAD = 64 * 1024
 const ZIP = [0x50, 0x4b, 0x03, 0x04]
@@ -201,6 +304,8 @@ export async function importFiles(
   if (!engine)
     return { added, failed: [{ name: '', message: 'Engine is not ready yet' }], warnings, opened }
   const list = [...files]
+  // One import is one undo step (its matrices and samples together).
+  const batch = `import:${newId()}`
   queued += list.length
   set((s) => ({ importing: s.importing + 1 }))
   try {
@@ -222,12 +327,25 @@ export async function importFiles(
         }
         const size = await readFcsSize(file, head)
         if (!size) throw new Error('Not an FCS file')
-        const problem = capacityProblem(engine, size.tot * size.par * 4)
+        // beyond what the engine can hold at all, refuse (below); else ask when over the budget
+        const every =
+          capacityProblem(engine, size.tot * size.par * 4) === null
+            ? await memoryChoice(engine, file.name, size)
+            : 1
+        if (every === null)
+          throw new Error(
+            `Not imported: ${size.tot.toLocaleString()} events × ${size.par} parameters need more memory than the browser engine has room for`,
+          )
+        const problem = capacityProblem(engine, Math.ceil(size.tot / every) * size.par * 4)
         if (problem)
           throw new Error(
             `${fmtMB(file.size)} (${size.tot.toLocaleString()} events × ${size.par} parameters); ${problem}`,
           )
-        const info = await engine.loadFcs(file.name, new Uint8Array(await file.arrayBuffer()))
+        const info = await serial(() =>
+          engine.loadFcsFrom
+            ? engine.loadFcsFrom(file.name, fileSource(file), { every })
+            : file.arrayBuffer().then((b) => engine.loadFcs(file.name, new Uint8Array(b))),
+        )
         eid = info.id
         pendingFcsKeys.add(id)
         await saveFcs(id, file)
@@ -242,33 +360,40 @@ export async function importFiles(
         let compId: string | null = null
         if (spillover) {
           compId = newId()
-          ws.dispatch({
-            type: 'addCompensation',
-            comp: {
-              id: compId,
-              name: `${file.name.replace(/\.fcs$/i, '')} (acquisition)`,
-              spec: spillover,
-              origin: 'acquisition',
+          ws.dispatch(
+            {
+              type: 'addCompensation',
+              comp: {
+                id: compId,
+                name: `${file.name.replace(/\.fcs$/i, '')} (acquisition)`,
+                spec: spillover,
+                origin: 'acquisition',
+              },
             },
-          })
+            batch,
+          )
         }
-        ws.dispatch({
-          type: 'addSample',
-          transformDefaults: preferredTransformDefaults(ws.doc.transformDefaults, info.params),
-          sample: {
-            id,
-            name: file.name.replace(/\.(fcs|lmd)$/i, ''),
-            nEvents: info.n_events,
-            params: info.params,
-            keywords: info.keywords,
-            spillover,
-            fcsKey: id,
-            groupId,
-            compensationId: compId,
-            transforms: {},
-            tags: {},
+        ws.dispatch(
+          {
+            type: 'addSample',
+            transformDefaults: preferredTransformDefaults(ws.doc.transformDefaults, info.params),
+            sample: {
+              id,
+              name: file.name.replace(/\.(fcs|lmd)$/i, ''),
+              nEvents: info.n_events,
+              params: info.params,
+              keywords: info.keywords,
+              spillover,
+              fcsKey: id,
+              groupId,
+              compensationId: compId,
+              transforms: {},
+              tags: {},
+              ...(every > 1 ? { every } : {}),
+            },
           },
-        })
+          batch,
+        )
         set((s) => ({
           engineIds: { ...s.engineIds, [id]: info.id },
           status: { ...s.status, [id]: 'ready' },
@@ -326,17 +451,26 @@ export function ensureLoaded(sampleId: string): Promise<void> {
     return Promise.resolve()
   }
   patch(sampleId, 'loading')
-  const p = (async () => {
+  const missing = 'The FCS data for this sample is not in the project store'
+  const p = queuedLoad(sample.name, async (progress) => {
     try {
-      const bytes = await loadFcs(sample.fcsKey)
-      if (!bytes)
-        return patch(
-          sampleId,
-          'missing',
-          'The FCS data for this sample is not in the project store',
-        )
-      const info = await engine.loadFcs(sample.name, bytes)
-      set((s) => ({ engineIds: { ...s.engineIds, [sampleId]: info.id } }))
+      // removed, or the engine was replaced, while waiting in the queue
+      const s = useWorkspace.getState().doc.samples[sampleId]
+      if (!s || get().engine !== engine) return
+      let info: Awaited<ReturnType<Engine['loadFcs']>>
+      if (engine.loadFcsFrom) {
+        const src = await fcsSource(s.fcsKey)
+        if (!src) return patch(sampleId, 'missing', missing)
+        info = await engine.loadFcsFrom(s.name, src, {
+          ...(s.every ? { every: s.every } : {}),
+          onProgress: progress,
+        })
+      } else {
+        const bytes = await loadFcs(s.fcsKey)
+        if (!bytes) return patch(sampleId, 'missing', missing)
+        info = await engine.loadFcs(s.name, bytes)
+      }
+      set((st) => ({ engineIds: { ...st.engineIds, [sampleId]: info.id } }))
       patch(sampleId, 'ready')
       await syncCompensation(sampleId)
     } catch (e) {
@@ -344,7 +478,7 @@ export function ensureLoaded(sampleId: string): Promise<void> {
     } finally {
       inflight.delete(sampleId)
     }
-  })()
+  })
   inflight.set(sampleId, p)
   return p
 }
@@ -391,12 +525,14 @@ export async function removeSampleFromEngine(sampleId: string): Promise<void> {
   appliedComp.delete(sampleId)
   failedComp.delete(sampleId)
   compErrored.delete(sampleId)
-  if (engine && eid) await engine.unloadSample(eid)
+  // Forget the engine copy before unloading it, so an undo that brings the sample straight back
+  // loads it again instead of finding the id that is being unloaded.
   set((s) => {
     const { [sampleId]: _a, ...engineIds2 } = s.engineIds
     const { [sampleId]: _b, ...status } = s.status
     return { engineIds: engineIds2, status }
   })
+  if (engine && eid) await engine.unloadSample(eid)
 }
 
 /** Mount once: loads samples that exist in the document but not yet in the engine, and keeps compensation in sync. */
@@ -407,7 +543,10 @@ export function useRuntimeSync(): void {
   // biome-ignore lint/correctness/useExhaustiveDependencies: compensations is the re-sync trigger
   useEffect(() => {
     if (!engine) return
-    for (const id of Object.keys(samples)) {
+    // the sample on screen loads first
+    const shown = getDefaultStore().get(selectedSampleAtom)
+    const ids = Object.keys(samples).sort((a, b) => Number(b === shown) - Number(a === shown))
+    for (const id of ids) {
       if (!get().engineIds[id]) void ensureLoaded(id)
       else syncCompensation(id).catch(() => {})
     }

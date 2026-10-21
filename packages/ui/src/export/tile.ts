@@ -19,7 +19,7 @@ import {
   resolveRect,
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
-import type { LayoutStyle } from '@flowstate/state'
+import type { HistNorm, LayoutStyle } from '@flowstate/state'
 import { esc, labelTspans, n2 } from './svgText'
 
 export const INK = '#111111'
@@ -46,12 +46,24 @@ export interface TileMargins {
   bottom: number
 }
 
-export function tileMargins(style: LayoutStyle, hasTitle: boolean): TileMargins {
+/** Which axis titles and tick labels a plot draws (the style's defaults: all shown). */
+export function axisText(style: LayoutStyle) {
   return {
-    left: style.axisFont * 1.5 + style.tickFont * 3.4 + 4,
+    xLabel: style.showXLabel !== false,
+    yLabel: style.showYLabel !== false,
+    xTicks: style.showXTicks !== false,
+    yTicks: style.showYTicks !== false,
+  }
+}
+
+/** Space around the plotting box; hidden axis text gives its room back to the plot. */
+export function tileMargins(style: LayoutStyle, hasTitle: boolean): TileMargins {
+  const a = axisText(style)
+  return {
+    left: (a.yLabel ? style.axisFont * 1.5 : 0) + (a.yTicks ? style.tickFont * 3.4 : 0) + 4,
     right: 10,
     top: hasTitle ? style.axisFont * 1.5 + 4 : 8,
-    bottom: style.axisFont * 1.5 + style.tickFont * 1.7 + 6,
+    bottom: (a.xLabel ? style.axisFont * 1.5 : 0) + (a.xTicks ? style.tickFont * 1.7 : 0) + 6,
   }
 }
 
@@ -88,13 +100,14 @@ export function axesSvg(m: Mapper, x: AxisSpec, y: AxisSpec, style: LayoutStyle)
   const { box } = m
   const out: string[] = []
   const tf = style.tickFont
+  const a = axisText(style)
   const xt = layoutTicks(x.ticks, m.px, x.range[0], x.range[1], tf * 3.6)
   for (const t of xt) {
     const len = t.major ? 3.5 : 1.8
     out.push(
       `<line x1="${n2(t.px)}" y1="${n2(box.y + box.h)}" x2="${n2(t.px)}" y2="${n2(box.y + box.h + len)}" stroke="${INK}" stroke-width="0.5"/>`,
     )
-    if (t.labelled)
+    if (t.labelled && a.xTicks)
       out.push(
         text(t.px, box.y + box.h + 3.5 + tf * 0.95, t.label, tf, {
           anchor: 'middle',
@@ -108,16 +121,24 @@ export function axesSvg(m: Mapper, x: AxisSpec, y: AxisSpec, style: LayoutStyle)
     out.push(
       `<line x1="${n2(box.x - len)}" y1="${n2(t.px)}" x2="${n2(box.x)}" y2="${n2(t.px)}" stroke="${INK}" stroke-width="0.5"/>`,
     )
-    if (t.labelled)
+    if (t.labelled && a.yTicks)
       out.push(text(box.x - 5.5, t.px + tf * 0.35, t.label, tf, { anchor: 'end', fill: INK_SOFT }))
   }
   const af = style.axisFont
-  out.push(
-    text(box.x + box.w / 2, box.y + box.h + tf * 1.7 + af * 1.15 + 4, x.label, af, {
-      anchor: 'middle',
-    }),
-  )
-  out.push(text(af * 1.1, box.y + box.h / 2, y.label, af, { anchor: 'middle', rotate: -90 }))
+  if (a.xLabel)
+    out.push(
+      text(
+        box.x + box.w / 2,
+        box.y + box.h + (a.xTicks ? tf * 1.7 : 0) + af * 1.15 + 4,
+        x.label,
+        af,
+        {
+          anchor: 'middle',
+        },
+      ),
+    )
+  if (a.yLabel)
+    out.push(text(af * 1.1, box.y + box.h / 2, y.label, af, { anchor: 'middle', rotate: -90 }))
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="none" stroke="${INK}" stroke-width="0.8"/>`,
   )
@@ -134,7 +155,7 @@ export interface PlacedLabel {
   text: string
   /** One or two lines (name / percentage). */
   lines: string[]
-  /** Font size actually used (quadrant rows may shrink to fit). */
+  /** Font size used (always the set gate label size). */
   font: number
   /** Width of the widest line. */
   w: number
@@ -142,10 +163,36 @@ export interface PlacedLabel {
   title?: string
 }
 
+/** Event density over the plotting box (row-major, iy = 0 at the bottom), for placing labels. */
+export interface Occupancy {
+  counts: ArrayLike<number>
+  nx: number
+  ny: number
+}
+
 /** Line pitch of two-line gate labels, in em. */
 const LABEL_LEADING = 1.15
-/** Quadrant rows shrink their labels to no less than this share of the set font. */
-export const LABEL_FLOOR = 0.7
+
+// Helvetica / Arial / Liberation Sans advance widths (1/1000 em) of ASCII 32..126.
+const W_REG =
+  '278,278,355,556,556,889,667,222,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,222,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584'
+    .split(',')
+    .map(Number)
+const W_BOLD =
+  '278,333,474,556,556,889,722,278,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,278,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584'
+    .split(',')
+    .map(Number)
+
+/** Width of a string in points at `size` (sans-serif metrics; other characters count as a digit). */
+export function textWidth(s: string, size: number, bold = false): number {
+  const tab = bold ? W_BOLD : W_REG
+  let u = 0
+  for (const ch of s) {
+    const c = ch.codePointAt(0) as number
+    u += c >= 32 && c <= 126 ? (tab[c - 32] as number) : c === 0xb7 ? 278 : 556
+  }
+  return (u * size) / 1000
+}
 
 /** Name and percentage parts of a label like `Q1 (UL)  12.5%`. */
 function splitLabel(g: GateOverlay): { name: string; pct: string } {
@@ -156,51 +203,86 @@ function splitLabel(g: GateOverlay): { name: string; pct: string } {
   return m ? { name: m[1] as string, pct: m[2] as string } : { name: t, pct: '' }
 }
 
-type RowFit = { font: number; lines: (g: GateOverlay) => string[]; title: boolean }
+type RowFit = { lines: (g: GateOverlay) => string[]; title: boolean }
 
 /**
- * How the labels of one quadrant row (left and right corner) fit side by side in `avail` points:
- * one line at the set font, else one line shrunk down to the floor, else two lines (name /
- * percentage) at the floor, else the percentage alone (the name goes in a tooltip).
+ * How the labels of one quadrant row (left and right corner) fit side by side in `avail` points at
+ * the set font (labels are never shrunk): one line, else two lines (name / percentage), else the
+ * percentage alone (the name goes in a tooltip).
  */
 function fitRow(row: GateOverlay[], font: number, avail: number): RowFit {
-  const em = glyphEm()
-  const width = (lines: string[], f: number) => Math.max(...lines.map((l) => l.length)) * f * em
-  const total = (f: number, lines: (g: GateOverlay) => string[]) =>
-    row.reduce((n, g) => n + width(lines(g), f), 0)
+  const width = (lines: string[]) => Math.max(...lines.map((l) => textWidth(l, font)))
+  const total = (lines: (g: GateOverlay) => string[]) =>
+    row.reduce((n, g) => n + width(lines(g)), 0)
   const one = (g: GateOverlay) => [g.text]
-  const full = total(font, one)
-  if (full <= avail) return { font, lines: one, title: false }
-  const floor = font * LABEL_FLOOR
-  const shrunk = (font * avail) / full
-  if (shrunk >= floor) return { font: shrunk, lines: one, title: false }
+  if (total(one) <= avail) return { lines: one, title: false }
   const two = (g: GateOverlay) => {
     const { name, pct } = splitLabel(g)
     return pct ? [name, pct] : [g.text]
   }
-  if (total(floor, two) <= avail) return { font: floor, lines: two, title: false }
+  if (total(two) <= avail) return { lines: two, title: false }
   const pctOnly = (g: GateOverlay) => [splitLabel(g).pct || g.text]
-  return { font: floor, lines: pctOnly, title: true }
+  return { lines: pctOnly, title: true }
+}
+
+/** Scores label boxes by the events under them: share of all events, plus 1 over a dense core. */
+function occupancyScorer(m: Mapper, occ: Occupancy | undefined) {
+  if (!occ || occ.nx < 1 || occ.ny < 1) return () => 0
+  let total = 0
+  let peak = 0
+  for (let i = 0; i < occ.nx * occ.ny; i++) {
+    const v = occ.counts[i] ?? 0
+    total += v
+    if (v > peak) peak = v
+  }
+  if (total <= 0) return () => 0
+  const { x: bx, y: by, w: bw, h: bh } = m.box
+  return (x0: number, y0: number, x1: number, y1: number) => {
+    const i0 = Math.max(0, Math.floor(((x0 - bx) / bw) * occ.nx))
+    const i1 = Math.min(occ.nx - 1, Math.ceil(((x1 - bx) / bw) * occ.nx) - 1)
+    // Rows count from the bottom of the box.
+    const j0 = Math.max(0, Math.floor(((by + bh - y1) / bh) * occ.ny))
+    const j1 = Math.min(occ.ny - 1, Math.ceil(((by + bh - y0) / bh) * occ.ny) - 1)
+    let mass = 0
+    let core = false
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const v = occ.counts[j * occ.nx + i] ?? 0
+        mass += v
+        if (v >= peak * 0.35) core = true
+      }
+    return mass / total + (core ? 1 : 0)
+  }
 }
 
 /**
- * Gate label positions inside the plotting box: quadrant labels in their own corner, padded in
- * proportion to the font, with each row (left and right corner) fitted so the two never overprint;
- * other labels above their gate, clamped inside the frame and nudged apart so none overlap. Labels
- * wider than the box are shortened with an ellipsis.
+ * Gate label positions inside the plotting box, all at the set label size. Quadrant labels go in a
+ * corner of their own quadrant: the plot's corner unless a corner by the split lines covers fewer
+ * events (with `occ`), never over the dense core when another corner is free; each row (left and
+ * right) is fitted so the two never overprint. Other labels sit above their gate, clamped inside
+ * the frame and nudged apart so none overlap. Labels wider than the box are shortened.
  */
-export function placeGateLabels(m: Mapper, gates: GateOverlay[], font: number): PlacedLabel[] {
+export function placeGateLabels(
+  m: Mapper,
+  gates: GateOverlay[],
+  font: number,
+  occ?: Occupancy,
+): PlacedLabel[] {
   const { x: bx, y: by, w: bw, h: bh } = m.box
   const pad = Math.max(2.5, font * 0.45)
-  const em = glyphEm()
-  const shorten = (t: string, f: number) => {
-    const max = Math.max(1, Math.floor((bw - 2 * pad) / (f * em)))
-    return t.length <= max ? t : `${t.slice(0, Math.max(1, max - 1))}…`
+  const shorten = (t: string) => {
+    if (textWidth(t, font) <= bw - 2 * pad) return t
+    let k = t.length
+    while (k > 1 && textWidth(`${t.slice(0, k)}…`, font) > bw - 2 * pad) k--
+    return `${t.slice(0, k)}…`
   }
   const quad = (g: GateOverlay) => {
-    if (!g.text || g.shape.kind !== 'rect' || !quadSplit(g.shape)) return null
-    return { left: g.shape.x[0] === null, top: g.shape.y[1] === null }
+    if (!g.text || g.shape.kind !== 'rect') return null
+    const qs = quadSplit(g.shape)
+    if (!qs) return null
+    return { left: g.shape.x[0] === null, top: g.shape.y[1] === null, split: qs }
   }
+  const score = occupancyScorer(m, occ)
   // Fit each quadrant row as a whole.
   const rowFit = new Map<string, RowFit>()
   for (const top of [true, false]) {
@@ -216,25 +298,49 @@ export function placeGateLabels(m: Mapper, gates: GateOverlay[], font: number): 
     const q = quad(g)
     const fit = rowFit.get(g.id)
     if (q && fit) {
-      const f = fit.font
-      const lines = fit.lines(g).map((l) => shorten(l, f))
-      const w = Math.max(...lines.map((l) => l.length)) * f * em
-      const extra = (lines.length - 1) * f * LABEL_LEADING
+      const lines = fit.lines(g).map(shorten)
+      const w = Math.max(...lines.map((l) => textWidth(l, font)))
+      const extra = (lines.length - 1) * font * LABEL_LEADING
+      const h = font * 1.05 + extra
+      // The quadrant in box coordinates.
+      const sx = Math.min(bx + bw, Math.max(bx, m.px(q.split.x)))
+      const sy = Math.min(by + bh, Math.max(by, m.py(q.split.y)))
+      const qx0 = q.left ? bx : sx
+      const qx1 = q.left ? sx : bx + bw
+      const qy0 = q.top ? by : sy
+      const qy1 = q.top ? sy : by + bh
+      const fits = w + 2 * pad <= qx1 - qx0 && h + 2 * pad <= qy1 - qy0
+      // Corners: the plot's own corner first, then the ones by the split lines.
+      const corners: [boolean, boolean][] = [
+        [q.left, q.top],
+        [!q.left, q.top],
+        [q.left, !q.top],
+        [!q.left, !q.top],
+      ]
+      let b = { x: 0, y: 0, anchor: 'start' as 'start' | 'end', s: Number.POSITIVE_INFINITY }
+      for (const [rank, [atLeft, atTop]] of corners.entries()) {
+        if (rank > 0 && !fits) break
+        const x = atLeft ? qx0 + pad : qx1 - pad
+        const y = atTop ? qy0 + pad + font * 0.8 : qy1 - pad - font * 0.22 - extra
+        const lx = atLeft ? x : x - w
+        const s = score(lx, y - font * 0.85, lx + w, y - font * 0.85 + h) + rank * 0.0005
+        if (s < b.s) b = { x, y, anchor: atLeft ? 'start' : 'end', s }
+      }
       out.push({
         id: g.id,
-        x: q.left ? bx + pad : bx + bw - pad,
-        y: q.top ? by + pad + f * 0.8 : by + bh - pad - f * 0.22 - extra,
-        anchor: q.left ? 'start' : 'end',
+        x: b.x,
+        y: b.y,
+        anchor: b.anchor,
         text: lines.join(' '),
         lines,
-        font: f,
+        font,
         w,
         ...(fit.title ? { title: g.text } : {}),
       })
       continue
     }
-    const text = shorten(g.text, font)
-    const w = text.length * font * em
+    const text = shorten(g.text)
+    const w = textWidth(text, font)
     const at = labelAnchor(g.shape, m)
     if (!at) continue
     const cx = Math.min(bx + bw - pad - w / 2, Math.max(bx + pad + w / 2, at[0]))
@@ -242,13 +348,11 @@ export function placeGateLabels(m: Mapper, gates: GateOverlay[], font: number): 
     out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
   }
   // Quadrant labels come first, so they keep their corners and the others move.
-  const left = (l: PlacedLabel) =>
-    l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - l.w : l.x - l.w / 2
   const boxes = out.map((l) => {
     const h = l.font * (1.2 + (l.lines.length - 1) * LABEL_LEADING)
     return {
       id: l.id,
-      x: left(l) + l.w / 2,
+      x: labelLeft(l) + l.w / 2,
       y: l.y - l.font * 0.95 + h / 2,
       w: l.w + 2,
       h,
@@ -263,19 +367,44 @@ export function placeGateLabels(m: Mapper, gates: GateOverlay[], font: number): 
   return out.map((l) => ({ ...l, y: l.y + (dy[l.id] ?? 0) }))
 }
 
-/** SVG text of a placed gate label: one `<text>` per line; a shortened label keeps a tooltip. */
+/** Left edge of a placed label. */
+const labelLeft = (l: PlacedLabel) =>
+  l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - l.w : l.x - l.w / 2
+
+/**
+ * SVG of a placed gate label: a semi-opaque white halo behind the text, so it reads over events,
+ * then one `<text>` per line; a shortened label keeps a tooltip.
+ */
 export function gateLabelSvg(l: PlacedLabel): string {
-  return l.lines
-    .map((line, i) => {
-      const t = text(l.x, l.y + i * l.font * LABEL_LEADING, line, l.font, { anchor: l.anchor })
-      return l.title && i === 0 ? t.replace('>', `><title>${esc(l.title)}</title>`) : t
-    })
-    .join('')
+  const lead = l.font * LABEL_LEADING
+  const hp = Math.max(1, l.font * 0.15)
+  const halo = `<rect x="${n2(labelLeft(l) - hp)}" y="${n2(l.y - l.font * 0.8 - hp)}" width="${n2(l.w + 2 * hp)}" height="${n2(l.font * 1.02 + (l.lines.length - 1) * lead + 2 * hp)}" rx="${n2(hp)}" fill="#ffffff" fill-opacity="0.72"/>`
+  return (
+    halo +
+    l.lines
+      .map((line, i) => {
+        const t = text(l.x, l.y + i * lead, line, l.font, { anchor: l.anchor })
+        return l.title && i === 0 ? t.replace('>', `><title>${esc(l.title)}</title>`) : t
+      })
+      .join('')
+  )
 }
 
 /** Gate outlines and labels for gates drawn on exactly this plot's axes. */
-export function gatesSvg(m: Mapper, gates: GateOverlay[], style: LayoutStyle): string {
+export function gatesSvg(
+  m: Mapper,
+  gates: GateOverlay[],
+  style: LayoutStyle,
+  occ?: Occupancy,
+): string {
   const out: string[] = []
+  // Outlines are clipped at the frame (axis limits can cut through a gate). The id depends only on
+  // the box, which is in the tile's own coordinates, so tiles sharing it clip identically.
+  const { x: cx, y: cy, w: cw, h: ch } = m.box
+  const clip = `fs-clip-${[cx, cy, cw, ch].map((v) => Math.round(v * 100)).join('-')}`
+  out.push(
+    `<clipPath id="${clip}"><rect x="${n2(cx)}" y="${n2(cy)}" width="${n2(cw)}" height="${n2(ch)}"/></clipPath><g clip-path="url(#${clip})">`,
+  )
   const quadDone = new Set<string>()
   const gl = style.gateLabelFont
   for (const g of gates) {
@@ -310,7 +439,10 @@ export function gatesSvg(m: Mapper, gates: GateOverlay[], style: LayoutStyle): s
       out.push(`<path d="M${pts.map((p) => `${n2(p[0])} ${n2(p[1])}`).join('L')}Z" ${stroke}/>`)
     }
   }
-  if (style.showGateLabels) for (const l of placeGateLabels(m, gates, gl)) out.push(gateLabelSvg(l))
+  out.push('</g>')
+  // A gate label size of 0 hides the labels (the outlines stay).
+  if (style.showGateLabels && gl > 0)
+    for (const l of placeGateLabels(m, gates, gl, occ)) out.push(gateLabelSvg(l))
   return out.join('')
 }
 
@@ -321,51 +453,121 @@ export interface PlotTileSpec {
   title: string | null
   kind: 'density' | 'contour' | 'dot' | 'histogram'
   x: AxisSpec
-  /** Ignored for histograms (a fixed 0 to 100% axis is drawn). */
+  /** Ignored for histograms (the axis follows `histNorm`). */
   y: AxisSpec
   /** Raster of the plotting box (density or dot plots), as a data URL. */
   imageHref: string | null
-  /** Smoothed density grid for contour lines: counts row-major, iy = 0 at the bottom. */
+  /**
+   * Smoothed density field for contour lines (row-major, iy = 0 at the bottom); `max` is the top
+   * of the on-scale density (edge piles left out), which sets the contour levels.
+   */
   grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null
-  /** Histogram bins (counts); normalised to the tallest on-scale bin when drawn. */
+  /** Histogram bins (counts). */
   hist: ArrayLike<number> | null
   /** Edge bins of `hist` that hold clamped (off-scale) events. */
   histClamp?: EdgeClamp
+  /** Histogram y scale (default: % of max). */
+  histNorm?: HistNorm
+  /** Where the events are, so gate labels avoid the populations. */
+  occupancy?: Occupancy
   gates: GateOverlay[]
 }
 
-export const HIST_AXIS_SPEC: Pick<AxisSpec, 'range' | 'ticks'> = {
-  range: [0, 1],
-  ticks: [0, 0.25, 0.5, 0.75, 1].map((v) => ({ value: v, label: String(v * 100), major: true })),
+export const HIST_NORM_LABELS: Record<HistNorm, string> = {
+  max: '% of max',
+  count: 'Count',
+  total: '% of total',
+}
+
+/** Share of the plot height the tallest bin reaches (the rest is headroom). */
+export const HIST_HEADROOM = 0.9
+
+/** A histogram line in y-axis units, smoothed, with clamped edge bins left out. */
+interface HistLine {
+  vals: Float32Array
+  /** Tallest value (y-axis units). */
+  peak: number
+  clamp?: EdgeClamp | undefined
+}
+
+function histLine(bins: ArrayLike<number>, norm: HistNorm, clamp?: EdgeClamp): HistLine {
+  const { counts, max } = histogramScale(bins, clamp, 2)
+  let total = 0
+  for (let i = 0; i < bins.length; i++) total += bins[i] ?? 0
+  const k =
+    norm === 'max'
+      ? max > 0
+        ? 100 / max
+        : 0
+      : norm === 'total'
+        ? total > 0
+          ? 100 / total
+          : 0
+        : 1
+  const vals = counts.map((v) => v * k)
+  return { vals, peak: max * k, clamp }
+}
+
+/** Round number at or above `v`: 1, 2, 2.5 or 5 times a power of ten. */
+function niceStep(v: number): number {
+  const p = 10 ** Math.floor(Math.log10(v))
+  const f = v / p
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p
+}
+
+const tickText = (v: number, norm: HistNorm) => {
+  if (norm === 'count' && v >= 10000) return `${Number((v / 1000).toPrecision(4))}K`
+  return String(Number(v.toPrecision(6)))
+}
+
+/** Y axis of a histogram: the tallest line at HIST_HEADROOM of the height, ticks in round steps. */
+export function histAxis(norm: HistNorm, peak: number): AxisSpec {
+  const label = HIST_NORM_LABELS[norm]
+  if (norm === 'max' || !(peak > 0))
+    return {
+      range: [0, 100 / HIST_HEADROOM],
+      ticks: [0, 25, 50, 75, 100].map((v) => ({ value: v, label: String(v), major: true })),
+      label,
+    }
+  const top = peak / HIST_HEADROOM
+  const step = niceStep(peak / 4)
+  const ticks = []
+  for (let v = 0; v <= top + 1e-9; v += step)
+    ticks.push({ value: v, label: tickText(v, norm), major: true })
+  return { range: [0, top], ticks, label }
 }
 
 /**
- * Histogram outline normalised to its mode. Edge bins holding events the scale clamped (below a
- * log axis minimum, say) are left out of the line and of the mode, so the pile cannot flatten it.
+ * Histogram outline. Edge bins holding events the scale clamped (below a log axis minimum, say) are
+ * left out of the line and of the scaling, so the pile cannot flatten it. The line runs from frame
+ * edge to frame edge (or to the pile bin), so it does not start part-way into the plot.
  */
-function histPath(m: Mapper, bins: ArrayLike<number>, close: boolean, clamp?: EdgeClamp): string {
-  const n = bins.length
-  if (n === 0) return ''
-  const { counts: sm, max } = histogramScale(bins, clamp, 2)
-  if (max <= 0) return ''
+function histPath(m: Mapper, line: HistLine, close: boolean): string {
+  const sm = line.vals
+  const n = sm.length
+  if (n === 0 || !(line.peak > 0)) return ''
+  const clamp = line.clamp
   const [x0, x1] = m.xr
-  const xs = (i: number) => m.px(x0 + ((i + 0.5) / n) * (x1 - x0))
-  const ys = (v: number) => m.py(Math.min(1, v / max) * 0.98)
+  const at = (f: number) => m.px(x0 + f * (x1 - x0))
+  const xs = (i: number) => at((i + 0.5) / n)
+  const ys = (v: number) => m.py(Math.min(m.yr[1], Math.max(0, v)))
   const i0 = clamp?.clampedLow ? 1 : 0
   const i1 = clamp?.clampedHigh ? n - 2 : n - 1
   if (i1 < i0) return ''
-  let d = `M${n2(xs(i0))} ${n2(m.py(0))}`
+  const left = at(i0 / n)
+  const right = at((i1 + 1) / n)
+  let d = `M${n2(left)} ${n2(m.py(0))}L${n2(left)} ${n2(ys(sm[i0] ?? 0))}`
   for (let i = i0; i <= i1; i++) d += `L${n2(xs(i))} ${n2(ys(sm[i] ?? 0))}`
-  d += `L${n2(xs(i1))} ${n2(m.py(0))}`
+  d += `L${n2(right)} ${n2(ys(sm[i1] ?? 0))}L${n2(right)} ${n2(m.py(0))}`
   return close ? `${d}Z` : d
 }
 
-/** Contour lines at log-spaced density levels, as one path per level. */
+/** Contour lines of a smoothed density field at log-spaced levels, one path per level. */
 function contoursSvg(m: Mapper, g: NonNullable<PlotTileSpec['grid']>): string {
   const [x0, x1] = m.xr
   const [y0, y1] = m.yr
   const out: string[] = []
-  const levels = contourLevels(g.max, 8)
+  const levels = contourLevels(g.max, 9)
   levels.forEach((lv, i) => {
     const seg = contourSegments(g.counts, g.nx, g.ny, lv)
     if (seg.length === 0) return
@@ -385,7 +587,9 @@ export function plotTileSvg(p: PlotTileSpec): string {
   const hasTitle = !!p.title
   const box = plotBoxOf(p.w, p.h, p.style, hasTitle)
   const isHist = p.kind === 'histogram'
-  const yAxis: AxisSpec = isHist ? { ...HIST_AXIS_SPEC, label: 'Normalised to mode (%)' } : p.y
+  const norm = p.histNorm ?? 'max'
+  const line = isHist && p.hist ? histLine(p.hist, norm, p.histClamp) : null
+  const yAxis: AxisSpec = isHist ? histAxis(norm, line?.peak ?? 0) : p.y
   const m = makeMapper(box, p.x.range, yAxis.range)
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
@@ -393,10 +597,10 @@ export function plotTileSvg(p: PlotTileSpec): string {
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
   )
-  if (isHist && p.hist) {
-    out.push(`<path d="${histPath(m, p.hist, true, p.histClamp)}" fill="#c9ced6" stroke="none"/>`)
+  if (line) {
+    out.push(`<path d="${histPath(m, line, true)}" fill="#c9ced6" stroke="none"/>`)
     out.push(
-      `<path d="${histPath(m, p.hist, false, p.histClamp)}" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linejoin="round"/>`,
+      `<path d="${histPath(m, line, false)}" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linejoin="round"/>`,
     )
   } else if (p.kind === 'contour' && p.grid) {
     out.push(contoursSvg(m, p.grid))
@@ -405,8 +609,7 @@ export function plotTileSvg(p: PlotTileSpec): string {
       `<image x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" preserveAspectRatio="none" xlink:href="${p.imageHref}"/>`,
     )
   }
-  if (p.style.showGates && !isHist)
-    out.push(gatesSvg(m, p.gates, { ...p.style, showGateLabels: p.style.showGateLabels }))
+  if (p.style.showGates && p.gates.length > 0) out.push(gatesSvg(m, p.gates, p.style, p.occupancy))
   out.push(axesSvg(m, p.x, yAxis, p.style))
   out.push('</g>')
   return out.join('')
@@ -429,6 +632,8 @@ export interface OverlayTileSpec {
   x: AxisSpec
   series: OverlaySeriesSpec[]
   legend?: 'inside' | 'outside'
+  /** Y scale (default: each series as % of its own max). */
+  histNorm?: HistNorm
 }
 
 /** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
@@ -444,19 +649,22 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   const reserve = outside ? legendReserve(p) : 0
   const full = plotBoxOf(p.w, p.h, p.style, !!p.title)
   const box = { ...full, w: Math.max(20, full.w - reserve) }
-  const m = makeMapper(box, p.x.range, HIST_AXIS_SPEC.range)
+  const norm = p.histNorm ?? 'max'
+  const lines = p.series.map((s) => histLine(s.bins, norm, s.clamp))
+  const yAxis = histAxis(norm, Math.max(0, ...lines.map((l) => l.peak)))
+  const m = makeMapper(box, p.x.range, yAxis.range)
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
     out.push(text(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, { bold: true }))
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
   )
-  for (const s of p.series) {
+  for (const [i, s] of p.series.entries()) {
     out.push(
-      `<path d="${histPath(m, s.bins, false, s.clamp)}" fill="none" stroke="${esc(s.color)}" stroke-width="1.4" stroke-linejoin="round"/>`,
+      `<path d="${histPath(m, lines[i] as HistLine, false)}" fill="none" stroke="${esc(s.color)}" stroke-width="1.4" stroke-linejoin="round"/>`,
     )
   }
-  out.push(axesSvg(m, p.x, { ...HIST_AXIS_SPEC, label: 'Normalised to mode (%)' }, p.style))
+  out.push(axesSvg(m, p.x, yAxis, p.style))
   if (p.series.length >= 2) {
     const fs = p.style.tickFont
     let y = box.y + 6 + fs

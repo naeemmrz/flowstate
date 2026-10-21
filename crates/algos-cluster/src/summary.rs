@@ -82,12 +82,16 @@ pub fn cluster_medians(
     })
 }
 
+/// cytoMEM's default IQR threshold (on the asinh scale).
+pub const MEM_IQR_FLOOR: f64 = 0.5;
+
 /// Marker Enrichment Modeling (Diggins et al. 2017, cytoMEM). Each cluster (pop) is compared with
 /// all other events (ref): `MEM = |MAG_pop - MAG_ref| + IQR_ref / IQR_pop - 1`, negated when
-/// `MAG_pop < MAG_ref`, where MAG is the median. IQRs below the median population IQR (cytoMEM's
-/// automatic threshold) are raised to it so near-constant markers don't explode the ratio. Scores
-/// are then scaled by `10 / max |MEM|` over the whole matrix, giving `[-10, 10]`.
-/// Feed it transformed data (e.g. arcsinh) so medians and IQRs are comparable across markers.
+/// `MAG_pop < MAG_ref`, where MAG is the median. IQRs below [`MEM_IQR_FLOOR`] (cytoMEM's default
+/// IQR threshold) are raised to it so near-constant markers don't explode the ratio. Scores are
+/// then scaled by `10 / max |MEM|` over the whole matrix, giving `[-10, 10]`.
+/// Feed it asinh(x / cofactor) of the raw values (cofactor 150 fluorescence, 5 mass), the scale the
+/// floor is defined on.
 pub fn mem_scores(
     data: &[f32],
     n: usize,
@@ -125,8 +129,7 @@ pub fn mem_scores(
             stats[c * d + j] = Some([mp, mr, iqr_p, iqr_r]);
         }
     }
-    let mut iqrs: Vec<f32> = stats.iter().flatten().map(|s| s[2] as f32).collect();
-    let thresh = quantile_in_place(&mut iqrs, 0.5).max(1e-9);
+    let thresh = MEM_IQR_FLOOR;
     let raw: Vec<f64> = stats
         .iter()
         .map(|s| {
@@ -186,21 +189,17 @@ mod tests {
 
     #[test]
     fn mem_matches_hand_computed_reference() {
-        // one marker; pop = {4, 5, 6, 7} (median 5.5, IQR 1.5), ref = {0, 1, 2, 3, 4, 5, 6, 7}
-        // minus pop = {0, 1, 2, 3} (median 1.5, IQR 1.5). Threshold = median pop IQR over both
-        // clusters = 1.5. MEM(pop) = |5.5 - 1.5| + 1.5 / 1.5 - 1 = 4; MEM(ref cluster) = -4.
-        // Marker 2: pop = {0, 0, 0, 10} (median 0, IQR 2.5), other = {0, 1, 2, 3} (median 1.5, IQR 1.5).
+        // Marker 0: pop = {4, 5, 6, 7} (median 5.5, IQR 1.5), other = {0, 1, 2, 3} (median 1.5,
+        // IQR 1.5): MEM(c0) = |5.5 - 1.5| + 1.5 / 1.5 - 1 = 4; MEM(c1) = -4.
+        // Marker 1: c0 = {0, 0, 0, 0.4} (median 0, IQR 0.1 -> floor 0.5), c1 = {0, 1, 2, 3}
+        // (median 1.5, IQR 1.5). c0: -(|0 - 1.5| + 1.5 / 0.5 - 1) = -3.5;
+        // c1: |1.5 - 0| + 0.5 / 1.5 - 1 = 0.8333.
         let x0 = [4.0, 5.0, 6.0, 7.0, 0.0, 1.0, 2.0, 3.0];
-        let x1 = [0.0, 0.0, 0.0, 10.0, 0.0, 1.0, 2.0, 3.0];
+        let x1 = [0.0, 0.0, 0.0, 0.4, 0.0, 1.0, 2.0, 3.0];
         let data: Vec<f32> = x0.iter().zip(&x1).flat_map(|(&a, &b)| [a, b]).collect();
         let labels = [0, 0, 0, 0, 1, 1, 1, 1];
         let m = mem_scores(&data, 8, 2, &labels).unwrap();
-        // pop IQRs: c0 = [1.5, 2.5], c1 = [1.5, 1.5] -> threshold (median) 1.5
-        // c0,m0: |5.5-1.5| + 1.5/1.5 - 1 = 4
-        // c0,m1: -(|0-1.5| + 1.5/2.5 - 1) = -1.1
-        // c1,m0: -(4 + 0) = -4
-        // c1,m1: 1.5 + 2.5/1.5 - 1 = 2.1667
-        let raw = [4.0, -1.1, -4.0, 1.5 + 2.5 / 1.5 - 1.0];
+        let raw = [4.0, -3.5, -4.0, 1.5 + 0.5 / 1.5 - 1.0];
         for (got, want) in m.scores.iter().zip(raw) {
             assert!(
                 (*got as f64 - want * 10.0 / 4.0).abs() < 1e-5,
@@ -208,5 +207,29 @@ mod tests {
             );
         }
         assert_eq!(m.scores[0], 10.0);
+    }
+
+    #[test]
+    fn mem_on_asinh_scale_hand_computed() {
+        // Raw fluorescence, asinh(x / 150): pop = 150 * sinh({3, 4, 5}), other = 150 * sinh({0, 0.2, 0.4}).
+        // pop: median 4, IQR 1 (4.5 - 3.5); other: median 0.2, IQR 0.2 -> floor 0.5.
+        // MEM(pop) = |4 - 0.2| + 0.5 / 1 - 1 = 3.3; MEM(other) = -(3.8 + 1 / 0.5 - 1) = -4.8.
+        let raw: Vec<f32> = [3.0f32, 4.0, 5.0, 0.0, 0.2, 0.4]
+            .iter()
+            .map(|v| 150.0 * v.sinh())
+            .collect();
+        let t: Vec<f32> = raw.iter().map(|x| (x / 150.0).asinh()).collect();
+        let m = mem_scores(&t, 6, 1, &[0, 0, 0, 1, 1, 1]).unwrap();
+        let (a, b) = (3.3f64, -4.8f64);
+        assert!(
+            (m.scores[0] as f64 - a * 10.0 / 4.8).abs() < 1e-4,
+            "{:?}",
+            m.scores
+        );
+        assert!(
+            (m.scores[1] as f64 - b * 10.0 / 4.8).abs() < 1e-4,
+            "{:?}",
+            m.scores
+        );
     }
 }

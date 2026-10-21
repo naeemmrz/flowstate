@@ -259,7 +259,8 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
         <span className="fs-an-muted">
           {mode === 'zscore' && 'Median per marker, standardised across clusters.'}
           {mode === 'minmax' && 'Median per marker, scaled to the range across clusters.'}
-          {mode === 'mem' && 'Marker enrichment of each cluster against all other events.'}
+          {mode === 'mem' &&
+            'Marker enrichment (cytoMEM) of each cluster against all other events, on asinh(x/150) of the raw values (x/5 for mass).'}
         </span>
       </div>
     </section>

@@ -85,20 +85,92 @@ fn grid() -> Src {
 }
 
 #[test]
-fn rect_boundaries_inclusive_open_ends_and_nan() {
+fn rect_boundaries_half_open_open_ends_and_nan() {
     let mut s = grid();
     let g = rect("r", None, [Some(2.0), Some(4.0)], [Some(2.0), Some(4.0)]);
     let m = evaluate(&[g], &mut s).unwrap();
-    assert_eq!(m["r"].count(), 9); // 3x3 inclusive of edges
+    assert_eq!(m["r"].count(), 4); // {2,3} x {2,3}: min inclusive, max exclusive
     let open = rect("o", None, [None, None], [None, None]);
     let m = evaluate(&[open], &mut s).unwrap();
     assert_eq!(m["o"].count(), 121); // NaN events excluded even when fully open
-    let half = rect("h", None, [Some(5.0), None], [None, Some(0.0)]);
+    let half = rect("h", None, [Some(5.0), None], [None, Some(1.0)]);
     let m = evaluate(&[half], &mut s).unwrap();
-    assert_eq!(m["h"].count(), 6);
+    assert_eq!(m["h"].count(), 6); // x in 5..=10 (open top keeps 10), y == 0
+    let empty = rect("e", None, [Some(3.0), Some(3.0)], [None, None]);
+    assert_eq!(evaluate(&[empty], &mut s).unwrap()["e"].count(), 0);
     // reversed corners are normalised
     let rev = rect("v", None, [Some(4.0), Some(2.0)], [Some(4.0), Some(2.0)]);
-    assert_eq!(evaluate(&[rev], &mut s).unwrap()["v"].count(), 9);
+    assert_eq!(evaluate(&[rev], &mut s).unwrap()["v"].count(), 4);
+}
+
+#[test]
+fn infinite_values_respect_open_bounds() {
+    let mut s = Src::new(&[("X", vec![f32::NEG_INFINITY, 0.0, 5.0, f32::INFINITY])]);
+    let r = |id: &str, x| gate(id, None, &["X"], Shape::Range { x });
+    let gs = vec![
+        r("lo", [None, Some(5.0)]),
+        r("hi", [Some(5.0), None]),
+        r("all", [None, None]),
+        r("inf", [Some(0.0), Some(f64::INFINITY)]),
+    ];
+    let m = evaluate(&gs, &mut s).unwrap();
+    assert_eq!(m["lo"].count(), 2);
+    assert_eq!(m["hi"].count(), 2);
+    assert_eq!(m["all"].count(), 4);
+    assert_eq!(m["inf"].count(), 3);
+}
+
+#[test]
+fn quadrants_on_lattice_edges_partition_exactly() {
+    // Integer data with the split exactly on lattice values: every event lands in one quadrant.
+    let mut s = grid();
+    for (sx, sy) in [(4.0, 6.0), (0.0, 10.0), (10.0, 0.0), (5.0, 5.0)] {
+        let qs = vec![
+            rect("ul", None, [None, Some(sx)], [Some(sy), None]),
+            rect("ur", None, [Some(sx), None], [Some(sy), None]),
+            rect("ll", None, [None, Some(sx)], [None, Some(sy)]),
+            rect("lr", None, [Some(sx), None], [None, Some(sy)]),
+        ];
+        let m = evaluate(&qs, &mut s).unwrap();
+        let total: usize = qs.iter().map(|q| m[&q.id].count()).sum();
+        assert_eq!(total, 121, "split ({sx}, {sy})");
+        let mut seen = Bitset::zeros(s.n);
+        for q in &qs {
+            assert_eq!(seen.and(&m[&q.id]).count(), 0, "quadrants overlap");
+            seen = seen.or(&m[&q.id]);
+        }
+    }
+    // Split at (4, 6): x < 4 is 4 columns, y >= 6 is 5 rows.
+    let qs = vec![rect("ul", None, [None, Some(4.0)], [Some(6.0), None])];
+    assert_eq!(evaluate(&qs, &mut s).unwrap()["ul"].count(), 4 * 5);
+    // Adjacent range gates sharing an edge also partition.
+    let a = gate(
+        "a",
+        None,
+        &["X"],
+        Shape::Range {
+            x: [None, Some(3.0)],
+        },
+    );
+    let b = gate(
+        "b",
+        None,
+        &["X"],
+        Shape::Range {
+            x: [Some(3.0), Some(7.0)],
+        },
+    );
+    let c = gate(
+        "c",
+        None,
+        &["X"],
+        Shape::Range {
+            x: [Some(7.0), None],
+        },
+    );
+    let m = evaluate(&[a, b, c], &mut s).unwrap();
+    assert_eq!(m["a"].count() + m["b"].count() + m["c"].count(), 122);
+    assert_eq!(m["b"].count(), 4 * 11 + 1); // plus the y-NaN event at x = 3
 }
 
 #[test]
@@ -280,7 +352,7 @@ fn deep_chain_is_stack_safe() {
         gates.push(rect(
             &format!("g{i}"),
             Some(&format!("g{}", i - 1)),
-            [None, Some(10.0)],
+            [None, Some(11.0)],
             [None, None],
         ));
     }

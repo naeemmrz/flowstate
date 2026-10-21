@@ -1,6 +1,7 @@
 import type { Dim } from '@flowstate/schemas'
 import { newId, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
+import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   selectedGateAtom,
@@ -15,7 +16,15 @@ import { Compare } from './Compare'
 import { EmbeddingPlot } from './EmbeddingPlot'
 import { FlowSomTree } from './FlowSomTree'
 import { Heatmap } from './Heatmap'
-import { clusterGates, clusterSummary, kindMeta, populationOptions, stepKind } from './lib'
+import {
+  clusterGates,
+  clusterSummary,
+  engineMessage,
+  kindMeta,
+  populationOptions,
+  stepKind,
+  tinyClusters,
+} from './lib'
 import { paramLabelMap, runCoverage } from './results'
 import type { Run } from './useRuns'
 
@@ -31,7 +40,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const setSelGate = useSetAtom(selectedGateAtom)
   const [parent, setParent] = useState<string | null>(null)
   const [madeIds, setMadeIds] = useState<string[]>([])
-  const [made, setMade] = useState<{ added: number; kept: number } | null>(null)
+  const [made, setMade] = useState<{ added: number; kept: number; skipped: number } | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the run changes
   useEffect(() => {
     setMadeIds([])
@@ -40,6 +49,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
 
   const kind = stepKind(run.step)
   const summary = clusterSummary(run.result ?? undefined)
+  const tiny = summary ? tinyClusters(summary.counts) : []
+  const unitWord = kind === 'flowsom' ? 'metacluster' : 'cluster'
   const clusterColumn = run.columns?.cluster ?? null
   const markers = (run.step.request as { params?: Dim[] }).params?.map((d) => d.param) ?? []
   const labels = useMemo(
@@ -82,7 +93,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
       existing: Object.values(group.gates),
       makeId: newId,
       unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
-      ...(only ? { only } : {}),
+      stepId: run.step.id,
+      ...(only ? { only } : { skip: tiny }),
     })
     // one undo step for the whole batch
     const key = `cluster-gates-${newId()}`
@@ -102,7 +114,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     const nAdd = plan.add.length
     const nOld = plan.ids.length - nAdd
     const plural = (k: number) => (k === 1 ? '' : 's')
-    setMade({ added: nAdd, kept: nOld })
+    const skipped = only ? 0 : tiny.length
+    setMade({ added: nAdd, kept: nOld, skipped })
     setToast({
       id: Date.now(),
       text:
@@ -117,7 +130,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
       <section className="fs-an-section" aria-label="Results">
         <p className="fs-hint">
           {run.status === 'error'
-            ? `This run failed: ${run.error ?? 'unknown error'}`
+            ? `This run failed: ${engineMessage(run.error ?? 'unknown error')}`
             : 'Waiting for the run to finish…'}
         </p>
       </section>
@@ -137,7 +150,9 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           {cov.subsampled
             ? `computed on ${cov.used.toLocaleString()} of ${cov.total.toLocaleString()} events`
             : `${cov.used.toLocaleString()} events`}
-          {cov.subsampled && cov.propagated && ' (labels assigned to all events)'}
+          {cov.subsampled &&
+            cov.propagated &&
+            (kind === 'pca' ? ' (projected onto all events)' : ' (labels assigned to all events)')}
           {cov.subsampled &&
             !cov.propagated &&
             meta.embedding &&
@@ -192,6 +207,17 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                   {clusterSel === null ? 'Gate selected cluster' : `Gate cluster ${clusterSel}`}
                 </button>
               </div>
+              {tiny.length > 0 && (
+                <p className="fs-an-warn" role="note" data-testid="tiny-clusters">
+                  <AlertTriangle size={14} aria-hidden /> {tiny.length} {unitWord}
+                  {tiny.length === 1 ? ' holds' : 's hold'} &lt; 0.1% of events (
+                  {tiny
+                    .map((i) => `${kind === 'flowsom' ? 'Metacluster' : 'Cluster'} ${i}`)
+                    .join(', ')}
+                  ). {tiny.length === 1 ? 'It is' : 'They are'} skipped when making gates from
+                  clusters; consider fewer {unitWord}s.
+                </p>
+              )}
               <p className="fs-hint">
                 One gate per cluster on the {run.step.name} parameter. They appear in the Gating
                 view and in tables. Clicking again updates the same gates instead of adding copies.
@@ -201,6 +227,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                   {made.added > 0
                     ? `${made.added} gate${made.added === 1 ? '' : 's'} added${made.kept ? `, ${made.kept} already present` : ''}.`
                     : `${made.kept} gate${made.kept === 1 ? '' : 's'} already present; updated.`}{' '}
+                  {made.skipped > 0 &&
+                    `${made.skipped} near-empty ${unitWord}${made.skipped === 1 ? '' : 's'} (< 0.1% of events) skipped. `}
                   <button type="button" className="fs-an-link" onClick={() => gating(madeIds[0])}>
                     Show in Gating
                   </button>

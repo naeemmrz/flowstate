@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { expect, test } from '@playwright/test'
 
 const demo = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc.fcs')
@@ -92,7 +93,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await page.getByTestId('fcs-input').setInputFiles(compFile)
   const row = page.getByRole('row', { name: /^Select test_comp_example/ })
   await expect(row).toBeVisible({ timeout: 30_000 })
-  await expect(row).toContainText('acquisition')
+  await expect(row).toContainText('From file')
 
   await page.keyboard.press('3')
   await expect(page.getByRole('button', { name: 'Use acquisition matrix' })).toHaveAttribute(
@@ -244,12 +245,12 @@ test('files dropped on a group row are imported into that group', async ({ page 
     timeout: 30_000,
   })
   await expect(target).toContainText('1')
-  await page.getByRole('option', { name: /^All Samples/ }).click()
+  await page.getByRole('option', { name: /^All samples/ }).click()
   await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toHaveCount(0)
 
   // ws-17: deleting a group with samples says where they went
   await page.getByRole('button', { name: 'Delete group Dropped' }).click()
-  await expect(page.getByText('Deleted group Dropped; 1 sample moved to All Samples')).toBeVisible()
+  await expect(page.getByText('Deleted group Dropped; 1 sample moved to All samples')).toBeVisible()
   await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible()
 })
 
@@ -303,12 +304,22 @@ test('export uses the gate selected in the tree; axes survive a reload', async (
   await page.getByRole('dialog', { name: 'Choose parameter' }).waitFor()
   await page.keyboard.type('CD3')
   await page.keyboard.press('Enter')
-  await expect(page.getByLabel(/^X axis: .*CD3/)).toBeVisible()
+  await expect(
+    page
+      .locator('figure')
+      .filter({ has: page.getByTestId('gate-hitarea') })
+      .getByLabel(/^X axis: .*CD3/),
+  ).toBeVisible()
   await page.waitForTimeout(1500)
   await page.reload()
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.getByRole('button', { name: 'Gating', exact: true }).click()
-  await expect(page.getByLabel(/^X axis: .*CD3/)).toBeVisible({ timeout: 30_000 })
+  await expect(
+    page
+      .locator('figure')
+      .filter({ has: page.getByTestId('gate-hitarea') })
+      .getByLabel(/^X axis: .*CD3/),
+  ).toBeVisible({ timeout: 30_000 })
 })
 
 test('workspace table: keyword columns, tags by keyboard and paste, inspector guards', async ({
@@ -328,13 +339,15 @@ test('workspace table: keyword columns, tags by keyboard and paste, inspector gu
   await expect(pop.getByRole('region').first()).toHaveAttribute('aria-label', 'Common')
   await page.getByLabel('Search keywords to add').fill('$cyt')
   await pop.getByRole('button', { name: '$CYT', exact: true }).click()
-  await expect(page.getByRole('columnheader', { name: /\$CYT/ })).toBeVisible()
-  await page.getByRole('columnheader', { name: /\$DATE/ }).hover()
-  await page.getByRole('button', { name: 'Remove column $DATE' }).click()
-  await expect(page.getByRole('columnheader', { name: /\$DATE/ })).toHaveCount(0)
-  await page.getByRole('columnheader', { name: /\$CYT/ }).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Remove column $CYT' }).click()
-  await expect(page.getByRole('columnheader', { name: /\$CYT/ })).toHaveCount(0)
+  // keyword columns show friendly names (the raw keyword is the tooltip)
+  const kwHead = (raw: string) => page.locator(`th.fsx-ws-extra[data-tip="${raw}"]`)
+  await expect(kwHead('$CYT')).toContainText('Cytometer')
+  await kwHead('$DATE').hover()
+  await page.getByRole('button', { name: 'Remove column Date' }).click()
+  await expect(kwHead('$DATE')).toHaveCount(0)
+  await kwHead('$CYT').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Remove column Cytometer' }).click()
+  await expect(kwHead('$CYT')).toHaveCount(0)
 
   // tag column: Enter moves down; a pasted column fills the rows
   await page.getByRole('button', { name: /Tag column/ }).click()
@@ -381,7 +394,7 @@ test('workspace table: keyword columns, tags by keyboard and paste, inspector gu
   )
 
   // clicking a group shows the group inspector
-  await page.getByRole('option', { name: /^All Samples/ }).click()
+  await page.getByRole('option', { name: /^All samples/ }).click()
   await expect(inspector.getByRole('heading', { name: 'Group' })).toBeVisible()
   expect(errors).toEqual([])
 })
@@ -420,7 +433,7 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await page.getByLabel('Label of column 2').fill('G1 n')
   const g1 = page.getByRole('columnheader', { name: /G1 n/ })
   await expect(g1).toContainText('Gate 1 · Count')
-  await expect(g1).toHaveAttribute('title', '/Gate 1 | Count')
+  await expect(g1).toHaveAttribute('title', '/Gate 1 · Count')
   // a median column: the parameter picker names markers
   await page.getByLabel('Statistic', { exact: true }).selectOption('median')
   await expect(page.getByLabel('Parameter', { exact: true })).toContainText('CD3')
@@ -445,11 +458,12 @@ test('tables: readable column names, renamed and missing columns, rounded and re
     expect(v.replace(/[.-]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(5)
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
   expect(long.name).toBe('Counts and % parent_long.csv')
-  expect(long.text.replace(/^﻿/, '').split('\r\n')[0]).toBe(
-    'sample,population,statistic,parameter,value',
+  const longLines = long.text.replace(/^﻿/, '').split('\r\n')
+  expect(longLines[0]).toBe('sample,population,population_name,statistic,parameter,label,value')
+  // a renamed column keeps its real statistic; the label has its own column
+  expect(longLines.find((l) => l.includes(',G1 n,'))).toMatch(
+    /^demo_pbmc,\/Gate 1,Gate 1,Count,,G1 n,\d+$/,
   )
-  const prism = await csvOf(() => page.getByLabel('Export in another format').selectOption('prism'))
-  expect(prism.text.replace(/^﻿/, '').split('\r\n')[0]).toBe('Column,demo_pbmc')
 
   // deleting the gate keeps its columns, marked missing, with empty cells
   await page.keyboard.press('2')
@@ -462,6 +476,8 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await expect(ids.nth(1)).toContainText('Missing population')
   const after = await csvOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
   expect(after.text.split('\r\n')[1]).toMatch(/^demo_pbmc,50000,,,/)
+  // a renamed column of a deleted population is still marked in file headers
+  expect(after.text.split('\r\n')[0]).toContain('G1 n (deleted)')
 
   // the table name cannot be emptied
   const name = page.getByLabel('Table name')
@@ -469,4 +485,151 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await name.blur()
   await expect(name).toHaveValue('Counts and % parent')
   expect(errors).toEqual([])
+})
+
+/** Files of a zip (local headers; stored or deflated entries). */
+function unzip(buf: Buffer): Record<string, string> {
+  const out: Record<string, string> = {}
+  let o = 0
+  while (buf.readUInt32LE(o) === 0x04034b50) {
+    const method = buf.readUInt16LE(o + 8)
+    const size = buf.readUInt32LE(o + 18)
+    const nameLen = buf.readUInt16LE(o + 26)
+    const extra = buf.readUInt16LE(o + 28)
+    const name = buf.toString('utf8', o + 30, o + 30 + nameLen)
+    const data = buf.subarray(o + 30 + nameLen + extra, o + 30 + nameLen + extra + size)
+    out[name] = (method === 8 ? zlib.inflateRawSync(data) : data).toString('utf8')
+    o += 30 + nameLen + extra + size
+  }
+  return out
+}
+
+const tableReady = async (page: import('@playwright/test').Page) => {
+  await ready(page)
+  await page.getByTestId('fcs-input').setInputFiles(demo)
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
+    timeout: 30_000,
+  })
+}
+
+test('tables: the template binds to the populated group, no duplicates; the list collapses', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await tableReady(page)
+  // an empty group is selected in the Workspace: the table still takes the group with samples
+  await page.getByRole('button', { name: 'New group' }).click()
+  await page.getByLabel('New group name').fill('Empty')
+  await page.keyboard.press('Enter')
+  await page.getByRole('option', { name: /Empty/ }).click()
+  await page.keyboard.press('4')
+  await page.getByRole('button', { name: /Create counts/ }).click()
+  await expect(page.getByRole('table', { name: /Counts and % parent/ })).toContainText('50,000', {
+    timeout: 30_000,
+  })
+  const items = page.getByRole('listbox', { name: 'Tables' }).getByRole('option')
+  await expect(items).toHaveCount(1)
+  await expect(items.first()).not.toContainText('Empty')
+  await expect(items.first()).toContainText('1 column ·')
+  // a second click shows the same table
+  await page.getByRole('button', { name: 'Counts and % parent', exact: true }).click()
+  await expect(items).toHaveCount(1)
+
+  // the tables list collapses and stays collapsed when coming back
+  await page.getByRole('button', { name: 'Hide tables list' }).click()
+  await expect(page.getByRole('listbox', { name: 'Tables' })).toBeHidden()
+  await page.keyboard.press('1')
+  await page.keyboard.press('4')
+  await expect(page.getByRole('listbox', { name: 'Tables' })).toBeHidden()
+  await page.getByRole('button', { name: 'Show tables list' }).click()
+  await expect(page.getByRole('listbox', { name: 'Tables' })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('tables: decimals change the grid and the files alike; Prism has one table per statistic', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await tableReady(page)
+  await page.keyboard.press('4')
+  await page.getByRole('button', { name: /Create counts/ }).click()
+  await page.getByLabel('Statistic', { exact: true }).selectOption('median')
+  await page.getByRole('button', { name: 'Add column' }).click()
+  const table = page.getByRole('table', { name: /Counts and % parent/ })
+  const median = table.getByRole('row').nth(1).getByRole('cell').nth(2)
+  await expect(median).toHaveText(/\d/, { timeout: 30_000 })
+
+  const fileOf = async (go: () => Promise<void>) => {
+    const dl = page.waitForEvent('download')
+    await go()
+    const d = await dl
+    return { name: d.suggestedFilename(), data: fs.readFileSync(await d.path()) }
+  }
+  const csvRow = async () => {
+    const f = await fileOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
+    return f.data.toString('utf8').split('\r\n')[1]?.split(',') ?? []
+  }
+  for (const d of ['2', '0', '5']) {
+    await page.getByLabel('Decimals').selectOption(d)
+    const shown = (await median.textContent()) ?? ''
+    expect(shown).toMatch(d === '0' ? /^-?\d+$/ : new RegExp(`^-?\\d+\\.\\d{${d}}$`))
+    const row = await csvRow()
+    expect(row[2]).toBe(shown)
+    expect(row[1]).toBe('50000')
+  }
+  await page.getByLabel('Decimals').selectOption('auto')
+  expect((await csvRow())[2]).toBe((await median.textContent()) ?? '')
+
+  // the long format keeps the statistic when the column is renamed
+  await page.getByLabel('Label of column 2').fill('CD3 level')
+  const long = await fileOf(() => page.getByLabel('Export in another format').selectOption('long'))
+  expect(long.data.toString('utf8')).toMatch(
+    /\r\ndemo_pbmc,All events,All events,Median,[^,]*,CD3 level,/,
+  )
+
+  // Prism: a zip with one grouped table per statistic, file names without % or spaces
+  const prism = await fileOf(() =>
+    page.getByLabel('Export in another format').selectOption('prism'),
+  )
+  expect(prism.name).toBe('Counts_and_pct_parent_prism.zip')
+  const files = unzip(prism.data)
+  const names = Object.keys(files)
+  expect(names).toHaveLength(2)
+  expect(names[0]).toBe('Counts_and_pct_parent_prism_Count.csv')
+  expect(names[1]).toMatch(/^Counts_and_pct_parent_prism_Median_[A-Za-z0-9._-]+\.csv$/)
+  const [h, r] = (files[names[1] as string] ?? '').replace(/^\uFEFF/, '').split('\r\n')
+  expect(h).toBe('Sample,demo_pbmc')
+  expect(r).toMatch(/^CD3 level,/)
+  expect(errors).toEqual([])
+})
+
+test('two imports that overlap both end up in the import report', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  const fx = (f: string) => path.resolve(import.meta.dirname, '../../../fixtures/fcs/small', f)
+  await page.getByTestId('fcs-input').setInputFiles([demo, fx('fortessa_fcs30.fcs')])
+  await page.getByTestId('fcs-input').setInputFiles(fx('test_comp_example.fcs'))
+  for (const n of ['demo_pbmc', 'fortessa_fcs30', 'test_comp_example'])
+    await expect(page.getByRole('row', { name: new RegExp(`^Select ${n}`) })).toContainText(
+      'ready',
+      { timeout: 60_000 },
+    )
+  await expect(page.getByTestId('import-status')).toHaveCount(0)
+  await expect(page.getByTestId('import-report')).toContainText('Imported 3 files')
+  expect(errors).toEqual([])
+})
+
+test('the status bar counts one event in the singular', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  const tiny = path.resolve(import.meta.dirname, '../../../demo/beta/data/tiny_0.fcs')
+  test.skip(!fs.existsSync(tiny), 'demo/beta/data/tiny_0.fcs is not generated')
+  await page.getByTestId('fcs-input').setInputFiles(tiny)
+  await expect(page.getByRole('row', { name: /^Select tiny_0/ })).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('footer.fs-status')).toContainText('1 sample · 1 event')
+  await expect(page.locator('footer.fs-status')).not.toContainText('1 events')
 })

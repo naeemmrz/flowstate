@@ -6,6 +6,7 @@ import '../../project/ui.css'
 import { columnIdentity, columnPath, isMissingColumn, paramLabelsOf } from './compute'
 import { selectedTableAtom } from './state'
 import './tables.css'
+import { groupLabel } from '../workspace/samples'
 
 /** Table name field: never commits an empty name (the last non-empty name is kept). */
 function NameField({ id, name }: { id: string; name: string }) {
@@ -84,13 +85,35 @@ export function TablesInspector() {
       >
         {doc.groupOrder.map((g) => (
           <option key={g} value={g}>
-            {doc.groups[g]?.name ?? g}
+            {groupLabel(doc.groups[g]?.name ?? g)}
           </option>
         ))}
-        {!doc.groups[table.groupId] && <option value={DEFAULT_GROUP_ID}>All Samples</option>}
+        {!doc.groups[table.groupId] && <option value={DEFAULT_GROUP_ID}>All samples</option>}
       </select>
       <p className="fsx-faint" style={{ margin: '4px 0 0' }}>
         Changing the group drops columns that refer to the old group's populations.
+      </p>
+      <h3 className="fsx-h">Export</h3>
+      <label className="fsx-tcheck">
+        <input
+          type="checkbox"
+          checked={!!table.headerPaths}
+          onChange={(e) => update({ ...table, headerPaths: e.target.checked })}
+        />
+        Full population paths in headers
+      </label>
+      <label className="fsx-tcheck">
+        <input
+          type="checkbox"
+          checked={!!table.asciiHeaders}
+          onChange={(e) => update({ ...table, asciiHeaders: e.target.checked })}
+        />
+        ASCII-only text (for Prism)
+      </label>
+      <p className="fsx-faint" style={{ margin: '4px 0 0' }}>
+        Headers use the names shown in the table. Prism export writes one grouped table per
+        statistic (populations as rows, samples as columns), zipped when there are several; import
+        each CSV into a Prism grouped table.
       </p>
       <h3 className="fsx-h">Columns</h3>
       {table.columns.length === 0 && <p className="fsx-faint">No columns yet.</p>}

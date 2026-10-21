@@ -1,41 +1,56 @@
-import {
-  DEFAULT_GROUP_ID,
-  newId,
-  type SampleDoc,
-  type TableColumn,
-  useWorkspace,
-} from '@flowstate/state'
-import { useAtom } from 'jotai'
-import { Copy, Download, Plus, Table2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { newId, type SampleDoc, type TableColumn, useWorkspace } from '@flowstate/state'
+import { zipSync } from 'fflate'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { Copy, Download, PanelLeftClose, PanelLeftOpen, Plus, Table2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { commands } from '../../commands/registry'
+import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
 import {
+  LEFT_DEFAULTS,
+  leftWidthsAtom,
+  selectedGroupAtom,
+  selectedSampleAtom,
+  viewAtom,
+} from '../../shell/atoms'
+import {
   buildRows,
   COLUMN_STATS,
+  COUNTS_TABLE_NAME,
   columnIdentity,
   columnPath,
   columnTitle,
+  DECIMALS,
   formatCell,
   isMetaColumn,
   isMissingColumn,
   metaColumn,
   type ParamLabels,
   paramLabelsOf,
+  pickTableGroup,
+  plainFileName,
   rankKeywords,
   serializeLong,
   serializePrism,
   serializeTable,
   sortRows,
   templateCountsAndParent,
+  uniqueTableName,
 } from './compute'
 import { KeywordPicker } from './KeywordPicker'
 import { selectedTableAtom } from './state'
 import './tables.css'
+import { groupLabel } from '../workspace/samples'
 import { useTableStats } from './useTableStats'
 
 type ExportFormat = 'csv' | 'excel' | 'long' | 'prism'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
+const LEFT_PREV_KEY = 'fs.tables.leftPrev'
+const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
+/** `Counts and % parent`, or a numbered copy of it. */
+const isCountsName = (n: string) =>
+  n.startsWith(COUNTS_TABLE_NAME) && /^( \(\d+\))?$/.test(n.slice(COUNTS_TABLE_NAME.length))
 
 export function TablesView() {
   const doc = useWorkspace((s) => s.doc)
@@ -48,6 +63,10 @@ export function TablesView() {
     dir: 'asc',
   })
   const [copied, setCopied] = useState(false)
+  const setView = useSetAtom(viewAtom)
+  /** A table was just created: move focus to it once it is on screen. */
+  const focusNew = useRef(false)
+  const gridRef = useRef<HTMLElement>(null)
 
   // The last table shown in this workspace comes back after a reload.
   useEffect(() => {
@@ -80,21 +99,47 @@ export function TablesView() {
     [table, samples, stats.data, gates, sort],
   )
 
-  const create = (template: 'blank' | 'counts', groupId: string) => {
+  const wsGroup = useAtomValue(selectedGroupAtom)
+  const wsSample = useAtomValue(selectedSampleAtom)
+  /** New tables bind to the group being worked on, never to an empty group. */
+  const workGroup = () => pickTableGroup(doc, [wsGroup, doc.samples[wsSample ?? '']?.groupId])
+
+  const create = (template: 'blank' | 'counts') => {
+    const groupId = workGroup()
     const g = doc.groups[groupId]
+    const tables = doc.tableOrder.flatMap((t) => (doc.tables[t] ? [doc.tables[t]] : []))
+    if (template === 'counts') {
+      // A second click shows the group's existing table instead of a same-named copy.
+      const same = tables.find((t) => t.groupId === groupId && isCountsName(t.name))
+      if (same) {
+        if (same.id === selected) gridRef.current?.focus()
+        else {
+          focusNew.current = true
+          setSelected(same.id)
+        }
+        return
+      }
+    }
     const id = newId()
     dispatch({
       type: 'addTable',
       table: {
         id,
-        name: template === 'counts' ? 'Counts and % parent' : 'Untitled table',
+        name: uniqueTableName(tables, template === 'counts' ? COUNTS_TABLE_NAME : 'Untitled table'),
         groupId,
         columns:
           template === 'counts' && g ? templateCountsAndParent(g.gates, g.gateOrder, newId) : [],
       },
     })
+    focusNew.current = true
     setSelected(id)
   }
+
+  useEffect(() => {
+    if (!focusNew.current || !table) return
+    focusNew.current = false
+    gridRef.current?.focus()
+  }, [table])
 
   const addColumn = (c: Omit<TableColumn, 'id'>) => {
     if (table)
@@ -106,15 +151,32 @@ export function TablesView() {
 
   const exportCsv = (format: ExportFormat) => {
     if (!table) return
+    const base = table.name.trim() || 'table'
+    if (format === 'prism') {
+      // One grouped table per statistic (Prism imports one table per file); several are zipped.
+      const parts = serializePrism(table, rows, gates, pl)
+      const stem = `${plainFileName(base)}_prism`
+      if (parts.length === 0) return
+      if (parts.length === 1) {
+        downloadBytes(`${stem}.csv`, withBom(parts[0]?.csv ?? ''), 'text/csv;charset=utf-8')
+        return
+      }
+      const enc = new TextEncoder()
+      const files: Record<string, Uint8Array> = {}
+      for (const p of parts) {
+        let name = `${stem}_${plainFileName(p.statistic)}.csv`
+        for (let i = 2; files[name]; i++) name = `${stem}_${plainFileName(p.statistic)}_${i}.csv`
+        files[name] = enc.encode(withBom(p.csv))
+      }
+      downloadBytes(`${stem}.zip`, zipSync(files, { level: 6 }), 'application/zip')
+      return
+    }
     const csv =
       format === 'long'
         ? serializeLong(table, rows, gates, pl)
-        : format === 'prism'
-          ? serializePrism(table, rows, gates, pl)
-          : serializeTable(table, rows, gates, ',', pl)
-    const suffix = format === 'long' ? '_long' : format === 'prism' ? '_prism' : ''
+        : serializeTable(table, rows, gates, ',', pl)
     downloadBytes(
-      `${safeFileName(table.name.trim() || 'table')}${suffix}.csv`,
+      `${safeFileName(base)}${format === 'long' ? '_long' : ''}.csv`,
       format === 'csv' ? csv : withBom(csv),
       'text/csv;charset=utf-8',
     )
@@ -126,23 +188,62 @@ export function TablesView() {
     setTimeout(() => setCopied(false), 1500)
   }
 
-  const defaultGroup = doc.groupOrder[0] ?? DEFAULT_GROUP_ID
+  // Left panel: collapsible, the width it had is restored on reopening.
+  const [lefts, setLefts] = useAtom(leftWidthsAtom)
+  const collapsed = lefts.tables === 0
+  const toggleLeft = () => {
+    try {
+      if (collapsed)
+        setLefts({ tables: Number(localStorage.getItem(LEFT_PREV_KEY)) || LEFT_DEFAULT })
+      else {
+        localStorage.setItem(LEFT_PREV_KEY, String(lefts.tables ?? LEFT_DEFAULT))
+        setLefts({ tables: 0 })
+      }
+    } catch {
+      setLefts({ tables: collapsed ? LEFT_DEFAULT : 0 })
+    }
+  }
+
+  // Palette commands while this view is open (the shell navigates here and runs them).
+  const live = useRef({ create, exportCsv, table })
+  live.current = { create, exportCsv, table }
+  useEffect(
+    () =>
+      commands.registerAll([
+        {
+          id: 'tables.create',
+          title: `Create table (${COUNTS_TABLE_NAME})`,
+          group: 'Workspace',
+          run: () => live.current.create('counts'),
+        },
+        {
+          id: 'tables.exportCsv',
+          title: 'Export table as CSV',
+          group: 'Workspace',
+          when: () => !!live.current.table,
+          run: () => live.current.exportCsv('csv'),
+        },
+      ]),
+    [],
+  )
+
+  if (doc.sampleOrder.length === 0 && doc.tableOrder.length === 0)
+    return (
+      <EmptyState
+        icon={Table2}
+        title="No samples yet"
+        hint="Import FCS files and gate populations, then build tables of counts and statistics here."
+        action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+      />
+    )
 
   return (
-    <div className="fsx-tbl">
-      <nav className="fsx-tbl-list" aria-label="Tables">
-        <div className="fsx-toolbar">
-          <strong>Tables</strong>
-          <span className="fsx-spacer" />
-          <button
-            type="button"
-            className="fsx-btn fsx-btn-ghost"
-            aria-label="New blank table"
-            onClick={() => create('blank', table?.groupId ?? defaultGroup)}
-          >
-            <Plus size={14} />
-          </button>
-        </div>
+    <div className="fsx-tbl" data-collapsed={collapsed || undefined}>
+      <nav className="fsx-tbl-list" aria-label="Tables" hidden={collapsed}>
+        <PanelHeader title="Tables">
+          <IconButton icon={Plus} label="New blank table" onClick={() => create('blank')} />
+          <IconButton icon={PanelLeftClose} label="Hide tables list" onClick={toggleLeft} />
+        </PanelHeader>
         <div role="listbox" aria-label="Tables">
           {doc.tableOrder.map((id) => {
             const t = doc.tables[id]
@@ -158,49 +259,54 @@ export function TablesView() {
                 onKeyDown={(e) => e.key === 'Enter' && setSelected(id)}
               >
                 <span style={{ fontWeight: 500 }}>{t.name}</span>
-                <span className="fsx-faint">
-                  {t.columns.length} columns · {doc.groups[t.groupId]?.name ?? '?'}
+                <span className="fsx-muted">
+                  {t.columns.length} column{t.columns.length === 1 ? '' : 's'} ·{' '}
+                  {groupLabel(doc.groups[t.groupId]?.name ?? '?')}
                 </span>
               </div>
             )
           })}
         </div>
-        <div style={{ padding: 8, borderTop: '1px solid var(--fs-border)' }}>
-          <button
-            type="button"
-            className="fsx-btn"
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              height: 'auto',
-              minHeight: 28,
-              whiteSpace: 'normal',
-              justifyContent: 'center',
-            }}
-            onClick={() => create('counts', table?.groupId ?? defaultGroup)}
-            title="One column of count and % of parent per gate in the group"
-          >
-            <Table2 size={14} /> Counts &amp; % parent template
-          </button>
-        </div>
+        {doc.tableOrder.length > 0 && (
+          <div style={{ padding: 8, borderTop: '1px solid var(--fs-border)' }}>
+            <button
+              type="button"
+              className="fsx-btn"
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                height: 'auto',
+                minHeight: 28,
+                whiteSpace: 'normal',
+                justifyContent: 'center',
+              }}
+              onClick={() => create('counts')}
+              title="New table: count and % of parent of every gate, for the group you are working in (shows the group's table if it exists)"
+            >
+              <Plus size={14} /> {COUNTS_TABLE_NAME}
+            </button>
+          </div>
+        )}
       </nav>
 
       <div className="fsx-tbl-main">
         {!table ? (
-          <div className="fs-empty">
-            <h2>{doc.tableOrder.length ? 'Select a table' : 'No tables yet'}</h2>
-            <p>
-              A table has one row per sample and one column per population statistic. Start from the
-              template, then add columns for medians, percentages or keywords.
-            </p>
-            <button
-              type="button"
-              className="fsx-btn fsx-btn-primary"
-              onClick={() => create('counts', defaultGroup)}
-            >
-              Create counts &amp; % parent table
-            </button>
-          </div>
+          <EmptyState
+            icon={Table2}
+            title={doc.tableOrder.length ? 'Select a table' : 'No tables yet'}
+            hint="A table has one row per sample and one column per population statistic. Start with counts and % parent, then add medians, percentages or keywords."
+            action={{
+              label: `Create ${COUNTS_TABLE_NAME.toLowerCase()} table`,
+              onClick: () => create('counts'),
+            }}
+            secondary={
+              collapsed && (
+                <button type="button" className="fsx-btn fsx-btn-ghost" onClick={toggleLeft}>
+                  <PanelLeftOpen size={14} /> Show tables list
+                </button>
+              )
+            }
+          />
         ) : (
           <>
             <AddColumnBar
@@ -213,6 +319,33 @@ export function TablesView() {
               onAdd={addColumn}
             />
             <div className="fsx-toolbar">
+              {collapsed && (
+                <IconButton icon={PanelLeftOpen} label="Show tables list" onClick={toggleLeft} />
+              )}
+              <label className="fsx-muted" htmlFor="tbl-decimals">
+                Decimals
+              </label>
+              <select
+                id="tbl-decimals"
+                className="fsx-select"
+                value={table.decimals ?? 'auto'}
+                title="Places after the decimal point in the table and every export; counts are whole numbers. Auto: 4 significant digits."
+                onChange={(e) => {
+                  const { decimals: _, ...rest } = table
+                  const v = e.target.value
+                  dispatch({
+                    type: 'updateTable',
+                    table: v === 'auto' ? rest : { ...rest, decimals: Number(v) },
+                  })
+                }}
+              >
+                <option value="auto">Auto</option>
+                {DECIMALS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
               <button type="button" className="fsx-btn" onClick={() => void copyTsv()}>
                 <Copy size={14} /> {copied ? 'Copied' : 'Copy as TSV'}
               </button>
@@ -220,12 +353,12 @@ export function TablesView() {
                 type="button"
                 className="fsx-btn"
                 onClick={() => exportCsv('csv')}
-                title="One row per sample; counts exact, other values to 4 significant digits"
+                title="One row per sample, one column per statistic"
               >
                 <Download size={14} /> CSV
               </button>
               <select
-                className="fsx-select"
+                className="fsx-select fsx-tbl-export"
                 aria-label="Export in another format"
                 value=""
                 onChange={(e) => {
@@ -234,16 +367,16 @@ export function TablesView() {
               >
                 <option value="">More formats…</option>
                 <option value="excel">CSV for Excel (UTF-8 with BOM)</option>
-                <option value="long">
-                  Long CSV (sample, population, statistic, parameter, value)
+                <option value="long">Long CSV (one row per sample and statistic)</option>
+                <option value="prism">
+                  Prism (grouped tables: one CSV per statistic, zipped if several)
                 </option>
-                <option value="prism">Prism CSV (populations as rows, samples as columns)</option>
               </select>
               <span className="fsx-spacer" />
               <span className="fsx-muted fs-num">
                 {stats.total > 0 && stats.done < stats.total
                   ? `Computing ${stats.done}/${stats.total}…`
-                  : `${samples.length} samples`}
+                  : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
               </span>
             </div>
             {stats.total > 0 && stats.done < stats.total && (
@@ -265,18 +398,28 @@ export function TablesView() {
                 ))}
               </div>
             )}
-            <div className="fsx-scroll" style={{ flex: 1 }}>
+            <section
+              className="fsx-scroll"
+              style={{ flex: 1 }}
+              ref={gridRef}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling table must be reachable by keyboard
+              tabIndex={0}
+              aria-label={`Table ${table.name}`}
+              data-testid="table-scroll"
+            >
               {table.columns.length === 0 ? (
-                <div className="fs-empty" style={{ height: 200 }}>
-                  <p>
-                    Add a column above: pick a population, a statistic and (for medians and so on) a
-                    parameter.
-                  </p>
-                </div>
+                <EmptyState
+                  title="No columns yet"
+                  hint="Pick a population, a statistic and (for medians and so on) a parameter above."
+                  style={{ height: 200 }}
+                />
               ) : samples.length === 0 ? (
-                <div className="fs-empty" style={{ height: 200 }}>
-                  <p>The group “{group?.name}” has no samples.</p>
-                </div>
+                <EmptyState
+                  title={`The group “${group?.name}” has no samples`}
+                  hint="Add samples to the group in the Workspace."
+                  action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+                  style={{ height: 200 }}
+                />
               ) : (
                 <table className="fsx-tbl-grid" aria-label={table.name}>
                   <thead>
@@ -331,7 +474,7 @@ export function TablesView() {
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.sample.id}>
-                        <td>{r.sample.name}</td>
+                        <td title={r.sample.name}>{r.sample.name}</td>
                         {table.columns.map((c, i) => {
                           const v = r.cells[i] ?? null
                           if (isMissingColumn(c, gates))
@@ -340,7 +483,7 @@ export function TablesView() {
                             <td key={c.id} data-meta={isMetaColumn(c)}>
                               {isMetaColumn(c)
                                 ? String(v ?? '')
-                                : formatCell(c, typeof v === 'number' ? v : null)}
+                                : formatCell(c, typeof v === 'number' ? v : null, table.decimals)}
                             </td>
                           )
                         })}
@@ -349,7 +492,7 @@ export function TablesView() {
                   </tbody>
                 </table>
               )}
-            </div>
+            </section>
           </>
         )}
       </div>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   findDuplicates,
+  groupLabel,
+  keywordLabel,
   keywordNames,
   keywordPickerSections,
   rangeBetween,
@@ -52,5 +54,17 @@ describe('workspace sample helpers', () => {
     expect(keywordPickerSections(names, 'tube')).toEqual([
       { label: 'Common', names: ['TUBE NAME'] },
     ])
+  })
+})
+
+describe('labels', () => {
+  it('gives common keywords friendly names and keeps the rest', () => {
+    expect(keywordLabel('$DATE')).toBe('Date')
+    expect(keywordLabel('$cyt')).toBe('Cytometer')
+    expect(keywordLabel('CUSTOM')).toBe('CUSTOM')
+  })
+  it('shows the default group in sentence case', () => {
+    expect(groupLabel('All Samples')).toBe('All samples')
+    expect(groupLabel('Treated')).toBe('Treated')
   })
 })

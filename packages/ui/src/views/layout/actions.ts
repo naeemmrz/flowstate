@@ -8,6 +8,7 @@ import {
   newId,
   newLayout,
   pageDims,
+  type SampleDoc,
   useWorkspace,
 } from '@flowstate/state'
 import { getDefaultStore } from 'jotai'
@@ -22,14 +23,27 @@ import {
   type RenderEnv,
   safeName,
 } from '../../export'
-import { type ExportState, pdfAuthorAtom, pngDpiAtom } from './atoms'
+import { viewAtom } from '../../shell/atoms'
 import {
+  activeLayoutAtom,
+  activePageAtom,
+  type ExportState,
+  iterSampleAtom,
+  layoutSelectionAtom,
+  pdfAuthorAtom,
+  pngDpiAtom,
+} from './atoms'
+import {
+  type Box,
+  bounds,
   clampToPage,
   findFreeSlot,
   freeSlot,
   gridArrange,
+  groupMin,
   MIN_SIZE,
   reorder,
+  scaleBoxes,
   type ZMove,
 } from './geometry'
 import {
@@ -40,6 +54,7 @@ import {
   pageInsertIndex,
   samplesWithoutPage,
 } from './items'
+import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
   useWorkspace.getState().dispatch(...a)
@@ -71,6 +86,65 @@ export function patchItem(
   const sheet = current ? layoutSheet(current, layout.pageId) : layout
   const items = sheet.items.map((it) => (it.id === id ? ({ ...it, ...patch } as LayoutItem) : it))
   setItems(sheet, items, coalesce ?? `layout-item-${id}-${Object.keys(patch).join(',')}`)
+}
+
+/** Apply the same patch (or a per-item patch) to several items as one undo step. */
+export function patchItems(
+  layout: LayoutSheet,
+  ids: string[],
+  patch: Record<string, unknown> | ((it: LayoutItem) => Record<string, unknown> | null),
+  coalesce?: string,
+) {
+  const current = useWorkspace.getState().doc.layouts[layout.id]
+  const sheet = current ? layoutSheet(current, layout.pageId) : layout
+  const set = new Set(ids)
+  const items = sheet.items.map((it) => {
+    if (!set.has(it.id)) return it
+    const p = typeof patch === 'function' ? patch(it) : patch
+    return p ? ({ ...it, ...p } as LayoutItem) : it
+  })
+  const keys = typeof patch === 'function' ? 'fn' : Object.keys(patch).join(',')
+  setItems(sheet, items, coalesce ?? `layout-items-${ids.join(',')}-${keys}`)
+}
+
+const boxOf = (i: LayoutItem): Box => ({ x: i.x, y: i.y, w: i.w, h: i.h })
+
+/**
+ * Move and scale the selection so its bounding box becomes `to` (missing fields keep their value).
+ * Items keep their arrangement; none gets smaller than the minimum size.
+ */
+export function setGroupBox(
+  layout: LayoutSheet,
+  ids: string[],
+  to: Partial<Box>,
+  coalesce?: string,
+) {
+  const current = useWorkspace.getState().doc.layouts[layout.id]
+  const sheet = current ? layoutSheet(current, layout.pageId) : layout
+  const sel = sheet.items.filter((i) => ids.includes(i.id))
+  if (sel.length === 0) return
+  const from = bounds(sel.map(boxOf))
+  const { minW, minH } = groupMin(sel.map(boxOf), from)
+  const target: Box = {
+    x: to.x ?? from.x,
+    y: to.y ?? from.y,
+    w: Math.max(minW, to.w ?? from.w),
+    h: Math.max(minH, to.h ?? from.h),
+  }
+  const next = scaleBoxes(Object.fromEntries(sel.map((i) => [i.id, boxOf(i)])), from, target)
+  setItems(
+    sheet,
+    sheet.items.map((i) => (next[i.id] ? ({ ...i, ...next[i.id] } as LayoutItem) : i)),
+    coalesce ?? `layout-group-${ids.join(',')}`,
+  )
+}
+
+/** Grow (or shrink) the selection by (dw, dh) points about its top-left corner. */
+export function resizeSelection(layout: LayoutSheet, ids: string[], dw: number, dh: number) {
+  const sel = layout.items.filter((i) => ids.includes(i.id))
+  if (sel.length === 0) return
+  const bb = bounds(sel.map(boxOf))
+  setGroupBox(layout, ids, { w: bb.w + dw, h: bb.h + dh }, `layout-resize-${ids.join(',')}`)
 }
 
 export function addItem(layout: LayoutSheet, item: LayoutItem) {
@@ -132,30 +206,52 @@ export function duplicateItems(layout: LayoutSheet, ids: string[]): string[] {
 }
 
 /** Layout items copied with Ctrl+C: pasted on any page of any layout. Session only. */
-let clip: { items: LayoutItem[]; page: string; pastes: number } | null = null
+let clip: { items: LayoutItem[]; page: string; pastes: Record<string, number> } | null = null
+
+const clipListeners = new Set<() => void>()
 
 export function copyItems(layout: LayoutSheet, ids: string[]): number {
   const items = layout.items.filter((i) => ids.includes(i.id))
-  if (items.length > 0)
-    clip = { items: structuredClone(items), page: `${layout.id}/${layout.pageId}`, pastes: 0 }
+  if (items.length > 0) {
+    clip = { items: structuredClone(items), page: `${layout.id}/${layout.pageId}`, pastes: {} }
+    for (const l of clipListeners) l()
+  }
   return items.length
 }
 
 export const hasCopiedItems = () => (clip?.items.length ?? 0) > 0
 
+/** Subscribe to copies (for `useSyncExternalStore`, so Paste buttons enable). */
+export function subscribeClip(l: () => void): () => void {
+  clipListeners.add(l)
+  return () => {
+    clipListeners.delete(l)
+  }
+}
+
 /**
- * Paste the copied items with new ids, kept inside the page. On the page they came from each paste
- * steps down and right so copies do not hide each other; elsewhere they keep their positions.
- * Returns the new ids.
+ * Paste the copied items with new ids, kept inside the page and in their arrangement. `at` puts
+ * the copies' top-left there (right-click paste). Otherwise each paste steps 12 pt down and right
+ * of the last, so copies never stack exactly; on another page the first paste keeps the place the
+ * items had. Returns the new ids.
  */
-export function pasteItems(layout: LayoutSheet): string[] {
+export function pasteItems(layout: LayoutSheet, at?: { x: number; y: number }): string[] {
   if (!clip) return []
-  const same = clip.page === `${layout.id}/${layout.pageId}`
-  if (same) clip.pastes++
+  const key = `${layout.id}/${layout.pageId}`
+  const n = (clip.pastes[key] ?? 0) + 1
+  clip.pastes[key] = n
   const page = pageDims(layout.page)
-  const copies = cloneItems(clip.items, same ? 12 * clip.pastes : 0).map(
-    (it) => ({ ...it, ...clampToPage(it, page) }) as LayoutItem,
-  )
+  const bb = bounds(clip.items.map(boxOf))
+  const step = 12 * (key === clip.page ? n : n - 1)
+  const dx = at ? at.x - bb.x : step
+  const dy = at ? at.y - bb.y : step
+  // Shift the group as a whole so it stays inside the page without losing its arrangement.
+  const sx = Math.min(0, page.width - (bb.x + bb.w + dx))
+  const sy = Math.min(0, page.height - (bb.y + bb.h + dy))
+  const copies = clip.items.map((it) => {
+    const moved = { ...structuredClone(it), id: newId(), x: it.x + dx + sx, y: it.y + dy + sy }
+    return { ...moved, ...clampToPage(moved, page) } as LayoutItem
+  })
   setItems(layout, [...layout.items, ...copies])
   return copies.map((c) => c.id)
 }
@@ -286,6 +382,91 @@ export function setPageSample(layout: LayoutDoc, pageId: string, sample: string 
   dispatch({ type: 'setLayoutPageSample', id: layout.id, pageId, sample })
 }
 
+/**
+ * Add a gating strategy page for `sample` to `layout` (after page `after`; an empty page there is
+ * filled instead), or to a new layout when there is none for the sample's group. `perSample` (the
+ * group's samples) then gives every sample its own copy, as "Apply to all samples" does. Returns
+ * the layout and page shown.
+ */
+export function addStrategyPage(
+  sample: SampleDoc,
+  opts: StrategyOptions,
+  layout: LayoutDoc | null,
+  after: string | null,
+  perSample?: string[],
+): { layoutId: string; pageId: string } | null {
+  const { doc } = useWorkspace.getState()
+  const group = doc.groups[sample.groupId]
+  if (!group) return null
+  // Titles name a parameter by its marker (stain) when it has one.
+  const marker = (param: string) => {
+    const p = sample.params.find((q) => q.name === param)
+    return p?.stain?.trim() || param
+  }
+  let layoutId: string
+  let pageId: string
+  if (!layout || layout.groupId !== sample.groupId) {
+    const l = newLayout(newId(), 'Gating strategy', sample.groupId)
+    const first = l.pages[0] as LayoutPageDoc
+    first.items = strategyItems(group, pageDims(l.page), opts, marker)
+    dispatch({ type: 'addLayout', layout: l })
+    layoutId = l.id
+    pageId = first.id
+  } else {
+    layoutId = layout.id
+    const items = strategyItems(group, pageDims(layout.page), opts, marker)
+    const i = layout.pages.findIndex((p) => p.id === after)
+    const here = layout.pages[i]
+    if (here && here.items.length === 0) {
+      pageId = here.id
+      setItems(layoutSheet(layout, here.id), items)
+    } else {
+      pageId = newId()
+      dispatch({
+        type: 'addLayoutPage',
+        id: layout.id,
+        page: { id: pageId, items },
+        index: i < 0 ? layout.pages.length : i + 1,
+      })
+    }
+  }
+  const fresh = useWorkspace.getState().doc.layouts[layoutId]
+  if (perSample && perSample.length > 1 && fresh)
+    applyPageToAllSamples(fresh, pageId, perSample, sample.id)
+  return { layoutId, pageId }
+}
+
+/**
+ * "Show gating strategy in layout" from the gating view: a strategy page for the path down to
+ * `pop` and everything below it, in the active layout of the sample's group (else the group's
+ * first layout, else a new one), then switch to the layout editor on that page.
+ */
+export function showGatingStrategy(sampleId: string, pop: string | null) {
+  const { doc } = useWorkspace.getState()
+  const sample = doc.samples[sampleId]
+  const group = sample && doc.groups[sample.groupId]
+  if (!sample || !group) return
+  const store = getDefaultStore()
+  const activeId = store.get(activeLayoutAtom)
+  const active = activeId ? doc.layouts[activeId] : undefined
+  const layout =
+    (active?.groupId === sample.groupId ? active : undefined) ??
+    doc.layoutOrder.map((id) => doc.layouts[id]).find((l) => l?.groupId === sample.groupId) ??
+    null
+  const made = addStrategyPage(
+    sample,
+    { ...DEFAULT_STRATEGY, exclude: excludeOutside(group, pop) },
+    layout,
+    layout?.pages[layout.pages.length - 1]?.id ?? null,
+  )
+  if (!made) return
+  store.set(activeLayoutAtom, made.layoutId)
+  store.set(activePageAtom, made.pageId)
+  store.set(iterSampleAtom, sampleId)
+  store.set(layoutSelectionAtom, [])
+  store.set(viewAtom, 'layout')
+}
+
 export type ExportKind = 'pdf' | 'svg' | 'png' | 'copy' | 'pdf-all' | 'png-all'
 
 let controller: AbortController | null = null
@@ -304,6 +485,8 @@ export async function runExport(
   controller = new AbortController()
   const prefs = getDefaultStore()
   const dpi = prefs.get(pngDpiAtom)
+  // Density and dot layers inside PDF/SVG are drawn at no less than 300 ppi at the printed size.
+  const rasterDpi = Math.max(300, dpi)
   const group = env.doc.groups[full.groupId]?.name ?? ''
   const meta = (ids: string[]) => ({
     title: full.name,
@@ -322,18 +505,27 @@ export async function runExport(
     const onProgress = (p: { done: number; total: number; label: string }) =>
       set({ label: p.label, done: p.done, total: p.total })
     if (kind === 'svg')
-      downloadBlob(`${base}_${sampleName(iter)}.svg`, await exportSvg(env, layout, iter))
+      downloadBlob(`${base}_${sampleName(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
     else if (kind === 'png')
       downloadBlob(`${base}_${sampleName(iter)}.png`, await exportPng(env, layout, iter, dpi))
     else if (kind === 'copy') await copyPngToClipboard(await exportPng(env, layout, iter, dpi))
     else if (kind === 'pdf')
       downloadBlob(
         `${base}_${sampleName(iter)}.pdf`,
-        await exportPdf(env, layoutSheets(full), [iter], {
-          signal: controller.signal,
-          onProgress,
-          meta: meta([iter]),
-        }),
+        // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
+        await exportPdf(
+          env,
+          layoutSheets(full).filter(
+            (s) => !s.sample || s.sample === iter || !env.doc.samples[s.sample],
+          ),
+          [iter],
+          {
+            signal: controller.signal,
+            onProgress,
+            meta: meta([iter]),
+            dpi: rasterDpi,
+          },
+        ),
       )
     else if (kind === 'pdf-all')
       downloadBlob(
@@ -342,6 +534,7 @@ export async function runExport(
           signal: controller.signal,
           onProgress,
           meta: meta(sampleIds),
+          dpi: rasterDpi,
         }),
       )
     else

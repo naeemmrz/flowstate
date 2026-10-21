@@ -5,7 +5,8 @@
 //! * signal stability (PeacoQC-inspired, not a port): per-bin channel levels (mean of values
 //!   clipped to the global 1st..99th percentiles, which unlike a median does not jump between the
 //!   modes of a bimodal channel) against a robust global reference with a noise floor from the
-//!   event-level spread, then short-run smoothing;
+//!   event-level spread; per channel only runs of consecutive bins with a minimum effect size
+//!   count, then short-run smoothing; each flagged bin names the channel(s) responsible;
 //! * range margins: events at the `$PnR` ceiling (and scatter at the floor);
 //! * doublets: FSC-A / FSC-H ratio band.
 //!
@@ -99,6 +100,11 @@ pub struct QcParams {
     /// Good stretches shorter than this many bins that touch a flagged bin are flagged too.
     pub signal_min_good_run: usize,
     pub signal_min_bins: usize,
+    /// A channel's flagged bins count only in runs of at least this many consecutive bins.
+    pub signal_min_run: usize,
+    /// Minimum shift of a bin level from the channel's reference, as a fraction of the channel's
+    /// spread (SD of the clipped event values), for the bin to count as drift.
+    pub signal_min_effect: f64,
 
     /// Flag events at/above `range - margin_high_offset`.
     pub margin_high: bool,
@@ -129,6 +135,8 @@ impl Default for QcParams {
             signal_k: 4.0,
             signal_min_good_run: 3,
             signal_min_bins: 6,
+            signal_min_run: 3,
+            signal_min_effect: 0.05,
             margin_high: true,
             margin_high_offset: 1.0,
             margin_scatter_low: true,
@@ -161,6 +169,9 @@ pub struct FlaggedBin {
     pub start_s: f64,
     pub end_s: f64,
     pub n_events: usize,
+    /// Channels responsible for a signal flag (empty for other reasons).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -324,6 +335,11 @@ fn validate(input: &QcInput<'_>, p: &QcParams) -> Result<(), QcError> {
         }
         FlowRateBinning::Seconds { s } => pos(s, "the flow-rate bin length")?,
         FlowRateBinning::Events { .. } => {}
+    }
+    if p.signal_min_effect.is_nan() || p.signal_min_effect < 0.0 {
+        return Err(QcError::BadParams(
+            "the minimum drift effect must be 0 or more".into(),
+        ));
     }
     if p.signal_bin_events < 20 {
         return Err(QcError::BadParams(

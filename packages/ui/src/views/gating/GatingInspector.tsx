@@ -13,10 +13,22 @@ import {
   DOT_SIZE_RANGE,
   dotSizeAtom,
   editForSampleAtom,
+  maxPointsAtom,
   pointShapeAtom,
   renamingGateAtom,
 } from './atoms'
 import { checkName, fmtCount, fmtPct, NAME_MAX, sig4, TRANSFORM_LABELS } from './lib'
+import { MaxPointsInput } from './Toolbar'
+
+/** Human names of gate shapes. */
+const SHAPE_NAMES: Record<string, string> = {
+  rect: 'Rectangle',
+  range: 'Range',
+  ellipse: 'Ellipse',
+  polygon: 'Polygon',
+  quadrant: 'Quadrant',
+  boolean: 'Boolean (AND/OR/NOT)',
+}
 
 /** Scale-space numbers of a shape per axis, in a fixed order (nulls are open bounds). */
 function scaleValues(shape: Shape): { x: (number | null)[]; y: (number | null)[] } {
@@ -300,8 +312,13 @@ function GateProps() {
         )
       case 'boolean':
         return (
-          <p className="fs-hint">
-            {shape.op.toUpperCase()} of {shape.operands.length} populations
+          <p className="fs-hint" data-testid="bool-expr">
+            {shape.operands
+              .map((o, i) => {
+                const n = group.gates[o] ? populationPath(group.gates, o) : 'missing'
+                return shape.op === 'not' || shape.negate?.[i] ? `NOT ${n}` : n
+              })
+              .join(shape.op === 'or' ? ' OR ' : ' AND ')}
           </p>
         )
     }
@@ -328,7 +345,7 @@ function GateProps() {
           }}
         />
       </label>
-      <div className="fs-g-field">
+      <div className="fs-g-field fs-g-field-wide">
         <span>Colour</span>
         <fieldset className="fs-g-swatches" aria-label="Gate colour">
           {OKABE_ITO.map((c, i) => (
@@ -354,7 +371,7 @@ function GateProps() {
         <dt>% total</dt>
         <dd className="fs-num">{fmtPct(count, counts.data?.total)}</dd>
         <dt>Shape</dt>
-        <dd>{shape.kind}</dd>
+        <dd>{SHAPE_NAMES[shape.kind] ?? shape.kind}</dd>
         {gate.dims.map((d, i) => (
           <div key={i === 0 ? 'x' : 'y'} className="fs-g-dimrow">
             <dt>{i === 0 ? 'X axis' : 'Y axis'}</dt>
@@ -364,7 +381,8 @@ function GateProps() {
           </div>
         ))}
       </dl>
-      <div className="fs-panel-subheader">Geometry (data values)</div>
+      <div className="fs-panel-subheader">Geometry</div>
+      <p className="fs-g-hint">In data values (the parameters' own units).</p>
       <div className="fs-g-fields">{fields()}</div>
       <label className="fs-g-check">
         <input
@@ -399,6 +417,10 @@ function GateProps() {
                 },
                 key,
               )
+              setToast({
+                id: Date.now(),
+                text: `Every sample in ${group.name} now uses this version of ${gate.name}`,
+              })
             }}
           >
             <Users size={12} /> Apply this version to group
@@ -451,10 +473,12 @@ function GateProps() {
 function PlotStyle() {
   const [shape, setShape] = useAtom(pointShapeAtom)
   const [size, setSize] = useAtom(dotSizeAtom)
+  const [maxPoints, setMaxPoints] = useAtom(maxPointsAtom)
+  const setToast = useSetAtom(toastAtom)
   return (
     <section className="fs-g-insp" aria-label="Plot style">
-      <h4 className="fs-g-insp-h">Plot style</h4>
-      <div className="fs-g-field">
+      <h3 className="fs-g-insp-h">Plot style</h3>
+      <div className="fs-g-field fs-g-field-wide">
         <span>Point shape</span>
         <fieldset
           className="fs-g-seg"
@@ -475,20 +499,34 @@ function PlotStyle() {
           ))}
         </fieldset>
       </div>
-      <label className="fs-g-field">
+      <label className="fs-g-field fs-g-field-wide">
         <span>Point size</span>
-        <input
-          type="range"
-          aria-label="Point size"
-          title="Size of points in dot and density plots"
-          min={DOT_SIZE_RANGE.min}
-          max={DOT_SIZE_RANGE.max}
-          step={0.1}
-          value={size}
-          onChange={(e) => setSize(Number(e.target.value))}
-        />
-        <span className="fs-num">{size.toFixed(1)}</span>
+        <span className="fs-g-slider">
+          <input
+            type="range"
+            aria-label="Point size"
+            title="Size of points in dot and density plots"
+            min={DOT_SIZE_RANGE.min}
+            max={DOT_SIZE_RANGE.max}
+            step={DOT_SIZE_RANGE.step}
+            value={size}
+            onChange={(e) => setSize(Number(e.target.value))}
+          />
+          <span className="fs-num">{size.toFixed(1)}</span>
+        </span>
       </label>
+      {/* biome-ignore lint/a11y/noLabelWithoutControl: MaxPointsInput renders the input */}
+      <label className="fs-g-field">
+        <span>Events per plot</span>
+        <MaxPointsInput
+          value={maxPoints}
+          onChange={setMaxPoints}
+          onMessage={(text) => setToast({ id: Date.now(), text })}
+        />
+      </label>
+      <p className="fs-g-hint">
+        Most events drawn in a dot or density plot. Densities and statistics always use every event.
+      </p>
     </section>
   )
 }

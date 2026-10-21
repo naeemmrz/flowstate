@@ -268,3 +268,38 @@
 .fsq-confirm .fsx-toolbar {
   padding: 0;
 }
+.fsq-tabs {
+  padding: 8px 16px 0;
+}
+.fsx-hint {
+  color: var(--fs-fg-muted);
+  font-size: 12px;
+  margin: 4px 0;
+}
+.fsq-field-hint {
+  margin: -2px 0 6px;
+  font-size: 11px;
+}
+.fsq-reset {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+.fsq-lowconf {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--fs-warning);
+  border-radius: var(--fs-radius, 4px);
+  font-size: 12px;
+}
+.fsq-drift-channels {
+  color: var(--fs-fg);
+  font-size: 12px;
+}
+.fsq-lowconf svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fs-warning);
+}

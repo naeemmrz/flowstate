@@ -23,6 +23,7 @@ import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
+import { capEdgePiles } from './lib'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
 export const MARGIN = { left: 66, right: 18, top: 14, bottom: 50 }
@@ -125,7 +126,14 @@ export function PlotSurface(p: PlotSurfaceProps) {
       : ''
   const fresh = p.data && p.data.axesKey === axesKey ? p.data : null
   // Events a clamping scale (log) piles at the axis edge: kept out of the scaling, drawn as a marker.
-  const edges = useMemo((): { x: EdgeClamp; y: EdgeClamp; low: number; high: number } => {
+  const edges = useMemo((): {
+    x: EdgeClamp
+    y: EdgeClamp
+    low: number
+    high: number
+    /** 2-D: events piled at each edge (left, right, bottom, top). */
+    piles2d?: { left: number; right: number; bottom: number; top: number }
+  } => {
     const none = { x: {}, y: {}, low: 0, high: 0 }
     if (!fresh || !mapper) return none
     if (fresh.hist1d) {
@@ -136,12 +144,18 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     if (fresh.hist2d) {
       const h = fresh.hist2d
-      return {
-        x: edgeClampOf(fresh.clampX[0], fresh.clampX[1], mapper.xr, h.nx),
-        y: edgeClampOf(fresh.clampY[0], fresh.clampY[1], mapper.yr, h.ny),
-        low: 0,
-        high: 0,
+      const x = edgeClampOf(fresh.clampX[0], fresh.clampX[1], mapper.xr, h.nx)
+      const y = edgeClampOf(fresh.clampY[0], fresh.clampY[1], mapper.yr, h.ny)
+      const piles2d = { left: 0, right: 0, bottom: 0, top: 0 }
+      for (let iy = 0; iy < h.ny; iy++) {
+        if (x.clampedLow) piles2d.left += h.data[iy * h.nx] ?? 0
+        if (x.clampedHigh) piles2d.right += h.data[iy * h.nx + h.nx - 1] ?? 0
       }
+      for (let ix = 0; ix < h.nx; ix++) {
+        if (y.clampedLow) piles2d.bottom += h.data[ix] ?? 0
+        if (y.clampedHigh) piles2d.top += h.data[(h.ny - 1) * h.nx + ix] ?? 0
+      }
+      return { x, y, low: 0, high: 0, piles2d }
     }
     return none
   }, [fresh, mapper])
@@ -164,9 +178,19 @@ export function PlotSurface(p: PlotSurfaceProps) {
     const ink = cssVar(w, '--fs-fg', '#222')
     const accent = cssVar(w, '--fs-accent', '#2563eb')
 
+    // Events a clamping scale piled exactly on an axis edge are counted by the edge marker, not drawn.
+    const [cxl, cxh] = d.clampX
+    const [cyl, cyh] = d.clampY
+    const at = (v: number, c: number | null) => c !== null && Math.abs(v - c) < 1e-6
+    const piled = (vx: number, vy: number) =>
+      (!!edges.x.clampedLow && at(vx, cxl)) ||
+      (!!edges.x.clampedHigh && at(vx, cxh)) ||
+      (!!edges.y.clampedLow && at(vy, cyl)) ||
+      (!!edges.y.clampedHigh && at(vy, cyh))
     const toPixels = (pts: Float32Array) => {
       const px: number[] = []
       for (let i = 0; i + 1 < pts.length; i += 2) {
+        if (piled(pts[i] as number, pts[i + 1] as number)) continue
         const x = local.px(pts[i] as number)
         const y = local.py(pts[i + 1] as number)
         if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
@@ -209,7 +233,8 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     if (d.hist2d && p.kind === 'density') {
       const h = d.hist2d
-      const sm = smooth2d(h.data, h.nx, h.ny, 1)
+      // Edge piles take their neighbours' colour (the pile itself is marked by the axis, not painted hot).
+      const sm = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 1)
       // Colour range from on-scale bins only, so an edge pile does not flatten the populations.
       const smMax = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 1)
       const img = densityImage(sm, h.nx, h.ny, smMax, {
@@ -263,7 +288,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     if (d.hist2d && p.kind === 'contour') {
       const h = d.hist2d
-      const f = smooth2d(h.data, h.nx, h.ny, 2)
+      const f = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 2)
       const max = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 2)
       const levels = contourLevels(max, 9)
       ctx.lineWidth = 1
@@ -385,6 +410,34 @@ export function PlotSurface(p: PlotSurfaceProps) {
             aria-label={pileLabel(edges.low, fresh.total, 'low')}
           />
         )}
+        {mapper &&
+          fresh?.hist2d &&
+          edges.piles2d &&
+          (
+            [
+              ['left', box.x, box.y, 4, box.h, 'X', 'low'],
+              ['right', box.x + box.w - 4, box.y, 4, box.h, 'X', 'high'],
+              ['bottom', box.x, box.y + box.h - 4, box.w, 4, 'Y', 'low'],
+              ['top', box.x, box.y, box.w, 4, 'Y', 'high'],
+            ] as const
+          ).map(([side, x, y, w, h, axis, end]) => {
+            const n = edges.piles2d?.[side] ?? 0
+            if (n <= 0) return null
+            const tip = `${axis}: ${pileLabel(n, fresh.total, end)}`
+            return (
+              <rect
+                key={side}
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                className="fs-g-pile"
+                data-testid={`offscale-${axis.toLowerCase()}-${end}`}
+                data-tip={tip}
+                aria-label={tip}
+              />
+            )
+          })}
         {mapper && fresh?.hist1d && edges.high > 0 && (
           <rect
             x={box.x + box.w - 4}

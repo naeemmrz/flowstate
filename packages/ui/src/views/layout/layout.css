@@ -93,7 +93,8 @@
   background: var(--fs-bg-sunken);
 }
 .fs-lay-btn:disabled,
-.fs-lay-iconbtn:disabled {
+.fs-lay-iconbtn:disabled,
+.fs-lay-iconbtn[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
@@ -534,4 +535,99 @@ fieldset.fs-lay-swatches {
   pointer-events: none;
   border: 1px solid var(--fs-accent);
   background: color-mix(in srgb, var(--fs-accent) 12%, transparent);
+}
+/* shared panel header, flush with the sidebar edges */
+.fs-lay-side > section:first-child > .fs-phead {
+  margin: -8px -8px 6px;
+}
+/* bounding box of a multi-item selection; its handles resize the group */
+.fs-lay-groupbox {
+  position: absolute;
+  z-index: 4;
+  border: 1px dashed var(--fs-accent);
+  pointer-events: none;
+}
+/* equal-spacing markers while dragging */
+.fs-lay-gap {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  border-color: var(--fs-accent);
+  border-style: solid;
+  border-width: 0;
+}
+.fs-lay-gap-x {
+  height: 7px;
+  margin-top: -3px;
+  border-left-width: 1px;
+  border-right-width: 1px;
+  background: linear-gradient(var(--fs-accent), var(--fs-accent)) center / 100% 1px no-repeat;
+}
+.fs-lay-gap-y {
+  width: 7px;
+  margin-left: -3px;
+  border-top-width: 1px;
+  border-bottom-width: 1px;
+  background: linear-gradient(var(--fs-accent), var(--fs-accent)) center / 1px 100% no-repeat;
+}
+/* gating strategy options */
+.fs-lay-strategy {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  z-index: 30;
+  width: 300px;
+  max-height: calc(100% - 56px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+  font-size: 12px;
+}
+.fs-lay-strategy-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fs-lay-strategy-tree legend {
+  padding: 0 4px;
+  color: var(--fs-fg-muted);
+}
+.fs-lay-strategy .fs-lay-row {
+  justify-content: flex-end;
+}
+/* tri-state toggles of the multi-item inspector */
+.fs-lay-tri {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+.fs-lay-limits {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 4px 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.fs-lay-limits input {
+  width: 100%;
+  min-width: 0;
+}
+.fs-lay-wide {
+  width: 100%;
+  justify-content: center;
+  margin-top: 6px;
 }

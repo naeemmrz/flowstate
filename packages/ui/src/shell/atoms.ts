@@ -40,11 +40,11 @@ export const inspectorWidthAtom = atom(
 
 /** Default left-panel widths of the views that own a left column. */
 export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
-  workspace: 208,
-  gating: 272,
-  compensation: 236,
-  tables: 220,
-  layout: 220,
+  workspace: 240,
+  gating: 240,
+  compensation: 240,
+  tables: 240,
+  layout: 240,
   qc: 240,
 }
 const LEFT_KEY = 'fs.panel.left'

@@ -14,11 +14,35 @@ import {
   useRef,
   useState,
 } from 'react'
+import { formatShortcut } from '../../commands/registry'
 import type { RenderEnv } from '../../export'
 import { useEngine } from '../../shell/EngineProvider'
-import { setItems } from './actions'
+import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
+import {
+  copyItems,
+  duplicateItems,
+  hasCopiedItems,
+  moveItemsTo,
+  pasteItems,
+  removeItems,
+  setItems,
+  zOrder,
+} from './actions'
 import { layoutSelectionAtom } from './atoms'
-import { type Box, type Guide, type Handle, snapMove, snapResize } from './geometry'
+import {
+  type AlignMode,
+  align,
+  type Box,
+  bounds,
+  distribute,
+  type GapGuide,
+  type Guide,
+  groupMin,
+  type Handle,
+  scaleBoxes,
+  snapMove,
+  snapResize,
+} from './geometry'
 import { plotItemFor } from './items'
 import { useItemSvg } from './useRender'
 
@@ -63,9 +87,22 @@ interface DragState {
   startX: number
   startY: number
   boxes: Record<string, Box>
-  primary: string
+  /** Bounding box of `boxes` when the gesture began: what snaps, and what a resize scales. */
+  bb: Box
   token: string
 }
+
+const ITEM_TIP = 'Drag to move (Alt: no snapping). Right-click for copy, paste, duplicate and more.'
+const HANDLE_TIP = 'Drag to resize (Shift: keep proportions, Alt: no snapping)'
+
+const ALIGN_MENU: { mode: AlignMode; label: string }[] = [
+  { mode: 'left', label: 'Align left' },
+  { mode: 'center', label: 'Align centres' },
+  { mode: 'right', label: 'Align right' },
+  { mode: 'top', label: 'Align top' },
+  { mode: 'middle', label: 'Align middles' },
+  { mode: 'bottom', label: 'Align bottom' },
+]
 
 export function PageCanvas({
   layout,
@@ -82,8 +119,16 @@ export function PageCanvas({
 }) {
   const engine = useEngine()
   const [selection, setSelection] = useAtom(layoutSelectionAtom)
-  const [guides, setGuides] = useState<Guide[]>([])
+  const [guides, setGuides] = useState<{ lines: Guide[]; gaps: GapGuide[] }>({
+    lines: [],
+    gaps: [],
+  })
   const [marquee, setMarquee] = useState<Box | null>(null)
+  const [menu, setMenu] = useState<{
+    x: number
+    y: number
+    at: { x: number; y: number } | null
+  } | null>(null)
   const drag = useRef<DragState | null>(null)
   const pending = useRef<number | null>(null)
   const last = useRef<{ boxes: Record<string, Box>; token: string } | null>(null)
@@ -103,16 +148,17 @@ export function PageCanvas({
     setItems(l, items, token)
   }, [])
 
+  /** Start a move (of the selection) or a resize (of one item, or of the whole selection). */
   const begin = (
     e: RPointerEvent,
-    item: LayoutItem,
+    item: LayoutItem | null,
     mode: 'move' | 'resize',
     handle: Handle | null,
   ) => {
     if (e.button !== 0) return
     e.stopPropagation()
     let sel = selection
-    if (mode === 'move') {
+    if (mode === 'move' && item) {
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
         sel = selection.includes(item.id)
           ? selection.filter((i) => i !== item.id)
@@ -124,17 +170,19 @@ export function PageCanvas({
         setSelection(sel)
       }
     }
+    const ids = item && mode === 'resize' ? [item.id] : sel
     const boxes: Record<string, Box> = {}
     for (const it of layout.items)
-      if (sel.includes(it.id) || it.id === item.id)
+      if (ids.includes(it.id) || it.id === item?.id)
         boxes[it.id] = { x: it.x, y: it.y, w: it.w, h: it.h }
+    if (Object.keys(boxes).length === 0) return
     drag.current = {
       mode,
       handle,
       startX: e.clientX,
       startY: e.clientY,
       boxes,
-      primary: item.id,
+      bb: bounds(Object.values(boxes)),
       token: `layout-drag-${newId()}`,
     }
     // Window-level listeners: WebKit retargets captured pointers on <button> differently, so do not rely on capture.
@@ -150,30 +198,31 @@ export function PageCanvas({
     const { zoom, page } = viewRef.current
     const dx = (e.clientX - d.startX) / zoom
     const dy = (e.clientY - d.startY) / zoom
-    const snap = !e.shiftKey
+    // Alt (Option) turns snapping off; snapping distance is in screen pixels at every zoom.
+    const opts = { snap: !e.altKey, zoom }
     const moving = Object.keys(d.boxes)
     const others: Box[] = layoutRef.current.items
       .filter((i) => !moving.includes(i.id))
       .map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h }))
-    const next: Record<string, Box> = {}
-    let g: Guide[] = []
+    let next: Record<string, Box> = {}
     if (d.mode === 'move') {
-      const prim = d.boxes[d.primary] as Box
-      const s = snapMove(prim, dx, dy, others, page, { snap })
-      g = s.guides
-      const ddx = s.x - prim.x
-      const ddy = s.y - prim.y
+      const s = snapMove(d.bb, dx, dy, others, page, opts)
+      setGuides({ lines: s.guides, gaps: s.gaps })
+      const ddx = s.x - d.bb.x
+      const ddy = s.y - d.bb.y
       for (const id of moving) {
         const b = d.boxes[id] as Box
         next[id] = { ...b, x: b.x + ddx, y: b.y + ddy }
       }
     } else if (d.handle) {
-      const b = d.boxes[d.primary] as Box
-      const r = snapResize(b, d.handle, dx, dy, others, page, { snap })
-      g = r.guides
-      next[d.primary] = r.box
+      const r = snapResize(d.bb, d.handle, dx, dy, others, page, {
+        ...opts,
+        keepAspect: e.shiftKey,
+        ...groupMin(Object.values(d.boxes), d.bb),
+      })
+      setGuides({ lines: r.guides, gaps: [] })
+      next = scaleBoxes(d.boxes, d.bb, r.box)
     }
-    setGuides(g)
     last.current = { boxes: next, token: d.token }
     if (pending.current === null) {
       pending.current = requestAnimationFrame(() => {
@@ -196,7 +245,7 @@ export function PageCanvas({
     if (drag.current && last.current) commitBoxes(last.current.boxes, last.current.token)
     last.current = null
     drag.current = null
-    setGuides([])
+    setGuides({ lines: [], gaps: [] })
   }
 
   /** Rubber-band selection on empty page; Ctrl/Cmd/Shift adds to the current selection. */
@@ -259,8 +308,97 @@ export function PageCanvas({
     setSelection([item.id])
   }
 
-  const single =
-    selection.length === 1 ? layout.items.find((i) => i.id === selection[0]) : undefined
+  const selItems = layout.items.filter((i) => selection.includes(i.id))
+  const single = selItems.length === 1 ? selItems[0] : undefined
+  const group = selItems.length > 1 ? bounds(selItems) : null
+
+  /** Page position (points) of a pointer event. */
+  const pagePos = (e: { clientX: number; clientY: number }) => {
+    const rect = surface.current?.getBoundingClientRect()
+    return rect
+      ? {
+          x: Math.max(0, (e.clientX - rect.left) / zoom),
+          y: Math.max(0, (e.clientY - rect.top) / zoom),
+        }
+      : null
+  }
+
+  const menuItems = (at: { x: number; y: number } | null): MenuEntry[] => {
+    const sel = selection
+    const paste: MenuEntry = {
+      label: 'Paste',
+      hint: `Paste copied items${at ? ' here' : ''} (${formatShortcut('mod+v')})`,
+      onSelect: () => setSelection(pasteItems(layout, at ?? undefined)),
+    }
+    if (at || sel.length === 0)
+      return [
+        ...(hasCopiedItems() ? [paste] : []),
+        {
+          label: 'Select all',
+          hint: `Select every item on the page (${formatShortcut('mod+a')})`,
+          onSelect: () => setSelection(layout.items.map((i) => i.id)),
+        },
+      ]
+    const asItems = selItems.map((i) => ({ id: i.id, box: { x: i.x, y: i.y, w: i.w, h: i.h } }))
+    return [
+      {
+        label: 'Cut',
+        hint: formatShortcut('mod+x'),
+        onSelect: () => {
+          if (copyItems(layout, sel) > 0) removeItems(layout, sel)
+        },
+      },
+      { label: 'Copy', hint: formatShortcut('mod+c'), onSelect: () => copyItems(layout, sel) },
+      ...(hasCopiedItems() ? [paste] : []),
+      {
+        label: 'Duplicate',
+        hint: formatShortcut('mod+d'),
+        onSelect: () => setSelection(duplicateItems(layout, sel)),
+      },
+      { label: 'Delete', hint: 'Delete', danger: true, onSelect: () => removeItems(layout, sel) },
+      null,
+      { label: 'Bring to front', onSelect: () => zOrder(layout, sel, 'front') },
+      { label: 'Send to back', onSelect: () => zOrder(layout, sel, 'back') },
+      ...(sel.length >= 2
+        ? [
+            null,
+            ...ALIGN_MENU.map(({ mode, label }) => ({
+              label,
+              onSelect: () => moveItemsTo(layout, align(asItems, mode)),
+            })),
+          ]
+        : []),
+      ...(sel.length >= 3
+        ? [
+            {
+              label: 'Distribute horizontally',
+              onSelect: () => moveItemsTo(layout, distribute(asItems, 'h')),
+            },
+            {
+              label: 'Distribute vertically',
+              onSelect: () => moveItemsTo(layout, distribute(asItems, 'v')),
+            },
+          ]
+        : []),
+    ]
+  }
+
+  const handlesFor = (b: Box, item: LayoutItem | null, testId: string) =>
+    HANDLES.map((h) => (
+      <div
+        key={h.h}
+        className="fs-lay-handle"
+        data-testid={`${testId}-${h.h}`}
+        title={HANDLE_TIP}
+        style={{
+          left: (b.x + b.w * h.cx) * zoom,
+          top: (b.y + b.h * h.cy) * zoom,
+          cursor: h.cursor,
+        }}
+        onPointerDown={(e) => begin(e, item, 'resize', h.h)}
+        aria-hidden="true"
+      />
+    ))
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the page only forwards pointer/drop events; every item on it is a keyboard-operable button
@@ -270,6 +408,11 @@ export function PageCanvas({
       style={{ width: page.width * zoom, height: page.height * zoom }}
       data-testid="layout-page"
       onPointerDown={beginMarquee}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setSelection([])
+        setMenu({ x: e.clientX, y: e.clientY, at: pagePos(e) })
+      }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(POP_DRAG_MIME)) e.preventDefault()
       }}
@@ -299,6 +442,7 @@ export function PageCanvas({
               key={it.id}
               className={`fs-lay-item${selected ? ' is-selected' : ''}`}
               data-testid={`layout-item-${it.kind}`}
+              title={ITEM_TIP}
               style={{
                 left: it.x * zoom,
                 top: it.y * zoom,
@@ -306,6 +450,12 @@ export function PageCanvas({
                 height: it.h * zoom,
               }}
               onPointerDown={(e) => begin(e, it, 'move', null)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!selection.includes(it.id)) setSelection([it.id])
+                setMenu({ x: e.clientX, y: e.clientY, at: null })
+              }}
               aria-label={`${it.kind} item`}
               aria-pressed={selected}
               onKeyDown={(e) => {
@@ -317,20 +467,22 @@ export function PageCanvas({
             />
           )
         })}
-        {single &&
-          HANDLES.map((h) => (
+        {single && handlesFor(single, single, 'layout-handle')}
+        {group && (
+          <>
             <div
-              key={h.h}
-              className="fs-lay-handle"
+              className="fs-lay-groupbox"
+              data-testid="layout-groupbox"
               style={{
-                left: (single.x + single.w * h.cx) * zoom,
-                top: (single.y + single.h * h.cy) * zoom,
-                cursor: h.cursor,
+                left: group.x * zoom,
+                top: group.y * zoom,
+                width: group.w * zoom,
+                height: group.h * zoom,
               }}
-              onPointerDown={(e) => begin(e, single, 'resize', h.h)}
-              aria-hidden="true"
             />
-          ))}
+            {handlesFor(group, null, 'layout-group-handle')}
+          </>
+        )}
         {marquee && (
           <div
             className="fs-lay-marquee"
@@ -343,14 +495,37 @@ export function PageCanvas({
             }}
           />
         )}
-        {guides.map((g) => (
+        {guides.lines.map((g) => (
           <div
             key={`${g.axis}${g.pos}`}
             className={`fs-lay-guide fs-lay-guide-${g.axis}`}
+            data-testid="layout-guide"
             style={g.axis === 'x' ? { left: g.pos * zoom } : { top: g.pos * zoom }}
           />
         ))}
+        {guides.gaps.flatMap((g) =>
+          g.gaps.map(([a, b]) => (
+            <div
+              key={`${g.axis}${a}-${b}`}
+              className={`fs-lay-gap fs-lay-gap-${g.axis}`}
+              data-testid="layout-gap"
+              style={
+                g.axis === 'x'
+                  ? { left: a * zoom, width: (b - a) * zoom, top: g.at * zoom }
+                  : { top: a * zoom, height: (b - a) * zoom, left: g.at * zoom }
+              }
+            />
+          )),
+        )}
       </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.at)}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   )
 }

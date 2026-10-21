@@ -372,10 +372,12 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     const key = `embed-gate-${id}`
     let under = parent
     if (embeddedOnly && emb) {
-      const existing = Object.values(group.gates).find((g) => isEmbeddedGate(g, emb[0], parent))
+      const existing = Object.values(group.gates).find((g) =>
+        isEmbeddedGate(g, emb[0], parent, run.step.id),
+      )
       if (existing) under = existing.id
       else {
-        const eg = embeddedGate(newId(), run.step.name, emb[0], parent)
+        const eg = embeddedGate(newId(), run.step.name, emb[0], parent, run.step.id)
         dispatch({ type: 'addGate', groupId: group.id, gate: eg }, key)
         under = eg.id
       }
@@ -390,6 +392,9 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           parent: under,
           dims: [xDim, yDim],
           shape: { kind: 'polygon', points: sel.map(([a, b]) => [a, b]) },
+          ...(run.step.columns.some((c) => c === xDim.param || c === yDim.param)
+            ? { stepId: run.step.id }
+            : {}),
         },
       },
       key,

@@ -1,6 +1,6 @@
 .fsx-comp {
   display: grid;
-  grid-template-columns: var(--fs-left-w, 236px) 1fr;
+  grid-template-columns: var(--fs-left-w, 240px) 1fr;
   height: 100%;
   min-height: 0;
 }
@@ -111,6 +111,9 @@
 }
 .fsx-matrix[data-readonly="true"] td {
   cursor: pointer;
+}
+.fsx-matrix td[data-heat="true"] input {
+  color: var(--fs-fg);
 }
 .fsx-matrix input[aria-invalid="true"] {
   color: var(--fs-danger);
@@ -226,6 +229,7 @@
 .fsx-mode {
   border: 0;
   background: transparent;
+  height: 22px;
 }
 .fsx-mode[aria-pressed="true"] {
   background: var(--fs-bg-elev);
@@ -345,7 +349,9 @@
 }
 .fsx-ctree-twisty {
   display: inline-flex;
-  padding: 4px 2px;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 2px;
   color: var(--fs-fg-muted);
 }
 .fsx-ctree-label,

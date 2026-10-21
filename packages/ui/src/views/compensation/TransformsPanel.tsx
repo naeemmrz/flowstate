@@ -1,9 +1,12 @@
 import type { ParamInfo, TransformSpec } from '@flowstate/schemas'
 import { defaultTransform, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
+import { Sigma } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { EmptyState } from '../../design-system/components'
 import { useRuntime } from '../../runtime'
-import { selectedSampleAtom, toastAtom } from '../../shell/atoms'
+import { selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { groupLabel } from '../workspace/samples'
 import { parseNumber } from './spillover'
 import {
   defaultSpecFor,
@@ -155,6 +158,7 @@ export function TransformsPanel() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const setToast = useSetAtom(toastAtom)
+  const setView = useSetAtom(viewAtom)
   const selected = useAtomValue(selectedSampleAtom)
   const sampleId = selected && doc.samples[selected] ? selected : (doc.sampleOrder[0] ?? null)
   const sample = sampleId ? doc.samples[sampleId] : undefined
@@ -162,10 +166,12 @@ export function TransformsPanel() {
 
   if (!sample || !sampleId) {
     return (
-      <div className="fs-empty">
-        <h2>No samples yet</h2>
-        <p>Import FCS files in the Workspace view to set transforms per parameter.</p>
-      </div>
+      <EmptyState
+        icon={Sigma}
+        title="No samples yet"
+        hint="Import FCS files in the Workspace to set transforms per parameter."
+        action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+      />
     )
   }
 
@@ -218,7 +224,7 @@ export function TransformsPanel() {
       }
       if (any) touched++
     }
-    const group = doc.groups[sample.groupId]?.name ?? 'the group'
+    const group = groupLabel(doc.groups[sample.groupId]?.name ?? 'the group')
     setToast({
       id: Date.now(),
       text:
@@ -283,8 +289,9 @@ export function TransformsPanel() {
           ? `Editing the workspace default: used by every sample that has no override of its own. The “In ${sample.name}” column shows what that sample actually uses.`
           : `Editing ${sample.name} only: an override that wins over the workspace default for this sample.`}{' '}
         <span className="fsx-faint">
-          Resolution: sample override, then workspace default, then parameter-type default. Gate
-          geometry is stored in scale space.
+          Resolution: sample override, then workspace default, then parameter-type default. Gates
+          keep selecting the same events (each keeps the scale it was drawn on); the axis menu in
+          Gating converts a plot’s gates to a new scale.
         </span>
       </p>
       <div className="fsx-scroll" style={{ flex: 1 }}>

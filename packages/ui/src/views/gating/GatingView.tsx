@@ -22,7 +22,7 @@ import {
   transformFor,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtom, useSetAtom, useStore } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   ClipboardCopy,
   ClipboardPaste,
@@ -32,12 +32,14 @@ import {
   Maximize,
   Minimize,
   Pencil,
+  Shapes,
   Trash2,
   Undo2,
   Users,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { commands, formatShortcut } from '../../commands/registry'
+import { EmptyState, PanelHeader } from '../../design-system/components'
 import { useGateCounts, useRuntime } from '../../runtime'
 import {
   selectedGateAtom,
@@ -72,6 +74,7 @@ import {
   defaultView,
   fittedRange,
   gatesOnPlot,
+  gridPops,
   nextGateName,
   pasteInto,
   popKey,
@@ -81,13 +84,14 @@ import {
   zoomKey,
 } from './lib'
 import { MultiPlots } from './MultiPlots'
+import { NewGateDialog } from './NewGateDialog'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
 import { axesKeyOf, HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
 import './gating.css'
-import { confirmDelete } from '../../shell/settings'
+import { confirmDelete, useSettings } from '../../shell/settings'
 
 /** Zoom factor of one zoom step (buttons and keyboard). */
 const ZOOM_STEP = 1.25
@@ -105,13 +109,12 @@ export function GatingView() {
 
   if (doc.sampleOrder.length === 0) {
     return (
-      <div className="fs-empty fs-g-empty">
-        <h2>No samples yet</h2>
-        <p>Import FCS files in the Workspace, then come back here to gate them.</p>
-        <button type="button" className="fs-g-primary" onClick={() => setAppView('workspace')}>
-          Go to Workspace
-        </button>
-      </div>
+      <EmptyState
+        icon={Shapes}
+        title="No samples yet"
+        hint="Import FCS files in the Workspace, then come back here to gate them."
+        action={{ label: 'Go to Workspace', onClick: () => setAppView('workspace') }}
+      />
     )
   }
   const sample = sampleId ? doc.samples[sampleId] : undefined
@@ -154,10 +157,11 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const [editSample, setEditSample] = useAtom(editForSampleAtom)
   const [renaming, setRenaming] = useAtom(renamingGateAtom)
   const setAxisPicker = useSetAtom(axisPickerAtom)
-  const [maxPoints, setMaxPoints] = useAtom(maxPointsAtom)
-  const [dotSize, setDotSize] = useAtom(dotSizeAtom)
+  const maxPoints = useAtomValue(maxPointsAtom)
+  const dotSize = useAtomValue(dotSizeAtom)
   const [multiRaw, setMulti] = useAtom(multiPopsAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const [coordsOpen, setCoordsOpen] = useState(false)
 
   const group = doc.groups[sample.groupId] as GroupDoc
   const engineId = useRuntime((s) => s.engineIds[sample.id])
@@ -190,6 +194,21 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     setSelPop(to === MULTI_ROOT ? null : to)
     setSelGate(null)
   }
+  // Default 2×2 grid: the anchor population (picked in the tree) and the populations under it.
+  // Activating one of its plots keeps the grid where it is; any other change of population re-anchors.
+  const layout = useSettings((s) => s.gatingLayout)
+  const setLayout = (v: 'single' | 'grid') => useSettings.getState().set({ gatingLayout: v })
+  const [anchorSt, setAnchorSt] = useState({ pop, anchor: pop })
+  if (anchorSt.pop !== pop) setAnchorSt({ pop, anchor: pop })
+  const anchor =
+    anchorSt.pop === pop && (anchorSt.anchor === null || group.gates[anchorSt.anchor])
+      ? anchorSt.anchor
+      : pop
+  const autoPops = useMemo(() => {
+    const out = gridPops(allGates, anchor)
+    return out.includes(pop) ? out : gridPops(allGates, pop)
+  }, [allGates, anchor, pop])
+  const gridOn = multiOn || layout === 'grid'
   const view = useMemo(() => resolveView(doc, sample, group, pop), [doc, sample, group, pop])
   const isHist = view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, sample, pop).y ?? view.x
@@ -473,14 +492,20 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     say(`Moved ${g.name} into ${parent ? (group.gates[parent]?.name ?? '') : 'All events'}`)
   }
   const [boolFor, setBoolFor] = useState<string[] | null>(null)
-  const createBoolean = (op: 'and' | 'or' | 'not', operands: string[], name: string | null) => {
+  const createBoolean = (
+    op: 'and' | 'or' | 'not',
+    operands: string[],
+    negate: boolean[],
+    name: string | null,
+  ) => {
     const id = newId()
+    const anyNot = negate.some(Boolean)
     const gate: GateDoc = {
       id,
       name: name ?? nextGateName(group.gates, op === 'not' ? 'Not' : op === 'and' ? 'And' : 'Or'),
-      parent: booleanParent(group.gates, op, operands),
+      parent: booleanParent(group.gates, op, operands, negate),
       dims: [],
-      shape: { kind: 'boolean', op, operands },
+      shape: { kind: 'boolean', op, operands, ...(anyNot ? { negate } : {}) },
       color: gateColor(Object.keys(group.gates).length),
     }
     dispatch({ type: 'addGate', groupId: group.id, gate })
@@ -610,6 +635,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         hint: 'Make a boolean gate from this and other populations',
         icon: <Combine size={13} />,
         onSelect: () => setBoolFor([id]),
+      },
+      {
+        label: 'Show gating strategy in layout',
+        hint: 'Add a layout page plotting each gate on its parent, from all events down to here',
+        onSelect: () => {
+          void import('../layout/actions').then((m) => m.showGatingStrategy(sample.id, id))
+        },
       },
       null,
       ...(isTailored
@@ -1000,6 +1032,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         group: 'Gating',
         run: () => actions.current.setBoolFor(S.current.selGate ? [S.current.selGate] : []),
       },
+      {
+        id: 'gating.newGateCoords',
+        title: 'New gate from coordinates…',
+        group: 'Gating',
+        run: () => setCoordsOpen(true),
+      },
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming])
   const actions = useRef({ copyGate, pasteGates, setBoolFor, say })
@@ -1030,7 +1068,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   return (
     <div className="fs-g-root">
       <aside className="fs-g-side" aria-label="Samples and populations">
-        <div className="fs-panel-header">Samples</div>
+        <PanelHeader title="Samples" />
         <ul className="fs-g-samples" aria-label="Samples">
           {doc.sampleOrder.map((id) => {
             const s = doc.samples[id]
@@ -1057,7 +1095,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             )
           })}
         </ul>
-        <div className="fs-panel-header">Populations</div>
+        <PanelHeader title="Populations" />
         <PopulationTree
           gates={allGates}
           counts={counts.data?.counts}
@@ -1117,17 +1155,14 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           canResize={resizable(selGate ? group.gates[selGate] : undefined)}
           onGrow={() => selGate && scaleGate(selGate, GROW)}
           onShrink={() => selGate && scaleGate(selGate, 1 / GROW)}
-          maxPoints={maxPoints}
-          onMaxPoints={setMaxPoints}
-          onMessage={say}
           shown={data?.points ? data.points.length / 2 : null}
           populationTotal={data ? data.total : null}
-          dotSize={dotSize}
-          onDotSize={setDotSize}
+          layout={layout}
+          onLayout={setLayout}
         />
-        {multiOn && engineId ? (
+        {gridOn && engineId ? (
           <MultiPlots
-            pops={multi.map((id) => (id === MULTI_ROOT ? null : id))}
+            pops={multiOn ? multi.map((id) => (id === MULTI_ROOT ? null : id)) : autoPops}
             shared={{
               engine,
               engineId,
@@ -1146,6 +1181,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               renamingGate: renaming,
               activePop: pop,
               seedPop: multi[0] === MULTI_ROOT ? null : (multi[0] ?? null),
+              ownViews: !multiOn,
               handlers: {
                 onSelect: (id) => setSelGate(id),
                 onDrill: drill,
@@ -1159,6 +1195,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 magnetic,
               },
               onActivate: (p) => {
+                if (!multiOn) setAnchorSt({ pop: p, anchor })
                 setSelPop(p)
                 setSelGate(null)
               },
@@ -1227,6 +1264,10 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     onCancelTool={() => setTool('select')}
                     onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
                     magnetic={magnetic}
+                    label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+                    onShowRange={(xr, yr) =>
+                      setZooms((z) => ({ ...z, [zk]: { xRange: xr, yRange: yr ?? yRange } }))
+                    }
                   />
                 )}
               </PlotSurface>
@@ -1269,6 +1310,18 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           y={menu.y}
           items={menuItems(menu.id)}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {coordsOpen && (
+        <NewGateDialog
+          engine={engine}
+          x={view.x}
+          y={isHist ? null : yDim}
+          onCreate={(shape) => {
+            setCoordsOpen(false)
+            createGate(shape, false)
+          }}
+          onClose={() => setCoordsOpen(false)}
         />
       )}
     </div>

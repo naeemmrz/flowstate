@@ -31,6 +31,8 @@ function Cell(props: {
   return (
     <input
       aria-label={props.label}
+      // The cell shows its own pair tip; the global tooltip would repeat it.
+      data-no-tip=""
       aria-invalid={bad || undefined}
       data-cell={props.cell}
       inputMode="decimal"
@@ -129,10 +131,14 @@ export function MatrixEditor({
           : el.selectionStart === el.value.length
       if (!all && !atEdge) return
     }
+    // Enter takes the value and stays on the cell, so the pair preview shows its effect.
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      return el.select()
+    }
     const next = moveCell(shown, r, c, e.key)
-    if (!next && !(e.key === 'Enter')) return
+    if (!next) return
     e.preventDefault()
-    if (!next) return el.blur()
     el.closest('table')
       ?.querySelector<HTMLInputElement>(`[data-cell="${next.row}-${next.col}"]`)
       ?.focus()
@@ -190,7 +196,7 @@ export function MatrixEditor({
             )}
           </>
         )}
-        <span className="fsx-faint">values in % · rows = fluorochrome, columns = detector</span>
+        <span className="fsx-muted">values in % · rows = fluorochrome, columns = detector</span>
       </div>
       {message && (
         <p className="fsx-error fsx-comp-note" role="alert" data-testid="cell-error">
@@ -201,7 +207,9 @@ export function MatrixEditor({
         <table className="fsx-matrix" aria-label="Spillover matrix" data-readonly={!!readOnly}>
           <thead>
             <tr>
-              <th className="fsx-matrix-corner" />
+              <th className="fsx-matrix-corner" aria-label="Fluorochrome \ detector">
+                <span className="fs-sr">Fluorochrome \ detector</span>
+              </th>
               {shown.map((c) => (
                 <DetectorHeader
                   key={spec.detectors[c]}
@@ -227,10 +235,11 @@ export function MatrixEditor({
                       <td
                         key={colName}
                         style={{ background: heatBackground(value, diag) }}
+                        data-heat={!diag && value !== 0}
                         data-diff={showDiff && diffSet.has(key)}
                         data-active={active?.row === r && active?.col === c}
                         data-unusual={!diag && isUnusual(value)}
-                        title={
+                        data-tip={
                           !diag && isUnusual(value) ? 'Unusual value: outside 0–100 %' : undefined
                         }
                         onClick={() => setActive({ row: r, col: c })}
@@ -242,6 +251,7 @@ export function MatrixEditor({
                         {focused === key && (
                           <span className="fsx-cell-tip" aria-hidden="true">
                             {rowName} → {colName}
+                            {!diag && isUnusual(value) && ' · unusual: outside 0–100 %'}
                           </span>
                         )}
                         <Cell

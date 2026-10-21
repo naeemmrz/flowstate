@@ -29,7 +29,7 @@ export function AnalysisView() {
       <History runs={runs} />
       {run ? (
         <Explorer run={run} allRuns={runs} />
-      ) : (
+      ) : runs.length === 0 ? null : (
         <section className="fs-an-section" aria-label="Results">
           <p className="fs-hint">
             {running

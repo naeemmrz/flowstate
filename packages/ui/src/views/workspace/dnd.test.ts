@@ -42,4 +42,12 @@ describe('collectDroppedGroups', () => {
     expect(r.loose.map((f) => f.name)).toEqual(['loose.fcs'])
     expect(r.skipped).toEqual(['notes.txt'])
   })
+
+  it('hands a FlowJo workspace or Gating-ML file on to the import, even inside a folder', async () => {
+    const r = await collectDroppedGroups(
+      drop([dir('Plate1', [file('a.fcs'), file('gates.wsp')]), file('template.xml')]),
+    )
+    expect(r.loose.map((f) => f.name).sort()).toEqual(['gates.wsp', 'template.xml'])
+    expect(r.skipped).toEqual([])
+  })
 })

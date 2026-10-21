@@ -45,6 +45,8 @@ struct Ctx {
     xforms: HashMap<String, Xform>,
     matrices: HashMap<String, Matrix>,
     used_matrix: Option<String>,
+    /// some dimension uses `compensation-ref="FCS"` (the file's own matrix)
+    fcs_comp: bool,
     /// Scale each parameter is gated on, from explicit `transformation-ref`s (first use wins).
     transforms: BTreeMap<String, TransformSpec>,
 }
@@ -124,12 +126,12 @@ impl Ctx {
         let mut param = dim_name(d)?;
         match attr(d, "compensation-ref") {
             None | Some("uncompensated") => {}
-            Some("FCS") => w.once(
-                "fcs-comp",
-                "a dimension uses compensation-ref=\"FCS\" (the file's own matrix): assign the acquisition matrix to the sample after import".to_string(),
-            ),
+            Some("FCS") => self.fcs_comp = true,
             Some(id) => {
-                let m = self.matrices.get(id).ok_or_else(|| format!("unknown spectrum matrix '{id}'"))?;
+                let m = self
+                    .matrices
+                    .get(id)
+                    .ok_or_else(|| format!("unknown spectrum matrix '{id}'"))?;
                 if let Some(i) = m.fluorochromes.iter().position(|f| *f == param) {
                     param = m.detectors.get(i).cloned().unwrap_or(param);
                 }
@@ -137,7 +139,9 @@ impl Ctx {
                     None => self.used_matrix = Some(id.to_string()),
                     Some(u) if u != id => w.once(
                         "multi-matrix",
-                        format!("gates reference more than one spectrum matrix; only '{u}' is attached"),
+                        format!(
+                            "gates reference more than one spectrum matrix; only '{u}' is attached"
+                        ),
                     ),
                     _ => {}
                 }
@@ -534,6 +538,7 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         xforms: parse_transforms(root),
         matrices: parse_matrices(root, &mut w),
         used_matrix: None,
+        fcs_comp: false,
         transforms: BTreeMap::new(),
     };
 
@@ -602,6 +607,16 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         w.warn(format!("gate '{}' skipped: {why}", p.gate.id));
     }
 
+    // one statement about compensation, matching what the import does
+    match (&ctx.used_matrix, ctx.fcs_comp) {
+        (Some(id), true) => w.warn(format!(
+            "gates use two matrices: the file's own (compensation-ref=\"FCS\") and '{id}'. A sample has one matrix in FlowState: '{id}' is assigned, and the gates on the file's matrix are evaluated with it"
+        )),
+        (None, true) => w.warn(
+            "gates use the file's own matrix (compensation-ref=\"FCS\"): each sample keeps its acquisition matrix, as assigned when its FCS file was imported".to_string(),
+        ),
+        _ => {}
+    }
     let compensation = ctx
         .used_matrix
         .as_ref()

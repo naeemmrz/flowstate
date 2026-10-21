@@ -5,7 +5,7 @@ import { useRuntime } from '../../runtime'
 import { densityImage } from './colors'
 import { paramRange } from './transforms'
 
-const fullBox = (size: number) => ({ w: size, h: size, m: { l: 44, b: 26, t: 8, r: 8 } })
+const fullBox = (size: number) => ({ w: size, h: size, m: { l: 56, b: 36, t: 8, r: 10 } })
 const compactBox = (size: number) => ({ w: size, h: size, m: { l: 1, b: 1, t: 1, r: 1 } })
 type Box = ReturnType<typeof fullBox>
 
@@ -226,12 +226,21 @@ function draw(
     ctx.stroke()
     if (t.major) ctx.fillText(t.label, M.l - 7, py(t.value) + 3)
   }
-  ctx.textAlign = 'right'
-  ctx.fillText(xName, W - M.r, H - 2)
+  // Axis titles centred on their axis, below/left of the tick labels and shortened to fit.
+  ctx.font = '11px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText(fitText(ctx, xName, pw), M.l + pw / 2, H - 4)
   ctx.save()
-  ctx.translate(10, M.t + 40)
+  ctx.translate(11, M.t + ph / 2)
   ctx.rotate(-Math.PI / 2)
-  ctx.textAlign = 'left'
-  ctx.fillText(yName, 0, 0)
+  ctx.fillText(fitText(ctx, yName, ph), 0, 0)
   ctx.restore()
+}
+
+/** Text shortened with an ellipsis to at most `max` pixels wide. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {
+  if (ctx.measureText(text).width <= max) return text
+  let t = text
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > max) t = t.slice(0, -1)
+  return `${t}…`
 }

@@ -8,8 +8,9 @@ import {
   transformFor,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtomValue } from 'jotai'
+import { useAtom } from 'jotai'
 import { useCallback, useMemo, useState } from 'react'
+import { formatShortcut } from '../../commands/registry'
 import { AxisControl } from './AxisControl'
 import { type GateTool, zoomAtom } from './atoms'
 import { GateLayer, type GateLayerProps } from './GateLayer'
@@ -63,6 +64,8 @@ interface Shared {
   activePop: string | null
   /** First selected population: its axes seed every plot that has none of its own. */
   seedPop: string | null
+  /** Each plot opens on its own population's view (the default grid) instead of the seed's. */
+  ownViews?: boolean
   handlers: ActiveHandlers
   onActivate: (pop: string | null) => void
   onTransform: (axis: 'x' | 'y', t: TransformSpec, asDefault: boolean) => void
@@ -76,13 +79,18 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   const active = s.activePop === pop
   const stored = s.group.views[popKey(pop)]
   const view = useMemo(
-    () => stored ?? { ...resolveView(doc, s.sample, s.group, s.seedPop) },
-    [stored, doc, s.sample, s.group, s.seedPop],
+    () =>
+      s.ownViews
+        ? resolveView(doc, s.sample, s.group, pop)
+        : (stored ?? { ...resolveView(doc, s.sample, s.group, s.seedPop) }),
+    [stored, doc, s.sample, s.group, s.seedPop, s.ownViews, pop],
   )
   const isHist = view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, s.sample, pop).y ?? view.x
   const paramRange = (name: string) => s.sample.params.find((p) => p.name === name)?.range ?? 262144
-  const zoomed = useAtomValue(zoomAtom)[zoomKey(s.group.id, pop, view.x, isHist ? null : yDim)]
+  const [zooms, setZooms] = useAtom(zoomAtom)
+  const zk = zoomKey(s.group.id, pop, view.x, isHist ? null : yDim)
+  const zoomed = zooms[zk]
   const xAxis = useAxis(
     s.engine,
     view.x,
@@ -212,6 +220,14 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             onCancelTool={h.onCancelTool}
             onContextMenu={h.onContextMenu}
             magnetic={active ? h.magnetic : () => null}
+            label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+            onShowRange={(xr, yr) =>
+              setZooms((z) => ({
+                ...z,
+                [zk]: { xRange: xr, yRange: yr ?? zoomed?.yRange ?? null },
+              }))
+            }
+            {...(active ? {} : { testId: 'gate-hitarea-cell' })}
           />
         )}
       </PlotSurface>
@@ -219,13 +235,27 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   )
 }
 
-/** 2×2 grid of plots, one per selected population; more than four scroll vertically. */
+/** Cells the grid always shows (empty ones invite adding a plot). */
+const GRID_CELLS = 4
+
+/** 2×2 grid of plots, one per population; more than four scroll vertically. */
 export function MultiPlots({ pops, shared }: { pops: (string | null)[]; shared: Shared }) {
+  const empty = Math.max(0, GRID_CELLS - pops.length)
   return (
     <div className="fs-g-multiwrap">
       <div className="fs-g-multi" data-testid="gating-multi">
         {pops.map((p) => (
           <MiniPlot key={popKey(p)} s={shared} pop={p} />
+        ))}
+        {Array.from({ length: empty }, (_, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: empty cells are positional
+            key={`empty-${i}`}
+            className="fs-g-cell fs-g-cell-empty"
+            data-testid="gating-multi-empty"
+          >
+            <span>{formatShortcut('mod')}-click a population to add a plot</span>
+          </div>
         ))}
       </div>
     </div>

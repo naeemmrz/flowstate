@@ -1,6 +1,6 @@
 import { type GateDoc, populationPath } from '@flowstate/state'
 import { useState } from 'react'
-import { cleanName, NAME_MAX } from './lib'
+import { cleanName, NAME_MAX, treeRows } from './lib'
 
 type Op = 'and' | 'or' | 'not'
 
@@ -19,13 +19,34 @@ export function BooleanForm({
 }: {
   gates: GateDoc[]
   initial: string[]
-  onCreate: (op: Op, operands: string[], name: string | null) => void
+  onCreate: (op: Op, operands: string[], negate: boolean[], name: string | null) => void
   onCancel: () => void
 }) {
   const [op, setOp] = useState<Op>(initial.length === 1 ? 'not' : 'and')
   const [picked, setPicked] = useState<string[]>(initial)
+  const [negated, setNegated] = useState<ReadonlySet<string>>(new Set())
   const [name, setName] = useState('')
   const byId = Object.fromEntries(gates.map((g) => [g.id, g]))
+  const rows = treeRows(gates, new Set())
+  // Names repeat across branches (a pasted "Treg" under CD4 and CD8): show the path for those.
+  const seen = new Map<string, number>()
+  for (const g of gates) seen.set(g.name, (seen.get(g.name) ?? 0) + 1)
+  const label = (g: GateDoc) => ((seen.get(g.name) ?? 0) > 1 ? populationPath(byId, g.id) : g.name)
+  const flipNot = (id: string) =>
+    setNegated((n) => {
+      const out = new Set(n)
+      if (!out.delete(id)) out.add(id)
+      return out
+    })
+  // Operands in tree order, whatever order they were ticked in.
+  const ordered = rows.map((r) => r.gate.id).filter((id) => picked.includes(id))
+  const expr = ordered
+    .map((id) => {
+      const g = byId[id]
+      if (!g) return ''
+      return op === 'not' || negated.has(id) ? `NOT ${label(g)}` : label(g)
+    })
+    .join(op === 'or' ? ' OR ' : ' AND ')
   const need = op === 'not' ? picked.length === 1 : picked.length >= 2
   const toggle = (id: string) =>
     setPicked((p) =>
@@ -43,7 +64,13 @@ export function BooleanForm({
       aria-label="Boolean gate"
       onSubmit={(e) => {
         e.preventDefault()
-        if (need) onCreate(op, picked, cleanName(name))
+        if (need)
+          onCreate(
+            op,
+            ordered,
+            op === 'not' ? [] : ordered.map((id) => negated.has(id)),
+            cleanName(name),
+          )
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
@@ -69,16 +96,30 @@ export function BooleanForm({
         ))}
       </fieldset>
       <fieldset className="fs-g-boollist" aria-label="Populations to combine">
-        {gates.map((g) => (
-          <label key={g.id} className="fs-g-check" title={populationPath(byId, g.id)}>
-            <input
-              type={op === 'not' ? 'radio' : 'checkbox'}
-              name="fs-bool-operand"
-              checked={picked.includes(g.id)}
-              onChange={() => toggle(g.id)}
-            />
-            <span>{g.name}</span>
-          </label>
+        {rows.map(({ gate: g, depth }) => (
+          <div key={g.id} className="fs-g-boolrow" style={{ paddingLeft: depth * 12 }}>
+            <label className="fs-g-check" title={populationPath(byId, g.id)}>
+              <input
+                type={op === 'not' ? 'radio' : 'checkbox'}
+                name="fs-bool-operand"
+                checked={picked.includes(g.id)}
+                onChange={() => toggle(g.id)}
+              />
+              <span>{label(g)}</span>
+            </label>
+            {op !== 'not' && picked.includes(g.id) && (
+              <button
+                type="button"
+                className="fs-g-textbtn fs-g-boolnot"
+                aria-pressed={negated.has(g.id)}
+                aria-label={`Use NOT ${label(g)}`}
+                title="Use the events outside this population"
+                onClick={() => flipNot(g.id)}
+              >
+                NOT
+              </button>
+            )}
+          </div>
         ))}
       </fieldset>
       <label className="fs-g-field">
@@ -91,11 +132,18 @@ export function BooleanForm({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      <p className="fs-hint">
-        {op === 'not'
-          ? 'Pick one population.'
-          : `Pick two or more populations (${picked.length} picked).`}
+      <p className="fs-hint" data-testid="bool-expr">
+        {need
+          ? expr
+          : op === 'not'
+            ? 'Pick one population.'
+            : `Pick two or more populations (${picked.length} picked).`}
       </p>
+      {op !== 'not' && (
+        <p className="fs-hint">
+          To mix AND and OR, create one gate first and combine it in a second gate.
+        </p>
+      )}
       <div className="fs-g-actions">
         <button type="submit" className="fs-g-primary" disabled={!need}>
           Create gate

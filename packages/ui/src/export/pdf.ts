@@ -1,3 +1,12 @@
+import {
+  binaryString,
+  EMBED_FAMILY,
+  type FontKind,
+  fontFile,
+  loadFont,
+  svgFonts,
+  withEmbeddedFamilies,
+} from './fonts'
 import type { RenderedPage } from './render'
 
 /** Mount an SVG string off-screen: svg2pdf measures text and styles through the live DOM. */
@@ -33,6 +42,8 @@ export async function pagesToPdf(
     format: [first.width, first.height],
     orientation: orient(first),
     compress: true,
+    // Unused standard fonts would otherwise be listed (unembedded) in every page's resources.
+    putOnlyUsedFonts: true,
   })
   pdf.setProperties({
     title: meta.title ?? '',
@@ -40,10 +51,26 @@ export async function pagesToPdf(
     subject: meta.subject ?? '',
     creator: 'FlowState',
   })
+  // Embedded TrueType fonts (jsPDF writes a subset with a ToUnicode map, so text stays text).
+  const kinds = new Set<FontKind>()
+  for (const p of pages) for (const k of svgFonts(p.svg).kinds) kinds.add(k)
+  let embedded = true
+  try {
+    for (const kind of kinds) {
+      for (const bold of [false, true]) {
+        const file = fontFile(kind, bold)
+        pdf.addFileToVFS(file, binaryString(await loadFont(kind, bold)))
+        pdf.addFont(file, EMBED_FAMILY[kind], bold ? 'bold' : 'normal')
+      }
+    }
+  } catch {
+    // Fonts unavailable: the standard PDF fonts are referenced instead.
+    embedded = false
+  }
   for (let i = 0; i < pages.length; i++) {
     const p = pages[i] as RenderedPage
     if (i > 0) pdf.addPage([p.width, p.height], orient(p))
-    const { el, dispose } = mount(p.svg)
+    const { el, dispose } = mount(embedded ? withEmbeddedFamilies(p.svg) : p.svg)
     try {
       await svg2pdf(el, pdf, { x: 0, y: 0, width: p.width, height: p.height })
     } finally {

@@ -409,3 +409,121 @@ fn bimodal_channel_is_not_flagged_but_a_real_shift_is() {
         );
     }
 }
+
+/// Two stable channels; FL1's median shifts up by 20% over 10% of the run (events 15,000..18,000).
+fn two_channels(shift: bool, seed: u64) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let (mut time, mut fl1, mut fl2) = (vec![], vec![], vec![]);
+    let mut t = 0.0f64;
+    for i in 0..N {
+        t += -(rng.random::<f64>().max(1e-12)).ln() * STEP;
+        time.push((t / STEP) as f32);
+        let mut a = normal(&mut rng, 1000.0, 250.0);
+        if shift && (15_000..18_000).contains(&i) {
+            a *= 1.2;
+        }
+        fl1.push(a as f32);
+        fl2.push(normal(&mut rng, 400.0, 120.0) as f32);
+    }
+    (time, fl1, fl2)
+}
+
+fn two_channel_qc(time: &[f32], fl1: &[f32], fl2: &[f32]) -> QcResult {
+    let ch = |name, data| Channel {
+        name,
+        data,
+        range: Some(RANGE),
+        kind: ChannelKind::Fluor,
+    };
+    let inp = QcInput {
+        n_events: time.len(),
+        time: Some(time),
+        time_step: STEP,
+        channels: vec![ch("FL1", fl1), ch("FL2", fl2)],
+        fsc_a: None,
+        fsc_h: None,
+    };
+    let p = QcParams {
+        flow_rate: false,
+        margin: false,
+        doublet: false,
+        ..QcParams::default()
+    };
+    run_qc(&inp, &p, &mut |_| true).unwrap()
+}
+
+#[test]
+fn injected_median_shift_is_found_and_attributed_without_false_positives() {
+    for seed in [3, 13, 23, 33, 43] {
+        let (time, fl1, fl2) = two_channels(false, seed);
+        let r = two_channel_qc(&time, &fl1, &fl2);
+        assert_eq!(
+            r.report.by_reason.signal, 0,
+            "seed {seed}: clean data flagged"
+        );
+
+        let (time, fl1, fl2) = two_channels(true, seed);
+        let r = two_channel_qc(&time, &fl1, &fl2);
+        let shifted: Vec<usize> = (15_000..18_000).collect();
+        assert!(
+            recall(&r.signal, &shifted) >= 0.9,
+            "seed {seed}: shift recall {}",
+            recall(&r.signal, &shifted)
+        );
+        let outside = (0..N)
+            .filter(|i| !(14_600..18_400).contains(i) && r.signal.get(*i))
+            .count();
+        assert_eq!(outside, 0, "seed {seed}: flags outside the shift");
+        let bins: Vec<_> = r
+            .report
+            .flagged_bins
+            .iter()
+            .filter(|b| b.reason == "signal")
+            .collect();
+        assert!(!bins.is_empty());
+        assert!(
+            bins.iter().all(|b| b.channels == ["FL1"]),
+            "seed {seed}: {:?}",
+            bins.iter().map(|b| &b.channels).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn single_noisy_bins_are_not_drift() {
+    // A short spike (one bin) in an otherwise stable channel is below the minimum run length.
+    let (time, mut fl1, fl2) = two_channels(false, 7);
+    for v in &mut fl1[10_000..10_200] {
+        *v *= 1.5;
+    }
+    let r = two_channel_qc(&time, &fl1, &fl2);
+    assert_eq!(r.report.by_reason.signal, 0);
+    let p = QcParams {
+        signal_min_run: 1,
+        flow_rate: false,
+        margin: false,
+        doublet: false,
+        ..QcParams::default()
+    };
+    let inp = QcInput {
+        n_events: N,
+        time: Some(&time),
+        time_step: STEP,
+        channels: vec![Channel {
+            name: "FL1",
+            data: &fl1,
+            range: Some(RANGE),
+            kind: ChannelKind::Fluor,
+        }],
+        fsc_a: None,
+        fsc_h: None,
+    };
+    assert!(
+        run_qc(&inp, &p, &mut |_| true)
+            .unwrap()
+            .report
+            .by_reason
+            .signal
+            > 0
+    );
+}

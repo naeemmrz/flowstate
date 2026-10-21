@@ -3,6 +3,7 @@ import { type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom } from 'jotai'
 import { AlertTriangle, Filter, Play, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { TabStrip } from '../../design-system/components'
 import { removeStep, useRuntime, useSteps } from '../../runtime'
 import { addRangeGate, groupSamples, runStepOrDiscard } from './actions'
 import { BarChart, LineChart } from './Chart'
@@ -72,20 +73,7 @@ export function CytofPanel({ sampleId }: { sampleId: string }) {
   const [section, setSection] = useAtom(cytofSectionAtom)
   return (
     <div className="fsq-body">
-      <div className="fsx-tabs" role="tablist" aria-label="CyTOF tools">
-        {SECTIONS.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={section === id}
-            className="fsx-tab"
-            onClick={() => setSection(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <TabStrip label="CyTOF tools" tabs={SECTIONS} value={section} onChange={setSection} />
       {section === 'bead' && <BeadSection sampleId={sampleId} />}
       {section === 'debarcode' && <DebarcodeSection sampleId={sampleId} />}
       {section === 'gauss' && <GaussSection sampleId={sampleId} />}
@@ -354,6 +342,8 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
       : undefined
   const summary = (entry?.step.summary ?? null) as { accepted?: boolean } | null
   const doubtful = !!result?.quality && !result.quality.looks_barcoded && !summary?.accepted
+  // kept although the channels or the result looked unreliable ("Debarcode anyway" / "Keep anyway")
+  const lowConfidence = !!result && !!summary?.accepted
 
   const request = (): Record<string, unknown> => {
     const rows = parseKeyCsv(form.csv)
@@ -424,10 +414,8 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
                 const out: string[] = []
                 result.counts.forEach((c, i) => {
                   if (c > 0) {
-                    const r = addRangeGate(sampleId, `Barcode ${i + 1}`, 'Barcode', [
-                      i + 0.5,
-                      i + 1.5,
-                    ])
+                    const name = `Barcode ${i + 1}${lowConfidence ? ' (low confidence)' : ''}`
+                    const r = addRangeGate(sampleId, name, 'Barcode', [i + 0.5, i + 1.5])
                     if (!r.ok) out.push(r.message)
                   }
                 })
@@ -506,6 +494,14 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
               Discard results
             </button>
           </div>
+        </div>
+      )}
+      {lowConfidence && (
+        <div className="fsq-lowconf" role="note" data-testid="debarcode-low-confidence">
+          <AlertTriangle size={13} aria-hidden /> Low confidence: these results were kept although
+          the channels did not look like barcode channels
+          {result?.quality?.warnings?.length ? ` (${result.quality.warnings.join('; ')})` : ''}.
+          Treat the yields with care; gates made from them are marked "(low confidence)".
         </div>
       )}
       {result && !doubtful && <DebarcodeResultView sampleId={sampleId} r={result} />}

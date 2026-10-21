@@ -288,6 +288,37 @@ fieldset.fs-g-swatches {
   stroke: var(--fs-accent);
   stroke-width: 1.6;
 }
+/* handle of a vertex / side that lies outside the plot, pinned to the border */
+.fs-g-handle.fs-g-handle-off {
+  fill: var(--fs-accent-soft);
+  stroke-dasharray: 2 1.5;
+}
+.fs-g-offarrow {
+  fill: var(--fs-accent);
+}
+.fs-g-offview {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  font-size: 12px;
+  pointer-events: auto;
+}
+.fs-g-offrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+.fs-g-offname {
+  color: var(--fs-fg);
+}
 .fs-g-draft {
   fill: var(--fs-accent);
   fill-opacity: 0.1;
@@ -629,15 +660,22 @@ fieldset.fs-g-swatches {
 .fs-g-dimrow {
   display: contents;
 }
+/* Label on its own line, then the two actions side by side (wrapping, never squeezed). */
 .fs-g-tailorbox {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 6px 8px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
   background: var(--fs-bg-sunken);
+}
+.fs-g-tailorbox > span {
+  flex: 1 0 100%;
+}
+.fs-g-tailorbox > button {
+  white-space: nowrap;
 }
 .fs-g-actions {
   display: flex;
@@ -796,6 +834,15 @@ fieldset.fs-g-swatches {
 .fs-g-cell > .fs-g-plot {
   flex: 1;
 }
+.fs-g-cell-empty {
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: var(--fs-fg-faint);
+  font-size: 12px;
+  text-align: center;
+  padding: 12px;
+}
 .fs-g-linkbtn {
   border: 0;
   padding: 0;
@@ -840,18 +887,20 @@ fieldset.fs-g-swatches {
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
   z-index: 20;
 }
-/* The name wins the row's width; counts give way first, the delete button overlays them. */
+/* Counts are never cut (a clipped number reads as a wrong one): the name ellipsizes instead
+   (full path in its tooltip), and the delete button takes the % column's place on hover. */
 /* biome-ignore lint/style/noDescendingSpecificity: tree rows only; unrelated to the viewing state */
 .fs-g-tree .fs-g-rowname {
   flex: 1 1 auto;
-  min-width: 4.5em;
+  min-width: 2.5em;
 }
 .fs-g-tree .fs-g-rowcount {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: clip;
+  flex: none;
   white-space: nowrap;
+}
+.fs-g-tree .fs-g-row:hover .fs-g-rowpct:has(+ .fs-g-rowdel),
+.fs-g-tree .fs-g-row:focus-within .fs-g-rowpct:has(+ .fs-g-rowdel) {
+  visibility: hidden;
 }
 .fs-g-tree .fs-g-rowpct {
   flex: none;
@@ -871,4 +920,131 @@ fieldset.fs-g-swatches {
 .fs-g-row[data-nodrop] {
   outline: 2px dashed var(--fs-danger, #c0392b);
   outline-offset: -2px;
+}
+
+/* toolbar: two rows at 1280×720; less-used controls under "More" */
+.fs-g-toolbar {
+  gap: 6px;
+  padding: 6px 10px;
+}
+.fs-g-toolbar .fs-g-toolbtn {
+  padding: 0 7px;
+}
+.fs-g-toolbar .fs-g-textbtn {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+.fs-g-shown {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.fs-g-more {
+  position: relative;
+}
+.fs-g-toolbar .fs-g-morebtn {
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+}
+.fs-g-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 60;
+  min-width: 230px;
+  padding: 4px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  background: var(--fs-bg-elev);
+  box-shadow: var(--fs-shadow);
+}
+.fs-g-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  height: var(--fs-row);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fs-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fs-g-menu button:hover:not(:disabled),
+.fs-g-menu button:focus-visible {
+  background: var(--fs-accent-soft);
+  outline: none;
+}
+.fs-g-menu button:disabled {
+  color: var(--fs-fg-muted);
+  cursor: default;
+}
+.fs-g-menu button[aria-checked="true"] {
+  color: var(--fs-accent);
+  font-weight: 600;
+}
+
+/* inspector: swatches on one row, value beside the slider, segments never clipped */
+.fs-g-field-wide {
+  grid-template-columns: auto 1fr;
+}
+.fs-g-field-wide .fs-g-swatches {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 3px;
+}
+.fs-g-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fs-g-slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.fs-g-slider .fs-num {
+  min-width: 2.2em;
+  text-align: right;
+}
+.fs-g-insp .fs-g-seg {
+  overflow: visible;
+}
+.fs-g-insp .fs-g-seg .fs-g-toolbtn {
+  flex: none;
+  white-space: nowrap;
+}
+.fs-g-field .fsx-input-num,
+.fs-g-field input[inputmode="numeric"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fs-g-field-wide > .fs-g-seg {
+  justify-self: end;
+}
+.fs-g-boolrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 22px;
+}
+.fs-g-boolrow .fs-g-check {
+  min-width: 0;
+}
+.fs-g-boolrow .fs-g-check span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-g-boolnot {
+  flex: none;
+  font-size: 11px;
+  padding: 0 4px;
 }

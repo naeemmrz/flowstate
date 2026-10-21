@@ -1,16 +1,27 @@
 import type { CompSpec } from '@flowstate/schemas'
 import { type CompDoc, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { ChevronDown, ChevronRight, Copy, Download, FilePlus2, FileUp, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FilePlus2,
+  FileUp,
+  Sigma,
+  Trash2,
+} from 'lucide-react'
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { downloadBytes, pickFiles, safeFileName } from '../../project'
 import '../../project/ui.css'
+import { EmptyState, PanelHeader, TabStrip } from '../../design-system/components'
 import { syncCompensation } from '../../runtime'
-import { selectedSampleAtom, toastAtom } from '../../shell/atoms'
+import { selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
 import { ContextMenu } from '../gating/ContextMenu'
 import '../gating/gating.css'
 import { deleteMatrix } from './actions'
 import './compensation.css'
+import { groupLabel } from '../workspace/samples'
 import { ControlsPanel } from './ControlsPanel'
 import {
   acquisitionVariants,
@@ -138,6 +149,7 @@ export function CompensationView() {
   const setSelectedComp = useSetAtom(selectedCompAtom)
   const setSummary = useSetAtom(compSummaryAtom)
   const setToast = useSetAtom(toastAtom)
+  const setView = useSetAtom(viewAtom)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [showControls, setShowControls] = useState(false)
   /** Paste/import panel: the text to read and the name the new matrix gets. */
@@ -159,7 +171,7 @@ export function CompensationView() {
     groups[0]?.id ??
     null
   const group = gid ? doc.groups[gid] : undefined
-  const groupName = group?.name ?? ''
+  const groupName = groupLabel(group?.name ?? '')
   const samples = useMemo(() => (gid ? groupSamples(doc, gid) : []), [doc, gid])
   const variants = useMemo(() => acquisitionVariants(samples), [samples])
   const entriesByGroup = useMemo(() => {
@@ -350,12 +362,26 @@ export function CompensationView() {
     const spec = base ?? (samples[0] ? identity(detectorNames(samples[0].params)) : null)
     if (!spec) return
     addToGroup(editedName(allNames()), spec, 'manual')
-    setNotice({
-      kind: 'ok',
-      text: base
-        ? 'Editable copy created; the data still use the acquisition matrix until you override it'
-        : 'Blank matrix created from the group’s detectors',
-    })
+    // Samples with different acquisition matrices: say whose was copied, since an override
+    // applies the copy to every sample in the group.
+    const from = base ? variants.find((v) => v.key === specKey(base)) : undefined
+    const src = from?.sampleIds
+      .map((id) => doc.samples[id]?.name)
+      .filter(Boolean)
+      .join(', ')
+    setNotice(
+      !base
+        ? { kind: 'ok', text: 'Blank matrix created from the group’s detectors' }
+        : variants.length > 1
+          ? {
+              kind: 'bad',
+              text: `Editable copy of ${src ? `the acquisition matrix of ${src}` : 'one acquisition matrix'} created. ${groupName} has ${variants.length} different acquisition matrices: overriding applies this one to every sample; move samples with other matrices to their own group first`,
+            }
+          : {
+              kind: 'ok',
+              text: 'Editable copy created; the data still use the acquisition matrix until you override it',
+            },
+    )
   }
 
   const setOverride = async (on: boolean) => {
@@ -410,11 +436,11 @@ export function CompensationView() {
   const usageLabel =
     usage.length === 1
       ? (usage[0]?.label ?? '')
-      : usage.map((u) => `${u.label} (${plural(u.count, 'sample')})`).join(', ')
+      : usage.map((u) => `${u.label}: ${plural(u.count, 'sample')}`).join('; ')
 
   const help = (() => {
     if (mixed)
-      return `Samples in ${groupName} use different matrices: ${usageLabel}. Choose a mode above to give every sample the same one.`
+      return `Samples in ${groupName} use different matrices. Choose a mode above to give every sample the same one.`
     if (applied === 'none') return MODE_HELP.none
     if (applied === 'acquisition')
       return entry?.kind === 'doc' ? MODE_HELP.edit : MODE_HELP.acquisition
@@ -480,10 +506,8 @@ export function CompensationView() {
 
   return (
     <div className="fsx-comp">
-      <nav className="fsx-comp-list" aria-label="Groups">
-        <div className="fsx-toolbar">
-          <strong>Groups</strong>
-        </div>
+      <nav className="fsx-comp-list" aria-label="Matrices">
+        <PanelHeader title="Matrices" />
         <ul className="fsx-ctree" aria-label="Compensation by group">
           {groups.map((g) => {
             const ss = groupSamples(doc, g.id)
@@ -497,7 +521,9 @@ export function CompensationView() {
                   <button
                     type="button"
                     className="fsx-ctree-twisty"
-                    aria-label={open ? `Collapse ${g.name}` : `Expand ${g.name}`}
+                    aria-label={
+                      open ? `Collapse ${groupLabel(g.name)}` : `Expand ${groupLabel(g.name)}`
+                    }
                     aria-expanded={open}
                     onClick={() => setCollapsed((c) => ({ ...c, [g.id]: open }))}
                   >
@@ -507,19 +533,19 @@ export function CompensationView() {
                     type="button"
                     className="fsx-ctree-label"
                     aria-pressed={gid === g.id}
-                    title={`${g.name}: ${plural(ss.length, 'sample')}`}
+                    title={`${groupLabel(g.name)}: ${plural(ss.length, 'sample')}`}
                     onClick={() => {
                       setGroupPick(g.id)
                       if (g.id !== gid) setNotice(null)
                     }}
                     onKeyDown={treeArrows}
                   >
-                    <span className="fsx-comp-item-name">{g.name}</span>
+                    <span className="fsx-comp-item-name">{groupLabel(g.name)}</span>
                     <span className="fsx-chip">
                       {gMixed
                         ? 'mixed'
                         : m === 'acquisition'
-                          ? 'acquisition'
+                          ? 'from file'
                           : m === 'none'
                             ? 'none'
                             : 'override'}
@@ -527,7 +553,7 @@ export function CompensationView() {
                   </button>
                 </div>
                 {open && (
-                  <ul aria-label={`Matrices of ${g.name}`}>
+                  <ul aria-label={`Matrices of ${groupLabel(g.name)}`}>
                     {list.map((e) => {
                       const current = gid === g.id && entry?.key === e.key
                       const deletable = !!e.docId && canDeleteComp(doc.compensations[e.docId])
@@ -583,7 +609,7 @@ export function CompensationView() {
             )
           })}
           {groups.length === 0 && (
-            <li className="fsx-faint" style={{ padding: 8 }}>
+            <li className="fsx-muted" style={{ padding: 8 }}>
               Import samples to set up compensation.
             </li>
           )}
@@ -616,26 +642,15 @@ export function CompensationView() {
 
       <div className="fsx-comp-main">
         <div className="fsx-toolbar" role="toolbar" aria-label="Compensation actions">
-          <div className="fsx-tabs" role="tablist" aria-label="Compensation and transforms">
-            <button
-              type="button"
-              role="tab"
-              className="fsx-tab"
-              aria-selected={tab === 'compensation'}
-              onClick={() => setTab('compensation')}
-            >
-              Compensation
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="fsx-tab"
-              aria-selected={tab === 'transforms'}
-              onClick={() => setTab('transforms')}
-            >
-              Transforms
-            </button>
-          </div>
+          <TabStrip
+            label="Compensation and transforms"
+            tabs={[
+              ['compensation', 'Compensation'],
+              ['transforms', 'Transforms'],
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
           {notice && tab === 'compensation' && (
             <span className={notice.kind === 'ok' ? 'fsx-muted' : 'fsx-error'} role="status">
               {notice.text}
@@ -646,13 +661,16 @@ export function CompensationView() {
         {tab === 'transforms' ? (
           <TransformsPanel />
         ) : !group ? (
-          <div className="fs-empty" style={{ flex: 1, minHeight: 240 }}>
-            <h2>No samples yet</h2>
-            <p>Import FCS files, then choose how each group is compensated here.</p>
-          </div>
+          <EmptyState
+            icon={Sigma}
+            title="No samples yet"
+            hint="Import FCS files, then choose how each group is compensated here."
+            action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+            style={{ flex: 1, minHeight: 240 }}
+          />
         ) : (
           <div className="fsx-comp-body fsx-comp-col">
-            <section className="fsx-comp-modes" aria-label={`Compensation of ${group.name}`}>
+            <section className="fsx-comp-modes" aria-label={`Compensation of ${groupName}`}>
               <div className="fsx-toolbar" style={{ border: 0, padding: 0 }}>
                 <div className="fsx-modes" role="toolbar" aria-label="Compensation mode">
                   {modeBtn(
@@ -706,9 +724,9 @@ export function CompensationView() {
                       Cannot apply “{entryDoc.name}”: {blocked}
                     </span>
                   ) : overriding ? (
-                    `On: “${entryDoc.name}” is applied to ${mixed ? 'some samples' : 'every sample'} in ${group.name}.`
+                    `On: “${entryDoc.name}” is applied to ${mixed ? 'some samples' : 'every sample'} in ${groupName}.`
                   ) : (
-                    `Off: the data still use ${variants.length ? 'the acquisition matrix' : 'no compensation'}. Switch on to apply “${entryDoc.name}”.`
+                    `Off: the data still use ${variants.length ? `the acquisition ${variants.length > 1 ? 'matrices' : 'matrix'}` : 'no compensation'}. Switch on to apply “${entryDoc.name}”${variants.length > 1 ? ` to all ${samples.length} samples, replacing ${variants.length} different acquisition matrices` : ''}.`
                   )}
                 </span>
               </label>
@@ -735,7 +753,7 @@ export function CompensationView() {
                       type="button"
                       className="fsx-btn fsx-mode"
                       aria-pressed={channels === c.id}
-                      title={c.tip}
+                      data-tip={c.tip}
                       onClick={() => setChannels(c.id)}
                     >
                       {c.label}
@@ -841,7 +859,7 @@ export function CompensationView() {
                     )
                   }
                 >
-                  <Download size={14} />
+                  <Download size={14} /> Export
                 </button>
               )}
               {canDeleteComp(entryDoc) && (
@@ -889,14 +907,12 @@ export function CompensationView() {
             )}
 
             {entry && shown.length === 0 ? (
-              <div className="fs-empty" style={{ minHeight: 160 }}>
-                <h2>No {channels === 'height' ? 'Height (-H)' : 'Area (-A)'} detectors</h2>
-                <p>
-                  This matrix lists {entry.spec.detectors.slice(0, 4).join(', ')}
-                  {entry.spec.detectors.length > 4 ? ', …' : ''}. Acquisition matrices usually cover
-                  Area channels only; choose “Both” to see them.
-                </p>
-              </div>
+              <EmptyState
+                title={`No ${channels === 'height' ? 'Height (-H)' : 'Area (-A)'} detectors`}
+                hint={`This matrix lists ${entry.spec.detectors.slice(0, 4).join(', ')}${entry.spec.detectors.length > 4 ? ', …' : ''}. Acquisition matrices usually cover Area channels only.`}
+                action={{ label: 'Show both', onClick: () => setChannels('both') }}
+                style={{ minHeight: 160 }}
+              />
             ) : entry ? (
               <div className="fsx-comp-split">
                 <div className="fsx-comp-matrix">
@@ -919,7 +935,7 @@ export function CompensationView() {
                 <div className="fsx-comp-plot" ref={plotRef}>
                   {!previewSample ? (
                     <p className="fsx-error fsx-comp-note">
-                      No sample in {group.name} has every detector of this matrix, so it cannot be
+                      No sample in {groupName} has every detector of this matrix, so it cannot be
                       previewed.
                     </p>
                   ) : plotMode === 'single' ? (
@@ -962,13 +978,13 @@ export function CompensationView() {
                 </div>
               </div>
             ) : (
-              <div className="fs-empty" style={{ flex: 1, minHeight: 200 }}>
-                <h2>No matrix yet</h2>
-                <p>
-                  These files carry no acquisition matrix. Choose “Edit matrix” to start a blank
-                  one, then import a file or compute one from single-stain controls.
-                </p>
-              </div>
+              <EmptyState
+                icon={Sigma}
+                title="No matrix yet"
+                hint="These files carry no acquisition matrix. Start a blank one, then import a file or compute one from single-stain controls."
+                action={{ label: 'New matrix', onClick: startEdit }}
+                style={{ flex: 1, minHeight: 200 }}
+              />
             )}
           </div>
         )}

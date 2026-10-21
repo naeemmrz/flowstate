@@ -200,7 +200,8 @@ describe('matrix keyboard navigation', () => {
   const shown = [0, 1, 2, 3]
   it('moves in four directions and skips the diagonal', () => {
     expect(moveCell(shown, 0, 1, 'ArrowDown')).toEqual({ row: 2, col: 1 })
-    expect(moveCell(shown, 0, 1, 'Enter')).toEqual({ row: 2, col: 1 })
+    // Enter keeps the edited cell (and the pair preview) in place.
+    expect(moveCell(shown, 0, 1, 'Enter')).toBeNull()
     expect(moveCell(shown, 2, 1, 'ArrowUp')).toEqual({ row: 0, col: 1 })
     expect(moveCell(shown, 1, 0, 'ArrowRight')).toEqual({ row: 1, col: 2 })
     expect(moveCell(shown, 1, 2, 'ArrowLeft')).toEqual({ row: 1, col: 0 })

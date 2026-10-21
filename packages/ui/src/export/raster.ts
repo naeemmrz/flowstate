@@ -25,6 +25,8 @@ export interface DensityArgs {
   yr?: [number, number]
   /** Point diameter in output pixels (with `points`). */
   size?: number
+  /** Top of the colour scale (smoothed counts); unset uses the smoothed peak. */
+  scaleMax?: number
 }
 export interface DotsArgs {
   /** Interleaved x,y in scale space. */
@@ -63,6 +65,7 @@ export const domRaster: Rasterizer = {
     const smoothed = smooth2d(a.counts, a.nx, a.ny, 1)
     let max = 0
     for (const v of smoothed) max = Math.max(max, v)
+    if (a.scaleMax && a.scaleMax > 0) max = a.scaleMax
     const img = densityImage(smoothed, a.nx, a.ny, max, { lut: a.lut, ramp: 'sqrt', floor: 0.06 })
     if (a.points && a.xr && a.yr) {
       const sx = big.width / (a.xr[1] - a.xr[0] || 1)

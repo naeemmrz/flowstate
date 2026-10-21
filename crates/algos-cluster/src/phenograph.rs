@@ -41,10 +41,13 @@ pub fn phenograph(
     if params.k == 0 {
         return Err(ClusterError::InvalidParam("k must be at least 1".into()));
     }
-    let g = flowstate_knn::knn(data, n, d, params.k, seed);
+    // stages: kNN 0..0.6, Jaccard weights 0.6..0.8, Louvain 0.8..1
+    let g =
+        flowstate_knn::knn_with_progress(data, n, d, params.k, seed, &mut |f| progress(0.6 * f))
+            .ok_or(ClusterError::Cancelled)?;
     let (idx, k) = (g.idx, g.k);
-    tick(progress, 0.3)?;
-    let mut sub = |f: f32| progress(0.3 + 0.7 * f);
+    tick(progress, 0.6)?;
+    let mut sub = |f: f32| progress(0.6 + 0.4 * f);
     phenograph_from_knn(&idx, n, k, params.resolution, seed, &mut sub)
 }
 
@@ -103,6 +106,7 @@ pub fn phenograph_from_knn(
         }
     }
     let g = Graph::from_edges(n, &edges);
+    tick(progress, 0.5)?;
     let mut sub = |f: f32| progress(0.5 + 0.5 * f);
     let (labels, modularity) = louvain(&g, resolution, seed, &mut sub)?;
     let n_clusters = labels.iter().copied().max().map_or(0, |m| m as usize + 1);

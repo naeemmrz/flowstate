@@ -21,7 +21,7 @@ export const dotSizeAtom = atom(settings().pointSize)
 export const pointShapeAtom = atom<PointShape>(settings().pointShape)
 /** The size at which density markers have their default span (dot-size atom value). */
 export const DOT_SIZE_DEFAULT = 1.6
-export const DOT_SIZE_RANGE = { min: 0.6, max: 6, step: 0.4 } as const
+export const DOT_SIZE_RANGE = { min: 0.6, max: 6, step: 0.1 } as const
 /** Populations picked together (Ctrl/Shift+click in the tree); two or more switch the stage to a plot grid. */
 export const MULTI_ROOT = '__root__'
 export const multiPopsAtom = atom<string[]>([])

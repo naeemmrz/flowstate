@@ -1,7 +1,8 @@
+import { useWorkspace } from '@flowstate/state'
 import { Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cancelStep, useSteps } from '../../runtime/steps'
-import { formatDuration, remainingSeconds } from './lib'
+import { formatDuration, progressStage, remainingSeconds, stepKind } from './lib'
 
 /** Live progress of one analysis step: percentage, elapsed and remaining time, and Cancel. */
 export function RunProgress({
@@ -15,6 +16,10 @@ export function RunProgress({
 }) {
   const progress = useSteps((s) => s.progress[stepId])
   const status = useSteps((s) => s.status[stepId])
+  const kind = useWorkspace((s) => {
+    const st = s.doc.steps[stepId]
+    return st ? stepKind(st) : null
+  })
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 500)
@@ -23,14 +28,18 @@ export function RunProgress({
   const queued = !progress && status !== 'running'
   const pct = progress ? Math.round(progress.fraction * 1000) / 10 : 0
   const elapsed = progress ? now - progress.startedAt : 0
-  const left = progress ? remainingSeconds(progress.fraction, elapsed) : null
+  const finishing = !!progress && progress.fraction >= 0.999
+  const left = progress && !finishing ? remainingSeconds(progress.fraction, elapsed) : null
+  const stage = progress ? progressStage(kind, progress.fraction) : ''
   const label = queued
     ? 'Waiting for the run before it'
     : !progress
       ? 'Starting…'
-      : `${pct.toFixed(pct < 10 ? 1 : 0)}% · ${formatDuration(elapsed)} elapsed${
-          left !== null ? ` · about ${formatDuration(left * 1000)} left` : ''
-        }`
+      : finishing
+        ? `Finishing… · ${formatDuration(elapsed)} elapsed`
+        : `${stage} · ${pct.toFixed(pct < 10 ? 1 : 0)}% · ${formatDuration(elapsed)} elapsed${
+            left !== null ? ` · about ${formatDuration(left * 1000)} left` : ''
+          }`
   return (
     <div className={compact ? 'fs-an-runprog fs-an-runprog-compact' : 'fs-an-runprog'}>
       <div

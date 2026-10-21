@@ -19,20 +19,31 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
+  ClipboardPaste,
+  CopyPlus,
   Download,
   Files,
+  Network,
   SendToBack,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { type ComponentType, useState } from 'react'
+import { type ComponentType, useSyncExternalStore } from 'react'
+import { formatShortcut } from '../../commands/registry'
+import { useMenu } from '../../design-system/components'
 import { PNG_DPIS, type RenderEnv } from '../../export'
 import {
   applyPageToAllSamples,
   cancelExport,
+  copyItems,
+  duplicateItems,
   type ExportKind,
+  hasCopiedItems,
   moveItemsTo,
+  pasteItems,
   runExport,
+  subscribeClip,
   zOrder,
 } from './actions'
 import {
@@ -41,6 +52,7 @@ import {
   PNG_DPI_KEY,
   pngDpiAtom,
   store,
+  strategyOpenAtom,
   zoomAtom,
 } from './atoms'
 import { type AlignMode, align, distribute } from './geometry'
@@ -97,10 +109,12 @@ export function LayoutToolbar({
 }) {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
-  const [selection] = useAtom(layoutSelectionAtom)
+  const [selection, setSelection] = useAtom(layoutSelectionAtom)
+  const [strategy, setStrategy] = useAtom(strategyOpenAtom)
+  const canPaste = useSyncExternalStore(subscribeClip, hasCopiedItems)
   const [zoom, setZoom] = useAtom(zoomAtom)
   const [exp, setExp] = useAtom(exportStateAtom)
-  const [menu, setMenu] = useState(false)
+  const menu = useMenu()
   const [dpi, setDpi] = useAtom(pngDpiAtom)
   const idx = sampleIds.indexOf(iter)
   const dims = pageDims(layout.page)
@@ -210,16 +224,52 @@ export function LayoutToolbar({
         </span>
       </fieldset>
 
+      <fieldset className="fs-lay-group" aria-label="Edit">
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title={`Copy (${formatShortcut('mod+c')})${sel.length === 0 ? ': select an item first' : ''}`}
+          aria-label="Copy"
+          data-testid="layout-copy"
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && copyItems(layout, selection)}
+        >
+          <ClipboardCopy size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title={`Paste (${formatShortcut('mod+v')})${canPaste ? '' : ': copy items first'}`}
+          aria-label="Paste"
+          data-testid="layout-paste"
+          aria-disabled={!canPaste}
+          onClick={() => canPaste && setSelection(pasteItems(layout))}
+        >
+          <ClipboardPaste size={15} />
+        </button>
+        <button
+          type="button"
+          className="fs-lay-iconbtn"
+          title={`Duplicate (${formatShortcut('mod+d')})${sel.length === 0 ? ': select an item first' : ''}`}
+          aria-label="Duplicate"
+          data-testid="layout-duplicate"
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && setSelection(duplicateItems(layout, selection))}
+        >
+          <CopyPlus size={15} />
+        </button>
+      </fieldset>
+
       <fieldset className="fs-lay-group" aria-label="Arrange">
         {ALIGN.map(({ mode, label, Icon }) => (
           <button
             key={mode}
             type="button"
             className="fs-lay-iconbtn"
-            title={label}
+            title={sel.length < 2 ? `${label} (select 2 or more items)` : label}
             aria-label={label}
-            disabled={sel.length < 2}
-            onClick={() => moveItemsTo(layout, align(asItems, mode))}
+            aria-disabled={sel.length < 2}
+            onClick={() => sel.length >= 2 && moveItemsTo(layout, align(asItems, mode))}
           >
             <Icon size={15} />
           </button>
@@ -227,60 +277,68 @@ export function LayoutToolbar({
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Distribute horizontally"
+          title={
+            sel.length < 3
+              ? 'Distribute horizontally (select 3 or more items)'
+              : 'Distribute horizontally'
+          }
           aria-label="Distribute horizontally"
-          disabled={sel.length < 3}
-          onClick={() => moveItemsTo(layout, distribute(asItems, 'h'))}
+          aria-disabled={sel.length < 3}
+          onClick={() => sel.length >= 3 && moveItemsTo(layout, distribute(asItems, 'h'))}
         >
           <AlignHorizontalSpaceAround size={15} />
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Distribute vertically"
+          title={
+            sel.length < 3
+              ? 'Distribute vertically (select 3 or more items)'
+              : 'Distribute vertically'
+          }
           aria-label="Distribute vertically"
-          disabled={sel.length < 3}
-          onClick={() => moveItemsTo(layout, distribute(asItems, 'v'))}
+          aria-disabled={sel.length < 3}
+          onClick={() => sel.length >= 3 && moveItemsTo(layout, distribute(asItems, 'v'))}
         >
           <AlignVerticalSpaceAround size={15} />
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Bring to front"
+          title={sel.length === 0 ? 'Bring to front (select an item first)' : 'Bring to front'}
           aria-label="Bring to front"
-          disabled={sel.length === 0}
-          onClick={() => zOrder(layout, selection, 'front')}
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && zOrder(layout, selection, 'front')}
         >
           <BringToFront size={15} />
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Bring forward"
+          title={sel.length === 0 ? 'Bring forward (select an item first)' : 'Bring forward'}
           aria-label="Bring forward"
-          disabled={sel.length === 0}
-          onClick={() => zOrder(layout, selection, 'forward')}
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && zOrder(layout, selection, 'forward')}
         >
           <ChevronRight size={15} style={{ transform: 'rotate(-90deg)' }} />
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Send backward"
+          title={sel.length === 0 ? 'Send backward (select an item first)' : 'Send backward'}
           aria-label="Send backward"
-          disabled={sel.length === 0}
-          onClick={() => zOrder(layout, selection, 'backward')}
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && zOrder(layout, selection, 'backward')}
         >
           <ChevronRight size={15} style={{ transform: 'rotate(90deg)' }} />
         </button>
         <button
           type="button"
           className="fs-lay-iconbtn"
-          title="Send to back"
+          title={sel.length === 0 ? 'Send to back (select an item first)' : 'Send to back'}
           aria-label="Send to back"
-          disabled={sel.length === 0}
-          onClick={() => zOrder(layout, selection, 'back')}
+          aria-disabled={sel.length === 0}
+          onClick={() => sel.length > 0 && zOrder(layout, selection, 'back')}
         >
           <SendToBack size={15} />
         </button>
@@ -325,21 +383,33 @@ export function LayoutToolbar({
         </button>
       </fieldset>
 
+      <button
+        type="button"
+        className="fs-lay-btn"
+        data-testid="layout-strategy"
+        data-strategy-trigger
+        title="Add a page plotting every gate on its parent population, in hierarchy order"
+        aria-haspopup="dialog"
+        aria-expanded={strategy}
+        onClick={() => setStrategy((o) => !o)}
+      >
+        <Network size={13} /> Gating strategy
+      </button>
+
       <div className="fs-lay-group fs-lay-export">
         <button
           type="button"
           className="fs-lay-btn fs-lay-primary"
           data-testid="layout-export"
           title="Export the page or all samples as PDF, SVG or PNG"
-          aria-haspopup="menu"
-          aria-expanded={menu}
+          {...menu.buttonProps}
           disabled={!env}
-          onClick={() => setMenu((m) => !m)}
+          onClick={() => menu.setOpen((m) => !m)}
         >
           <Download size={14} /> Export <ChevronDown size={13} />
         </button>
-        {menu && (
-          <div className="fs-lay-menu" role="menu">
+        {menu.open && (
+          <div className="fs-lay-menu" {...menu.menuProps}>
             {EXPORTS.map((e) => (
               <button
                 key={e.kind}
@@ -347,7 +417,7 @@ export function LayoutToolbar({
                 role="menuitem"
                 data-testid={e.id}
                 onClick={() => {
-                  setMenu(false)
+                  menu.close()
                   if (env) void runExport(e.kind, env, layout, full, iter, sampleIds, setExp)
                 }}
               >
@@ -355,10 +425,11 @@ export function LayoutToolbar({
               </button>
             ))}
             <label className="fs-lay-menu-opt">
-              PNG resolution
+              Resolution
               <select
                 value={dpi}
-                aria-label="PNG resolution"
+                aria-label="Export resolution"
+                title="PNG size, and the density layers inside PDF and SVG (at least 300 dpi)"
                 onChange={(e) => {
                   const v = Number(e.target.value)
                   setDpi(v)

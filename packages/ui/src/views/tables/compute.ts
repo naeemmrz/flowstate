@@ -1,10 +1,12 @@
 import type { StatName } from '@flowstate/schemas'
 import {
+  DEFAULT_GROUP_ID,
   type GateDoc,
   populationPath,
   type SampleDoc,
   type TableColumn,
   type TableDoc,
+  type WorkspaceDoc,
 } from '@flowstate/state'
 import { paramLabel } from '../gating/lib'
 
@@ -86,17 +88,34 @@ export const isMissingColumn = (c: TableColumn, gates: Record<string, GateDoc>) 
 const paramText = (c: TableColumn, pl: ParamLabels) =>
   c.param ? ` (${pl[c.param] ?? c.param})` : ''
 
+/** Name of a deleted column's population: the last part of its saved path. */
+const deletedName = (c: TableColumn) =>
+  `${c.missing?.split('/').filter(Boolean).pop() ?? 'Population'} (deleted)`
+
+/** Population part of a column name: gate name (or full path), `All events`, or `X (deleted)`. */
+export function populationText(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  fullPath = false,
+): string {
+  if (c.population === null) return 'All events'
+  if (!gates[c.population]) return fullPath && c.missing ? `${c.missing} (deleted)` : deletedName(c)
+  return fullPath
+    ? populationPath(gates, c.population)
+    : (gates[c.population]?.name ?? c.population)
+}
+
+const metaName = (c: TableColumn) =>
+  `${c.param?.startsWith('tag:') ? 'Tag' : 'Keyword'} ${c.param?.slice(c.param.indexOf(':') + 1)}`
+
 /** Short automatic name: `Gate name · Statistic (Parameter)`. Ignores a user label. */
 export function columnIdentity(
   c: TableColumn,
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
 ): string {
-  if (isMetaColumn(c))
-    return `${c.param?.startsWith('tag:') ? 'Tag' : 'Keyword'} ${c.param?.slice(c.param.indexOf(':') + 1)}`
-  const pop =
-    c.population === null ? 'All events' : (gates[c.population]?.name ?? 'Missing population')
-  return `${pop} · ${statLabel(c.stat)}${paramText(c, pl)}`
+  if (isMetaColumn(c)) return metaName(c)
+  return `${populationText(c, gates)} · ${statLabel(c.stat)}${paramText(c, pl)}`
 }
 
 /** Full automatic name with the population path, for tooltips and file headers. */
@@ -105,27 +124,58 @@ export function columnPath(
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
 ): string {
-  if (isMetaColumn(c)) return columnIdentity(c, gates, pl)
-  const pop =
-    c.population === null
-      ? 'All events'
-      : gates[c.population]
-        ? populationPath(gates, c.population)
-        : `${c.missing ?? 'Population'} (deleted)`
-  return `${pop} | ${statLabel(c.stat)}${paramText(c, pl)}`
+  if (isMetaColumn(c)) return metaName(c)
+  return `${populationText(c, gates, true)} · ${statLabel(c.stat)}${paramText(c, pl)}`
 }
 
 /** Header text: the user's label, else the short automatic name. */
 export const columnTitle = (c: TableColumn, gates: Record<string, GateDoc>, pl: ParamLabels = {}) =>
   c.label || columnIdentity(c, gates, pl)
 
-/** File header: the user's label, else the full path name (unambiguous across branches). */
+/** Export options of a table (all optional on the document). */
+export interface ExportOptions {
+  /** Fixed decimals for non-count values; null/undefined = automatic (4 significant digits). */
+  decimals?: number | null | undefined
+  /** Headers carry the full population path. */
+  headerPaths?: boolean | undefined
+  /** Text is ASCII only. */
+  ascii?: boolean | undefined
+}
+export const exportOptions = (t: TableDoc): ExportOptions => ({
+  decimals: t.decimals,
+  headerPaths: t.headerPaths,
+  ascii: t.asciiHeaders,
+})
+
+/** ASCII-only text: `·` and dashes become `-`, accents are dropped, anything else becomes `_`. */
+export const asciiText = (s: string) =>
+  s
+    .replace(/\s*·\s*/g, ' - ')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/µ|μ/g, 'u')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '_')
+
+/**
+ * File header: the user's label (marked `(deleted)` when its population is gone), else the same
+ * short name as on screen, or the full path name when `headerPaths` is set.
+ */
 export function columnLabel(
   c: TableColumn,
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
+  opts: ExportOptions = {},
 ): string {
-  return c.label || columnPath(c, gates, pl)
+  const missing = isMissingColumn(c, gates)
+  const text = c.label
+    ? missing
+      ? `${c.label} (deleted)`
+      : c.label
+    : opts.headerPaths
+      ? columnPath(c, gates, pl)
+      : columnIdentity(c, gates, pl)
+  return opts.ascii ? asciiText(text) : text
 }
 
 export interface Needed {
@@ -180,12 +230,38 @@ export function cellValue(
   }
 }
 
-export function formatCell(c: TableColumn, v: number | null): string {
-  if (v === null || Number.isNaN(v)) return '—'
-  if (c.stat === 'count') return Math.round(v).toLocaleString()
-  if (c.stat === 'percent_parent' || c.stat === 'percent_total') return `${v.toFixed(2)}%`
-  if (c.stat === 'cv' || c.stat === 'rcv') return `${v.toFixed(2)}%`
-  return Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Number(v.toPrecision(5)).toString()
+/** Decimals choices: automatic, or 0-6 fixed. */
+export const DECIMALS = [0, 1, 2, 3, 4, 5, 6] as const
+
+const isPercent = (stat: TableColumn['stat']) =>
+  stat === 'percent_parent' || stat === 'percent_total' || stat === 'cv' || stat === 'rcv'
+
+/**
+ * A statistic as text, shared by the grid, the file exports and layout tables. Counts are whole
+ * numbers; other values use `decimals` fixed places, or automatically 4 significant digits
+ * (values of 1000 and more are rounded to whole numbers). Missing values are ''.
+ */
+export function formatStat(
+  value: number | null | undefined,
+  stat: TableColumn['stat'],
+  decimals?: number | null,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return ''
+  if (stat === 'count') return String(Math.round(value))
+  let s: string
+  if (decimals !== null && decimals !== undefined)
+    s = value.toFixed(Math.max(0, Math.min(6, Math.round(decimals))))
+  else if (Math.abs(value) >= 1000) s = String(Math.round(value))
+  else s = String(Number(value.toPrecision(4)))
+  return Number(s) === 0 ? s.replace(/^-/, '') : s
+}
+
+/** Cell text in the grid: `formatStat` plus thousands separators on counts and `%` on percentages. */
+export function formatCell(c: TableColumn, v: number | null, decimals?: number | null): string {
+  const s = formatStat(v, c.stat, decimals)
+  if (s === '') return '—'
+  if (c.stat === 'count') return Number(s).toLocaleString()
+  return isPercent(c.stat) ? `${s}%` : s
 }
 
 export interface TableRow {
@@ -226,16 +302,21 @@ const csvCell = (v: string | number | null): string => {
   return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-/** Number as written to files: counts exact, everything else to 4 significant digits. */
-export function fileNumber(c: TableColumn, v: number | string | null): number | string | null {
+/** Value as written to files: `formatStat` for numbers, text as is, null when missing. */
+export function fileNumber(
+  c: TableColumn,
+  v: number | string | null,
+  decimals?: number | null,
+): string | null {
   if (typeof v !== 'number') return v
-  if (!Number.isFinite(v)) return null
-  if (c.stat === 'count') return Math.round(v)
-  return v === 0 ? 0 : Number(v.toPrecision(4))
+  const s = formatStat(v, c.stat, decimals)
+  return s === '' ? null : s
 }
 
 const lines = (rows: (string | number | null)[][], sep: string) =>
   `${rows.map((r) => r.map(csvCell).join(sep)).join('\r\n')}\r\n`
+
+const textOf = (s: string, o: ExportOptions) => (o.ascii ? asciiText(s) : s)
 
 /** Wide CSV (or TSV): one row per sample, one column per table column. */
 export function serializeTable(
@@ -244,67 +325,141 @@ export function serializeTable(
   gates: Record<string, GateDoc>,
   sep: ',' | '\t' = ',',
   pl: ParamLabels = {},
+  o: ExportOptions = exportOptions(table),
 ): string {
-  const header = ['Sample', ...table.columns.map((c) => columnLabel(c, gates, pl))]
+  const header = ['Sample', ...table.columns.map((c) => columnLabel(c, gates, pl, o))]
   const body = rows.map((r) => [
-    r.sample.name,
-    ...table.columns.map((c, i) => fileNumber(c, r.cells[i] ?? null)),
+    textOf(r.sample.name, o),
+    ...table.columns.map((c, i) => {
+      const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
+      return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
+    }),
   ])
   return lines([header, ...body], sep)
 }
 
-/** Long ("tidy") CSV: one row per sample and column, for R, Python and pivot tables. */
+/**
+ * Long ("tidy") CSV: one row per sample and column, for R, Python and pivot tables. `statistic` is
+ * always the statistic itself; a user's column label goes to `label`.
+ */
 export function serializeLong(
   table: TableDoc,
   rows: TableRow[],
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
+  o: ExportOptions = exportOptions(table),
 ): string {
   const out: (string | number | null)[][] = [
-    ['sample', 'population', 'statistic', 'parameter', 'value'],
+    ['sample', 'population', 'population_name', 'statistic', 'parameter', 'label', 'value'],
   ]
   for (const r of rows)
     for (const [i, c] of table.columns.entries()) {
-      const v = fileNumber(c, r.cells[i] ?? null)
-      if (isMetaColumn(c)) {
-        const p = c.param ?? ''
-        out.push([
-          r.sample.name,
-          '',
-          p.startsWith('tag:') ? 'tag' : 'keyword',
-          p.slice(p.indexOf(':') + 1),
-          v,
-        ])
-        continue
-      }
-      const pop =
-        c.population === null
-          ? 'All events'
-          : gates[c.population]
-            ? populationPath(gates, c.population)
-            : (c.missing ?? 'Missing population')
-      out.push([
-        r.sample.name,
-        pop,
-        c.label || statLabel(c.stat),
-        c.param ? (pl[c.param] ?? c.param) : '',
-        v,
-      ])
+      const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
+      const p = c.param ?? ''
+      const row = isMetaColumn(c)
+        ? [
+            r.sample.name,
+            '',
+            '',
+            p.startsWith('tag:') ? 'tag' : 'keyword',
+            p.slice(p.indexOf(':') + 1),
+            c.label,
+            v ?? '',
+          ]
+        : [
+            r.sample.name,
+            populationText(c, gates, true),
+            populationText(c, gates),
+            statLabel(c.stat),
+            c.param ? (pl[c.param] ?? c.param) : '',
+            c.label,
+            v,
+          ]
+      out.push(row.map((x) => (typeof x === 'string' ? textOf(x, o) : x)))
     }
   return lines(out, ',')
 }
 
-/** Prism-style CSV: one row per table column (population and statistic), one column per sample. */
+export interface PrismTable {
+  /** Statistic of the table, e.g. `Median (BUV496-A · CD4)`. */
+  statistic: string
+  csv: string
+}
+
+/**
+ * Prism grouped tables: one per statistic (statistic and parameter), populations as rows and
+ * samples as columns. Keyword and tag columns are left out (Prism tables hold numbers).
+ */
 export function serializePrism(
   table: TableDoc,
   rows: TableRow[],
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
-): string {
-  const out: (string | number | null)[][] = [['Column', ...rows.map((r) => r.sample.name)]]
-  for (const [i, c] of table.columns.entries())
-    out.push([columnLabel(c, gates, pl), ...rows.map((r) => fileNumber(c, r.cells[i] ?? null))])
-  return lines(out, ',')
+  o: ExportOptions = exportOptions(table),
+): PrismTable[] {
+  const groups = new Map<string, number[]>()
+  for (const [i, c] of table.columns.entries()) {
+    if (isMetaColumn(c)) continue
+    const key = `${statLabel(c.stat)}${paramText(c, pl)}`
+    groups.set(key, [...(groups.get(key) ?? []), i])
+  }
+  return [...groups].map(([statistic, cols]) => {
+    const out: (string | number | null)[][] = [
+      ['Sample', ...rows.map((r) => textOf(r.sample.name, o))],
+    ]
+    for (const i of cols) {
+      const c = table.columns[i] as TableColumn
+      const missing = isMissingColumn(c, gates)
+      const name = c.label
+        ? missing
+          ? `${c.label} (deleted)`
+          : c.label
+        : populationText(c, gates, !!o.headerPaths)
+      out.push([textOf(name, o), ...rows.map((r) => fileNumber(c, r.cells[i] ?? null, o.decimals))])
+    }
+    return { statistic: textOf(statistic, o), csv: lines(out, ',') }
+  })
+}
+
+/** File name part without `%`, spaces or other characters that trouble Prism and shells. */
+export const plainFileName = (s: string) =>
+  asciiText(s.replace(/%/g, 'pct'))
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '') || 'table'
+
+export const COUNTS_TABLE_NAME = 'Counts and % parent'
+
+type GroupSource = Pick<WorkspaceDoc, 'groups' | 'groupOrder' | 'samples' | 'sampleOrder'>
+
+/**
+ * Group a new table binds to: the first preferred group that has samples (the group selected in
+ * Workspace, then the gated sample's group), else the group with the most samples, then gates.
+ */
+export function pickTableGroup(doc: GroupSource, preferred: (string | null | undefined)[]): string {
+  const n = new Map<string, number>()
+  for (const id of doc.sampleOrder) {
+    const g = doc.samples[id]?.groupId
+    if (g) n.set(g, (n.get(g) ?? 0) + 1)
+  }
+  for (const g of preferred) if (g && doc.groups[g] && (n.get(g) ?? 0) > 0) return g
+  const gatesOf = (g: string) => doc.groups[g]?.gateOrder.length ?? 0
+  const best = doc.groupOrder
+    .filter((g) => doc.groups[g])
+    .sort((a, b) => (n.get(b) ?? 0) - (n.get(a) ?? 0) || gatesOf(b) - gatesOf(a))[0]
+  return best ?? DEFAULT_GROUP_ID
+}
+
+/**
+ * Name for a new table: `base` when free, else `base (2)`, `base (3)`… The caller decides whether an
+ * existing same-named table of the same group should be reused instead.
+ */
+export function uniqueTableName(tables: Pick<TableDoc, 'name'>[], base: string): string {
+  const names = new Set(tables.map((t) => t.name.trim()))
+  if (!names.has(base)) return base
+  let i = 2
+  while (names.has(`${base} (${i})`)) i++
+  return `${base} (${i})`
 }
 
 /** Counts and % of parent for every gate. */

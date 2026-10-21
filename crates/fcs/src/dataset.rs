@@ -69,6 +69,9 @@ struct Channel {
     width: usize,
     offset: usize,
     perm: [usize; 8],
+    /// `perm` is plain little / big endian (fast paths).
+    le: bool,
+    be: bool,
     log: Option<(f64, f64)>, // (f1/range, f2)
     gain: Option<f64>,
 }
@@ -297,7 +300,164 @@ fn parse_spillover(
 
 /// Read one FCS file completely.
 pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
-    let meta = FcsMeta::parse(bytes)?;
+    let mut d = Decoder::begin(bytes, bytes.len())?;
+    let (a, b) = d.data_range();
+    d.push(&bytes[a..b]);
+    d.finish()
+}
+
+/// Streaming reader: `begin` parses HEADER + TEXT from the start of the file, `push` takes the DATA
+/// segment in consecutive pieces of any size, `finish` builds the dataset. Only the decoded columns
+/// are held, never the whole file.
+pub struct Decoder {
+    meta: FcsMeta,
+    params: Vec<ParamMeta>,
+    channels: Vec<Channel>,
+    stride: usize,
+    n_events: usize,
+    data_begin: usize,
+    /// Keep every `step`-th event (1 = all).
+    step: usize,
+    /// Rows of the DATA segment seen so far (kept or not).
+    rows: usize,
+    cols: Vec<Vec<f32>>,
+    /// Bytes of a row split across two pieces.
+    carry: Vec<u8>,
+    warnings: Vec<String>,
+}
+
+impl Decoder {
+    /// `head` is the start of the file and must contain HEADER and TEXT; `file_len` is the full size.
+    pub fn begin(head: &[u8], file_len: usize) -> Result<Self, FcsError> {
+        begin(head, file_len)
+    }
+
+    /// Keep only every `step`-th event (an evenly spread subsample of a file too large to hold).
+    pub fn every(mut self, step: usize) -> Self {
+        self.step = step.max(1);
+        for c in &mut self.cols {
+            *c = Vec::with_capacity(self.n_events.div_ceil(self.step));
+        }
+        self
+    }
+
+    /// The DATA segment as a half-open byte range of the file.
+    pub fn data_range(&self) -> (usize, usize) {
+        (
+            self.data_begin,
+            self.data_begin + self.n_events * self.stride,
+        )
+    }
+
+    /// Events in the file.
+    pub fn n_events(&self) -> usize {
+        self.n_events
+    }
+
+    /// Events kept (all of them unless `every` subsamples).
+    pub fn n_kept(&self) -> usize {
+        self.n_events.div_ceil(self.step)
+    }
+
+    /// Events decoded so far.
+    pub fn decoded(&self) -> usize {
+        self.cols.first().map_or(0, Vec::len)
+    }
+
+    /// Decode the next bytes of the DATA segment; bytes past the last event are ignored.
+    pub fn push(&mut self, mut bytes: &[u8]) {
+        let stride = self.stride;
+        if !self.carry.is_empty() {
+            let take = (stride - self.carry.len()).min(bytes.len());
+            self.carry.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.carry.len() < stride {
+                return;
+            }
+            let row = std::mem::take(&mut self.carry);
+            self.row(&row);
+        }
+        let room = self.n_events - self.rows;
+        let rows = (bytes.len() / stride).min(room);
+        for r in 0..rows {
+            self.row(&bytes[r * stride..(r + 1) * stride]);
+        }
+        if rows < room {
+            self.carry.extend_from_slice(&bytes[rows * stride..]);
+        }
+    }
+
+    fn row(&mut self, row: &[u8]) {
+        if self.rows >= self.n_events {
+            return;
+        }
+        self.rows += 1;
+        if !(self.rows - 1).is_multiple_of(self.step) {
+            return;
+        }
+        for (ch, col) in self.channels.iter().zip(self.cols.iter_mut()) {
+            col.push(decode_value(&row[ch.offset..ch.offset + ch.width], ch));
+        }
+    }
+
+    pub fn finish(self) -> Result<Dataset, FcsError> {
+        if self.rows < self.n_events {
+            return Err(FcsError::DataOutOfRange {
+                begin: self.data_begin,
+                needed: self.n_events * self.stride,
+                file_len: self.data_begin + self.rows * self.stride + self.carry.len(),
+            });
+        }
+        let n_kept = self.n_kept();
+        let Self {
+            meta,
+            params,
+            cols,
+            mut warnings,
+            step,
+            n_events,
+            ..
+        } = self;
+        if step > 1 {
+            warnings.push(format!(
+                "subsampled: every {step}th event kept ({n_kept} of {n_events})"
+            ));
+        }
+        let kw = &meta.keywords;
+        let mut frame = EventFrame::new(n_kept);
+        for (p, col) in params.iter().zip(cols) {
+            frame.push_column(
+                ColumnMeta {
+                    name: p.name.clone(),
+                    stain: p.stain.clone(),
+                    range: (p.range > 0.0).then_some(p.range),
+                },
+                col,
+            )?;
+        }
+        // Files FlowState exported already compensated carry no matrix to apply again.
+        let spillover = if kw.get("FLOWSTATE_COMPENSATED").map(str::trim) == Some("1") {
+            None
+        } else {
+            parse_spillover(
+                kw,
+                &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+                &mut warnings,
+            )
+        };
+        Ok(Dataset {
+            version: meta.header.version_str.clone(),
+            keywords: meta.keywords.clone(),
+            frame,
+            params,
+            spillover,
+            warnings,
+        })
+    }
+}
+
+fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
+    let meta = FcsMeta::parse(head)?;
     let kw = &meta.keywords;
     let mut warnings = Vec::new();
 
@@ -415,6 +575,8 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
             width,
             offset: stride,
             perm: byte_perm(&byteord, width),
+            le: false,
+            be: false,
             log,
             gain,
         });
@@ -434,7 +596,7 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
 
     // Locate DATA.
     let needed = tot_kw.and_then(|t| t.checked_mul(stride));
-    let begin = locate_data(&meta, bytes.len(), needed, &mut warnings)?;
+    let begin = locate_data(&meta, file_len, needed, &mut warnings)?;
     let n_events = match tot_kw {
         Some(t) => t,
         None => {
@@ -458,102 +620,83 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
         .ok_or(FcsError::DataOutOfRange {
             begin,
             needed: usize::MAX,
-            file_len: bytes.len(),
+            file_len,
         })?;
-    let end = begin
+    begin
         .checked_add(total)
-        .filter(|e| *e <= bytes.len())
+        .filter(|e| *e <= file_len)
         .ok_or(FcsError::DataOutOfRange {
             begin,
             needed: total,
-            file_len: bytes.len(),
+            file_len,
         })?;
-    let data = &bytes[begin..end];
-
-    let mut frame = EventFrame::new(n_events);
-    for (p, ch) in params.iter().zip(&channels) {
-        let col = decode_column(data, stride, n_events, ch);
-        frame.push_column(
-            ColumnMeta {
-                name: p.name.clone(),
-                stain: p.stain.clone(),
-                range: (p.range > 0.0).then_some(p.range),
-            },
-            col,
-        )?;
+    for ch in &mut channels {
+        ch.le = (0..ch.width).all(|k| ch.perm[k] == k);
+        ch.be = (0..ch.width).all(|k| ch.perm[k] == ch.width - 1 - k);
     }
-    // Files FlowState exported already compensated carry no matrix to apply again.
-    let spillover = if kw.get("FLOWSTATE_COMPENSATED").map(str::trim) == Some("1") {
-        None
-    } else {
-        parse_spillover(
-            kw,
-            &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-            &mut warnings,
-        )
-    };
-    Ok(Dataset {
-        version: meta.header.version_str.clone(),
-        keywords: meta.keywords.clone(),
-        frame,
+    let cols = params
+        .iter()
+        .map(|_| Vec::with_capacity(n_events))
+        .collect();
+    Ok(Decoder {
+        meta,
         params,
-        spillover,
+        channels,
+        stride,
+        n_events,
+        data_begin: begin,
+        step: 1,
+        rows: 0,
+        cols,
+        carry: Vec::with_capacity(stride),
         warnings,
     })
 }
 
-fn decode_column(data: &[u8], stride: usize, n: usize, ch: &Channel) -> Vec<f32> {
-    let mut out = Vec::with_capacity(n);
-    let le = (0..ch.width).all(|k| ch.perm[k] == k);
-    let be = (0..ch.width).all(|k| ch.perm[k] == ch.width - 1 - k);
-    for i in 0..n {
-        let o = i * stride + ch.offset;
-        let raw = &data[o..o + ch.width];
-        let v: f32 = match ch.codec {
-            Codec::F32 => {
-                let a = [raw[0], raw[1], raw[2], raw[3]];
-                if le {
-                    f32::from_le_bytes(a)
-                } else if be {
-                    f32::from_be_bytes(a)
-                } else {
-                    f32::from_bits(assemble(raw, &ch.perm) as u32)
-                }
+#[inline]
+fn decode_value(raw: &[u8], ch: &Channel) -> f32 {
+    match ch.codec {
+        Codec::F32 => {
+            let a = [raw[0], raw[1], raw[2], raw[3]];
+            if ch.le {
+                f32::from_le_bytes(a)
+            } else if ch.be {
+                f32::from_be_bytes(a)
+            } else {
+                f32::from_bits(assemble(raw, &ch.perm) as u32)
             }
-            Codec::F64 => {
-                let bits = if le {
-                    u64::from_le_bytes([
-                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
-                    ])
-                } else if be {
-                    u64::from_be_bytes([
-                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
-                    ])
-                } else {
-                    assemble(raw, &ch.perm)
-                };
-                f64::from_bits(bits) as f32
+        }
+        Codec::F64 => {
+            let bits = if ch.le {
+                u64::from_le_bytes([
+                    raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                ])
+            } else if ch.be {
+                u64::from_be_bytes([
+                    raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                ])
+            } else {
+                assemble(raw, &ch.perm)
+            };
+            f64::from_bits(bits) as f32
+        }
+        Codec::Uint { bits, mask } => {
+            let mut u = assemble(raw, &ch.perm);
+            if bits < 64 {
+                u &= (1u64 << bits) - 1;
             }
-            Codec::Uint { bits, mask } => {
-                let mut u = assemble(raw, &ch.perm);
-                if bits < 64 {
-                    u &= (1u64 << bits) - 1;
-                }
-                if let Some(m) = mask {
-                    u &= m;
-                }
-                let mut x = u as f64;
-                if let Some((f1_over_r, f2)) = ch.log {
-                    x = 10f64.powf(f1_over_r * x) * f2;
-                } else if let Some(g) = ch.gain {
-                    x /= g;
-                }
-                x as f32
+            if let Some(m) = mask {
+                u &= m;
             }
-        };
-        out.push(v);
+            let mut x = u as f64;
+            if let Some((f1_over_r, f2)) = ch.log {
+                x = 10f64.powf(f1_over_r * x) * f2;
+            } else if let Some(g) = ch.gain {
+                x /= g;
+            }
+            x as f32
+        }
     }
-    out
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ export const activePageAtom = atom<string | null>(null)
 /** The sample a layout is currently drawn for (iteration). */
 export const iterSampleAtom = atom<string | null>(null)
 export const zoomAtom = atom(1)
+/** Whether the "Gating strategy" options are open. */
+export const strategyOpenAtom = atom(false)
 export interface ExportState {
   busy: boolean
   label: string

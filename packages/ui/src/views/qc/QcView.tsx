@@ -1,8 +1,18 @@
 import type { QcReport } from '@flowstate/engine'
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { AlertTriangle, CheckCircle2, Download, Filter, Play, XOctagon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Download,
+  Filter,
+  Play,
+  XOctagon,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { commands } from '../../commands/registry'
+import { EmptyState, PanelHeader, TabStrip } from '../../design-system/components'
 import '../../project/ui.css'
 import { downloadBlob } from '../../export/download'
 import { useRuntime, useSteps } from '../../runtime'
@@ -13,6 +23,7 @@ import { CytofPanel } from './CytofPanel'
 import { useQcTab } from './hooks'
 import {
   bands,
+  driftChannels,
   firstProblem,
   fmtNum,
   latestQc,
@@ -26,6 +37,7 @@ import {
 } from './qcLib'
 import { qcFormAtom, qcTabAtom } from './state'
 import './qc.css'
+import { groupLabel } from '../workspace/samples'
 
 export function SeverityChip({ pct }: { pct: number }) {
   const s: Severity = severity(pct)
@@ -46,6 +58,7 @@ export function QcView() {
   const ready = useRuntime((s) => s.engineIds)
   const [selected, setSelected] = useAtom(selectedSampleAtom)
   const setTab = useSetAtom(qcTabAtom)
+  const setView = useSetAtom(viewAtom)
   const [form] = useAtom(qcFormAtom)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
@@ -59,7 +72,7 @@ export function QcView() {
     [samples, doc, results],
   )
   const group = sel ? groupSamples(doc, sel.id) : []
-  const groupName = sel ? doc.groups[sel.groupId]?.name : undefined
+  const groupName = sel ? groupLabel(doc.groups[sel.groupId]?.name ?? '') || undefined : undefined
   const problem = firstProblem(validateQcForm(form))
   const selId = sel?.id
   // messages belong to the sample they were about
@@ -89,25 +102,45 @@ export function QcView() {
     setMessage({ ok: r.ok, text: r.message })
   }
 
+  // Palette command while this view is open (the shell navigates here and runs it).
+  const live = useRef({ run, sel, busy, problem, ready })
+  live.current = { run, sel, busy, problem, ready }
+  useEffect(
+    () =>
+      commands.register({
+        id: 'qc.run',
+        title: 'Run QC on selected sample',
+        group: 'Analysis',
+        when: () => {
+          const l = live.current
+          return !!l.sel && !l.busy && !l.problem && !!l.ready[l.sel.id]
+        },
+        run: () => {
+          const l = live.current
+          if (l.sel) void l.run([l.sel.id])
+        },
+      }),
+    [],
+  )
+
   if (samples.length === 0) {
     return (
-      <div className="fs-empty">
-        <h2>QC &amp; CyTOF</h2>
-        <p>
-          Import FCS files in the Workspace view to check them for flow-rate, signal and margin
-          problems.
-        </p>
-      </div>
+      <EmptyState
+        icon={BarChart3}
+        title="No samples yet"
+        hint="Import FCS files to check them for flow-rate, signal and margin problems."
+        action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+      />
     )
   }
 
   return (
     <div className="fsq">
       <aside className="fsq-list" aria-label="Samples">
-        <div className="fsx-toolbar">
+        <PanelHeader title="Samples">
           <button
             type="button"
-            className="fsx-btn fsx-btn-primary"
+            className="fsx-btn"
             disabled={busy || group.length === 0 || !!problem}
             onClick={() => void run(group)}
             title={
@@ -117,7 +150,7 @@ export function QcView() {
           >
             <Play size={13} /> QC {groupName ? 'group' : 'all'} ({group.length})
           </button>
-        </div>
+        </PanelHeader>
         <ul>
           {rows.map(({ s, qc }) => (
             <li key={s.id}>
@@ -141,25 +174,16 @@ export function QcView() {
         </ul>
       </aside>
       <section className="fsq-main" aria-label="QC results">
-        <div className="fsx-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'qc'}
-            className="fsx-tab"
-            onClick={() => setTab('qc')}
-          >
-            Quality control
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'cytof'}
-            className="fsx-tab"
-            onClick={() => setTab('cytof')}
-          >
-            CyTOF tools{cytof ? ' ●' : ''}
-          </button>
+        <div className="fsq-tabs">
+          <TabStrip
+            label="QC and CyTOF"
+            tabs={[
+              ['qc', 'Quality control'],
+              ['cytof', `CyTOF tools${cytof ? ' ●' : ''}`],
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
         </div>
         {tab === 'qc' && sel && (
           <QcPanel
@@ -327,8 +351,11 @@ function Report({
     ['Doublets', report.by_reason.doublet ?? 0],
   ] as const
   const flowBands = bands(report, 'flow_rate')
-  const sigBands = bands(report, 'signal')
-  const channels = Object.entries(report.channel_medians)
+  const drifted = driftChannels(report)
+  // channels with drift first, so they are among the charts shown by default
+  const channels = Object.entries(report.channel_medians).sort(
+    ([a], [b]) => Number(drifted.includes(b)) - Number(drifted.includes(a)),
+  )
   return (
     <>
       <div className="fsq-cards" data-testid="qc-report">
@@ -387,8 +414,14 @@ function Report({
           <figcaption>
             Signal level over time{' '}
             <span className="fsx-muted">
-              per channel (trimmed mean per time bin), hatched = flagged drift
+              per channel (trimmed mean per time bin), hatched = drift in that channel
             </span>
+            {drifted.length > 0 && (
+              <span className="fsq-drift-channels" data-testid="qc-drift-channels">
+                {' '}
+                Drift in {drifted.join(', ')}.
+              </span>
+            )}
           </figcaption>
           <div className="fsq-multiples">
             {(all ? channels : channels.slice(0, 12)).map(([name, ys]) => (
@@ -397,7 +430,7 @@ function Report({
                 <LineChart
                   title={`${name} signal level over time`}
                   series={[{ label: name, xs: report.signal_bin_centers.slice(0, ys.length), ys }]}
-                  bands={sigBands}
+                  bands={bands(report, 'signal', name)}
                   bandLabel="Flagged for drift (click to open in Gating)"
                   onBandClick={onOpenGating}
                   xLabel="Time (s)"

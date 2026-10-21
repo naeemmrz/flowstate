@@ -10,7 +10,11 @@ import {
   compareCounts,
   type DuplicateMode,
   describeCheck,
+  droppedGroups,
+  FLOWJO_GROUPS_TAG,
+  groupNameOf,
   type ImportPlan,
+  identityMismatch,
   matchAll,
   type Pair,
   planImport,
@@ -216,7 +220,16 @@ export function WspImportPanel() {
         </header>
         <p className="fsx-wsp-summary" data-testid="wsp-summary">
           <span className="fsx-chip fsx-chip-ok">{count('exact')} exact</span>{' '}
-          <span className="fsx-chip fsx-chip-ok">{count('within')} within 0.01%</span>{' '}
+          {count('within') > 0 && (
+            <>
+              <span
+                className="fsx-chip fsx-chip-warn"
+                title="Counts that differ from FlowJo by a few events (at most 0.01%)"
+              >
+                {count('within')} differ slightly
+              </span>{' '}
+            </>
+          )}
           <span className={`fsx-chip ${count('fail') ? 'fsx-chip-bad' : ''}`}>
             {count('fail')} differ
           </span>{' '}
@@ -249,10 +262,10 @@ export function WspImportPanel() {
                   <td>{r.population}</td>
                   <td className="fsx-r fs-num">{r.flowjo?.toLocaleString() ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.flowstate?.toLocaleString() ?? '–'}</td>
-                  <td className="fsx-r fs-num">{r.diff ?? '–'}</td>
-                  <td className="fsx-r fs-num">{r.pct === null ? '–' : r.pct.toFixed(3)}</td>
+                  <td className="fsx-r fs-num">{r.diff === null ? '–' : signed(r.diff)}</td>
+                  <td className="fsx-r fs-num">{r.pct === null ? '–' : signed(r.pct, 3)}</td>
                   <td>
-                    <StatusChip status={r.status} note={r.note} />
+                    <StatusChip status={r.status} note={r.note} diff={r.diff} />
                   </td>
                 </tr>
               ))}
@@ -284,12 +297,35 @@ export function WspImportPanel() {
     }),
   )
   const unresolved = [...problems.keys()].filter((id) => !skipMissing.includes(id))
+  // workspace samples (rows), not FCS files: several rows can map to one file
+  const unresolvedRows = pairs.filter((p) => unresolved.includes(p.docSampleId)).length
   let previewId = 0
   const preview = planImport(imp, pairs, doc, () => `preview-${previewId++}`, {
     duplicates: 'skip',
   })
   const dupGroups = [...new Set(preview.duplicates.map((d) => d.groupName))]
-  const canImport = mappedCount > 0 && !!engine && unresolved.length === 0
+  const confirmed = st.confirmed ?? []
+  const mismatch = isTemplate
+    ? []
+    : imp.samples.map((s, i) => {
+        const id = st.mapping[i]
+        return id ? identityMismatch({ imported: s, docSampleId: id }, doc.samples[id]) : []
+      })
+  const confirmKey = (i: number) => `${i}:${st.mapping[i] ?? ''}`
+  const unconfirmed = mismatch.filter((m, i) => m.length > 0 && !confirmed.includes(confirmKey(i)))
+  const importable = preview.created.gates.length + preview.duplicates.length
+  // (a FlowJo workspace still brings its scales, matrix and the total count to check)
+  const nothing =
+    mappedCount === 0 || importable > 0 || !(nGates === 0 || isTemplate)
+      ? null
+      : nGates === 0
+        ? 'Nothing to import: no gate in this file can be created here (see the warnings).'
+        : 'Nothing to import: every gate needs a parameter the chosen samples lack.'
+  const multi = isTemplate
+    ? []
+    : imp.samples.filter((s, i) => st.mapping[i] && droppedGroups(s).length > 0)
+  const canImport =
+    mappedCount > 0 && !!engine && unresolved.length === 0 && unconfirmed.length === 0 && !nothing
   const setSkip = (id: string, on: boolean) =>
     setSt({
       ...st,
@@ -442,9 +478,12 @@ export function WspImportPanel() {
           className="fsx-btn fsx-btn-primary"
           disabled={!canImport}
           title={
-            unresolved.length > 0
+            nothing ??
+            (unresolved.length > 0
               ? 'Some samples lack parameters the gates need: choose to skip those gates first'
-              : undefined
+              : unconfirmed.length > 0
+                ? 'Some FCS files may not be the files of the workspace: confirm each one first'
+                : undefined)
           }
           onClick={() => void confirm()}
         >
@@ -459,11 +498,34 @@ export function WspImportPanel() {
         />
       )}
 
-      {unresolved.length > 0 && (
+      {nothing && (
+        <p className="fsx-error" role="alert" data-testid="wsp-nothing">
+          {nothing}
+        </p>
+      )}
+
+      {unresolvedRows > 0 && (
         <p className="fsx-error" role="alert" data-testid="wsp-blocked">
-          {unresolved.length} sample{unresolved.length === 1 ? ' lacks' : 's lack'} parameters these
-          gates need. Map {unresolved.length === 1 ? 'it' : 'them'} to the right FCS file, or import
-          anyway and skip the gates that cannot be evaluated.
+          {unresolvedRows} sample{unresolvedRows === 1 ? ' lacks' : 's lack'} parameters these gates
+          need. Map {unresolvedRows === 1 ? 'it' : 'them'} to the right FCS file, or import anyway
+          and skip the gates that cannot be evaluated.
+        </p>
+      )}
+
+      {unconfirmed.length > 0 && (
+        <p className="fsx-error" role="alert" data-testid="wsp-identity">
+          {unconfirmed.length} FCS file{unconfirmed.length === 1 ? ' does' : 's do'} not match the
+          workspace sample {unconfirmed.length === 1 ? 'it is' : 'they are'} mapped to (event count,
+          file name, date or start time). FlowJo's gates and counts belong to the original file:
+          choose the right file, or confirm each one to import anyway.
+        </p>
+      )}
+
+      {multi.length > 0 && (
+        <p className="fsx-wsp-note" data-testid="wsp-groups-note">
+          {multi.length} sample{multi.length === 1 ? ' is' : 's are'} in more than one FlowJo group.
+          A sample is in one group in FlowState: each goes to the group that owns its gates (shown
+          first), and all its FlowJo groups are kept in the tag “{FLOWJO_GROUPS_TAG}”.
         </p>
       )}
 
@@ -543,7 +605,7 @@ export function WspImportPanel() {
                 <tr key={`${s.sample_id}-${i}`}>
                   <td>{s.name}</td>
                   <td className="fsx-muted">
-                    {s.groups.filter((g) => !/^all samples$/i.test(g)).join(', ') || '–'}
+                    <GroupsCell s={s} />
                   </td>
                   <td className="fsx-r fs-num">{s.gates.length}</td>
                   <td className="fsx-r fs-num">{s.expected_total?.toLocaleString() ?? '–'}</td>
@@ -572,6 +634,28 @@ export function WspImportPanel() {
                       <span className="fsx-chip fsx-chip-warn">needs FCS file</span>
                     )}{' '}
                     {problemFor(st.mapping[i] ?? null)}
+                    {(mismatch[i]?.length ?? 0) > 0 && (
+                      <span className="fsx-wsp-problem" data-testid="wsp-mismatch">
+                        <span className="fsx-chip fsx-chip-bad">
+                          different file? {mismatch[i]?.join('; ')}
+                        </span>{' '}
+                        <label className="fsx-wsp-skip">
+                          <input
+                            type="checkbox"
+                            checked={confirmed.includes(confirmKey(i))}
+                            onChange={(e) =>
+                              setSt({
+                                ...st,
+                                confirmed: e.target.checked
+                                  ? [...confirmed, confirmKey(i)]
+                                  : confirmed.filter((x) => x !== confirmKey(i)),
+                              })
+                            }
+                          />{' '}
+                          Use this file anyway
+                        </label>
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -604,9 +688,24 @@ export function WspImportPanel() {
 }
 
 const rank = (s: VerifyRow['status']) =>
-  ({ fail: 0, skipped: 1, unknown: 2, within: 3, exact: 4 })[s]
+  ({ fail: 0, skipped: 1, within: 2, unknown: 3, exact: 4 })[s]
 
-function StatusChip({ status, note }: { status: VerifyRow['status']; note?: string | undefined }) {
+/** "+1,234" / "-0.012": thousands separators, explicit sign. */
+export const signed = (v: number, digits = 0) =>
+  `${v > 0 ? '+' : ''}${v.toLocaleString(undefined, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`
+
+function StatusChip({
+  status,
+  note,
+  diff,
+}: {
+  status: VerifyRow['status']
+  note?: string | undefined
+  diff?: number | null
+}) {
   if (status === 'skipped')
     return <span className="fsx-chip fsx-chip-warn">not evaluated ({note})</span>
   if (status === 'exact')
@@ -617,8 +716,12 @@ function StatusChip({ status, note }: { status: VerifyRow['status']; note?: stri
     )
   if (status === 'within')
     return (
-      <span className="fsx-chip fsx-chip-ok">
-        <CheckCircle2 size={12} /> within 0.01%
+      <span
+        className="fsx-chip fsx-chip-warn"
+        title="A difference of at most 0.01% of FlowJo's count, often events on a gate edge"
+      >
+        <AlertTriangle size={12} /> differs by {Math.abs(diff ?? 0).toLocaleString()} event
+        {Math.abs(diff ?? 0) === 1 ? '' : 's'}
       </span>
     )
   if (status === 'fail')
@@ -628,6 +731,30 @@ function StatusChip({ status, note }: { status: VerifyRow['status']; note?: stri
       </span>
     )
   return <span className="fsx-chip">no FlowJo count</span>
+}
+
+/** FlowJo groups of a sample: the one it goes to first, those it leaves struck through. */
+function GroupsCell({ s }: { s: ImportedWorkspace['samples'][number] }) {
+  if (s.groups.length === 0) return <>–</>
+  const kept = groupNameOf(s)
+  const lost = new Set(droppedGroups(s))
+  const order = [...s.groups].sort((a, b) => Number(b === kept) - Number(a === kept))
+  return (
+    <>
+      {order.map((g, k) => (
+        <span key={g}>
+          {k > 0 && ', '}
+          {lost.has(g) ? (
+            <s title="Not kept as a group: a sample is in one group in FlowState (kept in the tag)">
+              {g}
+            </s>
+          ) : (
+            <strong>{g}</strong>
+          )}
+        </span>
+      ))}
+    </>
+  )
 }
 
 function Issues({ title, items }: { title: string; items: string[] }) {

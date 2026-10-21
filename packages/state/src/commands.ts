@@ -389,7 +389,13 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       const page = l?.pages[at]
       if (!l || !page) break
       page.sample = cmd.sample
-      l.pages.splice(at + 1, 0, ...cmd.pages)
+      // The page and its copies follow the samples' order, whichever sample was shown.
+      const rank = (p: LayoutPageDoc) => {
+        const i = p.sample ? doc.sampleOrder.indexOf(p.sample) : -1
+        return i < 0 ? Number.MAX_SAFE_INTEGER : i
+      }
+      const block = [page, ...cmd.pages].sort((a, b) => rank(a) - rank(b))
+      l.pages.splice(at, 1, ...block)
       break
     }
   }

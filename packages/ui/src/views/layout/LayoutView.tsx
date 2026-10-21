@@ -1,8 +1,9 @@
 import { pageDims, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { FilePlus2 } from 'lucide-react'
+import { FilePlus2, LayoutTemplate } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
+import { EmptyState } from '../../design-system/components'
 import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { PanelResizer } from '../../shell/PanelResizer'
 import {
@@ -13,6 +14,7 @@ import {
   nudgeItems,
   pasteItems,
   removeItems,
+  resizeSelection,
   runExport,
 } from './actions'
 import {
@@ -21,6 +23,7 @@ import {
   exportStateAtom,
   iterSampleAtom,
   layoutSelectionAtom,
+  strategyOpenAtom,
   zoomAtom,
 } from './atoms'
 import { layoutFromPlot } from './items'
@@ -28,6 +31,7 @@ import './layout.css'
 import { PageCanvas } from './PageCanvas'
 import { PagesPanel } from './PagesPanel'
 import { Sidebar } from './Sidebar'
+import { StrategyDialog } from './StrategyDialog'
 import { LayoutToolbar } from './Toolbar'
 import { useActive } from './useActive'
 import { useRenderEnv } from './useRender'
@@ -53,8 +57,10 @@ export function LayoutView() {
   const [selection, setSelection] = useAtom(layoutSelectionAtom)
   const setIter = useSetAtom(iterSampleAtom)
   const [zoom, setZoom] = useAtom(zoomAtom)
-  const scroller = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLElement>(null)
+  const focusCanvas = useRef(false)
   const setExp = useSetAtom(exportStateAtom)
+  const setStrategy = useSetAtom(strategyOpenAtom)
   const selSample = useAtomValue(selectedSampleAtom)
   const selPop = useAtomValue(selectedPopAtom)
   const env = useRenderEnv(2)
@@ -254,6 +260,18 @@ export function LayoutView() {
           when: need,
           run: nudge(dx * 10, dy * 10),
         },
+        // Ctrl+Alt+arrow resizes the selection (as a group) about its top-left corner.
+        ...[1, 10].map((n) => ({
+          id: `layout.resize${n}.${k}`,
+          title: `Resize selection: ${dx ? (dx > 0 ? 'wider' : 'narrower') : dy > 0 ? 'taller' : 'shorter'} by ${n} pt`,
+          group: 'Workspace' as const,
+          shortcut: `mod+alt+${n === 10 ? 'shift+' : ''}${k}`,
+          when: need,
+          run: () => {
+            const { layout: l, selection: sel } = S.current
+            if (l) resizeSelection(l, sel, dx * n, dy * n)
+          },
+        })),
       ]),
       {
         id: 'layout.sample.prev',
@@ -298,24 +316,53 @@ export function LayoutView() {
     setPageId(null)
     setIter(s.id)
     setSelection([])
+    focusCanvas.current = true
   }
+  const createRef = useRef(createFromGating)
+  createRef.current = createFromGating
+  useEffect(
+    () =>
+      commands.register({
+        id: 'layout.create',
+        title: 'Create layout from current gating plot',
+        group: 'Layout',
+        when: () => useWorkspace.getState().doc.sampleOrder.length > 0,
+        run: () => createRef.current(),
+      }),
+    [],
+  )
+  // After creating a layout, keyboard focus goes to its page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the active layout changes
+  useEffect(() => {
+    if (focusCanvas.current && scroller.current) {
+      focusCanvas.current = false
+      scroller.current.focus()
+    }
+  }, [layout?.id, iter])
+
+  useEffect(
+    () =>
+      commands.register({
+        id: 'layout.strategy',
+        title: 'Gating strategy: add a page of the gating hierarchy',
+        group: 'Layout',
+        when: () => useWorkspace.getState().doc.sampleOrder.length > 0,
+        run: () => {
+          setView('layout')
+          setStrategy(true)
+        },
+      }),
+    [setView, setStrategy],
+  )
 
   if (doc.sampleOrder.length === 0) {
     return (
-      <div className="fs-empty">
-        <h2>Layout editor</h2>
-        <p>
-          Import FCS files in the Workspace, gate your populations, then arrange plots into a figure
-          here.
-        </p>
-        <button
-          type="button"
-          className="fs-lay-btn fs-lay-primary"
-          onClick={() => setView('workspace')}
-        >
-          Go to Workspace
-        </button>
-      </div>
+      <EmptyState
+        icon={LayoutTemplate}
+        title="No samples yet"
+        hint="Import FCS files in the Workspace and gate your populations, then arrange plots into a figure here."
+        action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+      />
     )
   }
 
@@ -323,22 +370,19 @@ export function LayoutView() {
     <div className="fs-lay">
       <Sidebar layout={layout} full={full} iter={iter} />
       <div className="fs-lay-main">
+        <StrategyDialog />
         {!layout || !full || !iter ? (
-          <div className="fs-empty">
-            <h2>Build a figure</h2>
-            <p>
-              A layout is a page of plots, statistics and text. It is drawn for one sample and
-              repeats for every sample in the group.
-            </p>
-            <button
-              type="button"
-              className="fs-lay-btn fs-lay-primary"
-              data-testid="layout-create"
-              onClick={createFromGating}
-            >
-              <FilePlus2 size={15} /> Create layout from current gating plot
-            </button>
-          </div>
+          <EmptyState
+            icon={LayoutTemplate}
+            title="Build a figure"
+            hint="A layout is a page of plots, statistics and text, drawn for one sample and repeated for every sample in the group."
+            action={{
+              label: 'Create layout from current gating plot',
+              icon: FilePlus2,
+              onClick: createFromGating,
+              testId: 'layout-create',
+            }}
+          />
         ) : (
           <>
             <LayoutToolbar
@@ -373,8 +417,11 @@ export function LayoutView() {
                 collapseBelow={70}
                 label="Resize pages panel"
               />
-              <div
+              <section
                 ref={scroller}
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable page area, focused after creating a layout
+                tabIndex={0}
+                aria-label="Page canvas"
                 className="fs-lay-scroll"
                 data-zoom={zoom}
                 data-testid="layout-scroll"
@@ -383,7 +430,7 @@ export function LayoutView() {
                 }}
               >
                 <PageCanvas layout={layout} env={env} iter={iter} zoom={zoom} sample={sample} />
-              </div>
+              </section>
             </div>
           </>
         )}

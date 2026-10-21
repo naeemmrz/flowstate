@@ -17,7 +17,7 @@ export function AboutView() {
   return (
     <div className="fs-about">
       <Logo size={128} />
-      <h2>FlowState</h2>
+      <h1>FlowState</h1>
       <p>
         Version <strong data-testid="app-version">{APP_VERSION}</strong>
       </p>
@@ -27,7 +27,7 @@ export function AboutView() {
         dimensionality reduction, clustering and QC. Runs on Windows, macOS and Linux, and in the
         browser; your data stay on your computer.
       </p>
-      <h3>Credits</h3>
+      <h2>Credits</h2>
       <p>
         Created by <strong>Naeem Abdul Ghafoor</strong> (TRIG lab, University of Oxford).
       </p>
@@ -37,7 +37,7 @@ export function AboutView() {
           github.com/naeemmrz/flowstate
         </a>
       </p>
-      <h3>Updates</h3>
+      <h2>Updates</h2>
       <div className="fs-about-update">
         <button type="button" onClick={() => void check()} disabled={busy}>
           {busy ? 'Checking…' : 'Check for updates'}
@@ -55,14 +55,14 @@ export function AboutView() {
         )}
         {result?.state === 'unavailable' && (
           <span>
-            Cannot check: {result.reason}{' '}
+            {result.reason}{' '}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer">
               Open releases page
             </a>
           </span>
         )}
       </div>
-      <h3>Built on</h3>
+      <h2>Built on</h2>
       <ul>
         <li>Rust, WebAssembly and Tauri for the engine and desktop shell</li>
         <li>React, Vite, Zustand and Tailwind for the interface</li>

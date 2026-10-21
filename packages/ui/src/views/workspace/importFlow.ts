@@ -1,8 +1,44 @@
 import { DEFAULT_GROUP_ID, newId, useWorkspace } from '@flowstate/state'
-import { importFiles } from '../../runtime'
+import { getDefaultStore } from 'jotai'
+import { importFiles, useRuntime } from '../../runtime'
+import { viewAtom } from '../../shell/atoms'
 import type { DroppedGroup } from './dnd'
-import { findDuplicates } from './samples'
+import { findDuplicates, isFcsName, isWorkspaceName } from './samples'
 import type { ImportReport } from './state'
+import { openWorkspaceFile } from './WspImport'
+import { wspImportAtom } from './wspState'
+
+/** An XML document (FlowJo workspace or Gating-ML) whatever its name says. */
+async function looksLikeXml(f: File): Promise<boolean> {
+  if (isWorkspaceName(f.name)) return true
+  if (isFcsName(f.name)) return false
+  const head = new TextDecoder().decode(await f.slice(0, 256).arrayBuffer())
+  return /^\uFEFF?\s*</.test(head)
+}
+
+/**
+ * FlowJo workspaces and Gating-ML files handed to the FCS import open in the workspace import
+ * review (one at a time); returns the names opened and the files left to import as FCS.
+ */
+export async function routeWorkspaceFiles(
+  files: File[],
+): Promise<{ fcs: File[]; workspaces: string[]; extra: string[] }> {
+  const fcs: File[] = []
+  const xml: File[] = []
+  for (const f of files) ((await looksLikeXml(f)) ? xml : fcs).push(f)
+  const [first, ...rest] = xml
+  const engine = useRuntime.getState().engine
+  if (first && engine) {
+    const store = getDefaultStore()
+    store.set(viewAtom, 'workspace')
+    void openWorkspaceFile(first, engine, (v) => store.set(wspImportAtom, v))
+  }
+  return {
+    fcs,
+    workspaces: first && engine ? [first.name] : [],
+    extra: [...(first && !engine ? [first] : []), ...rest].map((f) => f.name),
+  }
+}
 
 /** Import files, then report failures, skipped non-FCS files and duplicates (never silent). */
 export async function runImport(
@@ -10,7 +46,13 @@ export async function runImport(
   skipped: string[] = [],
   groupId: string = DEFAULT_GROUP_ID,
 ): Promise<ImportReport> {
-  const { added, failed, warnings, opened } = await importFiles(files, groupId)
+  const routed = await routeWorkspaceFiles(files)
+  const { added, failed, warnings, opened }: Awaited<ReturnType<typeof importFiles>> =
+    routed.fcs.length > 0
+      ? await importFiles(routed.fcs, groupId)
+      : { added: [], failed: [], warnings: [], opened: [] }
+  for (const name of routed.extra)
+    failed.push({ name, message: 'one workspace file at a time: import it on its own' })
   const doc = useWorkspace.getState().doc
   const dups = findDuplicates(
     doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : [])),
@@ -23,6 +65,7 @@ export async function runImport(
     duplicates: added.filter((id) => dups.has(id)).map((id) => doc.samples[id]?.name ?? id),
     warnings,
     opened,
+    workspaces: routed.workspaces,
   }
 }
 
@@ -51,6 +94,7 @@ export async function runGroupedImport(
     opened: [],
   }
   const add = (r: ImportReport) => {
+    report.workspaces = [...(report.workspaces ?? []), ...(r.workspaces ?? [])]
     report.added += r.added
     report.failed.push(...r.failed)
     report.duplicates.push(...r.duplicates)
@@ -69,3 +113,28 @@ export async function runGroupedImport(
   }
   return { report, groupId }
 }
+
+/** One report for imports that overlapped: `prev` finished while `next` was still running. */
+export function mergeReports(
+  prev: ImportReport | null,
+  next: ImportReport,
+  startedAt: number,
+): ImportReport {
+  if (!prev || prev.at < startedAt) return next
+  return {
+    at: next.at,
+    added: prev.added + next.added,
+    failed: [...prev.failed, ...next.failed],
+    skipped: [...prev.skipped, ...next.skipped],
+    duplicates: [...prev.duplicates, ...next.duplicates],
+    warnings: [...prev.warnings, ...next.warnings],
+    opened: [...prev.opened, ...next.opened],
+    workspaces: [...(prev.workspaces ?? []), ...(next.workspaces ?? [])],
+  }
+}
+
+/** Nothing worth a report: the files were all workspaces, opened in the review panel. */
+export const onlyWorkspaces = (r: ImportReport) =>
+  r.added === 0 &&
+  r.failed.length + r.skipped.length + r.warnings.length + r.opened.length === 0 &&
+  (r.workspaces?.length ?? 0) > 0

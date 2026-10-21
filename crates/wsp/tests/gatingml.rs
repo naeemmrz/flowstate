@@ -377,3 +377,16 @@ fn explicit_transformations_become_sample_transforms() {
     // no transformation-ref: nothing is forced onto the sample
     assert!(gml("gml_rect1_gate.xml").samples[0].transforms.is_empty());
 }
+
+#[test]
+fn compensation_is_described_once_and_matches_what_is_attached() {
+    let i = gml("gml_all_gates.xml");
+    let comp: Vec<&String> = i
+        .warnings
+        .iter()
+        .filter(|w| w.contains("compensation-ref"))
+        .collect();
+    assert_eq!(comp.len(), 1, "{:?}", i.warnings);
+    assert!(comp[0].contains("'MySpill' is assigned"), "{}", comp[0]);
+    assert_eq!(i.samples[0].compensation.as_ref().unwrap().name, "MySpill");
+}

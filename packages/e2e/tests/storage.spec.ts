@@ -345,3 +345,71 @@ test('a legacy single autosave is migrated into a project slot', async ({ page }
   expect(keys.some((k) => k.startsWith('autosave/'))).toBe(true)
   expect(errors).toEqual([])
 })
+
+test('after a reload the status bar says which sample is loading', async ({ page }) => {
+  test.skip(!existsSync(MID), 'demo/beta/data/mid_150.fcs is not generated')
+  test.setTimeout(240_000)
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles(MID)
+  const row = page.getByRole('row', { name: /^Select mid_150/ })
+  await expect(row).toContainText('ready', { timeout: 120_000 })
+  await page.waitForTimeout(1500)
+  await page.reload()
+  const status = page.getByTestId('load-status')
+  await expect(status).toContainText('Loading mid_150', { timeout: 30_000 })
+  await expect(row).toContainText('ready', { timeout: 120_000 })
+  await expect(status).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('free storage can release the bytes kept for undo, and says how much it freed', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles(DEMO)
+  const row = page.getByRole('row', { name: /^Select demo_pbmc/ })
+  await expect(row).toBeVisible({ timeout: 30_000 })
+  await page.getByLabel('Select demo_pbmc').check()
+  await page.getByRole('button', { name: 'Remove 1' }).click()
+  await expect(row).toHaveCount(0)
+  expect((await fcsKeys(page)).length).toBeGreaterThan(0)
+  let asked = ''
+  page.once('dialog', (d) => {
+    asked = d.message()
+    void d.accept()
+  })
+  await palette(page, 'Free storage used by removed samples')
+  await expect(page.getByTestId('toast')).toContainText(/Freed 1 stored file\(s\) \(\d+ (MB|kB)\)/)
+  expect(asked).toContain('kept so removed samples can come back with Undo')
+  await expect.poll(() => fcsKeys(page)).toEqual([])
+  // the removal can no longer be undone (its bytes are gone)
+  await page.keyboard.press('Control+z')
+  await expect(row).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('a file over the memory budget asks first: load anyway, a subsample, or not at all', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  await start(page, errors)
+  // 7.5M x 47 (1.4 GB of events): fits the engine, but not comfortably
+  await page.getByTestId('fcs-input').setInputFiles([
+    {
+      name: 'big.fcs',
+      mimeType: 'application/octet-stream',
+      buffer: fcsHeaderOnly(7_500_000, 47),
+    },
+  ])
+  const ask = page.getByTestId('memory-prompt')
+  await expect(ask).toContainText('big.fcs is very large')
+  await expect(ask).toContainText('7,500,000 events × 47 parameters')
+  await expect(ask.getByRole('button', { name: 'Load a subsample' })).toBeVisible()
+  await expect(ask.getByRole('button', { name: 'Load all events anyway' })).toBeVisible()
+  await ask.getByRole('button', { name: "Don't import" }).click()
+  await expect(page.getByLabel('Failed files')).toContainText('big.fcs: Not imported')
+  expect(await fcsKeys(page)).toEqual([])
+  expect(errors).toEqual([])
+})

@@ -1,4 +1,4 @@
-import { edgeClampOf } from '@flowstate/plot-engine'
+import { densityScaleMax, type EdgeClamp, edgeClampOf, smooth2d } from '@flowstate/plot-engine'
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
@@ -8,13 +8,23 @@ import {
   type LayoutPlotItem,
   type LayoutSheet,
   type LayoutStat,
+  type LayoutStyle,
   type LayoutTableItem,
   type LayoutTextItem,
   pageDims,
   populationPath,
   sheetSample,
 } from '@flowstate/state'
-import { chainGates, fmtCount, fmtNum, fmtPct, gatesOnPlot, paramLabel } from '../views/gating/lib'
+import {
+  capEdgePiles,
+  chainGates,
+  fittedRange,
+  fmtCount,
+  fmtPct,
+  gatesOnPlot,
+  paramLabel,
+} from '../views/gating/lib'
+import { formatStat } from '../views/tables/compute'
 import { colorMapLut, dotColor } from './colormaps'
 import {
   type AxisInfoLite,
@@ -24,6 +34,7 @@ import {
   loadCounts,
   loadHist1d,
   loadHist2d,
+  loadLimits,
   loadPoints,
   loadStats,
   type RenderEnv,
@@ -90,13 +101,46 @@ export function expandTokens(
     .replaceAll('{date}', new Date().toISOString().slice(0, 10))
 }
 
+const pick = <T>(v: T | null | undefined, d: T): T => (v === null || v === undefined ? d : v)
+
+/** The layout style with a plot's own overrides (axis text, colour map, gates) applied. */
+export function plotStyle(style: LayoutStyle, it: LayoutPlotItem | LayoutOverlayItem): LayoutStyle {
+  const out: LayoutStyle = {
+    ...style,
+    showXLabel: pick(it.showXLabel, style.showXLabel ?? true),
+    showYLabel: pick(it.showYLabel, style.showYLabel ?? true),
+    showXTicks: pick(it.showXTicks, style.showXTicks ?? true),
+    showYTicks: pick(it.showYTicks, style.showYTicks ?? true),
+  }
+  if (it.kind !== 'plot') return out
+  return {
+    ...out,
+    colorMap: pick(it.colorMap, style.colorMap),
+    showGates: pick(it.showGates, style.showGates),
+    showGateLabels: pick(it.showGateLabels, style.showGateLabels),
+  }
+}
+
+/** Axis for a dimension: the item's limits (data units) when set, else its range or the default. */
+async function limitedAxis(
+  env: RenderEnv,
+  dim: LayoutPlotItem['x_dim'],
+  paramRange: number,
+  range: [number, number] | null,
+  lim: [number | null, number | null] | null | undefined,
+): Promise<AxisInfoLite> {
+  const auto = await loadAxis(env, dim, paramRange, range)
+  if (!lim || (lim[0] === null && lim[1] === null)) return auto
+  return loadAxis(env, dim, paramRange, await loadLimits(env, dim, lim, auto.range))
+}
+
 async function renderPlot(
   env: RenderEnv,
   layout: LayoutSheet,
   it: LayoutPlotItem,
   iter: string,
 ): Promise<string> {
-  const style = layout.style
+  const style = plotStyle(layout.style, it)
   const sampleId = it.sample ?? iter
   const c = sampleCtx(env, sampleId)
   const sample = env.doc.samples[sampleId]
@@ -118,7 +162,13 @@ async function renderPlot(
     const p = sample.params.find((q) => q.name === param)
     return p ? paramLabel(p) : param
   }
-  const xInfo = await loadAxis(env, it.x_dim, rangeOf(it.x_dim.param), it.xRange)
+  const xInfo = await limitedAxis(
+    env,
+    it.x_dim,
+    rangeOf(it.x_dim.param),
+    it.xRange ?? fittedRange(sample, it.x_dim),
+    it.xLim,
+  )
   const chain = chainGates(c.gates, it.population)
   const xAxis = { ...xInfo, label: labelOf(it.x_dim.param) }
   const sc = env.scale
@@ -126,6 +176,13 @@ async function renderPlot(
   const outH = Math.round(box.h * sc)
   const yDim = it.y_dim
   const dotSize = Math.max(MIN_DOT, it.dotSize ?? style.dotSize)
+  const gateOverlays = (view: Parameters<typeof gatesOnPlot>[2]) =>
+    gatesOnPlot(c.gates, it.population, view).map((g) => ({
+      id: g.id,
+      name: g.name,
+      shape: g.shape,
+      text: `${g.name}  ${fmtPct(counts[g.id], popCount)}`,
+    }))
 
   if (isHist || !yDim) {
     const bins = clamp(Math.round(box.w * sc * 0.6), 64, 512)
@@ -143,19 +200,83 @@ async function renderPlot(
       grid: null,
       hist: h.data,
       histClamp: edgeClampOf(lo, hi, xInfo.range, h.data.length),
-      gates: [],
+      histNorm: it.histNorm ?? 'max',
+      gates: gateOverlays({ x: it.x_dim, y: null, kind: 'histogram', xRange: null, yRange: null }),
     })
   }
 
-  const yInfo = await loadAxis(env, yDim, rangeOf(yDim.param), it.yRange)
+  const yInfo = await limitedAxis(
+    env,
+    yDim,
+    rangeOf(yDim.param),
+    it.yRange ?? fittedRange(sample, yDim),
+    it.yLim,
+  )
   const yAxis = { ...yInfo, label: labelOf(yDim.param) }
-  const view = { x: it.x_dim, y: yDim, kind: it.plotKind, xRange: null, yRange: null }
-  const overlays = gatesOnPlot(c.gates, it.population, view).map((g) => ({
-    id: g.id,
-    name: g.name,
-    shape: g.shape,
-    text: `${g.name}  ${fmtPct(counts[g.id], popCount)}`,
-  }))
+  const overlays = gateOverlays({
+    x: it.x_dim,
+    y: yDim,
+    kind: it.plotKind,
+    xRange: null,
+    yRange: null,
+  })
+  // Events a clamping scale (log) piles on an axis edge: not drawn and kept out of the colour and
+  // contour scaling, as on screen (the pile is not a population).
+  const [cxl, cxh] = await loadClamp(env, it.x_dim)
+  const [cyl, cyh] = await loadClamp(env, yDim)
+  const nb = clamp(Math.round(Math.min(box.w, box.h) * Math.min(sc, 4) * 0.5), 64, 256)
+  const h = await loadHist2d(
+    env,
+    c,
+    it.x_dim,
+    yDim,
+    xInfo.range,
+    yInfo.range,
+    [nb, nb],
+    chain,
+    it.population,
+  )
+  const ex = edgeClampOf(cxl, cxh, xInfo.range, h.nx)
+  const ey = edgeClampOf(cyl, cyh, yInfo.range, h.ny)
+  // Saturated events on a scale that does not clamp (a linear axis at the instrument maximum) pile
+  // the same way: an edge row or column far denser than the one next to it.
+  const sat = saturatedEdges(h.data, h.nx, h.ny)
+  const sx = { low: sat.x.clampedLow && !ex.clampedLow, high: sat.x.clampedHigh && !ex.clampedHigh }
+  const sy = { low: sat.y.clampedLow && !ey.clampedLow, high: sat.y.clampedHigh && !ey.clampedHigh }
+  if (sx.low) ex.clampedLow = true
+  if (sx.high) ex.clampedHigh = true
+  if (sy.low) ey.clampedLow = true
+  if (sy.high) ey.clampedHigh = true
+  const bw = (xInfo.range[1] - xInfo.range[0]) / h.nx
+  const bh = (yInfo.range[1] - yInfo.range[0]) / h.ny
+  const capped = capEdgePiles(h.data, h.nx, h.ny, ex, ey)
+  const occupancy = { counts: capped, nx: h.nx, ny: h.ny }
+  // Points are float32: compare with the clamp values as float32 too.
+  const f32 = (v: number | null) => (v === null ? Number.NaN : Math.fround(v))
+  const [fxl, fxh, fyl, fyh] = [f32(cxl), f32(cxh), f32(cyl), f32(cyh)]
+  const onScale = (pts: Float32Array): Float32Array => {
+    if (!ex.clampedLow && !ex.clampedHigh && !ey.clampedLow && !ey.clampedHigh) return pts
+    const out = new Float32Array(pts.length)
+    let k = 0
+    for (let i = 0; i + 1 < pts.length; i += 2) {
+      const vx = pts[i] as number
+      const vy = pts[i + 1] as number
+      if (
+        (ex.clampedLow && vx === fxl) ||
+        (ex.clampedHigh && vx === fxh) ||
+        (ey.clampedLow && vy === fyl) ||
+        (ey.clampedHigh && vy === fyh) ||
+        (sx.low && vx < xInfo.range[0] + bw) ||
+        (sx.high && vx >= xInfo.range[1] - bw) ||
+        (sy.low && vy < yInfo.range[0] + bh) ||
+        (sy.high && vy >= yInfo.range[1] - bh)
+      )
+        continue
+      out[k++] = vx
+      out[k++] = vy
+    }
+    return out.subarray(0, k)
+  }
   let imageHref: string | null = null
   let grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null = null
   if (it.plotKind === 'dot') {
@@ -169,7 +290,7 @@ async function renderPlot(
       sc < 1 ? 15000 : 60000,
     )
     imageHref = await env.raster.dots({
-      points: pts.data,
+      points: onScale(pts.data),
       xr: xInfo.range,
       yr: yInfo.range,
       outW,
@@ -178,49 +299,41 @@ async function renderPlot(
       shape: it.pointShape ?? style.pointShape ?? 'circle',
       color: dotColor(style.colorMap),
     })
+  } else if (it.plotKind === 'contour') {
+    grid = {
+      counts: smooth2d(capped, h.nx, h.ny, 2),
+      nx: h.nx,
+      ny: h.ny,
+      max: densityScaleMax(h.data, h.nx, h.ny, ex, ey, 2),
+    }
   } else {
-    const nb = clamp(Math.round(Math.min(box.w, box.h) * sc * 0.5), 64, 256)
-    const h = await loadHist2d(
+    // Pseudocolour: events drawn in the chosen shape and size, coloured by their bin's density.
+    const pts = await loadPoints(
       env,
       c,
       it.x_dim,
       yDim,
-      xInfo.range,
-      yInfo.range,
-      [nb, nb],
       chain,
       it.population,
+      // Thumbnails are a few pixels per plot: fewer events look the same there.
+      sc < 1 ? 20000 : 100000,
     )
-    if (it.plotKind === 'contour') {
-      grid = { counts: h.data, nx: h.nx, ny: h.ny, max: h.max }
-    } else {
-      // Pseudocolour: events drawn in the chosen shape and size, coloured by their bin's density.
-      const pts = await loadPoints(
-        env,
-        c,
-        it.x_dim,
-        yDim,
-        chain,
-        it.population,
-        // Thumbnails are a few pixels per plot: fewer events look the same there.
-        sc < 1 ? 20000 : 100000,
-      )
-      imageHref = await env.raster.density({
-        points: pts.data,
-        xr: xInfo.range,
-        yr: yInfo.range,
-        size: dotSize * sc,
-        counts: h.data,
-        nx: h.nx,
-        ny: h.ny,
-        max: h.max,
-        lut: colorMapLut(style.colorMap),
-        outW,
-        outH,
-        shape: it.pointShape ?? style.pointShape ?? 'circle',
-        sizeMul: dotSize / DEFAULT_LAYOUT_STYLE.dotSize,
-      })
-    }
+    imageHref = await env.raster.density({
+      points: onScale(pts.data),
+      xr: xInfo.range,
+      yr: yInfo.range,
+      size: dotSize * sc,
+      counts: capped,
+      nx: h.nx,
+      ny: h.ny,
+      max: h.max,
+      scaleMax: densityScaleMax(h.data, h.nx, h.ny, ex, ey, 1),
+      lut: colorMapLut(style.colorMap),
+      outW,
+      outH,
+      shape: it.pointShape ?? style.pointShape ?? 'circle',
+      sizeMul: dotSize / DEFAULT_LAYOUT_STYLE.dotSize,
+    })
   }
   return plotTileSvg({
     w: it.w,
@@ -233,8 +346,38 @@ async function renderPlot(
     imageHref,
     grid,
     hist: null,
+    occupancy,
     gates: overlays,
   })
+}
+
+/**
+ * Edges of a 2-D histogram holding a pile: an edge row or column with more than 4 times the
+ * events of its neighbour and at least 0.2% of all events.
+ */
+export function saturatedEdges(
+  data: ArrayLike<number>,
+  nx: number,
+  ny: number,
+): { x: EdgeClamp; y: EdgeClamp } {
+  const col = (ix: number) => {
+    let s = 0
+    for (let iy = 0; iy < ny; iy++) s += data[iy * nx + ix] ?? 0
+    return s
+  }
+  const row = (iy: number) => {
+    let s = 0
+    for (let ix = 0; ix < nx; ix++) s += data[iy * nx + ix] ?? 0
+    return s
+  }
+  let total = 0
+  for (let i = 0; i < nx * ny; i++) total += data[i] ?? 0
+  const pile = (edge: number, next: number) => edge > 4 * next && edge >= total * 0.002
+  if (nx < 3 || ny < 3 || total <= 0) return { x: {}, y: {} }
+  return {
+    x: { clampedLow: pile(col(0), col(1)), clampedHigh: pile(col(nx - 1), col(nx - 2)) },
+    y: { clampedLow: pile(row(0), row(1)), clampedHigh: pile(row(ny - 1), row(ny - 2)) },
+  }
 }
 
 async function renderOverlay(
@@ -243,12 +386,18 @@ async function renderOverlay(
   it: LayoutOverlayItem,
   iter: string,
 ): Promise<string> {
-  const style = layout.style
+  const style = plotStyle(layout.style, it)
   const first = sampleCtx(env, it.series[0]?.sample ?? iter)
   const firstSample = env.doc.samples[it.series[0]?.sample ?? iter]
   if (!first || !firstSample) return placeholderSvg(it.w, it.h, 'Sample not loaded', style)
   const range = firstSample.params.find((p) => p.name === it.x_dim.param)?.range ?? 262144
-  const xInfo: AxisInfoLite = await loadAxis(env, it.x_dim, range, it.xRange)
+  const xInfo: AxisInfoLite = await limitedAxis(
+    env,
+    it.x_dim,
+    range,
+    it.xRange ?? fittedRange(firstSample, it.x_dim),
+    it.xLim,
+  )
   const p0 = firstSample.params.find((p) => p.name === it.x_dim.param)
   const titleText =
     it.title === null
@@ -288,6 +437,7 @@ async function renderOverlay(
     x: { ...xInfo, label: p0 ? paramLabel(p0) : it.x_dim.param },
     series,
     legend: it.legend ?? 'inside',
+    histNorm: it.histNorm ?? 'max',
   })
 }
 
@@ -325,11 +475,17 @@ async function renderTable(
     const n = id ? (counts[id] ?? 0) : total
     const parent = id ? (gateById.get(id)?.parent ?? null) : null
     const parentN = parent ? (counts[parent] ?? 0) : total
+    // Same number formatting as the Tables grid and its exports.
+    const pct = (a: number, b: number, s: LayoutStat) => {
+      const t = formatStat(b > 0 ? (a / b) * 100 : null, s, it.decimals)
+      return t === '' ? '—' : `${t}%`
+    }
     const cells = it.stats.map((s: LayoutStat) => {
       if (s === 'count') return fmtCount(n)
-      if (s === 'percent_parent') return id ? fmtPct(n, parentN) : '100%'
-      if (s === 'percent_total') return fmtPct(n, total)
-      return fmtNum(stats[id ?? '__all__']?.params[paramName]?.[s] ?? null)
+      if (s === 'percent_parent') return pct(n, id ? parentN : n, s)
+      if (s === 'percent_total') return pct(n, total, s)
+      const t = formatStat(stats[id ?? '__all__']?.params[paramName]?.[s] ?? null, s, it.decimals)
+      return t === '' ? '—' : t
     })
     return { name: popName(env, sampleId, pop), cells }
   })
@@ -471,6 +627,38 @@ export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): 
     .join('')
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${n2(width)}" height="${n2(height)}" viewBox="0 0 ${n2(width)} ${n2(height)}" font-family="${esc(layout.style.fontFamily)}"><rect width="${n2(width)}" height="${n2(height)}" fill="#ffffff"/>${body}</svg>`
   return { svg, width, height }
+}
+
+/**
+ * The page SVG with rasters that appear more than once (same image, same size) stored once in
+ * `<defs>` and drawn with `<use>`, so repeated plots do not repeat their PNG data.
+ */
+export function dedupeImages(svg: string): string {
+  const re =
+    /<image x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)" preserveAspectRatio="none" xlink:href="([^"]*)"\/>/g
+  const seen = new Map<string, number>()
+  for (const m of svg.matchAll(re)) {
+    const k = `${m[3]}|${m[4]}|${m[5]}`
+    seen.set(k, (seen.get(k) ?? 0) + 1)
+  }
+  const ids = new Map<string, string>()
+  const defs: string[] = []
+  for (const [k, n] of seen) {
+    if (n < 2) continue
+    const [w, h, href] = k.split('|') as [string, string, string]
+    const id = `fs-img-${ids.size + 1}`
+    ids.set(k, id)
+    defs.push(
+      `<image id="${id}" width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${href}"/>`,
+    )
+  }
+  if (defs.length === 0) return svg
+  const body = svg.replace(re, (all, x: string, y: string, w: string, h: string, href: string) => {
+    const id = ids.get(`${w}|${h}|${href}`)
+    return id ? `<use x="${x}" y="${y}" xlink:href="#${id}"/>` : all
+  })
+  const open = /^<svg[^>]*>/.exec(body)
+  return open ? `${open[0]}<defs>${defs.join('')}</defs>${body.slice(open[0].length)}` : svg
 }
 
 /**

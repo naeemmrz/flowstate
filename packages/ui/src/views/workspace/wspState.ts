@@ -16,6 +16,8 @@ export type WspStage =
       skipMissing?: string[]
       /** populations that already exist in the target group */
       duplicates?: DuplicateMode
+      /** `<workspace sample index>:<doc sample id>` pairs the user confirmed despite a $TOT/$FIL/… mismatch */
+      confirmed?: string[]
     }
   | { stage: 'running'; fileName: string }
   | {

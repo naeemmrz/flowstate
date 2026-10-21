@@ -4,13 +4,18 @@ import {
   buildRows,
   cellValue,
   columnIdentity,
+  columnLabel,
   columnPath,
   columnTitle,
   fileNumber,
+  formatCell,
+  formatStat,
   isMetaColumn,
   isMissingColumn,
   metaColumn,
   neededStats,
+  pickTableGroup,
+  plainFileName,
   rankKeywords,
   type SampleStats,
   serializeLong,
@@ -18,6 +23,7 @@ import {
   serializeTable,
   sortRows,
   templateCountsAndParent,
+  uniqueTableName,
 } from './compute'
 
 const gates = {
@@ -115,9 +121,9 @@ describe('serialisation and sorting', () => {
   const rows = buildRows(table, samples, { s1: stats, s2: undefined }, gates)
   it('quotes, rounds to 4 significant digits, and leaves missing cells empty', () => {
     const csv = serializeTable(table, rows, gates)
-    expect(csv).toBe('Sample,/Cells | Median (CD3),Dose\r\n"B, ""x""",1235,10\r\nA,,\r\n')
+    expect(csv).toBe('Sample,Cells · Median (CD3),Dose\r\n"B, ""x""",1235,10\r\nA,,\r\n')
     expect(serializeTable(table, rows, gates, '\t').split('\r\n')[0]).toBe(
-      'Sample\t/Cells | Median (CD3)\tDose',
+      'Sample\tCells · Median (CD3)\tDose',
     )
   })
   it('sorts numbers with missing values last, and by sample name', () => {
@@ -132,7 +138,7 @@ describe('column names', () => {
   it('reads "Gate · Statistic (Parameter)" with the path for tooltips', () => {
     const c = col({ population: 'b', stat: 'median', param: 'CD3' })
     expect(columnIdentity(c, gates, pl)).toBe('Live · Median (BUV395-A · CD3)')
-    expect(columnPath(c, gates, pl)).toBe('/Cells/Live | Median (BUV395-A · CD3)')
+    expect(columnPath(c, gates, pl)).toBe('/Cells/Live · Median (BUV395-A · CD3)')
     expect(columnTitle({ ...c, label: 'CD3 MFI' }, gates, pl)).toBe('CD3 MFI')
     // A renamed column still knows what it is.
     expect(columnIdentity({ ...c, label: 'CD3 MFI' }, gates, pl)).toBe(
@@ -142,7 +148,7 @@ describe('column names', () => {
   it('a column whose gate was deleted is missing: no engine request, empty cells', () => {
     const c = col({ population: 'gone', stat: 'percent_parent', missing: '/Cells/Gone' })
     expect(isMissingColumn(c, gates)).toBe(true)
-    expect(columnIdentity(c, gates)).toBe('Missing population · % of parent')
+    expect(columnIdentity(c, gates)).toBe('Gone (deleted) · % of parent')
     expect(columnPath(c, gates)).toContain('/Cells/Gone (deleted)')
     expect(neededStats([c], gates).populations).toEqual([null])
     expect(cellValue(c, stats, gates)).toBeNull()
@@ -153,18 +159,44 @@ describe('column names', () => {
       { s1: stats },
       gates,
     )
-    expect(serializeTable(t, r, gates)).toBe(
-      'Sample,/Cells/Gone (deleted) | % of parent\r\nS1,\r\n',
+    expect(serializeTable(t, r, gates)).toBe('Sample,Gone (deleted) · % of parent\r\nS1,\r\n')
+    // a renamed column of a deleted population is still marked in files
+    expect(columnLabel({ ...c, label: 'Gone %' }, gates)).toBe('Gone % (deleted)')
+    expect(columnLabel(c, gates, {}, { headerPaths: true })).toBe(
+      '/Cells/Gone (deleted) · % of parent',
     )
+  })
+  it('headers: short names by default, full paths or ASCII on request', () => {
+    const c = col({ population: 'b', stat: 'median', param: 'CD3' })
+    expect(columnLabel(c, gates, pl)).toBe('Live · Median (BUV395-A · CD3)')
+    expect(columnLabel(c, gates, pl, { headerPaths: true })).toBe(
+      '/Cells/Live · Median (BUV395-A · CD3)',
+    )
+    expect(columnLabel(c, gates, pl, { ascii: true })).toBe('Live - Median (BUV395-A - CD3)')
+    expect(columnLabel({ ...c, label: 'CD3 µ' }, gates, pl, { ascii: true })).toBe('CD3 u')
   })
 })
 
 describe('file numbers and shapes', () => {
   it('counts are exact, other values keep 4 significant digits', () => {
-    expect(fileNumber(col({ stat: 'count' }), 123456)).toBe(123456)
-    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe(75.7)
-    expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe(0.0001235)
+    expect(fileNumber(col({ stat: 'count' }), 123456)).toBe('123456')
+    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.7')
+    expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe('0.0001235')
+    expect(fileNumber(col({ stat: 'median' }), 1234.5678)).toBe('1235')
     expect(fileNumber(col({ stat: 'median' }), null)).toBeNull()
+  })
+  it('fixed decimals apply to every value but counts, in the grid and in files alike', () => {
+    expect(formatStat(75.695, 'percent_parent', 1)).toBe('75.7')
+    expect(formatStat(75.695, 'percent_parent', 0)).toBe('76')
+    expect(formatStat(1234.5678, 'median', 2)).toBe('1234.57')
+    expect(formatStat(-0.001, 'mean', 2)).toBe('0.00')
+    expect(formatStat(1234.6, 'count', 3)).toBe('1235')
+    expect(formatStat(null, 'median', 2)).toBe('')
+    const c = col({ stat: 'percent_parent' })
+    expect(formatCell(c, 75.695, 3)).toBe('75.695%')
+    expect(fileNumber(c, 75.695, 3)).toBe('75.695')
+    expect(formatCell(col({ stat: 'count' }), 50000, 2)).toBe((50000).toLocaleString())
+    expect(formatCell(c, null)).toBe('—')
   })
   const table = {
     id: 't',
@@ -183,17 +215,31 @@ describe('file numbers and shapes', () => {
   const rows = buildRows(table, samples, { s1: stats, s2: stats }, gates)
   it('long format has one row per sample and column', () => {
     const lines = serializeLong(table, rows, gates).trim().split('\r\n')
-    expect(lines[0]).toBe('sample,population,statistic,parameter,value')
-    expect(lines).toContain('S1,/Cells,Count,,800')
-    expect(lines).toContain('S1,/Cells/Live,% of parent,,25')
-    expect(lines).toContain('S1,,keyword,$DATE,01-Jan-2026')
+    expect(lines[0]).toBe('sample,population,population_name,statistic,parameter,label,value')
+    expect(lines).toContain('S1,/Cells,Cells,Count,,,800')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,,25')
+    expect(lines).toContain('S1,,,keyword,$DATE,$DATE,01-Jan-2026')
     expect(lines).toHaveLength(1 + 2 * 3)
   })
-  it('Prism format has populations as rows and samples as columns', () => {
-    const lines = serializePrism(table, rows, gates).trim().split('\r\n')
-    expect(lines[0]).toBe('Column,S1,S2')
-    expect(lines[1]).toBe('/Cells | Count,800,800')
-    expect(lines[2]).toBe('/Cells/Live | % of parent,25,25')
+  it('long format keeps the statistic when a column is renamed', () => {
+    const t = {
+      ...table,
+      columns: table.columns.map((c) => (c.id === 'p' ? { ...c, label: 'Live %' } : c)),
+    }
+    const lines = serializeLong(t, buildRows(t, samples, { s1: stats }, gates), gates).split('\r\n')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25')
+  })
+  it('Prism: one grouped table per statistic, populations as rows, samples as columns', () => {
+    const t = {
+      ...table,
+      columns: [...table.columns, col({ id: 'q', population: 'a', stat: 'percent_parent' })],
+    }
+    const parts = serializePrism(t, buildRows(t, samples, { s1: stats, s2: stats }, gates), gates)
+    expect(parts.map((p) => p.statistic)).toEqual(['Count', '% of parent'])
+    expect(parts[0]?.csv).toBe('Sample,S1,S2\r\nCells,800,800\r\n')
+    expect(parts[1]?.csv).toBe('Sample,S1,S2\r\nLive,25,25\r\nCells,80,80\r\n')
+    expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
+    expect(plainFileName('% of parent')).toBe('pct_of_parent')
   })
 })
 
@@ -205,5 +251,28 @@ describe('keyword picker', () => {
     ])
     expect(r.common).toEqual(['$DATE', 'TUBE'])
     expect(r.other).toEqual(['$BEGINDATA', 'ZZZ', '$P1N'])
+  })
+})
+
+describe('new tables', () => {
+  const doc = {
+    groupOrder: ['all', 'g1', 'g2'],
+    groups: {
+      all: { gateOrder: [] },
+      g1: { gateOrder: ['x'] },
+      g2: { gateOrder: ['x', 'y'] },
+    },
+    sampleOrder: ['s1', 's2', 's3'],
+    samples: { s1: { groupId: 'g1' }, s2: { groupId: 'g2' }, s3: { groupId: 'g2' } },
+  } as never
+  it('bind to the selected group with samples, else the group with most samples', () => {
+    expect(pickTableGroup(doc, ['g1'])).toBe('g1')
+    expect(pickTableGroup(doc, ['all', null])).toBe('g2')
+    expect(pickTableGroup(doc, [undefined, 'g1'])).toBe('g1')
+    expect(pickTableGroup(doc, [])).toBe('g2')
+  })
+  it('never reuse a name', () => {
+    expect(uniqueTableName([], 'T')).toBe('T')
+    expect(uniqueTableName([{ name: 'T' }, { name: 'T (2)' }], 'T')).toBe('T (3)')
   })
 })

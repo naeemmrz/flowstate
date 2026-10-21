@@ -122,6 +122,46 @@ mod quality {
     }
 
     #[test]
+    fn progress_moves_through_the_neighbour_stage() {
+        // above the exact kNN limit, so the search reports passes
+        let n = 25_000;
+        let (x, _) = blobs(n, D, 3, 7);
+        let p = UmapParams {
+            n_epochs: Some(20),
+            ..UmapParams::default()
+        };
+        for (name, run) in [
+            (
+                "umap",
+                Box::new(|f: &mut dyn FnMut(f32) -> bool| umap(&x, n, D, &p, f).map(|_| ()))
+                    as Box<dyn Fn(&mut dyn FnMut(f32) -> bool) -> Result<(), DrError>>,
+            ),
+            (
+                "tsne",
+                Box::new(|f: &mut dyn FnMut(f32) -> bool| {
+                    let tp = TsneParams {
+                        n_iter: 250,
+                        ..TsneParams::default()
+                    };
+                    tsne(&x[..3000 * D], 3000, D, &tp, f).map(|_| ())
+                }),
+            ),
+        ] {
+            let mut seen = Vec::new();
+            run(&mut |f| {
+                seen.push(f);
+                true
+            })
+            .unwrap();
+            assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{name}: {seen:?}");
+            // several reports before the first-stage boundary: it moves from the start
+            let early = seen.iter().filter(|&&f| f > 0.0 && f < 0.15).count();
+            assert!(early >= 2, "{name}: {seen:?}");
+            assert_eq!(seen.last(), Some(&1.0));
+        }
+    }
+
+    #[test]
     fn ab_matches_reference_values() {
         let (a, b) = fit_ab(1.0, 0.1);
         assert!(

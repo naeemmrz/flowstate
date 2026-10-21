@@ -76,7 +76,7 @@ test.describe('analysis runs', () => {
     await page.getByRole('button', { name: /^t-SNE/ }).click()
     await chooseParams(page)
     const form = page.getByRole('form', { name: /t-SNE settings/ })
-    await form.getByLabel('Events per sample').fill('20000')
+    await form.getByLabel('Events in total').fill('20000')
     await form.getByLabel('Iterations').fill('5000')
     await form.getByRole('button', { name: 'Run' }).click()
     const bar = form.getByRole('progressbar', { name: /Progress of t-SNE 1/ })
@@ -142,6 +142,7 @@ test.describe('analysis runs', () => {
     await expect(history.getByRole('row', { name: /PhenoGraph 1/ })).toContainText(/3,000 of/)
     await page.waitForTimeout(1000) // the result is written to the cache in the background
     await history.getByRole('button', { name: 'Delete PhenoGraph 1' }).click()
+    await page.getByRole('button', { name: 'Delete run' }).click()
     await expect(history.getByText('PhenoGraph 1')).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+k')
     await page.keyboard.type('Undo')

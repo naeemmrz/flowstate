@@ -1,5 +1,5 @@
 import type { AnalysisKind } from '@flowstate/engine'
-import type { Dim, TransformSpec } from '@flowstate/schemas'
+import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import { transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
@@ -8,19 +8,26 @@ import { runAnalysis } from '../../runtime/steps'
 import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
 import { launcherKindAtom, runSelectedAtom, runTimingsAtom } from './atoms'
 import {
+  analysisTransform,
   buildSpec,
+  DEFAULT_SEED,
   defaultOptions,
+  engineMessage,
   estimateSeconds,
   type FeatureTransformType,
   type FormState,
   featureTransformType,
   formatRange,
   kindMeta,
+  maxEventsError,
   middleEllipsis,
   type OptionField,
   type OptionValues,
   optionErrors,
+  parseSeed,
+  perSampleCap,
   populationOptions,
+  seedError,
   transformLabel,
   transformOfType,
   uniqueName,
@@ -29,7 +36,8 @@ import {
 import { RunProgress } from './RunProgress'
 import { useRuns } from './useRuns'
 
-const ALL_EVENTS_WARN = 200_000
+/** "All events" warns when the upper estimate passes this many seconds. */
+const ALL_EVENTS_WARN_S = 5 * 60
 
 export function RunForm({ kind }: { kind: AnalysisKind }) {
   const meta = kindMeta(kind)
@@ -63,7 +71,8 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const [populations, setPopulations] = useState<Record<string, string | null>>({})
   const [allEvents, setAllEvents] = useState(false)
   const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
-  const [seed, setSeed] = useState(42)
+  const [seedText, setSeedText] = useState('')
+  const seed = parseSeed(seedText)
   const [options, setOptions] = useState<OptionValues>(() => defaultOptions(kind))
   const [name, setName] = useState(() =>
     uniqueName(
@@ -102,24 +111,38 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     })
   }, [common])
 
-  const transformOf = (param: string): TransformSpec =>
-    overrides[param] ?? transformFor(doc, refSample, param)
+  const infoOf = (param: string): ParamInfo | undefined => common.find((p) => p.name === param)
+  // analysis default (asinh / linear scatter), not the display transform of the workspace
+  const transformOf = (param: string): TransformSpec => {
+    const info = infoOf(param)
+    return (
+      overrides[param] ?? (info ? analysisTransform(info) : transformFor(doc, refSample, param))
+    )
+  }
 
   const params: Dim[] = common
     .filter((p) => checked[p.name])
     .map((p) => ({ param: p.name, transform: transformOf(p.name) }))
 
   const totalEvents = chosen.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
+  const capError = allEvents ? undefined : maxEventsError(kind, maxEvents)
+  const cap = capError ? 0 : perSampleCap(kind, maxEvents, chosen.length)
   const fitEvents = allEvents
     ? totalEvents
-    : chosen.reduce((n, id) => n + Math.min(maxEvents, doc.samples[id]?.nEvents ?? 0), 0)
-  const eta = estimateSeconds(kind, fitEvents, params.length, options as Record<string, unknown>)
+    : chosen.reduce((n, id) => n + Math.min(cap, doc.samples[id]?.nEvents ?? 0), 0)
   const takenNames = useMemo(() => {
     const s = new Set<string>([...runs.map((r) => r.step.name), ...derivedNames])
     for (const id of chosen) for (const p of doc.samples[id]?.params ?? []) s.add(p.name)
     return s
   }, [runs, derivedNames, chosen, doc.samples])
   const fieldErrors = optionErrors(kind, options, fitEvents, params.length)
+  // estimate from valid values only (an out-of-range k must not give an absurd time)
+  const validOptions = Object.fromEntries(
+    Object.entries(options).filter(([k]) => !fieldErrors[k]),
+  ) as Record<string, unknown>
+  const eta = estimateSeconds(kind, fitEvents, params.length, validOptions)
+  const allEta = estimateSeconds(kind, totalEvents, params.length, validOptions)
+  const seedProblem = seedError(seed)
   const mixedScales =
     params.some((p) => p.transform.type === 'linear') &&
     params.some((p) => p.transform.type !== 'linear')
@@ -135,7 +158,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     options,
   }
   const problems = validateForm(form, { n: fitEvents, takenNames })
-  const heavyWarning = allEvents && totalEvents > ALL_EVENTS_WARN && kind !== 'pca'
+  const heavyWarning = allEvents && allEta[1] > ALL_EVENTS_WARN_S
 
   const toggleSample = (id: string) => {
     setTouched(true)
@@ -147,7 +170,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     if (!info) return
     const cur = transformOf(param)
     const ws = transformFor(doc, refSample, param)
-    const co = cur.type === 'asinh' ? cur.cofactor : 5
+    const co = cur.type === 'asinh' ? cur.cofactor : info.kind === 'mass' ? 5 : 150
     setOverrides((o) => ({ ...o, [param]: transformOfType(type, ws, info, co) }))
   }
 
@@ -163,7 +186,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
       setRun(id)
       setLauncher(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(engineMessage(e instanceof Error ? e.message : String(e)))
     } finally {
       setRunning(false)
       setStepId(null)
@@ -255,6 +278,9 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                   <select
                     className="fs-an-select fs-an-select-sm"
                     aria-label={`Transform for ${p.name}`}
+                    title={
+                      type === 'workspace' ? `Workspace (${transformLabel(ws)})` : transformLabel(t)
+                    }
                     disabled={!checked[p.name]}
                     value={type}
                     onChange={(e) => setType(p.name, e.target.value as FeatureTransformType)}
@@ -278,7 +304,10 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                           ...o,
                           [p.name]: {
                             type: 'asinh',
-                            cofactor: Math.max(0.1, Number(e.target.value) || 5),
+                            cofactor: Math.max(
+                              0.1,
+                              Number(e.target.value) || (p.kind === 'mass' ? 5 : 150),
+                            ),
                           },
                         }))
                       }
@@ -288,6 +317,10 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               )
             })}
           </ul>
+          <p className="fs-hint" data-testid="feature-transform-note">
+            Markers are analysed on asinh (cofactor 150 for fluorescence, 5 for mass) and scatter on
+            a linear scale, whatever the display scale in Gating. Change it per parameter here.
+          </p>
           {mixedScales && (
             <p className="fs-hint" role="note">
               Linear and transformed parameters are mixed, so each parameter is scaled to 0–1 before
@@ -337,17 +370,21 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
             />
           </label>
           <div className="fs-an-field">
-            <span>Events per sample</span>
+            <span>{meta.capTotal ? 'Events in total' : 'Events per sample'}</span>
             <div className="fs-an-inline">
               <input
                 className="fs-an-input fs-num"
                 type="number"
                 min={100}
                 step={100}
-                aria-label="Events per sample"
+                aria-label={meta.capTotal ? 'Events in total' : 'Events per sample'}
+                aria-invalid={capError ? true : undefined}
+                aria-errormessage={capError ? 'an-cap-err' : undefined}
                 disabled={allEvents}
-                value={maxEvents}
-                onChange={(e) => setMaxEvents(Number(e.target.value))}
+                value={Number.isFinite(maxEvents) ? maxEvents : ''}
+                onChange={(e) =>
+                  setMaxEvents(e.target.value === '' ? Number.NaN : Number(e.target.value))
+                }
               />
               <label className="fs-an-check">
                 <input
@@ -358,12 +395,23 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                 <span>All</span>
               </label>
             </div>
+            {capError && (
+              <small id="an-cap-err" className="fs-an-fielderr" role="alert">
+                {capError}
+              </small>
+            )}
+            {meta.capTotal && !allEvents && !capError && chosen.length > 1 && (
+              <small className="fs-hint">
+                Split across the {chosen.length} samples: up to {cap.toLocaleString()} each.
+              </small>
+            )}
           </div>
           {heavyWarning && (
             <p className="fs-an-warn" role="alert">
-              <AlertTriangle size={14} /> Running on all {totalEvents.toLocaleString()} events needs
-              a lot of memory and may take many minutes in the browser. Downsampling to 50,000 is
-              usually enough.
+              <AlertTriangle size={14} /> Running on all {totalEvents.toLocaleString()} events is
+              estimated at {formatRange(allEta)} in the browser and needs a lot of memory.
+              Downsampling to {meta.defaultMax.toLocaleString()}
+              {meta.capTotal ? ' in total' : ' per sample'} is usually enough.
             </p>
           )}
           <div className="fs-an-field">
@@ -371,14 +419,23 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
             <input
               id="an-seed"
               className="fs-an-input fs-num"
-              type="number"
-              step={1}
+              type="text"
+              inputMode="numeric"
+              placeholder={String(DEFAULT_SEED)}
               aria-describedby="an-seed-help"
-              value={seed}
-              onChange={(e) => setSeed(Number(e.target.value))}
+              aria-invalid={seedProblem ? true : undefined}
+              aria-errormessage={seedProblem ? 'an-seed-err' : undefined}
+              value={seedText}
+              onChange={(e) => setSeedText(e.target.value)}
             />
+            {seedProblem && (
+              <small id="an-seed-err" className="fs-an-fielderr" role="alert">
+                {seedProblem}
+              </small>
+            )}
             <small id="an-seed-help" className="fs-hint">
-              Same seed and inputs always give the same result.
+              Whole number from 0 to 4,294,967,295; empty uses {DEFAULT_SEED}. Same seed and inputs
+              always give the same result.
             </small>
           </div>
           {meta.fields.map((f) => (
@@ -429,11 +486,16 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           {problems[0]}
         </p>
       )}
-      {error && (
-        <p className="fs-an-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error &&
+        (error === 'Run cancelled.' ? (
+          <p className="fs-hint fs-an-cancelled" role="status">
+            {error}
+          </p>
+        ) : (
+          <p className="fs-an-error" role="alert">
+            {error}
+          </p>
+        ))}
     </form>
   )
 }

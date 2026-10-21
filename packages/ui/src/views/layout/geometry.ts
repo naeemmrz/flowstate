@@ -5,22 +5,52 @@ export interface Box {
   w: number
   h: number
 }
+/** Alignment line across the page at `pos` (an x for axis 'x'). */
 export interface Guide {
   axis: 'x' | 'y'
   pos: number
 }
+/** Equal-spacing marker: equal gaps along `axis`, each [from, to], drawn at cross position `at`. */
+export interface GapGuide {
+  axis: 'x' | 'y'
+  gaps: [number, number][]
+  at: number
+}
 export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
-export const GRID = 6
-export const SNAP_THRESHOLD = 4
+/** Positions round to whole points when nothing is near. */
+export const GRID = 1
+/** Snap distance in screen pixels: the same feel at every zoom. */
+export const SNAP_PX = 6
+/** Page margin offered as a snap target (and used by auto placement). */
+export const PAGE_MARGIN = 36
 export const MIN_SIZE = 24
 
-const near = (a: number, b: number, t: number) => Math.abs(a - b) <= t
+export interface SnapOpts {
+  snap: boolean
+  /** Page zoom (screen pixels per point); converts `px` into points. */
+  zoom?: number
+  /** Snap distance in screen pixels (default `SNAP_PX`). */
+  px?: number
+  /** Snap distance in points; overrides `px` / `zoom`. */
+  threshold?: number
+  grid?: number
+  margin?: number
+}
 
-/** Edges and centres other boxes (and the page) offer as snap targets. */
-export function targets(others: Box[], page: { width: number; height: number }) {
+const thresholdOf = (o: SnapOpts) => o.threshold ?? (o.px ?? SNAP_PX) / (o.zoom || 1)
+const roundTo = (v: number, grid: number) => (grid > 0 ? Math.round(v / grid) * grid : v)
+
+/** Edges and centres other boxes, the page and its margins offer as snap targets. */
+export function targets(
+  others: Box[],
+  page: { width: number; height: number },
+  margin = PAGE_MARGIN,
+) {
   const xs: number[] = [0, page.width / 2, page.width]
   const ys: number[] = [0, page.height / 2, page.height]
+  if (margin > 0 && page.width > margin * 4) xs.push(margin, page.width - margin)
+  if (margin > 0 && page.height > margin * 4) ys.push(margin, page.height - margin)
   for (const o of others) {
     xs.push(o.x, o.x + o.w / 2, o.x + o.w)
     ys.push(o.y, o.y + o.h / 2, o.y + o.h)
@@ -36,17 +66,110 @@ function bestOffset(
   let best: { d: number; at: number } | null = null
   for (const c of candidates) {
     for (const g of targetsList) {
-      if (!near(c, g, t)) continue
       const d = g - c
+      if (Math.abs(d) > t) continue
       if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, at: g }
     }
   }
   return best
 }
 
+/** Every target some candidate sits on (after snapping): all the guides worth drawing. */
+const onTargets = (candidates: number[], list: number[]) => [
+  ...new Set(list.filter((g) => candidates.some((c) => Math.abs(c - g) < 0.5))),
+]
+
+interface GapCandidate {
+  /** Start (x or y) of the moving box that makes the gaps equal. */
+  pos: number
+  gaps: [number, number][]
+}
+
 /**
- * Move `box` by (dx, dy). Edges and centres snap to other items and the page within `threshold`;
- * otherwise the top-left snaps to the grid. `snap: false` (Shift held) moves freely.
+ * Positions along one axis where the moving box would sit at equal spacing with the items in its
+ * row (or column): centred between its neighbours, or one gap after (before) a neighbouring pair.
+ */
+function gapCandidates(box: Box, start: number, others: Box[], axis: 'x' | 'y'): GapCandidate[] {
+  const a0 = (b: Box) => (axis === 'x' ? b.x : b.y)
+  const len = (b: Box) => (axis === 'x' ? b.w : b.h)
+  const a1 = (b: Box) => a0(b) + len(b)
+  const c0 = (b: Box) => (axis === 'x' ? b.y : b.x)
+  const c1 = (b: Box) => c0(b) + (axis === 'x' ? b.h : b.w)
+  const size = len(box)
+  const mid = start + size / 2
+  const row = others.filter((o) => c0(o) < c1(box) && c1(o) > c0(box))
+  const before = row.filter((o) => a1(o) <= mid).sort((p, q) => a1(q) - a1(p))
+  const after = row.filter((o) => a0(o) >= mid).sort((p, q) => a0(p) - a0(q))
+  const out: GapCandidate[] = []
+  const l1 = before[0]
+  const r1 = after[0]
+  if (l1 && r1 && a0(r1) - a1(l1) >= size) {
+    const pos = (a1(l1) + a0(r1) - size) / 2
+    out.push({
+      pos,
+      gaps: [
+        [a1(l1), pos],
+        [pos + size, a0(r1)],
+      ],
+    })
+  }
+  const l2 = l1 && before.find((o) => a1(o) <= a0(l1))
+  if (l1 && l2) {
+    const g = a0(l1) - a1(l2)
+    out.push({
+      pos: a1(l1) + g,
+      gaps: [
+        [a1(l2), a0(l1)],
+        [a1(l1), a1(l1) + g],
+      ],
+    })
+  }
+  const r2 = r1 && after.find((o) => a0(o) >= a1(r1))
+  if (r1 && r2) {
+    const g = a0(r2) - a1(r1)
+    const pos = a0(r1) - g - size
+    out.push({
+      pos,
+      gaps: [
+        [pos + size, a0(r1)],
+        [a1(r1), a0(r2)],
+      ],
+    })
+  }
+  return out
+}
+
+/** Snap one axis of a moving box: alignment with targets, else equal spacing, else the grid. */
+function snapAxis(
+  start: number,
+  size: number,
+  list: number[],
+  gaps: GapCandidate[],
+  t: number,
+): { d: number; lines: number[]; gaps: [number, number][] | null } | null {
+  const edge = bestOffset([start, start + size / 2, start + size], list, t)
+  let gap: GapCandidate | null = null
+  for (const c of gaps) {
+    const d = c.pos - start
+    if (Math.abs(d) <= t && (!gap || Math.abs(d) < Math.abs(gap.pos - start))) gap = c
+  }
+  if (!edge && !gap) return null
+  // Alignment wins ties: it is what people reach for most.
+  const useGap = gap && (!edge || Math.abs(gap.pos - start) < Math.abs(edge.d) - 0.01)
+  const d = useGap && gap ? gap.pos - start : (edge?.d ?? 0)
+  const s = start + d
+  return {
+    d,
+    lines: onTargets([s, s + size / 2, s + size], list),
+    gaps: useGap && gap ? gap.gaps : null,
+  }
+}
+
+/**
+ * Move `box` (one item, or the bounding box of the selection) by (dx, dy). Its edges and centre
+ * snap to other items, the page edges, margins and centre, and to equal spacing with neighbours,
+ * within `SNAP_PX` screen pixels at any zoom; otherwise it lands on whole points. `snap: false`
+ * (Alt or Shift held) moves freely.
  */
 export function snapMove(
   box: Box,
@@ -54,29 +177,33 @@ export function snapMove(
   dy: number,
   others: Box[],
   page: { width: number; height: number },
-  opts: { snap: boolean; grid?: number; threshold?: number } = { snap: true },
-): { x: number; y: number; guides: Guide[] } {
+  opts: SnapOpts = { snap: true },
+): { x: number; y: number; guides: Guide[]; gaps: GapGuide[] } {
   let x = box.x + dx
   let y = box.y + dy
   const guides: Guide[] = []
-  if (!opts.snap) return { x, y, guides }
-  const t = opts.threshold ?? SNAP_THRESHOLD
+  const gapGuides: GapGuide[] = []
+  if (!opts.snap) return { x, y, guides, gaps: gapGuides }
+  const t = thresholdOf(opts)
   const grid = opts.grid ?? GRID
-  const tg = targets(others, page)
-  const bx = bestOffset([x, x + box.w / 2, x + box.w], tg.xs, t)
-  const by = bestOffset([y, y + box.h / 2, y + box.h], tg.ys, t)
-  if (bx) {
-    x += bx.d
-    guides.push({ axis: 'x', pos: bx.at })
-  } else if (grid > 0) x = Math.round(x / grid) * grid
-  if (by) {
-    y += by.d
-    guides.push({ axis: 'y', pos: by.at })
-  } else if (grid > 0) y = Math.round(y / grid) * grid
-  return { x, y, guides }
+  const tg = targets(others, page, opts.margin)
+  const raw = { ...box, x, y }
+  const sx = snapAxis(x, box.w, tg.xs, gapCandidates(raw, x, others, 'x'), t)
+  const sy = snapAxis(y, box.h, tg.ys, gapCandidates(raw, y, others, 'y'), t)
+  x = sx ? x + sx.d : roundTo(x, grid)
+  y = sy ? y + sy.d : roundTo(y, grid)
+  for (const pos of sx?.lines ?? []) guides.push({ axis: 'x', pos })
+  for (const pos of sy?.lines ?? []) guides.push({ axis: 'y', pos })
+  if (sx?.gaps) gapGuides.push({ axis: 'x', gaps: sx.gaps, at: y + box.h / 2 })
+  if (sy?.gaps) gapGuides.push({ axis: 'y', gaps: sy.gaps, at: x + box.w / 2 })
+  return { x, y, guides, gaps: gapGuides }
 }
 
-/** Resize from one handle. Moved edges snap like `snapMove`; the box never shrinks below `min`. */
+/**
+ * Resize from one handle. Moved edges snap like `snapMove` (alignment only); the box never shrinks
+ * below `minW` x `minH` (default `min`). `keepAspect` scales both sides together: from a corner
+ * about the opposite corner, from a side about the middle of the other axis.
+ */
 export function snapResize(
   box: Box,
   handle: Handle,
@@ -84,44 +211,101 @@ export function snapResize(
   dy: number,
   others: Box[],
   page: { width: number; height: number },
-  opts: { snap: boolean; grid?: number; threshold?: number; min?: number } = { snap: true },
+  opts: SnapOpts & { min?: number; minW?: number; minH?: number; keepAspect?: boolean } = {
+    snap: true,
+  },
 ): { box: Box; guides: Guide[] } {
-  const min = opts.min ?? MIN_SIZE
-  let l = box.x
-  let r = box.x + box.w
-  let t = box.y
-  let b = box.y + box.h
-  if (handle.includes('w')) l += dx
-  if (handle.includes('e')) r += dx
-  if (handle.includes('n')) t += dy
-  if (handle.includes('s')) b += dy
+  const minW = opts.minW ?? opts.min ?? MIN_SIZE
+  const minH = opts.minH ?? opts.min ?? MIN_SIZE
+  const W = handle.includes('w')
+  const E = handle.includes('e')
+  const N = handle.includes('n')
+  const S = handle.includes('s')
+  let l = box.x + (W ? dx : 0)
+  let r = box.x + box.w + (E ? dx : 0)
+  let t = box.y + (N ? dy : 0)
+  let b = box.y + box.h + (S ? dy : 0)
+  const tg = targets(others, page, opts.margin)
+  if (opts.snap) {
+    const th = thresholdOf(opts)
+    const grid = opts.grid ?? GRID
+    const snapEdge = (v: number, list: number[]) => {
+      const best = bestOffset([v], list, th)
+      return best ? v + best.d : roundTo(v, grid)
+    }
+    if (W) l = snapEdge(l, tg.xs)
+    if (E) r = snapEdge(r, tg.xs)
+    if (N) t = snapEdge(t, tg.ys)
+    if (S) b = snapEdge(b, tg.ys)
+  }
+  if (r - l < minW) {
+    if (W) l = r - minW
+    else r = l + minW
+  }
+  if (b - t < minH) {
+    if (N) t = b - minH
+    else b = t + minH
+  }
+  if (opts.keepAspect && box.w > 0 && box.h > 0) {
+    const sx = (r - l) / box.w
+    const sy = (b - t) / box.h
+    const corner = (W || E) && (N || S)
+    let s = corner ? (Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy) : W || E ? sx : sy
+    s = Math.max(s, minW / box.w, minH / box.h)
+    const w = box.w * s
+    const h = box.h * s
+    if (W || E) {
+      if (W) l = r - w
+      else r = l + w
+    } else {
+      const cx = box.x + box.w / 2
+      l = cx - w / 2
+      r = cx + w / 2
+    }
+    if (N || S) {
+      if (N) t = b - h
+      else b = t + h
+    } else {
+      const cy = box.y + box.h / 2
+      t = cy - h / 2
+      b = cy + h / 2
+    }
+  }
   const guides: Guide[] = []
   if (opts.snap) {
-    const th = opts.threshold ?? SNAP_THRESHOLD
-    const grid = opts.grid ?? GRID
-    const tg = targets(others, page)
-    const snapEdge = (v: number, list: number[], axis: 'x' | 'y') => {
-      const best = bestOffset([v], list, th)
-      if (best) {
-        guides.push({ axis, pos: best.at })
-        return v + best.d
-      }
-      return grid > 0 ? Math.round(v / grid) * grid : v
-    }
-    if (handle.includes('w')) l = snapEdge(l, tg.xs, 'x')
-    if (handle.includes('e')) r = snapEdge(r, tg.xs, 'x')
-    if (handle.includes('n')) t = snapEdge(t, tg.ys, 'y')
-    if (handle.includes('s')) b = snapEdge(b, tg.ys, 'y')
-  }
-  if (r - l < min) {
-    if (handle.includes('w')) l = r - min
-    else r = l + min
-  }
-  if (b - t < min) {
-    if (handle.includes('n')) t = b - min
-    else b = t + min
+    for (const pos of onTargets([...(W ? [l] : []), ...(E ? [r] : [])], tg.xs))
+      guides.push({ axis: 'x', pos })
+    for (const pos of onTargets([...(N ? [t] : []), ...(S ? [b] : [])], tg.ys))
+      guides.push({ axis: 'y', pos })
   }
   return { box: { x: l, y: t, w: r - l, h: b - t }, guides }
+}
+
+/** Boxes scaled with their bounding box `from` onto `to` (group resize). */
+export function scaleBoxes(boxes: Record<string, Box>, from: Box, to: Box): Record<string, Box> {
+  const sx = from.w > 0 ? to.w / from.w : 1
+  const sy = from.h > 0 ? to.h / from.h : 1
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const out: Record<string, Box> = {}
+  for (const [id, b] of Object.entries(boxes))
+    out[id] = {
+      x: r2(to.x + (b.x - from.x) * sx),
+      y: r2(to.y + (b.y - from.y) * sy),
+      w: r2(b.w * sx),
+      h: r2(b.h * sy),
+    }
+  return out
+}
+
+/** Smallest group size that keeps every item at least `MIN_SIZE` (or its own size, if smaller). */
+export function groupMin(boxes: Box[], bb: Box): { minW: number; minH: number } {
+  let minW = 1
+  let minH = 1
+  for (const b of boxes) {
+    if (b.w > 0) minW = Math.max(minW, (Math.min(MIN_SIZE, b.w) * bb.w) / b.w)
+    if (b.h > 0) minH = Math.max(minH, (Math.min(MIN_SIZE, b.h) * bb.h) / b.h)
+  }
+  return { minW, minH }
 }
 
 export function bounds(boxes: Box[]): Box {

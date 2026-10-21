@@ -1,5 +1,13 @@
 /* Project dialogs (unsaved changes, recent projects) and the recent-projects list. */
+/* Centred in the viewport whatever resets apply to margins (native modal centring needs margin: auto). */
 .fs-modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  box-sizing: border-box;
   width: min(460px, calc(100vw - 32px));
   padding: 18px 18px 14px;
   background: var(--fs-bg-elev);

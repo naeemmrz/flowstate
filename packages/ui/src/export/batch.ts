@@ -1,10 +1,11 @@
-import { type LayoutSheet, sheetSample } from '@flowstate/state'
+import { type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import type { RenderEnv } from './data'
+import { embedSvgFonts } from './fonts'
 import { type PdfMeta, pagesToPdf } from './pdf'
 import { withPngDpi } from './png'
-import { type RenderedPage, renderPage } from './render'
+import { dedupeImages, type RenderedPage, renderPage } from './render'
 
 export interface BatchProgress {
   done: number
@@ -14,19 +15,27 @@ export interface BatchProgress {
 export interface BatchOptions {
   onProgress?: (p: BatchProgress) => void
   signal?: AbortSignal
-  /** PNG resolution in pixels per inch (default 216, i.e. 3 px per point). */
+  /** Resolution of PNG pages and of the raster layers (density, dots) in PDF/SVG, in pixels per inch (default 300). */
   dpi?: number
   /** PDF document properties. */
   meta?: PdfMeta
 }
 
-const FILE_SCALE = 3
-const PNG_SCALE = 3
+/** Default resolution of exported rasters (pixels per inch at the printed size). */
+export const DEFAULT_DPI = 300
+/** Largest PNG edge in pixels (the rasteriser's limit). */
+const MAX_PNG_EDGE = 8000
 
 export const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'page'
 
-function forFile(env: RenderEnv, scale = FILE_SCALE): RenderEnv {
-  return { ...env, scale }
+/** Render environment for files: raster layers drawn at `dpi` at the printed size (1 pt = 1/72 in). */
+function forFile(env: RenderEnv, dpi = DEFAULT_DPI): RenderEnv {
+  return { ...env, scale: Math.max(1, dpi) / 72 }
+}
+
+/** The dpi a page can be rasterised at whole (very large pages at high dpi are capped). */
+function pageDpi(width: number, height: number, dpi: number): number {
+  return Math.min(dpi, (MAX_PNG_EDGE / Math.max(width, height, 1)) * 72)
 }
 
 export class ExportCancelled extends Error {
@@ -59,7 +68,7 @@ async function pagesFor(
 ): Promise<Rendered[]> {
   const list = asList(sheets)
   const out: Rendered[] = []
-  const e = forFile(env)
+  const e = forFile(env, opts.dpi)
   const pinned = (s: LayoutSheet) => sheetSample(e.doc.samples, s, '') !== ''
   const nPinned = list.filter(pinned).length
   const total = sampleIds.length > 0 ? nPinned + sampleIds.length * (list.length - nPinned) : 0
@@ -81,22 +90,26 @@ async function pagesFor(
   return out
 }
 
+/** SVG file of a page: fonts embedded (subset), raster layers at `dpi`, identical rasters stored once. */
 export async function exportSvg(
   env: RenderEnv,
   layout: LayoutSheet,
   sampleId: string,
+  dpi = DEFAULT_DPI,
 ): Promise<Blob> {
-  const page = await renderPage(forFile(env), layout, sampleId)
-  return new Blob([page.svg], { type: 'image/svg+xml' })
+  const page = await renderPage(forFile(env, dpi), layout, sampleId)
+  return new Blob([await embedSvgFonts(dedupeImages(page.svg))], { type: 'image/svg+xml' })
 }
 
-/** Rasterise a page at `dpi` (capped by the rasteriser's size limit) and record the resolution. */
-async function pagePng(env: RenderEnv, page: RenderedPage, dpi?: number): Promise<Uint8Array> {
-  const scale = dpi ? dpi / 72 : PNG_SCALE
-  const blob = await env.raster.svgToPng(page.svg, page.width, page.height, scale)
+/**
+ * Rasterise a page at `dpi` (capped by the rasteriser's size limit) with the embedded fonts, and
+ * record the resolution. The page's raster layers must have been drawn at (at least) that dpi.
+ */
+async function pagePng(env: RenderEnv, page: RenderedPage, dpi: number): Promise<Uint8Array> {
+  const real = pageDpi(page.width, page.height, dpi)
+  const svg = await embedSvgFonts(page.svg)
+  const blob = await env.raster.svgToPng(svg, page.width, page.height, real / 72)
   const bytes = new Uint8Array(await blob.arrayBuffer())
-  // The rasteriser may cap very large pages; the stored resolution follows the real pixel size.
-  const real = Math.min(scale, 8000 / Math.max(page.width, page.height)) * 72
   return withPngDpi(bytes, Math.round(real))
 }
 
@@ -104,10 +117,13 @@ export async function exportPng(
   env: RenderEnv,
   layout: LayoutSheet,
   sampleId: string,
-  dpi?: number,
+  dpi = DEFAULT_DPI,
 ): Promise<Blob> {
-  const page = await renderPage(forFile(env), layout, sampleId)
-  return new Blob([(await pagePng(env, page, dpi)) as Uint8Array<ArrayBuffer>], {
+  const { width, height } = pageDims(layout.page)
+  // Raster layers drawn at the page's own resolution: no upscaling when the page is rasterised.
+  const at = pageDpi(width, height, dpi)
+  const page = await renderPage(forFile(env, at), layout, sampleId)
+  return new Blob([(await pagePng(env, page, at)) as Uint8Array<ArrayBuffer>], {
     type: 'image/png',
   })
 }
@@ -146,7 +162,7 @@ export async function exportPngZip(
   for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     opts.onProgress?.({ done: i, total: pages.length, label: `Encoding PNG ${i + 1}` })
-    const png = await pagePng(env, page, opts.dpi)
+    const png = await pagePng(env, page, opts.dpi ?? DEFAULT_DPI)
     const stem = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}${multi ? `_p${pageIndex + 1}` : ''}`
     let name = `${stem}.png`
     for (let k = 2; files[name]; k++) name = `${stem}_${k}.png`

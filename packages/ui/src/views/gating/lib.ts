@@ -257,6 +257,11 @@ export function withAxisValues(shape: Shape, axis: 0 | 1, values: number[]): Sha
 export function fittedRange(sample: SampleDoc, d: Dim): [number, number] | null {
   const p = sample.params.find((q) => q.name === d.param)
   if (!p || d.transform.type !== 'linear') return null
+  // Derived parameters (embeddings, PCs, cluster ids) have no nominal range: fit min..max + 5%.
+  if (p.kind === 'other' && Number.isFinite(p.min) && Number.isFinite(p.max) && p.max >= p.min) {
+    const pad = (p.max - p.min) * 0.05 || Math.abs(p.max) * 0.05 || 1
+    return [p.min - pad, p.max + pad]
+  }
   const range = p.range > 0 ? p.range : 262144
   if (!(p.p99 > 0) || p.p99 >= range * 0.5) return null
   const hi = p.p99 * 1.25
@@ -345,14 +350,19 @@ export function pasteInto(
   })
 }
 
-/** Parent of a new boolean gate: the operand's parent for NOT, else the deepest common ancestor. */
+/**
+ * Parent of a new boolean gate: the operand's parent for NOT, else the deepest common ancestor.
+ * An AND lies inside each of its plain (non-negated) operands, so those count as their own
+ * ancestors: AND(CD4, nonTreg under CD4) goes under CD4.
+ */
 export function booleanParent(
   gates: Record<string, GateDoc>,
   op: 'and' | 'or' | 'not',
   operands: string[],
+  negate: boolean[] = [],
 ): string | null {
-  const chain = (id: string): string[] => {
-    const out: string[] = []
+  const chain = (id: string, self: boolean): string[] => {
+    const out: string[] = self && gates[id] ? [id] : []
     let cur = gates[id]?.parent ?? null
     const seen = new Set<string>()
     while (cur && !seen.has(cur)) {
@@ -365,7 +375,7 @@ export function booleanParent(
   const first = operands[0]
   if (!first) return null
   if (op === 'not') return gates[first]?.parent ?? null
-  const chains = operands.map(chain)
+  const chains = operands.map((o, i) => chain(o, op === 'and' && !negate[i]))
   let parent: string | null = null
   for (let i = 0; ; i++) {
     const v = chains[0]?.[i]
@@ -373,4 +383,170 @@ export function booleanParent(
     parent = v
   }
   return parent
+}
+
+// ---------- gates outside the visible window ----------
+
+type Span = [number, number]
+export interface Bounds {
+  x: Span
+  y: Span
+}
+const ordered = (r: Span): Span => (r[0] <= r[1] ? r : [r[1], r[0]])
+
+/** Scale-space bounding box of a gate; open sides are infinite. `null` for booleans. */
+export function shapeBounds(s: Shape): Bounds | null {
+  const inf = Number.POSITIVE_INFINITY
+  switch (s.kind) {
+    case 'rect':
+      return { x: [s.x[0] ?? -inf, s.x[1] ?? inf], y: [s.y[0] ?? -inf, s.y[1] ?? inf] }
+    case 'range':
+      return { x: [s.x[0] ?? -inf, s.x[1] ?? inf], y: [-inf, inf] }
+    case 'polygon': {
+      const xs = s.points.map((p) => p[0])
+      const ys = s.points.map((p) => p[1])
+      return { x: [Math.min(...xs), Math.max(...xs)], y: [Math.min(...ys), Math.max(...ys)] }
+    }
+    case 'ellipse': {
+      const c = Math.cos(s.angle)
+      const n = Math.sin(s.angle)
+      const hx = Math.hypot(s.a * c, s.b * n)
+      const hy = Math.hypot(s.a * n, s.b * c)
+      return { x: [s.cx - hx, s.cx + hx], y: [s.cy - hy, s.cy + hy] }
+    }
+    case 'boolean':
+      return null
+  }
+}
+
+const overlaps = (a: Span, view: Span) => {
+  const [lo, hi] = ordered(view)
+  return a[1] >= lo && a[0] <= hi
+}
+
+/** True when no part of the gate's body lies inside the visible window. */
+export function outsideView(s: Shape, xr: Span, yr: Span): boolean {
+  const b = shapeBounds(s)
+  return !!b && !(overlaps(b.x, xr) && overlaps(b.y, yr))
+}
+
+/** How far (fraction of the visible span) a dragged handle may go past the plot edge. */
+export const DRAG_OUTSIDE = 0.02
+/** Part of the visible span (or the whole gate if smaller) a dragged gate body keeps inside. */
+const KEEP_INSIDE = 0.05
+
+/** Clamp a scale-space point to the visible window grown by DRAG_OUTSIDE on every side. */
+export function clampToView(p: [number, number], xr: Span, yr: Span): [number, number] {
+  const c = (v: number, r: Span) => {
+    const [lo, hi] = ordered(r)
+    const pad = (hi - lo) * DRAG_OUTSIDE
+    return Math.min(hi + pad, Math.max(lo - pad, v))
+  }
+  return [c(p[0], xr), c(p[1], yr)]
+}
+
+/**
+ * Pointer position for a body drag so that the gate keeps a strip inside the window (a drag that
+ * starts with less inside is never pushed further out, but never jumps either).
+ */
+export function clampBodyDrag(
+  start: Shape,
+  from: [number, number],
+  to: [number, number],
+  xr: Span,
+  yr: Span,
+): [number, number] {
+  const b = shapeBounds(start)
+  if (!b) return to
+  const axis = (d: number, s: Span, r: Span) => {
+    const [lo, hi] = ordered(r)
+    const keep = Math.min(s[1] - s[0], (hi - lo) * KEEP_INSIDE)
+    const min = Math.min(0, lo + keep - s[1])
+    const max = Math.max(0, hi - keep - s[0])
+    return Math.min(max, Math.max(min, d))
+  }
+  return [from[0] + axis(to[0] - from[0], b.x, xr), from[1] + axis(to[1] - from[1], b.y, yr)]
+}
+
+/**
+ * Translation that brings an off-view gate back: along each axis where it lies outside the window,
+ * its centre (or its one finite bound, for open sides) moves to the middle of the window.
+ */
+export function intoViewOffset(s: Shape, xr: Span, yr: Span): [number, number] {
+  const b = shapeBounds(s)
+  if (!b) return [0, 0]
+  const axis = (sp: Span, r: Span) => {
+    if (overlaps(sp, r)) return 0
+    const mid = (r[0] + r[1]) / 2
+    const lo = Number.isFinite(sp[0])
+    const hi = Number.isFinite(sp[1])
+    if (lo && hi) return mid - (sp[0] + sp[1]) / 2
+    if (lo) return mid - sp[0]
+    if (hi) return mid - sp[1]
+    return 0
+  }
+  return [axis(b.x, xr), axis(b.y, yr)]
+}
+
+/** Window that shows both the current view and the gate (with a margin), per axis. */
+export function viewIncluding(s: Shape, xr: Span, yr: Span): { x: Span; y: Span } {
+  const b = shapeBounds(s)
+  const axis = (sp: Span | undefined, r: Span): Span => {
+    const [lo, hi] = ordered(r)
+    if (!sp) return [lo, hi]
+    const a = Number.isFinite(sp[0]) ? Math.min(lo, sp[0]) : lo
+    const z = Number.isFinite(sp[1]) ? Math.max(hi, sp[1]) : hi
+    if (a === lo && z === hi) return [lo, hi]
+    const pad = (z - a) * 0.06
+    return [a === lo ? lo : a - pad, z === hi ? hi : z + pad]
+  }
+  return { x: axis(b?.x, xr), y: axis(b?.y, yr) }
+}
+
+/**
+ * Populations shown in the default 2×2 grid: the anchor population first, then the populations
+ * under it breadth-first (children in tree order, then grandchildren), at most `n`.
+ */
+export function gridPops(gates: GateDoc[], anchor: string | null, n = 4): (string | null)[] {
+  const out: (string | null)[] = [anchor]
+  const queue: (string | null)[] = [anchor]
+  while (queue.length > 0 && out.length < n) {
+    const p = queue.shift() as string | null
+    for (const g of gates) {
+      if (g.parent !== p) continue
+      if (out.length >= n) break
+      out.push(g.id)
+      queue.push(g.id)
+    }
+  }
+  return out
+}
+
+// ---------- off-scale piles in 2-D densities ----------
+
+/**
+ * Counts with each clamped edge bin capped at its inward neighbour, so events a log scale piles
+ * at the axis do not paint a hot stripe along it (the pile is not a population).
+ */
+export function capEdgePiles(
+  raw: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  x: { clampedLow?: boolean; clampedHigh?: boolean },
+  y: { clampedLow?: boolean; clampedHigh?: boolean },
+): Float32Array {
+  const out = Float32Array.from(raw)
+  if (nx < 2 || ny < 2) return out
+  const cap = (i: number, j: number) => {
+    out[i] = Math.min(out[i] as number, raw[j] as number)
+  }
+  for (let iy = 0; iy < ny; iy++) {
+    if (x.clampedLow) cap(iy * nx, iy * nx + 1)
+    if (x.clampedHigh) cap(iy * nx + nx - 1, iy * nx + nx - 2)
+  }
+  for (let ix = 0; ix < nx; ix++) {
+    if (y.clampedLow) cap(ix, nx + ix)
+    if (y.clampedHigh) cap((ny - 1) * nx + ix, (ny - 2) * nx + ix)
+  }
+  return out
 }

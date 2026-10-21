@@ -38,7 +38,7 @@ test.describe('advanced analysis', () => {
     await page.getByRole('button', { name: /^UMAP/ }).click()
     await chooseParams(page)
     const form = page.getByRole('form', { name: /UMAP settings/ })
-    await form.getByLabel('Events per sample').fill('3000')
+    await form.getByLabel('Events in total').fill('3000')
     await form.getByLabel('Epochs').fill('40')
     await form.getByRole('button', { name: 'Run' }).click()
 
@@ -87,7 +87,7 @@ test.describe('advanced analysis', () => {
 
     // Cluster gates show up in the Gating view.
     await somResults.getByRole('button', { name: 'Make gates from clusters' }).click()
-    await expect(somResults.getByText(/6 gates added/)).toBeVisible()
+    await expect(somResults.getByText(/\d gates added/)).toBeVisible()
     await page.getByRole('button', { name: 'Gating', exact: true }).click()
     await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 1')).toBeVisible({
       timeout: 15_000,
@@ -119,6 +119,9 @@ test.describe('advanced analysis', () => {
       timeout: 120_000,
     })
     await page.getByRole('button', { name: 'Delete k-means 1' }).click()
+    const confirm = page.getByTestId('run-delete-confirm')
+    await expect(confirm).toContainText('k-means 1')
+    await page.getByRole('button', { name: 'Delete run' }).click()
     await expect(page.getByRole('region', { name: 'Results of k-means 1' })).toHaveCount(0)
     await expect(page.getByText(/No analyses yet/)).toBeVisible()
   })

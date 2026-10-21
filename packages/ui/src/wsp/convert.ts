@@ -66,8 +66,54 @@ const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort()
 /** FlowJo's catch-all group; every sample is in it, so it never decides where a sample goes. */
 const isAll = (name: string) => /^all samples$/i.test(name.trim())
 
+/**
+ * The FlowJo group a sample goes to. FlowState keeps one group per sample, so of the groups it is
+ * in (besides All Samples) the one owning most of its gates wins; else the first one.
+ */
 export function groupNameOf(s: ImportedSample): string | null {
-  return s.groups.find((g) => !isAll(g)) ?? null
+  const mine = s.groups.filter((g) => !isAll(g))
+  const owned = new Map<string, number>()
+  for (const g of s.gates)
+    if (g.owning_group && mine.includes(g.owning_group))
+      owned.set(g.owning_group, (owned.get(g.owning_group) ?? 0) + 1)
+  const best = [...owned].sort((a, b) => b[1] - a[1])[0]
+  return best?.[0] ?? mine[0] ?? null
+}
+
+/** FlowJo groups of a sample that it will not be in after the import (it can be in one group). */
+export function droppedGroups(s: ImportedSample): string[] {
+  const kept = groupNameOf(s)
+  return s.groups.filter((g) => g !== kept && !(kept === null && isAll(g)))
+}
+
+/** Tag that keeps every FlowJo group a sample was in. */
+export const FLOWJO_GROUPS_TAG = 'FlowJo groups'
+
+const kw = (k: Record<string, string>, key: string) => {
+  const hit = Object.keys(k).find((x) => x.toUpperCase() === key)
+  return hit === undefined ? undefined : k[hit]?.trim()
+}
+
+/**
+ * Signs that a mapped FCS file is not the file the workspace sample was analysed on: a different
+ * event count ($TOT), file name ($FIL), acquisition date ($DATE) or start time ($BTIM).
+ */
+export function identityMismatch(p: Pair, sample: SampleDoc | undefined): string[] {
+  if (!sample) return []
+  const out: string[] = []
+  const wsTot = p.imported.expected_total ?? Number(kw(p.imported.keywords, '$TOT') ?? Number.NaN)
+  const fcsTot = Number(kw(sample.keywords, '$TOT') ?? sample.nEvents)
+  if (Number.isFinite(wsTot) && Number.isFinite(fcsTot) && wsTot !== fcsTot)
+    out.push(
+      `${fcsTot.toLocaleString()} events in the FCS file, ${wsTot.toLocaleString()} in the workspace`,
+    )
+  const norm = (k: string, v: string) => (k === '$FIL' ? base(v) : v.toUpperCase())
+  for (const k of ['$FIL', '$DATE', '$BTIM']) {
+    const a = kw(sample.keywords, k)
+    const b = kw(p.imported.keywords, k)
+    if (a && b && norm(k, a) !== norm(k, b)) out.push(`${k} ${a} here, ${b} in the workspace`)
+  }
+  return out
 }
 
 /** A FlowJo count: 0 is a real count; absent or negative (FlowJo's -1) means unknown. */
@@ -197,6 +243,21 @@ export function planImport(
   for (const p of pairs) {
     const gid = targetGroup(p)
     byGroup.set(gid, [...(byGroup.get(gid) ?? []), p])
+  }
+  for (const p of pairs) {
+    if (template) continue
+    const lost = droppedGroups(p.imported)
+    if (lost.length === 0) continue
+    const kept = groupNames.get(targetGroup(p)) ?? ''
+    commands.push({
+      type: 'setSampleTag',
+      id: p.docSampleId,
+      key: FLOWJO_GROUPS_TAG,
+      value: p.imported.groups.join(', '),
+    })
+    notes.push(
+      `Sample "${sampleName(p)}" is in FlowJo groups ${p.imported.groups.join(', ')}. A sample is in one group in FlowState: it is in "${kept}"; ${lost.join(', ')} ${lost.length === 1 ? 'is' : 'are'} kept as the tag "${FLOWJO_GROUPS_TAG}".`,
+    )
   }
   for (const [gid, members] of byGroup) {
     const moving = members.filter((m) => doc.samples[m.docSampleId]?.groupId !== gid)
@@ -491,7 +552,7 @@ export interface VerifyRow {
   note?: string
 }
 
-/** Pass when the counts are identical, or within 0.01% of FlowJo's count. */
+/** Exact when identical; 'within' a nonzero difference of at most 0.01% (still a difference). */
 export function compareCounts(
   flowjo: number | null,
   flowstate: number,

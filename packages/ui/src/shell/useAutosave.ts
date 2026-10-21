@@ -1,9 +1,11 @@
 import {
   autosaveFileKey,
+  clearPendingAutosave,
   getStored,
   loadAutosave,
   putStored,
   saveAutosave,
+  stashPendingAutosave,
   useWorkspace,
 } from '@flowstate/state'
 import { useEffect, useRef } from 'react'
@@ -62,16 +64,43 @@ export function useAutosave(): void {
       restored.current = true
       if (live) restoredDone()
     })()
+    let pending = false
+    let lastWrite = 0
+    const write = () => {
+      clearTimeout(timer)
+      timer = undefined
+      pending = false
+      lastWrite = Date.now()
+      const doc = useWorkspace.getState().doc
+      const meta = fileMeta()
+      void saveAutosave(doc, meta.path)
+        .then(() => {
+          if (!pending) clearPendingAutosave(doc.id)
+        })
+        .catch(() => undefined)
+      void putStored(autosaveFileKey(doc.id), meta).catch(() => undefined)
+    }
+    // Write at once after a quiet spell, otherwise at most once per autosave interval (drags and
+    // typing coalesce), so the window in which an edit exists only in memory stays short.
     const schedule = () => {
       if (!restored.current) return
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        const doc = useWorkspace.getState().doc
-        const meta = fileMeta()
-        void saveAutosave(doc, meta.path).catch(() => undefined)
-        void putStored(autosaveFileKey(doc.id), meta).catch(() => undefined)
-      }, settings().autosaveMs)
+      pending = true
+      const wait = settings().autosaveMs - (Date.now() - lastWrite)
+      if (wait <= 0) write()
+      else if (timer === undefined) timer = setTimeout(write, wait)
     }
+    // Leaving the page with an unwritten edit: keep a synchronous copy, then try the normal save.
+    const flush = () => {
+      if (!pending || !restored.current) return
+      stashPendingAutosave(useWorkspace.getState().doc)
+      write()
+    }
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', onHide)
     const offDoc = useWorkspace.subscribe((s, prev) => {
       if (s.doc !== prev.doc) schedule()
     })
@@ -82,6 +111,9 @@ export function useAutosave(): void {
       offDoc()
       offFile()
       clearTimeout(timer)
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', onHide)
     }
   }, [])
 }

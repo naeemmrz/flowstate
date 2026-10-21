@@ -77,6 +77,8 @@ export function rangeBetween(order: string[], a: string, b: string): string[] {
 }
 
 export const isFcsName = (n: string) => /\.(fcs|lmd)$/i.test(n)
+/** FlowJo workspace or Gating-ML document (opened in the workspace import, not as FCS). */
+export const isWorkspaceName = (n: string) => /\.(wsp|xml)$/i.test(n)
 
 /** Union of keyword names across samples, for the column picker (stable order, $-keywords first). */
 export function keywordNames(samples: SampleDoc[]): string[] {
@@ -134,4 +136,38 @@ export function keywordPickerSections(
     { label: 'Keywords', names: rest.filter((n) => !isParamKeyword(n)).sort(byName) },
     { label: 'Parameter keywords ($PnX)', names: rest.filter(isParamKeyword).sort(byName) },
   ].filter((s) => s.names.length > 0)
+}
+
+/** Friendly names for common FCS keywords (the raw keyword stays in the tooltip). */
+const KEYWORD_LABELS: Record<string, string> = {
+  $DATE: 'Date',
+  $CYT: 'Cytometer',
+  $CYTSN: 'Cytometer serial',
+  $BTIM: 'Start time',
+  $ETIM: 'End time',
+  $TOT: 'Events',
+  $PAR: 'Parameters',
+  $SRC: 'Source',
+  $FIL: 'File',
+  $OP: 'Operator',
+  $INST: 'Institution',
+  $SMNO: 'Specimen',
+  $PROJ: 'Project',
+  $COM: 'Comment',
+  $CELLS: 'Cells',
+  $VOL: 'Volume',
+  'TUBE NAME': 'Tube name',
+  'EXPERIMENT NAME': 'Experiment name',
+}
+export const keywordLabel = (k: string): string => KEYWORD_LABELS[k.toUpperCase()] ?? k
+
+/** The default group is stored as "All Samples" in older documents; shown in sentence case. */
+export const groupLabel = (name: string): string => (name === 'All Samples' ? 'All samples' : name)
+
+/** 1st, 2nd, 3rd, 4th, 11th, 21st … */
+export function ordinal(n: number): string {
+  const t = n % 100
+  const u = n % 10
+  const suf = t >= 11 && t <= 13 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'
+  return `${n.toLocaleString()}${suf}`
 }

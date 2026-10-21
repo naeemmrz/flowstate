@@ -20,6 +20,9 @@ import {
   qcFormAtom,
 } from './state'
 
+const ROBUST_Z_HINT =
+  'Bins further than this many robust standard deviations (median absolute deviation) from the median are flagged. Lower flags more.'
+
 function Num(props: {
   label: string
   value: number
@@ -27,8 +30,12 @@ function Num(props: {
   step?: number
   min?: number
   error?: string | undefined
+  /** One-line explanation under the field. */
+  hint?: string
 }) {
   const id = useId()
+  const hintId = `${id}-hint`
+  const described = [props.error ? id : '', props.hint ? hintId : ''].filter(Boolean).join(' ')
   return (
     <>
       <label className="fsq-field">
@@ -40,10 +47,15 @@ function Num(props: {
           step={props.step ?? 1}
           min={props.min}
           aria-invalid={props.error ? true : undefined}
-          aria-describedby={props.error ? id : undefined}
+          aria-describedby={described || undefined}
           onChange={(e) => props.onChange(e.target.valueAsNumber)}
         />
       </label>
+      {props.hint && (
+        <p id={hintId} className="fsx-hint fsq-field-hint">
+          {props.hint}
+        </p>
+      )}
       <FieldError id={id} text={props.error} />
     </>
   )
@@ -74,6 +86,8 @@ function Check(props: { label: string; checked: boolean; onChange: (v: boolean) 
 export function QcInspector() {
   const tab = useQcTab()
   const section = useAtomValue(cytofSectionAtom)
+  const empty = useWorkspace((s) => s.doc.sampleOrder.length === 0)
+  if (empty) return null
   if (tab === 'qc') return <QcSettings />
   if (section === 'bead') return <BeadSettings />
   if (section === 'debarcode') return <DebarcodeSettings />
@@ -86,7 +100,7 @@ function QcSettings() {
   const err = validateQcForm(f)
   return (
     <div className="fsq-form">
-      <h4 className="fsx-h">QC checks</h4>
+      <h3 className="fsx-h">QC checks</h3>
       <FieldError text={err['']} />
       <Check label="Flow rate" checked={f.flowRate} onChange={(v) => set('flowRate', v)} />
       <Check label="Signal drift" checked={f.signal} onChange={(v) => set('signal', v)} />
@@ -96,7 +110,7 @@ function QcSettings() {
         checked={f.doublet}
         onChange={(v) => set('doublet', v)}
       />
-      <h4 className="fsx-h">Flow rate</h4>
+      <h3 className="fsx-h">Flow rate</h3>
       <Num
         label="Events per bin"
         value={f.binEvents}
@@ -107,6 +121,7 @@ function QcSettings() {
       />
       <Num
         label="Robust z threshold"
+        hint={ROBUST_Z_HINT}
         value={f.flowK}
         error={err.flowK}
         min={1}
@@ -121,7 +136,7 @@ function QcSettings() {
         step={0.05}
         onChange={(v) => set('flowMinRelDev', v)}
       />
-      <h4 className="fsx-h">Signal drift</h4>
+      <h3 className="fsx-h">Signal drift</h3>
       <Num
         label="Events per bin"
         value={f.signalBinEvents}
@@ -132,13 +147,14 @@ function QcSettings() {
       />
       <Num
         label="Robust z threshold"
+        hint={ROBUST_Z_HINT}
         value={f.signalK}
         error={err.signalK}
         min={1}
         step={0.5}
         onChange={(v) => set('signalK', v)}
       />
-      <h4 className="fsx-h">Margins and doublets</h4>
+      <h3 className="fsx-h">Margins and doublets</h3>
       <Check
         label="Saturated high events"
         checked={f.marginHigh}
@@ -162,7 +178,7 @@ function QcSettings() {
         step={0.5}
         onChange={(v) => set('doubletK', v)}
       />
-      <button type="button" className="fsx-btn fsx-btn-ghost" onClick={() => setF(DEFAULT_QC_FORM)}>
+      <button type="button" className="fsx-btn fsq-reset" onClick={() => setF(DEFAULT_QC_FORM)}>
         Reset to defaults
       </button>
       <p className="fsx-hint">
@@ -177,7 +193,7 @@ function BeadSettings() {
   const err = validateBeadForm(f)
   return (
     <div className="fsq-form">
-      <h4 className="fsx-h">Bead normalisation</h4>
+      <h3 className="fsx-h">Bead normalisation</h3>
       <label className="fsq-field fsq-col">
         <span>Bead channels</span>
         <input
@@ -230,7 +246,7 @@ function DebarcodeSettings() {
     })
   return (
     <div className="fsq-form">
-      <h4 className="fsx-h">Barcode key</h4>
+      <h3 className="fsx-h">Barcode key</h3>
       <label className="fsq-field">
         <span>Key</span>
         <select
@@ -305,7 +321,7 @@ function DebarcodeSettings() {
           onChange={(v) => setF({ ...f, mahal: v })}
         />
       )}
-      <h4 className="fsx-h">Barcode channels ({f.channels.length} selected, in key order)</h4>
+      <h3 className="fsx-h">Barcode channels ({f.channels.length} selected, in key order)</h3>
       <FieldError text={err.csv ?? err.channels} />
       <fieldset className="fsq-channels">
         <legend className="fsx-hint">Barcode channels</legend>
@@ -336,7 +352,7 @@ function GaussSettings() {
   }
   return (
     <div className="fsq-form">
-      <h4 className="fsx-h">Gaussian parameter filter</h4>
+      <h3 className="fsx-h">Gaussian parameter filter</h3>
       <Check
         label="Automatic bounds (median ± n×MAD)"
         checked={f.auto}

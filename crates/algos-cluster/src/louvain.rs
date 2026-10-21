@@ -211,7 +211,8 @@ pub fn louvain(
     let mut cur = g.clone();
     let mut node2comm: Vec<u32> = (0..g.n as u32).collect();
     for level in 0..64 {
-        tick(progress, (level as f32 / 64.0).min(0.99))?;
+        // the first level does most of the work
+        tick(progress, (1.0 - 0.4f32.powi(level)).min(0.99))?;
         let mut order: Vec<usize> = (0..cur.n).collect();
         order.shuffle(&mut r);
         let (comm, moved) = local_move(&cur, gamma, &order);

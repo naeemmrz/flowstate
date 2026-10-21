@@ -329,3 +329,106 @@ fn compensated_export_drops_spillover_and_is_not_compensated_again() {
     assert!(r["spillover"].is_object());
     assert!(r["keywords"].get("FLOWSTATE_COMPENSATED").is_none());
 }
+
+#[test]
+fn streamed_load_matches_whole_file_load() {
+    let bytes = fixture("fortessa_fcs30.fcs");
+    let mut s = Session::new();
+    let (whole, _) = call(&mut s, "load_fcs", json!({"name":"a"}), &bytes);
+    let (b, _) = call(
+        &mut s,
+        "load_fcs_begin",
+        json!({"size": bytes.len()}),
+        &bytes[..bytes.len().min(65536)],
+    );
+    let token = b["token"].as_str().unwrap().to_string();
+    let (lo, hi) = (
+        b["data_begin"].as_u64().unwrap() as usize,
+        b["data_end"].as_u64().unwrap() as usize,
+    );
+    assert_eq!(b["n_events"], whole["n_events"]);
+    for c in bytes[lo..hi].chunks(100_003) {
+        call(&mut s, "load_fcs_chunk", json!({"token":token}), c);
+    }
+    let (streamed, _) = call(
+        &mut s,
+        "load_fcs_end",
+        json!({"token":token,"name":"a"}),
+        &[],
+    );
+    let strip = |mut v: Value| {
+        v.as_object_mut().unwrap().remove("id");
+        v
+    };
+    assert_eq!(strip(streamed.clone()), strip(whole.clone()));
+    // the token is gone; an incomplete stream is an error, not a short sample
+    assert!(
+        s.call("load_fcs_chunk", &json!({"token":token}).to_string(), &[])
+            .is_err()
+    );
+    let (b, _) = call(
+        &mut s,
+        "load_fcs_begin",
+        json!({"size": bytes.len()}),
+        &bytes,
+    );
+    let t2 = b["token"].as_str().unwrap().to_string();
+    call(
+        &mut s,
+        "load_fcs_chunk",
+        json!({"token":t2}),
+        &bytes[lo..lo + 1000],
+    );
+    assert!(
+        s.call(
+            "load_fcs_end",
+            &json!({"token":t2,"name":"x"}).to_string(),
+            &[]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn compensated_columns_computed_on_demand_equal_the_full_matrix_product() {
+    let bytes = fixture("test_comp_example.fcs");
+    let ds = flowstate_fcs::read(&bytes).unwrap();
+    let sp = ds.spillover.clone().unwrap();
+    let spec = flowstate_compensation::CompSpec::new(sp.detectors.clone(), sp.values.clone());
+    let want = flowstate_compensation::apply(&ds.frame, &spec).unwrap();
+    let mut s = Session::new();
+    let (info, _) = call(&mut s, "load_fcs", json!({"name":"c"}), &bytes);
+    let id = info["id"].as_str().unwrap().to_string();
+    call(
+        &mut s,
+        "set_compensation",
+        json!({"sample":id,"comp":info["spillover"]}),
+        &[],
+    );
+    let fcs = call(
+        &mut s,
+        "export_events",
+        json!({"sample":id,"gates":[],"population":null,"format":"fcs","compensated":true}),
+        &[],
+    )
+    .1;
+    let back = flowstate_fcs::read(&fcs).unwrap();
+    for (idx, col) in &want {
+        let name = &ds.frame.columns()[*idx].meta.name;
+        let got = &back.frame.column_by_name(name).unwrap().data;
+        assert!(
+            got.iter().zip(col).all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{name}"
+        );
+    }
+    // a matrix naming a detector the sample lacks is refused up front
+    let bad = json!({"detectors":["nope"],"values":[1.0]});
+    let Err(e) = s.call(
+        "set_compensation",
+        &json!({"sample":id,"comp":bad}).to_string(),
+        &[],
+    ) else {
+        panic!("a matrix with an unknown detector was accepted")
+    };
+    assert!(e.to_string().contains("nope"), "{e}");
+}

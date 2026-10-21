@@ -24,22 +24,53 @@ import type { GateDoc } from '@flowstate/state'
 import { useAtom } from 'jotai'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type MouseEvent as RME,
   type PointerEvent as RP,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { type GateTool, labelOffsetsAtom } from './atoms'
-import { fmtPct, NAME_MAX } from './lib'
+import {
+  clampBodyDrag,
+  clampToView,
+  fmtPct,
+  intoViewOffset,
+  NAME_MAX,
+  outsideView,
+  viewIncluding,
+} from './lib'
 
 const MIN_DRAG_PX = 5
+/** Pick radius (px) of a handle pinned to the plot border. */
+const PIN_TOL = 9
+
+/** A draggable handle of the selected gate: where it is (px) and the scale-space point it moves. */
+interface GateHandle {
+  key: string
+  hit: Hit
+  at: Pt
+  /** Scale-space position of the handle (null: the ellipse rotation handle, which follows the pointer). */
+  val: Pt | null
+  round: boolean
+}
+
+const sameHit = (a: Hit, b: Hit) => JSON.stringify(a) === JSON.stringify(b)
 
 type Gesture =
-  | { kind: 'move'; gateId: string; hit: Hit; start: Shape; from: Pt; key: string }
+  /** `anchor`: scale-space position of the grabbed handle, so the drag can be clamped near the plot. */
+  | {
+      kind: 'move'
+      gateId: string
+      hit: Hit
+      start: Shape
+      from: Pt
+      anchor: Pt | null
+      key: string
+    }
   | {
       kind: 'quad'
       ids: string[]
@@ -79,6 +110,12 @@ export interface GateLayerProps {
   onContextMenu: (id: string | null, clientX: number, clientY: number) => void
   /** Polygon that wraps the population around a scale-space point, or `null` when there is none. */
   magnetic: (at: Pt) => Extract<Shape, { kind: 'polygon' }> | null
+  /** Change the plot's visible window (to reveal a gate outside it); y is null on histograms. */
+  onShowRange?: (x: [number, number], y: [number, number] | null) => void
+  /** Test id of the hit area (only the active plot of a grid uses the default). */
+  testId?: string
+  /** Accessible name of the focusable plot surface, e.g. "Plot: FSC-A vs SSC-A". */
+  label?: string
 }
 
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
@@ -99,6 +136,7 @@ export function GateLayer(props: GateLayerProps) {
   const [hoverCursor, setHoverCursor] = useState('default')
   const [magnet, setMagnet] = useState<Extract<Shape, { kind: 'polygon' }> | null>(null)
   const magnetRaf = useRef(0)
+  const clipId = `fs-gclip-${useId().replace(/[^\w-]/g, '')}`
 
   const { onEdit } = props
   const flush = () => {
@@ -186,11 +224,125 @@ export function GateLayer(props: GateLayerProps) {
     for (const [qid, list] of quads) {
       const s = list[0] ? quadSplit(list[0].shape) : null
       if (!s) continue
+      // A split point outside the plot is grabbed by its pinned handle and jumps to the pointer.
+      const c = m.toPx([s.x, s.y])
+      const pc = pin(c)
+      if (isPinned(c, pc) && Math.hypot(px - pc[0], py - pc[1]) <= PIN_TOL)
+        return { qid, list, part: 'center' as const, split: s, pinned: true }
       const part = hitTestQuad(s, m, px, py)
-      if (part) return { qid, list, part, split: s }
+      if (part) return { qid, list, part, split: s, pinned: false }
     }
     return null
   }
+
+  // ---------- handles outside the plot ----------
+  const { box } = m
+  /** Pixel position clamped to the plot border (huge values are kept finite first). */
+  const pin = (p: Pt): Pt => {
+    const f = (v: number, lo: number, hi: number) =>
+      Number.isNaN(v) ? lo : Math.min(hi, Math.max(lo, v))
+    return [f(p[0], box.x, box.x + box.w), f(p[1], box.y, box.y + box.h)]
+  }
+  const isPinned = (p: Pt, q: Pt) => Math.abs(p[0] - q[0]) > 0.5 || Math.abs(p[1] - q[1]) > 0.5
+  const handlesOf = (g: GateDoc): GateHandle[] => {
+    const s = g.shape
+    switch (s.kind) {
+      case 'rect': {
+        const r = resolveRect(s, m)
+        const L = m.px(r.x0)
+        const R = m.px(r.x1)
+        const T = m.py(r.y1)
+        const B = m.py(r.y0)
+        // Side handles sit at the middle of the visible part of the side.
+        const [cx, cy] = [
+          (pin([L, T])[0] + pin([R, B])[0]) / 2,
+          (pin([L, T])[1] + pin([R, B])[1]) / 2,
+        ]
+        const out: GateHandle[] = []
+        const add = (key: string, hit: Hit, at: Pt, val: Pt, ok: boolean) => {
+          if (ok) out.push({ key, hit, at, val, round: false })
+        }
+        const { open } = r
+        add('ul', { part: 'corner', which: 'ul' }, [L, T], [r.x0, r.y1], !open.w && !open.n)
+        add('ur', { part: 'corner', which: 'ur' }, [R, T], [r.x1, r.y1], !open.e && !open.n)
+        add('lr', { part: 'corner', which: 'lr' }, [R, B], [r.x1, r.y0], !open.e && !open.s)
+        add('ll', { part: 'corner', which: 'll' }, [L, B], [r.x0, r.y0], !open.w && !open.s)
+        add('n', { part: 'side', which: 'n' }, [cx, T], [m.vx(cx), r.y1], !open.n)
+        add('e', { part: 'side', which: 'e' }, [R, cy], [r.x1, m.vy(cy)], !open.e)
+        add('s', { part: 'side', which: 's' }, [cx, B], [m.vx(cx), r.y0], !open.s)
+        add('w', { part: 'side', which: 'w' }, [L, cy], [r.x0, m.vy(cy)], !open.w)
+        return out
+      }
+      case 'range': {
+        const mid = box.y + box.h / 2
+        return (['lo', 'hi'] as const).flatMap((which, i) => {
+          const v = s.x[i]
+          if (v === null || v === undefined) return []
+          return [
+            {
+              key: which,
+              hit: { part: 'bound', which },
+              at: [m.px(v), mid],
+              val: [v, m.vy(mid)],
+              round: false,
+            },
+          ]
+        })
+      }
+      case 'polygon':
+        return s.points.map((p, i) => ({
+          key: `v${i}`,
+          hit: { part: 'vertex', index: i },
+          at: m.toPx(p),
+          val: p,
+          round: true,
+        }))
+      case 'ellipse': {
+        const hd = ellipseHandles(s, m)
+        return [
+          ...(['a+', 'a-', 'b+', 'b-'] as const).map((k) => ({
+            key: k,
+            hit: { part: 'handle', which: k } as Hit,
+            at: m.toPx(hd[k]),
+            val: hd[k],
+            round: false,
+          })),
+          {
+            key: 'rot',
+            hit: { part: 'handle', which: 'rot' },
+            at: hd.rotPx,
+            val: null,
+            round: true,
+          },
+        ]
+      }
+      case 'boolean':
+        return []
+    }
+  }
+  /** Pinned (off-plot) handle of the selected gate under the pointer. */
+  const pickPinned = (px: number, py: number) => {
+    const g = plain.find((x) => x.id === selectedId)
+    if (!g) return null
+    for (const h of handlesOf(g)) {
+      const q = pin(h.at)
+      if (isPinned(h.at, q) && Math.hypot(px - q[0], py - q[1]) <= PIN_TOL) return { gate: g, h }
+    }
+    return null
+  }
+  /** Updates moving every rect of a quadrant group to a new split point. */
+  const quadUpdates = (ids: string[], xs: number, ys: number) =>
+    ids.flatMap((id) => {
+      const gd = gates.find((x) => x.id === id)
+      if (gd?.shape.kind !== 'rect') return []
+      const s = gd.shape
+      const shape: Shape = {
+        kind: 'rect',
+        x: [s.x[0] === null ? null : xs, s.x[1] === null ? null : xs],
+        y: [s.y[0] === null ? null : ys, s.y[1] === null ? null : ys],
+      }
+      return [{ id, shape }]
+    })
 
   const onPointerDown = (e: RP) => {
     if (e.button !== 0) return
@@ -198,6 +350,22 @@ export function GateLayer(props: GateLayerProps) {
     const val = m.toVal([px, py])
     const target = e.currentTarget
     if (tool === 'select') {
+      const pinned = pickPinned(px, py)
+      if (pinned) {
+        // An off-plot handle jumps to the pointer, so it comes back in with the first movement.
+        const { gate, h } = pinned
+        target.setPointerCapture(e.pointerId)
+        gesture.current = {
+          kind: 'move',
+          gateId: gate.id,
+          hit: h.hit,
+          start: gate.shape,
+          from: h.val ?? val,
+          anchor: h.val,
+          key: `gate-${gate.id}-${Date.now()}`,
+        }
+        return
+      }
       const q = pickQuad(px, py)
       if (q) {
         target.setPointerCapture(e.pointerId)
@@ -207,7 +375,7 @@ export function GateLayer(props: GateLayerProps) {
           ids: q.list.map((g) => g.id),
           part: q.part,
           start: q.split,
-          from: val,
+          from: q.pinned ? [q.split.x, q.split.y] : val,
           key: `quad-${q.qid}-${Date.now()}`,
         }
         return
@@ -222,6 +390,7 @@ export function GateLayer(props: GateLayerProps) {
       const key = `gate-${gate.id}-${Date.now()}`
       let start = gate.shape
       let h = hit
+      let anchor: Pt | null = handlesOf(gate).find((x) => sameHit(x.hit, hit))?.val ?? null
       if (gate.shape.kind === 'polygon') {
         if (hit.part === 'vertex' && e.altKey) {
           const next = removeVertex(gate.shape, hit.index)
@@ -233,13 +402,14 @@ export function GateLayer(props: GateLayerProps) {
           const a = at(pts, hit.index)
           const b = at(pts, (hit.index + 1) % pts.length)
           const proj = distToSegment([px, py], a, b).at
-          start = insertVertex(gate.shape, hit.index, m.toVal(proj))
+          anchor = m.toVal(proj)
+          start = insertVertex(gate.shape, hit.index, anchor)
           props.onEdit([{ id: gate.id, shape: start }], key)
           h = { part: 'vertex', index: hit.index + 1 }
         }
       }
       target.setPointerCapture(e.pointerId)
-      gesture.current = { kind: 'move', gateId: gate.id, hit: h, start, from: val, key }
+      gesture.current = { kind: 'move', gateId: gate.id, hit: h, start, from: val, anchor, key }
       return
     }
     if (tool === 'magnetic' || tool === 'quadrant') {
@@ -277,6 +447,7 @@ export function GateLayer(props: GateLayerProps) {
         magnetRaf.current = requestAnimationFrame(() => setMagnet(P.current.magnetic(val)))
       }
       if (tool === 'select') {
+        if (pickPinned(px, py)) return setHoverCursor('pointer')
         const q = pickQuad(px, py)
         if (q)
           return setHoverCursor(
@@ -298,24 +469,25 @@ export function GateLayer(props: GateLayerProps) {
       return
     }
     if (g.kind === 'move') {
-      schedule([{ id: g.gateId, shape: dragShape(g.start, g.hit, g.from, val) }], g.key)
+      // Handles stop a little past the plot edge and a dragged body keeps a part inside, so a gate
+      // can't be lost off the plot by dragging.
+      let to = val
+      if (g.hit.part === 'body') to = clampBodyDrag(g.start, g.from, val, m.xr, m.yr)
+      else if (g.anchor) {
+        const off: Pt = [g.anchor[0] - g.from[0], g.anchor[1] - g.from[1]]
+        const c = clampToView([val[0] + off[0], val[1] + off[1]], m.xr, m.yr)
+        to = [c[0] - off[0], c[1] - off[1]]
+      }
+      schedule([{ id: g.gateId, shape: dragShape(g.start, g.hit, g.from, to) }], g.key)
     } else if (g.kind === 'quad') {
-      const dx = val[0] - g.from[0]
-      const dy = val[1] - g.from[1]
-      const xs = g.part === 'hline' ? g.start.x : g.start.x + dx
-      const ys = g.part === 'vline' ? g.start.y : g.start.y + dy
-      const updates = g.ids.flatMap((id) => {
-        const gd = gates.find((x) => x.id === id)
-        if (gd?.shape.kind !== 'rect') return []
-        const s = gd.shape
-        const shape: Shape = {
-          kind: 'rect',
-          x: [s.x[0] === null ? null : xs, s.x[1] === null ? null : xs],
-          y: [s.y[0] === null ? null : ys, s.y[1] === null ? null : ys],
-        }
-        return [{ id, shape }]
-      })
-      schedule(updates, g.key)
+      const c = clampToView(
+        [g.start.x + val[0] - g.from[0], g.start.y + val[1] - g.from[1]],
+        m.xr,
+        m.yr,
+      )
+      const xs = g.part === 'hline' ? g.start.x : c[0]
+      const ys = g.part === 'vline' ? g.start.y : c[1]
+      schedule(quadUpdates(g.ids, xs, ys), g.key)
     } else if (g.kind === 'draw') {
       setDraw({ tool: g.tool, p0: g.p0, p1: val })
     } else if (g.kind === 'label') {
@@ -360,6 +532,46 @@ export function GateLayer(props: GateLayerProps) {
             : rangeFromDrag(g.p0, p1)
       props.onCreate(shape, e.shiftKey)
     }
+  }
+
+  // Keyboard: Enter makes a default gate in the middle of the view; arrows move the selected gate.
+  const onKeyDown = (e: ReactKeyboardEvent<SVGRectElement>) => {
+    if (e.key === 'Enter' && (tool === 'rect' || tool === 'ellipse' || tool === 'range')) {
+      if (props.histogram && tool !== 'range') return
+      e.preventDefault()
+      const p0 = m.toVal([box.x + box.w / 3, box.y + (box.h * 2) / 3])
+      const p1 = m.toVal([box.x + (box.w * 2) / 3, box.y + box.h / 3])
+      const shape =
+        tool === 'rect'
+          ? rectFromDrag(p0, p1)
+          : tool === 'ellipse'
+            ? ellipseFromDrag(p0, p1)
+            : rangeFromDrag(p0, p1)
+      props.onCreate(shape, false)
+      return
+    }
+    const dir: Record<string, Pt> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    }
+    const d = dir[e.key]
+    if (!d || tool !== 'select' || !selectedId || e.altKey || e.metaKey || e.ctrlKey) return
+    const g = gates.find((x) => x.id === selectedId)
+    if (!g || g.shape.kind === 'boolean') return
+    e.preventDefault()
+    const step = e.shiftKey ? 20 : 2
+    const c: Pt = [box.x + box.w / 2, box.y + box.h / 2]
+    const from = m.toVal(c)
+    const to = m.toVal([c[0] + d[0] * step, c[1] + d[1] * step])
+    const delta: Pt = [to[0] - from[0], props.histogram ? 0 : to[1] - from[1]]
+    const key = `nudge-${g.id}`
+    const qs = quadSplit(g.shape)
+    if (g.quadId && qs) {
+      const ids = gates.filter((x) => x.quadId === g.quadId).map((x) => x.id)
+      onEdit(quadUpdates(ids, qs.x + delta[0], qs.y + delta[1]), key)
+    } else onEdit([{ id: g.id, shape: dragShape(g.shape, { part: 'body' }, [0, 0], delta) }], key)
   }
 
   const onContextMenu = (e: RME) => {
@@ -442,16 +654,40 @@ export function GateLayer(props: GateLayerProps) {
     fillOpacity: selected(g) ? 0.14 : 0.07,
     className: 'fs-g-gate',
   })
-  const handle = (key: string, x: number, y: number, round = false) =>
-    round ? (
-      <circle key={key} cx={x} cy={y} r={4.5} className="fs-g-handle" />
+  /** Outlines are clipped to the plot; handles are not (off-plot ones are pinned to the border). */
+  const clip = `url(#${clipId})`
+  const handle = (key: string, at: Pt, round = false) => {
+    const p = pin(at)
+    const off = isPinned(at, p)
+    const cls = off ? 'fs-g-handle fs-g-handle-off' : 'fs-g-handle'
+    const tid = off ? 'offplot-handle' : undefined
+    const shape = round ? (
+      <circle cx={p[0]} cy={p[1]} r={4.5} className={cls} data-testid={tid} />
     ) : (
-      <rect key={key} x={x - 4} y={y - 4} width={8} height={8} className="fs-g-handle" />
+      <rect x={p[0] - 4} y={p[1] - 4} width={8} height={8} className={cls} data-testid={tid} />
     )
+    if (!off) return <g key={key}>{shape}</g>
+    // Arrow just outside the border, pointing to where the handle really is.
+    const dx = Number.isFinite(at[0]) ? at[0] - p[0] : Math.sign(at[0])
+    const dy = Number.isFinite(at[1]) ? at[1] - p[1] : Math.sign(at[1])
+    const len = Math.hypot(dx, dy) || 1
+    const [ux, uy] = [dx / len, dy / len]
+    const tip: Pt = [p[0] + ux * 15, p[1] + uy * 15]
+    const base: Pt = [p[0] + ux * 8, p[1] + uy * 8]
+    const arrow = `M${tip.join(',')}L${base[0] - uy * 4},${base[1] + ux * 4}L${base[0] + uy * 4},${base[1] - ux * 4}Z`
+    return (
+      <g key={key}>
+        <path d={arrow} className="fs-g-offarrow" />
+        {shape}
+      </g>
+    )
+  }
 
   const drawGate = (g: GateDoc) => {
     const s = g.shape
     const sel = selected(g)
+    const hs = sel ? handlesOf(g).map((h) => handle(h.key, h.at, h.round)) : null
+    const lbl = offView.has(g.id) ? null : label(g, labelAnchor(s, m))
     switch (s.kind) {
       case 'rect': {
         const r = resolveRect(s, m)
@@ -459,20 +695,6 @@ export function GateLayer(props: GateLayerProps) {
         const R = m.px(r.x1)
         const T = m.py(r.y1)
         const B = m.py(r.y0)
-        const hs: ReactNode[] = []
-        if (sel) {
-          const cs: [string, number, number, boolean][] = [
-            ['ul', L, T, !r.open.w && !r.open.n],
-            ['ur', R, T, !r.open.e && !r.open.n],
-            ['lr', R, B, !r.open.e && !r.open.s],
-            ['ll', L, B, !r.open.w && !r.open.s],
-            ['n', (L + R) / 2, T, !r.open.n],
-            ['e', R, (T + B) / 2, !r.open.e],
-            ['s', (L + R) / 2, B, !r.open.s],
-            ['w', L, (T + B) / 2, !r.open.w],
-          ]
-          for (const [k, x, y, ok] of cs) if (ok) hs.push(handle(k, x, y))
-        }
         return (
           <g key={g.id}>
             <rect
@@ -480,10 +702,11 @@ export function GateLayer(props: GateLayerProps) {
               y={Math.min(T, B)}
               width={Math.abs(R - L)}
               height={Math.abs(B - T)}
+              clipPath={clip}
               {...common(g)}
             />
             {hs}
-            {label(g, labelAnchor(s, m))}
+            {lbl}
           </g>
         )
       }
@@ -493,33 +716,34 @@ export function GateLayer(props: GateLayerProps) {
         const { y, h } = m.box
         return (
           <g key={g.id}>
-            <rect
-              x={Math.min(a, b)}
-              y={y}
-              width={Math.abs(b - a)}
-              height={h}
-              {...common(g)}
-              fillOpacity={sel ? 0.16 : 0.09}
-            />
-            <line
-              x1={a}
-              x2={a}
-              y1={y}
-              y2={y + h}
-              stroke={stroke(g)}
-              strokeWidth={sel ? 2.4 : 1.6}
-            />
-            <line
-              x1={b}
-              x2={b}
-              y1={y}
-              y2={y + h}
-              stroke={stroke(g)}
-              strokeWidth={sel ? 2.4 : 1.6}
-            />
-            {sel && s.x[0] !== null && handle('lo', a, y + h / 2)}
-            {sel && s.x[1] !== null && handle('hi', b, y + h / 2)}
-            {label(g, labelAnchor(s, m))}
+            <g clipPath={clip}>
+              <rect
+                x={Math.min(a, b)}
+                y={y}
+                width={Math.abs(b - a)}
+                height={h}
+                {...common(g)}
+                fillOpacity={sel ? 0.16 : 0.09}
+              />
+              <line
+                x1={a}
+                x2={a}
+                y1={y}
+                y2={y + h}
+                stroke={stroke(g)}
+                strokeWidth={sel ? 2.4 : 1.6}
+              />
+              <line
+                x1={b}
+                x2={b}
+                y1={y}
+                y2={y + h}
+                stroke={stroke(g)}
+                strokeWidth={sel ? 2.4 : 1.6}
+              />
+            </g>
+            {hs}
+            {lbl}
           </g>
         )
       }
@@ -527,9 +751,13 @@ export function GateLayer(props: GateLayerProps) {
         const pts = s.points.map((p) => m.toPx(p))
         return (
           <g key={g.id}>
-            <polygon points={pts.map((p) => p.join(',')).join(' ')} {...common(g)} />
-            {sel && pts.map((p, i) => handle(`v${i}`, p[0], p[1], true))}
-            {label(g, labelAnchor(s, m))}
+            <polygon
+              points={pts.map((p) => p.join(',')).join(' ')}
+              clipPath={clip}
+              {...common(g)}
+            />
+            {hs}
+            {lbl}
           </g>
         )
       }
@@ -538,9 +766,9 @@ export function GateLayer(props: GateLayerProps) {
         const hd = ellipseHandles(s, m)
         return (
           <g key={g.id}>
-            <polygon points={pts.map((p) => p.join(',')).join(' ')} {...common(g)} />
-            {sel && (
-              <>
+            <g clipPath={clip}>
+              <polygon points={pts.map((p) => p.join(',')).join(' ')} {...common(g)} />
+              {sel && (
                 <line
                   x1={hd.rotFromPx[0]}
                   y1={hd.rotFromPx[1]}
@@ -548,14 +776,10 @@ export function GateLayer(props: GateLayerProps) {
                   y2={hd.rotPx[1]}
                   stroke={stroke(g)}
                 />
-                {(['a+', 'a-', 'b+', 'b-'] as const).map((k) => {
-                  const p = m.toPx(hd[k])
-                  return handle(k, p[0], p[1])
-                })}
-                {handle('rot', hd.rotPx[0], hd.rotPx[1], true)}
-              </>
-            )}
-            {label(g, labelAnchor(s, m))}
+              )}
+            </g>
+            {hs}
+            {lbl}
           </g>
         )
       }
@@ -572,14 +796,58 @@ export function GateLayer(props: GateLayerProps) {
     const { x, y, w, h } = m.box
     const sel = list.some((g) => g.id === selectedId)
     const col = list[0]?.color ?? 'var(--fs-accent)'
+    const c = pin([cx, cy])
     return (
       <g key={qid}>
-        <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
-        <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
-        <circle cx={cx} cy={cy} r={sel ? 5 : 3.5} className="fs-g-handle" />
-        {list.map((g) => label(g, labelAnchor(g.shape, m)))}
+        <g clipPath={clip}>
+          <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
+          <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
+        </g>
+        {isPinned([cx, cy], c) ? (
+          handle('c', [cx, cy], true)
+        ) : (
+          <circle cx={cx} cy={cy} r={sel ? 5 : 3.5} className="fs-g-handle" />
+        )}
+        {!offView.has(qid) && list.map((g) => label(g, labelAnchor(g.shape, m)))}
       </g>
     )
+  }
+
+  // Gates with nothing inside the window: listed in a corner chip that brings them back.
+  const offList: { id: string; name: string; ids: string[]; shape: Shape }[] = []
+  for (const g of plain)
+    if (outsideView(g.shape, m.xr, m.yr))
+      offList.push({ id: g.id, name: g.name, ids: [g.id], shape: g.shape })
+  for (const [qid, list] of quads) {
+    const s = list[0] ? quadSplit(list[0].shape) : null
+    const [x0, x1] = [Math.min(...m.xr), Math.max(...m.xr)]
+    const [y0, y1] = [Math.min(...m.yr), Math.max(...m.yr)]
+    if (s && (s.x < x0 || s.x > x1) && (s.y < y0 || s.y > y1))
+      offList.push({
+        id: qid,
+        name: 'Quadrant gate',
+        ids: list.map((g) => g.id),
+        shape: { kind: 'polygon', points: [[s.x, s.y]] },
+      })
+  }
+  const offView = new Set(offList.map((o) => o.id))
+  const bringIn = (o: (typeof offList)[number]) => {
+    const [dx, dy] = intoViewOffset(o.shape, m.xr, m.yr)
+    const key = `bring-${o.id}-${Date.now()}`
+    const first = gates.find((g) => g.id === o.ids[0])
+    if (!first) return
+    const qs = quadSplit(first.shape)
+    if (first.quadId && qs) onEdit(quadUpdates(o.ids, qs.x + dx, qs.y + dy), key)
+    else
+      onEdit(
+        [{ id: first.id, shape: dragShape(first.shape, { part: 'body' }, [0, 0], [dx, dy]) }],
+        key,
+      )
+    props.onSelect(first.id)
+  }
+  const showIt = (o: (typeof offList)[number]) => {
+    const r = viewIncluding(o.shape, m.xr, m.yr)
+    props.onShowRange?.(r.x, props.histogram ? null : r.y)
   }
 
   // Draft previews while drawing.
@@ -636,16 +904,26 @@ export function GateLayer(props: GateLayerProps) {
 
   return (
     <g>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven plot surface; gates are also reachable from the population tree and inspector */}
+      <defs>
+        <clipPath id={clipId}>
+          <rect x={m.box.x} y={m.box.y} width={m.box.w} height={m.box.h} />
+        </clipPath>
+      </defs>
+      {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: focusable plot surface with its own keys (Enter makes a gate, arrows move it) */}
       <rect
         ref={rectRef}
+        tabIndex={0}
+        role="application"
+        aria-label={props.label ?? 'Plot'}
+        aria-roledescription="plot"
+        onKeyDown={onKeyDown}
         x={m.box.x}
         y={m.box.y}
         width={m.box.w}
         height={m.box.h}
         fill="transparent"
         className="fs-g-hitarea"
-        data-testid="gate-hitarea"
+        data-testid={props.testId ?? 'gate-hitarea'}
         style={{ cursor: tool === 'select' ? hoverCursor : 'crosshair', touchAction: 'none' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -661,8 +939,46 @@ export function GateLayer(props: GateLayerProps) {
         {plain.filter((g) => !selected(g)).map(drawGate)}
         {[...quads].map(([qid, list]) => drawQuad(qid, list))}
         {plain.filter(selected).map(drawGate)}
-        {preview()}
+        <g clipPath={clip}>{preview()}</g>
       </g>
+      {host &&
+        offList.length > 0 &&
+        createPortal(
+          <div
+            className="fs-g-offview"
+            data-testid="offview-chip"
+            style={{ left: m.box.x + 8, top: m.box.y + 8, maxWidth: m.box.w - 16 }}
+          >
+            {offList.slice(0, 3).map((o) => (
+              <div key={o.id} className="fs-g-offrow">
+                <span className="fs-g-offname">{o.name} is outside the view</span>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="fs-g-linkbtn"
+                  title="Move the gate into the middle of the plot (undo with Ctrl+Z)"
+                  onClick={() => bringIn(o)}
+                >
+                  Bring into view
+                </button>
+                {props.onShowRange && (
+                  <button
+                    type="button"
+                    className="fs-g-linkbtn"
+                    title="Zoom the plot out so the gate shows where it is"
+                    onClick={() => showIt(o)}
+                  >
+                    Zoom out to it
+                  </button>
+                )}
+              </div>
+            ))}
+            {offList.length > 3 && (
+              <div className="fs-g-dim">{offList.length - 3} more outside the view</div>
+            )}
+          </div>,
+          host,
+        )}
       {host &&
         renamingGate &&
         renameAnchor &&

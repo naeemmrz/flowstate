@@ -81,7 +81,15 @@ export interface QcReport {
   flow_rate: { bin_centers: number[]; rates: number[] }
   signal_bin_centers: number[]
   channel_medians: Record<string, number[]>
-  flagged_bins: { reason: string; bin: number; start_s: number; end_s: number; n_events: number }[]
+  flagged_bins: {
+    reason: string
+    bin: number
+    start_s: number
+    end_s: number
+    n_events: number
+    /** Channels responsible for a signal (drift) flag; absent in older reports. */
+    channels?: string[]
+  }[]
   warnings: string[]
 }
 
@@ -180,6 +188,18 @@ export interface StatsRequest {
   space: 'raw' | 'scale'
 }
 
+export interface LoadOptions {
+  every?: number
+  onProgress?: (fraction: number) => void
+}
+
+/** Random access to the bytes of a file (a `File`, or chunks in the project store). */
+export interface ByteSource {
+  size: number
+  /** Bytes `[begin, end)`. */
+  read(begin: number, end: number): Promise<Uint8Array>
+}
+
 /**
  * The one interface the UI talks to. `WasmEngine` (browser, Worker) and `TauriEngine` (desktop,
  * native) both implement the same `Transport`; the UI never knows which it has.
@@ -189,6 +209,11 @@ export interface Engine {
   engineVersion(): Promise<string>
   hello(name: string): Promise<string>
   loadFcs(name: string, bytes: Uint8Array): Promise<SampleInfo>
+  /**
+   * Load an FCS file piece by piece, so the whole file never sits in memory next to its decoded
+   * events. `every` keeps every n-th event only; `onProgress` gets the fraction of the file read.
+   */
+  loadFcsFrom?(name: string, src: ByteSource, opts?: LoadOptions): Promise<SampleInfo>
   unloadSample(sample: string): Promise<void>
   setCompensation(sample: string, comp: CompSpec | null): Promise<void>
   evaluate(

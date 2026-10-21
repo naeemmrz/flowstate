@@ -74,3 +74,10 @@
   padding-top: 1px;
   padding-bottom: 1px;
 }
+.fsx-wsp-note {
+  margin: 0 0 8px;
+  color: var(--fs-fg-muted);
+}
+.fsx-wsp .fsx-ws-table s {
+  color: var(--fs-fg-muted);
+}

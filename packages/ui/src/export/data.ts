@@ -105,6 +105,27 @@ export function loadAxis(
   })
 }
 
+/**
+ * The axis range (scale units) for limits given in data units: ends left null keep `auto`. Falls
+ * back to `auto` when the limits are reversed or cannot be converted.
+ */
+export function loadLimits(
+  env: RenderEnv,
+  dim: Dim,
+  lim: [number | null, number | null] | null | undefined,
+  auto: [number, number],
+): Promise<[number, number]> {
+  if (!lim || (lim[0] === null && lim[1] === null)) return Promise.resolve(auto)
+  return memo(`lim|${JSON.stringify([dim.transform, lim, auto])}`, async () => {
+    const vals = lim.filter((v): v is number => v !== null)
+    const conv = await env.engine.convert(dim.transform, vals, false)
+    let k = 0
+    const lo = lim[0] === null ? auto[0] : (conv[k++] ?? Number.NaN)
+    const hi = lim[1] === null ? auto[1] : (conv[k++] ?? Number.NaN)
+    return Number.isFinite(lo) && Number.isFinite(hi) && hi > lo ? [lo, hi] : auto
+  })
+}
+
 export function loadCounts(
   env: RenderEnv,
   c: SampleCtx,

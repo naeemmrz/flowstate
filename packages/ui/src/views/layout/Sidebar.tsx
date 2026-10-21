@@ -1,10 +1,11 @@
 import { type GateDoc, type LayoutDoc, type LayoutSheet, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { BarChart3, ChartLine, Copy, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
+import { BarChart3, ChartLine, Copy, Network, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { IconButton, PanelHeader } from '../../design-system/components'
 import { treeRows } from '../gating/lib'
 import { addItemAuto, createLayout, duplicateLayout } from './actions'
-import { activeLayoutAtom, activePageAtom, layoutSelectionAtom } from './atoms'
+import { activeLayoutAtom, activePageAtom, layoutSelectionAtom, strategyOpenAtom } from './atoms'
 import { labelItemFor, overlayItemFor, plotItemFor, tableItemFor, textItem } from './items'
 import { POP_DRAG_MIME } from './PageCanvas'
 
@@ -26,6 +27,7 @@ export function Sidebar({
     setPage(null)
   }
   const [, setSelection] = useAtom(layoutSelectionAtom)
+  const [strategy, setStrategy] = useAtom(strategyOpenAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
   const sample = iter ? doc.samples[iter] : undefined
   const group = layout ? doc.groups[layout.groupId] : undefined
@@ -46,14 +48,11 @@ export function Sidebar({
   return (
     <aside className="fs-lay-side" aria-label="Layout tools">
       <section>
-        <header className="fs-lay-sec">
-          <span>Layouts</span>
-          <button
-            type="button"
-            className="fs-lay-iconbtn"
-            title="New layout"
-            aria-label="New layout"
-            data-testid="layout-new"
+        <PanelHeader title="Layouts">
+          <IconButton
+            icon={Plus}
+            label="New blank layout"
+            testId="layout-new"
             onClick={() => {
               const l = createLayout(
                 `Layout ${doc.layoutOrder.length + 1}`,
@@ -62,10 +61,8 @@ export function Sidebar({
               setActive(l.id)
               setSelection([])
             }}
-          >
-            <Plus size={14} />
-          </button>
-        </header>
+          />
+        </PanelHeader>
         <ul className="fs-lay-list">
           {doc.layoutOrder.map((id) => {
             const l = doc.layouts[id]
@@ -108,6 +105,19 @@ export function Sidebar({
             )
           })}
         </ul>
+        <button
+          type="button"
+          className="fs-lay-btn fs-lay-wide"
+          data-testid="layout-strategy-side"
+          data-strategy-trigger
+          title="Add a page plotting every gate on its parent population, in hierarchy order"
+          aria-haspopup="dialog"
+          aria-expanded={strategy}
+          disabled={doc.sampleOrder.length === 0}
+          onClick={() => setStrategy((o) => !o)}
+        >
+          <Network size={13} /> Gating strategy
+        </button>
         {layout && full && (
           <div className="fs-lay-row">
             <button

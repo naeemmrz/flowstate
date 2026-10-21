@@ -5,7 +5,7 @@
 //! Differences from umap-learn are listed in docs/engineering/algorithms/dr.md.
 
 use crate::{DrError, Progress, check_shape, gaussian, pca::jacobi_eigen, uniform};
-use flowstate_knn::knn;
+use flowstate_knn::knn_with_progress;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 
@@ -122,9 +122,16 @@ struct Graph {
     weight: Vec<f32>,
 }
 
-fn fuzzy_graph(data: &[f32], n: usize, d: usize, n_neighbors: usize, seed: u64) -> Graph {
+fn fuzzy_graph(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    n_neighbors: usize,
+    seed: u64,
+    progress: Progress<'_>,
+) -> Result<Graph, DrError> {
     let k = (n_neighbors - 1).clamp(1, n - 1);
-    let g = knn(data, n, d, k, seed);
+    let g = knn_with_progress(data, n, d, k, seed, progress).ok_or(DrError::Cancelled)?;
     let k = g.k;
     let target = (n_neighbors as f64).log2();
     let mean_all: f64 = g.dist.iter().map(|&v| v as f64).sum::<f64>() / g.dist.len().max(1) as f64;
@@ -208,7 +215,7 @@ fn fuzzy_graph(data: &[f32], n: usize, d: usize, n_neighbors: usize, seed: u64) 
             weight.push(w);
         }
     }
-    Graph { head, tail, weight }
+    Ok(Graph { head, tail, weight })
 }
 
 fn components(n: usize, g: &Graph) -> usize {
@@ -398,7 +405,11 @@ pub fn umap(
         return Err(DrError::Cancelled);
     }
     let n_neighbors = params.n_neighbors.min(n);
-    let graph = fuzzy_graph(data, n, d, n_neighbors, params.seed);
+    // stages: neighbours (fuzzy graph) 0..KNN, embedding epochs KNN..1
+    const KNN: f32 = 0.2;
+    let graph = fuzzy_graph(data, n, d, n_neighbors, params.seed, &mut |f| {
+        progress(KNN * f)
+    })?;
     let mut rng = ChaCha8Rng::seed_from_u64(params.seed);
     let (a, b) = fit_ab(params.spread, params.min_dist);
 
@@ -486,7 +497,9 @@ pub fn umap(
             }
             next_neg[slot] += n_neg as f64 * neg_eps[slot];
         }
-        if epoch % report_every == 0 && !progress(epoch as f32 / n_epochs as f32) {
+        if epoch % report_every == 0
+            && !progress(KNN + (1.0 - KNN) * epoch as f32 / n_epochs as f32)
+        {
             return Err(DrError::Cancelled);
         }
     }

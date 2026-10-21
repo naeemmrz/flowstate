@@ -9,7 +9,13 @@ async function loadDemo(page: Page) {
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  // The view is ready (and its shortcuts registered) once the plot is drawn.
+  await expect(page.getByTestId('gate-hitarea')).toBeVisible({ timeout: 30_000 })
 }
+
+/** The active plot (the single plot, or the active cell of the grid). */
+const plot = (page: Page) =>
+  page.locator('figure').filter({ has: page.getByTestId('gate-hitarea') })
 
 /** Pixel position inside the plot for a fraction (0..1) of each axis range; y=0 is the bottom. */
 async function at(page: Page, fx: number, fy: number) {
@@ -28,8 +34,8 @@ async function setAxes(page: Page, x: string, y: string) {
     await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill(name)
     await page.keyboard.press('Enter')
   }
-  await expect(page.getByLabel(new RegExp(`^X axis: ${x}`))).toBeVisible()
-  await expect(page.getByLabel(new RegExp(`^Y axis: ${y}`))).toBeVisible()
+  await expect(plot(page).getByLabel(new RegExp(`^X axis: ${x}`))).toBeVisible()
+  await expect(plot(page).getByLabel(new RegExp(`^Y axis: ${y}`))).toBeVisible()
 }
 
 const treeCount = async (page: Page, name: string) => {
@@ -48,8 +54,8 @@ test.describe('gating', () => {
     await loadDemo(page)
 
     // The default plot is FSC-A vs SSC-A of all events.
-    await expect(page.getByLabel(/^X axis: FSC-A/)).toBeVisible()
-    await expect(page.getByLabel(/^Y axis: SSC-A/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis: FSC-A/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^Y axis: SSC-A/)).toBeVisible()
 
     // Draw a rectangle around the lymphocyte cloud.
     await page.getByTestId('tool-rect').click()
@@ -73,11 +79,13 @@ test.describe('gating', () => {
     const body = await at(page, 0.395, 0.18)
     await page.mouse.move(body.x, body.y)
     await page.mouse.down()
-    await page.mouse.move(body.x + 60, body.y, { steps: 6 })
+    const step1 = await at(page, 0.475, 0.18)
+    const step2 = await at(page, 0.575, 0.18)
+    await page.mouse.move(step1.x, body.y, { steps: 6 })
     // Counts follow the gate while the button is still held.
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(before)
     const mid = await treeCount(page, 'Gate 1')
-    await page.mouse.move(body.x + 140, body.y, { steps: 6 })
+    await page.mouse.move(step2.x, body.y, { steps: 6 })
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(mid)
     await page.mouse.up()
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(before)
@@ -110,7 +118,7 @@ test.describe('gating', () => {
 
     // Drill in: the population opens on the axes it was gated on; pick marker axes.
     await page.getByTestId('tree-Gate 1').dblclick()
-    await expect(page.getByLabel(/^X axis: FSC-A/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis: FSC-A/)).toBeVisible()
     await setAxes(page, 'CD3', 'CD4')
 
     await page.getByTestId('tool-quadrant').click()
@@ -133,13 +141,13 @@ test.describe('gating', () => {
     await expect(page.getByRole('dialog', { name: 'Choose parameter' })).toBeVisible()
     await page.keyboard.type('CD19')
     await page.keyboard.press('Enter')
-    await expect(page.getByLabel(/^X axis: CD19/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis: CD19/)).toBeVisible()
   })
 
   test('histogram range gate and ellipse gate', async ({ page }) => {
     await loadDemo(page)
     await page.getByRole('button', { name: 'Histogram' }).click()
-    await expect(page.getByLabel(/^Y axis: % of max/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^Y axis: % of max/)).toBeVisible()
     await page.getByTestId('tool-range').click()
     const a = await at(page, 0.2, 0.5)
     const b = await at(page, 0.62, 0.5)
@@ -187,12 +195,14 @@ test.describe('gating', () => {
     const before = await treeCount(page, 'Gate 2')
 
     // Switch the X axis scale from log to arcsinh.
-    await page.getByRole('button', { name: /^X axis scale/ }).click()
+    await plot(page)
+      .getByRole('button', { name: /^X axis scale/ })
+      .click()
     await page
       .getByRole('dialog', { name: 'Axis scale' })
       .getByRole('combobox')
       .selectOption('asinh')
-    await expect(page.getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
     await page.waitForTimeout(800)
     await page.keyboard.press('Escape')
     await expect
@@ -207,7 +217,7 @@ test.describe('gating', () => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     await loadDemo(page)
-    await expect(page.getByLabel('Maximum events per plot')).toHaveValue('1000000')
+    await expect(page.getByLabel('Maximum events per plot')).toHaveValue('1,000,000')
 
     await page.getByTestId('tool-rect').click()
     const a = await at(page, 0.27, 0.1)
@@ -231,7 +241,7 @@ test.describe('gating', () => {
     expect(await page.locator('circle.fs-g-handle').count()).toBeGreaterThan(30)
     expect(errors).toEqual([])
   })
-  test('ctrl/shift-click in the tree switches to a plot grid; a plain click returns to one plot', async ({
+  test('ctrl/shift-click in the tree picks the grid plots; a plain click returns to the default grid', async ({
     page,
   }) => {
     await loadDemo(page)
@@ -245,30 +255,38 @@ test.describe('gating', () => {
       await page.mouse.up()
       await page.keyboard.press('Enter')
     }
+    const cells = page.getByTestId('gating-multi-cell')
     await draw(0.27, 0.1, 0.52, 0.26)
     await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
     await draw(0.6, 0.4, 0.9, 0.8)
     await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
-    await expect(page.getByTestId('gating-multi')).toHaveCount(0)
+    // Default grid: All events plus its two child populations.
+    await expect(cells).toHaveCount(3)
 
-    // Ctrl+click adds populations: the stage becomes a grid with one plot per selection.
+    // Ctrl+click adds populations: one plot per selection.
     await page.getByTestId('tree-Gate 1').click({ modifiers: ['Control'] })
-    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+    await expect(cells).toHaveCount(2)
+    await expect(page.getByTestId('gating-multi-empty')).toHaveCount(2)
     await page.getByTestId('tree-Gate 2').click({ modifiers: ['Control'] })
-    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(3)
+    await expect(cells).toHaveCount(3)
     // Ctrl+click again removes one.
     await page.getByTestId('tree-Gate 2').click({ modifiers: ['Control'] })
-    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+    await expect(cells).toHaveCount(2)
 
     // Shift+click selects the whole range from the last click.
     await page.getByTestId('tree-Gate 1').click({ modifiers: ['Control'] })
     await page.getByTestId('tree-Gate 2').click({ modifiers: ['Shift'] })
-    await expect(page.getByTestId('gating-multi-cell')).toHaveCount(2)
+    await expect(cells).toHaveCount(2)
 
-    // A plain click goes back to the single large plot.
+    // A plain click goes back to the default grid; "1 plot" gives the single large plot.
     await page.getByTestId('tree-Gate 1').click()
+    await expect(cells).toHaveCount(3)
+    await page.getByTestId('layout-single').click()
     await expect(page.getByTestId('gating-multi')).toHaveCount(0)
     await expect(page.getByTestId('gate-hitarea')).toBeVisible()
+    // Ctrl+click still makes a grid in single-plot mode.
+    await page.getByTestId('tree-Gate 2').click({ modifiers: ['Control'] })
+    await expect(cells).toHaveCount(2)
   })
   const rect = async (page: Page, fx0: number, fy0: number, fx1: number, fy1: number) => {
     await page.getByTestId('tool-rect').click()
@@ -295,20 +313,35 @@ test.describe('gating', () => {
     await page.getByRole('button', { name: /Combine populations/ }).click()
     const form = page.getByRole('form', { name: 'Boolean gate' })
     await form.getByRole('button', { name: 'OR' }).click()
-    await form.getByLabel('Gate 1').check()
-    await form.getByLabel('Gate 2').check()
+    await form.getByRole('checkbox', { name: 'Gate 1', exact: true }).check()
+    await form.getByRole('checkbox', { name: 'Gate 2', exact: true }).check()
+    await expect(form.getByTestId('bool-expr')).toHaveText('Gate 1 OR Gate 2')
     await form.getByLabel('Boolean gate name').fill('Either')
     await form.getByRole('button', { name: 'Create gate' }).click()
     await expect.poll(() => treeCount(page, 'Either'), { timeout: 15_000 }).toBe(g1 + g2)
 
     await page.getByTestId('tree-Gate 1').click({ button: 'right' })
     await page.getByRole('menuitem', { name: /Combine/ }).click()
-    await expect(form.getByRole('button', { name: 'NOT' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(form.getByRole('button', { name: 'NOT', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     await form.getByRole('button', { name: 'Create gate' }).click()
     await expect.poll(() => treeCount(page, 'Not 1'), { timeout: 15_000 }).toBe(50_000 - g1)
     // One undo step removes it.
     await page.keyboard.press('Control+z')
     await expect(page.getByTestId('tree-Not 1')).toHaveCount(0)
+
+    // AND with a per-operand NOT: Gate 1 AND NOT Gate 2 (they do not overlap, so all of Gate 1).
+    await page.getByRole('button', { name: /Combine populations/ }).click()
+    await form.getByRole('button', { name: 'AND', exact: true }).click()
+    await form.getByRole('checkbox', { name: 'Gate 1', exact: true }).check()
+    await form.getByRole('checkbox', { name: 'Gate 2', exact: true }).check()
+    await form.getByRole('button', { name: 'Use NOT Gate 2' }).click()
+    await expect(form.getByTestId('bool-expr')).toHaveText('Gate 1 AND NOT Gate 2')
+    await form.getByRole('button', { name: 'Create gate' }).click()
+    await expect.poll(() => treeCount(page, 'And 1'), { timeout: 15_000 }).toBe(g1)
+    await expect(page.getByTestId('bool-expr')).toHaveText('/Gate 1 AND NOT /Gate 2')
   })
 
   test('copy a gate with its children and paste it onto another population; one undo step', async ({
@@ -364,17 +397,19 @@ test.describe('gating', () => {
     await rect(page, 0.27, 0.1, 0.52, 0.26)
     await page.getByTestId('tree-Gate 1').dblclick()
     await setAxes(page, 'CD3', 'CD4')
-    await expect(page.getByLabel(/^X axis scale: Log/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
     await rect(page, 0.55, 0.6, 0.85, 0.9)
     await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(1000)
     const before = await treeCount(page, 'Gate 2')
 
-    await page.getByRole('button', { name: /^X axis scale/ }).click()
+    await plot(page)
+      .getByRole('button', { name: /^X axis scale/ })
+      .click()
     const dlg = page.getByRole('dialog', { name: 'Axis scale' })
     await expect(dlg.getByTestId('log-hint')).toContainText('Negative values are off-scale on Log')
     await dlg.getByRole('combobox').selectOption('asinh')
     await dlg.getByLabel(/Use as default for CD3/).check()
-    await expect(page.getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
     await page.waitForTimeout(600)
     await page.keyboard.press('Escape')
     expect(await treeCount(page, 'Gate 2')).toBeGreaterThan(before * 0.98)
@@ -385,7 +420,7 @@ test.describe('gating', () => {
     await page.keyboard.press('x')
     await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
     await page.keyboard.press('Enter')
-    await expect(page.getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
   })
 
   test('log histogram: the off-scale pile is a marker, not the peak; Logicle switch', async ({
@@ -396,14 +431,27 @@ test.describe('gating', () => {
     await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
     await page.keyboard.press('Enter')
     await page.getByRole('button', { name: 'Histogram' }).click()
-    await expect(page.getByLabel(/^X axis scale: Log/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
     const pile = page.getByTestId('offscale-low')
     await expect(pile).toBeVisible()
     await expect(pile).toHaveAttribute('aria-label', /% of events below axis minimum/)
-    await page.getByRole('button', { name: /^X axis scale/ }).click()
+    await plot(page)
+      .getByRole('button', { name: /^X axis scale/ })
+      .click()
     await page.getByRole('button', { name: 'Switch to Logicle' }).click()
-    await expect(page.getByLabel(/^X axis scale: Logicle/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Logicle/)).toBeVisible()
     await expect(pile).toHaveCount(0)
+  })
+
+  test('log density: events piled on the axis floor are an edge marker, not a hot stripe', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await setAxes(page, 'CD3', 'CD4')
+    await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
+    const pile = page.getByTestId('offscale-x-low')
+    await expect(pile).toBeVisible({ timeout: 15_000 })
+    await expect(pile).toHaveAttribute('aria-label', /^X: .*% of events below axis minimum/)
   })
 
   test('renaming: empty reverts with a message, duplicates warn, quadrants ask for names', async ({
@@ -475,6 +523,7 @@ test.describe('gating', () => {
       page,
     }) => {
       await loadDemo(page)
+      await page.getByTestId('layout-single').click()
       const canvas = page.locator('canvas.fs-g-canvas')
       await expect(canvas).toBeVisible()
       const cb = await canvas.boundingBox()
@@ -532,5 +581,159 @@ test.describe('gating', () => {
       await page.mouse.wheel(0, 3000)
       await expect(cells.last()).toBeInViewport()
     })
+  })
+})
+
+test.describe('gating: default grid and gates outside the view', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  const rectGate = async (page: Page, fx0: number, fy0: number, fx1: number, fy1: number) => {
+    await page.getByTestId('tool-rect').click()
+    const a = await at(page, fx0, fy0)
+    const b = await at(page, fx1, fy1)
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 6 })
+    await page.mouse.up()
+    await page.keyboard.press('Enter')
+  }
+
+  test('the stage is a 2×2 grid: the population first, its child gates next; 1 plot is remembered', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    const cells = page.getByTestId('gating-multi-cell')
+    const empty = page.getByTestId('gating-multi-empty')
+    await expect(cells).toHaveCount(1)
+    await expect(empty).toHaveCount(3)
+    await expect(empty.first()).toContainText('click a population to add a plot')
+    await expect(page.getByTestId('layout-grid')).toHaveAttribute('aria-pressed', 'true')
+
+    await rectGate(page, 0.27, 0.1, 0.52, 0.26)
+    await rectGate(page, 0.6, 0.4, 0.9, 0.8)
+    await expect(cells).toHaveCount(3)
+    await expect(empty).toHaveCount(1)
+    await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('All events')
+    await expect(cells.nth(1).locator('.fs-g-cellname')).toHaveText('/Gate 1')
+    await expect(cells.nth(2).locator('.fs-g-cellname')).toHaveText('/Gate 2')
+    await expect(cells.nth(0)).toHaveAttribute('data-active', '')
+
+    // Four square plots fit the window without scrolling.
+    for (const c of await page.locator('canvas.fs-g-canvas').all()) {
+      const b = await c.boundingBox()
+      if (!b) throw new Error('no canvas')
+      expect(Math.abs(b.width - b.height)).toBeLessThan(2)
+      expect(b.width).toBeGreaterThan(250)
+      expect(b.y + b.height).toBeLessThan(1080)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+      1080,
+    )
+    await expect(empty.first()).toBeInViewport()
+
+    // Clicking a child's plot makes it active without rearranging the grid.
+    const c1 = await cells.nth(1).boundingBox()
+    if (!c1) throw new Error('no cell')
+    await page.mouse.click(c1.x + c1.width / 2, c1.y + c1.height / 2)
+    await expect(cells.nth(1)).toHaveAttribute('data-active', '')
+    await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('All events')
+
+    // Drilling into a population puts it first.
+    await page.getByTestId('tree-Gate 1').dblclick()
+    await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('/Gate 1')
+    await expect(cells).toHaveCount(1)
+
+    await page.getByTestId('layout-single').click()
+    await expect(page.getByTestId('gating-multi')).toHaveCount(0)
+    const saved = await page.evaluate(() => localStorage.getItem('flowstate.settings'))
+    expect(saved).toContain('"gatingLayout":"single"')
+  })
+
+  test('an off-plot vertex has a handle on the border that drags it back; drags stop near the edge', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await page.getByTestId('tool-polygon').click()
+    for (const [fx, fy] of [
+      [0.25, 0.08],
+      [0.55, 0.08],
+      [0.55, 0.3],
+      [0.25, 0.3],
+    ] as const) {
+      const p = await at(page, fx, fy)
+      await page.mouse.click(p.x, p.y)
+    }
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).toBeGreaterThan(25_000)
+    const before = await treeCount(page, 'Gate 1')
+
+    // Zoom in: the bottom vertices leave the plot.
+    for (let i = 0; i < 3; i++) await page.getByTestId('zoom-in').click()
+    await page.getByTestId('tree-Gate 1').click()
+    const pinned = page.getByTestId('offplot-handle')
+    await expect.poll(() => pinned.count()).toBeGreaterThanOrEqual(2)
+    const area = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!area) throw new Error('no plot')
+    const h = await pinned.first().boundingBox()
+    if (!h) throw new Error('no handle')
+    // The pinned handle sits on the plot border.
+    expect(h.y + h.height / 2).toBeGreaterThan(area.y + area.height - 3)
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(area.x + area.width * 0.3, area.y + area.height * 0.7, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(before)
+    await expect.poll(() => pinned.count()).toBe(1)
+
+    // Dragging a vertex far outside stops just past the edge: its handle stays on the border.
+    const v = page.locator('circle.fs-g-handle:not(.fs-g-handle-off)').first()
+    const vb = await v.boundingBox()
+    if (!vb) throw new Error('no vertex')
+    await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(5, 5, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(() => pinned.count()).toBe(2)
+    const p2 = await pinned.nth(0).boundingBox()
+    const p3 = await pinned.nth(1).boundingBox()
+    if (!p2 || !p3) throw new Error('no pinned handle')
+    const onBorder = (b: { x: number; y: number; width: number; height: number }) => {
+      const cx = b.x + b.width / 2
+      const cy = b.y + b.height / 2
+      return (
+        Math.abs(cx - area.x) < 3 ||
+        Math.abs(cx - area.x - area.width) < 3 ||
+        Math.abs(cy - area.y) < 3 ||
+        Math.abs(cy - area.y - area.height) < 3
+      )
+    }
+    expect(onBorder(p2) && onBorder(p3)).toBe(true)
+  })
+
+  test('a gate entirely outside the view is listed in a chip that brings it back', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rectGate(page, 0.04, 0.04, 0.14, 0.14)
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    const chip = page.getByTestId('offview-chip')
+    await expect(chip).toHaveCount(0)
+    for (let i = 0; i < 4; i++) await page.getByTestId('zoom-in').click()
+    await expect(chip).toContainText('Gate 1 is outside the view')
+    await expect(page.locator('[data-gate-label]')).toHaveCount(0)
+
+    await chip.getByRole('button', { name: 'Bring into view' }).click()
+    await expect(chip).toHaveCount(0)
+    await expect(page.locator('[data-gate-label]')).toHaveCount(1)
+
+    // Undo puts it back outside; zooming out to it leaves the gate where it was.
+    await page.keyboard.press('Control+z')
+    await expect(chip).toContainText('Gate 1 is outside the view')
+    await chip.getByRole('button', { name: 'Zoom out to it' }).click()
+    await expect(chip).toHaveCount(0)
+    await expect(page.locator('[data-gate-label]')).toHaveCount(1)
+    // Zooming is not an edit: one more undo removes the gate itself.
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
   })
 })

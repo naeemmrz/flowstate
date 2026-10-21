@@ -7,11 +7,7 @@ export const RELEASES_URL = `${REPO_URL}/releases`
 const LATEST_API = 'https://api.github.com/repos/naeemmrz/flowstate/releases/latest'
 
 const parse = (v: string): number[] =>
-  v
-    .replace(/^v/i, '')
-    .split('-')[0]!
-    .split('.')
-    .map((n) => Number.parseInt(n, 10) || 0)
+  (v.replace(/^v/i, '').split('-')[0] ?? '').split('.').map((n) => Number.parseInt(n, 10) || 0)
 
 /** True when `latest` is a higher semver than `current`. */
 export function isNewer(latest: string, current: string): boolean {
@@ -48,7 +44,10 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
     return isNewer(latest, current)
       ? { state: 'available', latest, url: body.html_url ?? RELEASES_URL }
       : { state: 'current', latest }
-  } catch (e) {
-    return { state: 'unavailable', reason: e instanceof Error ? e.message : 'Network error.' }
+  } catch {
+    return {
+      state: 'unavailable',
+      reason: "Couldn't reach GitHub. Check your connection, or open the releases page.",
+    }
   }
 }

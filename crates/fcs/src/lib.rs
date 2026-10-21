@@ -7,7 +7,7 @@ pub mod header;
 pub mod text;
 pub mod write;
 
-pub use dataset::{Dataset, ParamKind, ParamMeta, Spillover, read};
+pub use dataset::{Dataset, Decoder, ParamKind, ParamMeta, Spillover, read};
 pub use header::{Header, Version};
 pub use text::Keywords;
 pub use write::{write_csv, write_fcs};

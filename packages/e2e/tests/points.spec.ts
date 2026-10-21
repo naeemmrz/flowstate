@@ -103,8 +103,8 @@ test.describe('point shape', () => {
     await expect(page.getByTestId('gate-hitarea')).toBeVisible()
     // Few, large points so isolated markers exist (density plot: pseudocolour points).
     await page.getByLabel('Maximum events per plot').fill('1000')
-    const bigger = page.getByRole('button', { name: /larger points|increase point size/i })
-    for (let i = 0; i < 20 && (await bigger.isEnabled()); i++) await bigger.click()
+    const size = page.getByLabel('Point size', { exact: true })
+    await size.fill((await size.getAttribute('max')) ?? '5')
 
     await page.getByRole('button', { name: 'Circle', exact: true }).click()
     await expect.poll(async () => (await plotBlobs(page)).n, { timeout: 15_000 }).toBeGreaterThan(3)

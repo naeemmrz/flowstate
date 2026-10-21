@@ -9,12 +9,15 @@ import type {
 } from '@flowstate/engine'
 import type { Dim, ParamInfo } from '@flowstate/schemas'
 import {
+  descendants,
   gatesForSample,
   newId,
+  populationPath,
   type StepDoc,
   type StepKind,
   toEngineGates,
   useWorkspace,
+  type WorkspaceDoc,
 } from '@flowstate/state'
 import { useEffect } from 'react'
 import { create } from 'zustand'
@@ -42,12 +45,18 @@ interface StepsState {
   errors: Record<string, string>
   /** Live progress of running analysis steps. */
   progress: Record<string, StepProgress>
+  /**
+   * Analysis steps computed again because the app was reloaded: 'restarted' when the run had not
+   * finished, 'recomputed' when its saved result could not be reused.
+   */
+  restarted: Record<string, 'restarted' | 'recomputed'>
 }
 export const useSteps = create<StepsState>(() => ({
   status: {},
   results: {},
   errors: {},
   progress: {},
+  restarted: {},
 }))
 const setSteps = useSteps.setState
 
@@ -57,6 +66,8 @@ let queue: Promise<void> = Promise.resolve()
 /** Abort handles of running analysis steps. */
 const controllers = new Map<string, AbortController>()
 const versions = new WeakMap<Engine, Promise<string>>()
+/** Steps started in this session (anything else in the document came from a reload). */
+const startedHere = new Set<string>()
 
 export interface AnalysisSpec {
   kind: AnalysisKind
@@ -154,6 +165,10 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
       return { kind: 'analysis', value: hit.result, cached: true }
     }
   }
+  if (!startedHere.has(step.id)) {
+    const how = step.columns.length === 0 ? 'restarted' : 'recomputed'
+    setSteps((s) => ({ restarted: { ...s.restarted, [step.id]: how } }))
+  }
   const ctrl = new AbortController()
   controllers.set(step.id, ctrl)
   const startedAt = Date.now()
@@ -171,6 +186,8 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
       } as never,
       { signal: ctrl.signal, onProgress: setProgress },
     )
+    // results are being written back: shown as "Finishing…" until the step is ready
+    setProgress(1)
     if (hash) {
       const names = [...new Set(r.columns.map((c) => c.name))]
       const samples = []
@@ -181,12 +198,14 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
     return { kind: 'analysis', value: r }
   } finally {
     controllers.delete(step.id)
-    setSteps((s) => {
-      const { [step.id]: _, ...progress } = s.progress
-      return { progress }
-    })
   }
 }
+
+const dropProgress = (id: string) =>
+  setSteps((s) => {
+    const { [id]: _, ...progress } = s.progress
+    return { progress }
+  })
 
 /** Execute one step in the engine, mapping document sample ids to engine ids. */
 async function exec(engine: Engine, step: StepDoc): Promise<StepResult> {
@@ -274,7 +293,9 @@ async function materialise(step: StepDoc): Promise<void> {
       status: { ...s.status, [step.id]: 'ready' },
       results: { ...s.results, [step.id]: result },
     }))
+    dropProgress(step.id)
   } catch (e) {
+    dropProgress(step.id)
     const message = e instanceof Error ? e.message : String(e)
     // a cancelled step has left the document; forget its status so an undo can run it again
     const gone = !useWorkspace.getState().doc.steps[step.id]
@@ -326,6 +347,7 @@ export async function runStep(
     summary: null,
     createdAt: Date.now(),
   }
+  startedHere.add(step.id)
   useWorkspace.getState().dispatch({ type: 'addStep', step }, stepKey(step.id))
   onStep?.(step.id)
   await stepsIdle()
@@ -359,6 +381,53 @@ export const runAnalysis = (spec: AnalysisSpec, onStep?: (id: string) => void) =
 export function removeStep(stepId: string): void {
   controllers.get(stepId)?.abort()
   useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId }, stepKey(stepId, 'remove'))
+}
+
+export interface RunDependents {
+  /** Derived parameters the run writes. */
+  columns: string[]
+  /** Gates made from the run or drawn on its parameters (their sub-gates go with them). */
+  gates: { groupId: string; id: string; path: string }[]
+  /** Sub-gates removed along with `gates`. */
+  nested: number
+}
+
+/** Parameters and gates that depend on a run: the gates are bound by run id or use its columns. */
+export function runDependents(doc: WorkspaceDoc, stepId: string): RunDependents {
+  const step = doc.steps[stepId]
+  if (!step) return { columns: [], gates: [], nested: 0 }
+  const columns = [...new Set(step.columns)]
+  const cols = new Set(columns)
+  const gates: RunDependents['gates'] = []
+  let nested = 0
+  for (const gid of doc.groupOrder) {
+    const g = doc.groups[gid]
+    if (!g) continue
+    const hit = new Set(
+      g.gateOrder.filter((id) => {
+        const gate = g.gates[id]
+        return gate && (gate.stepId === stepId || gate.dims.some((d) => cols.has(d.param)))
+      }),
+    )
+    const under = new Set<string>()
+    for (const id of hit) for (const d of descendants(g.gates, id)) under.add(d)
+    for (const id of g.gateOrder) {
+      if (!hit.has(id) || under.has(id)) continue
+      gates.push({ groupId: gid, id, path: populationPath(g.gates, id) })
+    }
+    nested += [...under].length
+  }
+  return { columns, gates, nested }
+}
+
+/** Delete a run with its dependent gates in one undo step. */
+export function deleteRun(stepId: string): void {
+  controllers.get(stepId)?.abort()
+  const ws = useWorkspace.getState()
+  const key = stepKey(stepId, 'remove')
+  for (const g of runDependents(ws.doc, stepId).gates)
+    ws.dispatch({ type: 'removeGate', groupId: g.groupId, gateId: g.id }, key)
+  ws.dispatch({ type: 'removeStep', id: stepId }, key)
 }
 
 /** Stop a running or queued analysis: the fit worker is stopped and the run leaves the document. */
@@ -420,7 +489,7 @@ export function useStepSync(): void {
 export function resetSteps(): void {
   materialised.clear()
   for (const c of controllers.values()) c.abort()
-  setSteps({ status: {}, results: {}, errors: {}, progress: {} })
+  setSteps({ status: {}, results: {}, errors: {}, progress: {}, restarted: {} })
 }
 
 registerEngineReset(resetSteps)

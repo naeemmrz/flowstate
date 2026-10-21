@@ -1,22 +1,31 @@
 import type { GateDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
+import { fittedRange } from '../gating/lib'
 import {
+  analysisTransform,
   buildSpec,
   cleanOptions,
   clusterGates,
   defaultOptions,
   dendrogramSegments,
+  engineMessage,
   estimateSeconds,
   type FormState,
   formatDuration,
+  formatRange,
   frequencies,
   hac,
   heatMatrix,
   heatValueToT,
   minmaxColumns,
   niceTicks,
+  parseSeed,
+  perSampleCap,
+  progressStage,
   rdbu,
+  seedError,
   simplifyPath,
+  tinyClusters,
   uniqueName,
   validateForm,
   zscoreColumns,
@@ -60,9 +69,10 @@ describe('request building', () => {
     expect(validateForm(form())).toEqual([])
     expect(validateForm(form({ inputs: [] }))).toContain('Choose at least one sample.')
     expect(validateForm(form({ params: [] })).length).toBeGreaterThan(0)
-    expect(validateForm(form({ maxEvents: 5 }))).toContain(
-      'Downsample to at least 100 events per sample.',
-    )
+    expect(validateForm(form({ maxEvents: 5 }))).toContain('Events: At least 100 events.')
+    expect(
+      validateForm(form({ kind: 'kmeans', options: defaultOptions('kmeans'), maxEvents: -100 }))[0],
+    ).toBe('Events per sample: Enter a positive whole number.')
     expect(
       validateForm(
         form({ kind: 'pca', params: form().params.slice(0, 1), options: { components: 1 } }),
@@ -229,5 +239,122 @@ describe('misc helpers', () => {
   it('picks round ticks', () => {
     expect(niceTicks(0, 10, 5)).toEqual([0, 2, 4, 6, 8, 10])
     expect(niceTicks(-1, 1, 4)).toContain(0)
+  })
+})
+
+describe('beta round 2 fixes', () => {
+  it('formats durations without "1 min 60 s"', () => {
+    expect(formatDuration(59_960)).toBe('1 min 0 s')
+    expect(formatDuration(119_600)).toBe('2 min 0 s')
+    expect(formatDuration(59_940)).toBe('59.9 s')
+    expect(formatDuration(999.6)).toBe('1.0 s')
+    expect(formatDuration(450)).toBe('450 ms')
+    expect(formatDuration(3_725_000)).toBe('1 h 2 min')
+    for (let ms = 0; ms < 200_000; ms += 37)
+      expect(formatDuration(ms)).not.toMatch(/60 s|60\.0 s|1000 ms/)
+  })
+  it('caps estimates at a day', () => {
+    expect(formatRange([2, 5])).toBe('2 s to 5 s')
+    expect(formatRange([4000, 9000])).toBe('67 min to 3 h')
+    expect(formatRange([40_000, 200_000])).toBe('11 h to > 1 day')
+    expect(formatRange([1e7, 2e7])).toBe('> 1 day')
+  })
+  it('includes perplexity in the t-SNE estimate', () => {
+    const a = estimateSeconds('tsne', 20_000, 15, { perplexity: 30, iterations: 1000 })
+    const b = estimateSeconds('tsne', 20_000, 15, { perplexity: 300, iterations: 1000 })
+    expect(a[0] <= 102 && 102 <= a[1]).toBe(true)
+    expect(b[0]).toBeGreaterThan(a[0] * 5)
+  })
+  it('validates the seed: integer 0..2^32-1, empty = 42', () => {
+    expect(parseSeed('')).toBe(42)
+    expect(seedError(parseSeed(''))).toBeUndefined()
+    expect(seedError(parseSeed('4294967295'))).toBeUndefined()
+    for (const t of ['-1', '1e20', '1.5', 'abc', '4294967296'])
+      expect(seedError(parseSeed(t))).toBeTruthy()
+    expect(validateForm(form({ seed: -1 }))[0]).toMatch(/^Seed:/)
+  })
+  it('requires whole epochs', () => {
+    expect(validateForm(form({ options: { ...defaultOptions('umap'), epochs: 12.5 } }))[0]).toMatch(
+      /Epochs: Use a whole number/,
+    )
+  })
+  it('caps embedding events in total, split across samples', () => {
+    const two = [
+      { sampleId: 's1', population: null },
+      { sampleId: 's2', population: null },
+    ]
+    expect(perSampleCap('umap', 50_000, 2)).toBe(25_000)
+    expect(perSampleCap('kmeans', 50_000, 2)).toBe(50_000)
+    expect(buildSpec(form({ inputs: two })).maxEventsPerSample).toBe(25_000)
+  })
+  it('hides raw deserialisation errors', () => {
+    expect(engineMessage('invalid value: integer `-1`, expected u64 at line 1 column 80')).toMatch(
+      /could not read these settings/,
+    )
+    expect(engineMessage('Perplexity must be between 2 and 99 for 300 events.')).toMatch(
+      /^Perplexity/,
+    )
+  })
+  it('defaults analysis features to asinh / linear', () => {
+    expect(analysisTransform({ kind: 'fluor' })).toEqual({ type: 'asinh', cofactor: 150 })
+    expect(analysisTransform({ kind: 'mass' })).toEqual({ type: 'asinh', cofactor: 5 })
+    expect(analysisTransform({ kind: 'scatter' })).toEqual({ type: 'linear' })
+  })
+  it('names progress stages', () => {
+    expect(progressStage('phenograph', 0.1)).toBe('Finding neighbours')
+    expect(progressStage('phenograph', 0.7)).toBe('Jaccard graph')
+    expect(progressStage('phenograph', 0.9)).toBe('Louvain communities')
+    expect(progressStage('tsne', 0.05)).toBe('Affinities')
+    expect(progressStage('tsne', 0.5)).toBe('Iterations')
+    expect(progressStage('flowsom', 1)).toBe('Finishing…')
+    expect(progressStage('umap', 0.05)).toBe('Finding neighbours')
+    expect(progressStage('umap', 0.5)).toBe('Epochs')
+  })
+  it('finds near-empty clusters and skips them in gates', () => {
+    expect(tinyClusters([10_000, 5, 20_000, 0])).toEqual([2, 4])
+    let k = 0
+    const plan = clusterGates({
+      column: 'FlowSOM 1',
+      runName: 'FlowSOM 1',
+      n: 4,
+      parent: null,
+      existing: [],
+      makeId: () => `g${k++}`,
+      stepId: 'run1',
+      skip: [2, 4],
+    })
+    expect(plan.add.map((g) => g.name)).toEqual(['FlowSOM 1 · Cluster 1', 'FlowSOM 1 · Cluster 3'])
+    expect(plan.add.every((g) => g.stepId === 'run1')).toBe(true)
+  })
+  it('never re-attaches gates of another run with the same name', () => {
+    const old: GateDoc = {
+      id: 'old',
+      name: 'k 1 · Cluster 1',
+      parent: null,
+      dims: [{ param: 'k 1', transform: { type: 'linear' } }],
+      shape: { kind: 'range', x: [0.5, 1.5] },
+      stepId: 'run-old',
+    }
+    const plan = clusterGates({
+      column: 'k 1',
+      runName: 'k 1',
+      n: 1,
+      parent: null,
+      existing: [old],
+      makeId: () => 'new',
+      stepId: 'run-new',
+    })
+    expect(plan.ids).toEqual(['new'])
+    expect(plan.add[0]?.name).toBe('k 1 · Cluster 1 (2)')
+  })
+  it('fits derived parameter axes to their data, negatives included', () => {
+    const sample = {
+      params: [
+        { name: 'UMAP 1_1', kind: 'other', range: 15, min: -12, max: 15, p01: -11, p99: 14 },
+      ],
+    } as unknown as Parameters<typeof fittedRange>[0]
+    const r = fittedRange(sample, { param: 'UMAP 1_1', transform: { type: 'linear' } })
+    expect(r?.[0]).toBeCloseTo(-13.35)
+    expect(r?.[1]).toBeCloseTo(16.35)
   })
 })

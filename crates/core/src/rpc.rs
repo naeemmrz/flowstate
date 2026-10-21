@@ -64,10 +64,85 @@ fn f32_bytes(v: &[f32]) -> Vec<u8> {
     out
 }
 
+/// A sample's compensation, ready to apply: compensated column `j` is the sum over detectors `i`
+/// of `inv[i * n + j]` times raw column `idx[i]`.
+pub(crate) struct CompPlan {
+    inv: Vec<f64>,
+    idx: Vec<usize>,
+    names: Vec<String>,
+}
+
+impl CompPlan {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
+/// Check a matrix against the frame and invert it (no column is computed yet).
+pub(crate) fn comp_plan(
+    frame: &EventFrame,
+    spec: &CompSpec,
+) -> Result<CompPlan, flowstate_compensation::CompError> {
+    let inv = spec.invert()?;
+    let mut idx = Vec::with_capacity(spec.n());
+    for d in &spec.detectors {
+        idx.push(
+            frame
+                .column_index(d)
+                .ok_or_else(|| flowstate_compensation::CompError::MissingDetector(d.clone()))?,
+        );
+    }
+    Ok(CompPlan {
+        inv,
+        idx,
+        names: spec.detectors.clone(),
+    })
+}
+
+/// One compensated column (same arithmetic as `flowstate_compensation::apply`).
+fn comp_compute(frame: &EventFrame, plan: &CompPlan, j: usize) -> Vec<f32> {
+    let n = plan.idx.len();
+    let mut acc = vec![0.0f64; frame.n_events()];
+    for (i, &col) in plan.idx.iter().enumerate() {
+        let w = plan.inv[i * n + j];
+        if w == 0.0 {
+            continue;
+        }
+        let data = &frame.columns()[col].data;
+        for (a, v) in acc.iter_mut().zip(data.iter()) {
+            *a += w * f64::from(*v);
+        }
+    }
+    acc.into_iter().map(|v| v as f32).collect()
+}
+
+/// Compensated values of `param`, computed on first use and cached (None: not a compensated
+/// detector). Only the columns in use are held, not a second copy of every detector.
+pub(crate) fn comp_column(
+    data: &Dataset,
+    caches: &mut Caches,
+    param: &str,
+) -> Option<Arc<Vec<f32>>> {
+    if let Some(c) = caches.comp.get(param) {
+        return Some(c.clone());
+    }
+    let plan = caches.comp_plan.as_ref()?;
+    let j = plan.names.iter().position(|d| d == param)?;
+    let col = Arc::new(comp_compute(&data.frame, plan, j));
+    // up to half a copy of the event data; beyond that, start over
+    if cached_bytes(caches.comp.values()) + col.len() * 4 > cache_budget(data) * 2 {
+        caches.comp.clear();
+    }
+    caches.comp.insert(param.to_string(), col.clone());
+    Some(col)
+}
+
 #[derive(Default)]
 pub(crate) struct Caches {
-    /// compensated detector columns (raw linear space), by `$PnN`
+    /// compensated detector columns (raw linear space) computed so far, by `$PnN`
     pub(crate) comp: HashMap<String, Arc<Vec<f32>>>,
+    /// how to compute them (none: the sample is not compensated)
+    pub(crate) comp_plan: Option<CompPlan>,
     raw: HashMap<String, Arc<Vec<f32>>>,
     scale: HashMap<(String, String), Arc<Vec<f32>>>,
     /// last evaluated gate sets keyed by the gates' JSON
@@ -101,8 +176,8 @@ impl Caches {
 
 impl Source<'_> {
     fn linear(&mut self, param: &str) -> Result<Arc<Vec<f32>>, String> {
-        if let Some(c) = self.caches.comp.get(param) {
-            return Ok(c.clone());
+        if let Some(c) = comp_column(self.data, self.caches, param) {
+            return Ok(c);
         }
         if let Some(c) = self.caches.raw.get(param) {
             return Ok(c.clone());
@@ -114,9 +189,24 @@ impl Source<'_> {
             return Err(format!("unknown parameter {param:?}"));
         };
         let a = Arc::new(col.data.clone());
+        let budget = cache_budget(self.data);
+        if cached_bytes(self.caches.raw.values()) + a.len() * 4 > budget {
+            self.caches.raw.clear();
+        }
         self.caches.raw.insert(param.to_string(), a.clone());
         Ok(a)
     }
+}
+
+/// Bytes the raw-copy and transformed-column caches may each hold for a sample: a quarter of its
+/// event data (at least 64 MB), so caches never grow to a second copy of a large file.
+fn cache_budget(data: &Dataset) -> usize {
+    let f = &data.frame;
+    (f.n_events().saturating_mul(f.n_columns())).max(64 << 20)
+}
+
+fn cached_bytes<'a>(v: impl Iterator<Item = &'a Arc<Vec<f32>>>) -> usize {
+    v.map(|c| c.len() * 4).sum()
 }
 
 impl DimSource<TransformSpec> for Source<'_> {
@@ -137,7 +227,9 @@ impl DimSource<TransformSpec> for Source<'_> {
             t.apply_slice(&lin, &mut dst);
             Arc::new(dst)
         };
-        if self.caches.scale.len() > 64 {
+        if self.caches.scale.len() > 64
+            || cached_bytes(self.caches.scale.values()) + out.len() * 4 > cache_budget(self.data)
+        {
             self.caches.scale.clear();
         }
         self.caches.scale.insert(key, out.clone());
@@ -152,6 +244,8 @@ pub struct Session {
     /// analysis runs prepared for an off-engine fit, by token
     pub(crate) jobs: HashMap<u64, crate::runjob::Pending>,
     pub(crate) job_seq: u64,
+    /// files being streamed in (`load_fcs_begin` .. `load_fcs_end`), by token
+    loads: HashMap<String, flowstate_fcs::Decoder>,
 }
 
 #[derive(Serialize)]
@@ -181,6 +275,20 @@ struct SampleInfo {
 
 #[derive(Deserialize)]
 struct LoadReq {
+    name: String,
+}
+#[derive(Deserialize)]
+struct LoadBeginReq {
+    /// Size of the whole file; the binary payload is its start (HEADER and TEXT at least).
+    size: usize,
+    /// Keep every `every`-th event only (a subsample of a file too large to hold).
+    #[serde(default)]
+    every: Option<usize>,
+}
+#[derive(Deserialize)]
+struct LoadTokenReq {
+    token: String,
+    #[serde(default)]
     name: String,
 }
 #[derive(Deserialize)]
@@ -297,6 +405,43 @@ impl Session {
                 RpcOut::json(&serde_json::json!({ "message": crate::hello(&r.name) }))
             }
             "load_fcs" => self.load_fcs(parse(json)?, bin),
+            "load_fcs_begin" => {
+                let r: LoadBeginReq = parse(json)?;
+                let d = flowstate_fcs::Decoder::begin(bin, r.size)
+                    .map_err(|e| RpcError::new("fcs", e.to_string()))?
+                    .every(r.every.unwrap_or(1));
+                self.next += 1;
+                let token = format!("l{}", self.next);
+                let (a, b) = d.data_range();
+                let n = d.n_kept();
+                self.loads.insert(token.clone(), d);
+                RpcOut::json(&serde_json::json!({
+                    "token": token, "data_begin": a, "data_end": b, "n_events": n
+                }))
+            }
+            "load_fcs_chunk" => {
+                let r: LoadTokenReq = parse(json)?;
+                let d = self.loads.get_mut(&r.token).ok_or_else(|| {
+                    RpcError::new("no_load", format!("load {:?} is not open", r.token))
+                })?;
+                d.push(bin);
+                RpcOut::json(&serde_json::json!({ "decoded": d.decoded() }))
+            }
+            "load_fcs_end" => {
+                let r: LoadTokenReq = parse(json)?;
+                let d = self.loads.remove(&r.token).ok_or_else(|| {
+                    RpcError::new("no_load", format!("load {:?} is not open", r.token))
+                })?;
+                let data = d
+                    .finish()
+                    .map_err(|e| RpcError::new("fcs", e.to_string()))?;
+                self.add_sample(r.name, data)
+            }
+            "load_fcs_abort" => {
+                let r: LoadTokenReq = parse(json)?;
+                self.loads.remove(&r.token);
+                RpcOut::json(&serde_json::json!({}))
+            }
             "unload_sample" => {
                 let r: SampleReq = parse(json)?;
                 self.samples.remove(&r.sample);
@@ -378,6 +523,10 @@ impl Session {
 
     fn load_fcs(&mut self, req: LoadReq, bin: &[u8]) -> Result<RpcOut, RpcError> {
         let data = flowstate_fcs::read(bin).map_err(|e| RpcError::new("fcs", e.to_string()))?;
+        self.add_sample(req.name, data)
+    }
+
+    fn add_sample(&mut self, name: String, data: Dataset) -> Result<RpcOut, RpcError> {
         let params = data
             .params
             .iter()
@@ -387,7 +536,7 @@ impl Session {
         let id = format!("s{}", self.next);
         let info = SampleInfo {
             id: id.clone(),
-            name: req.name.clone(),
+            name: name.clone(),
             n_events: data.frame.n_events(),
             params,
             keywords: data
@@ -406,7 +555,7 @@ impl Session {
         self.samples.insert(
             id,
             Sample {
-                name: req.name,
+                name,
                 data,
                 comp: None,
                 caches: Caches::default(),
@@ -417,22 +566,18 @@ impl Session {
 
     fn set_compensation(&mut self, req: SetCompReq) -> Result<RpcOut, RpcError> {
         let s = self.sample(&req.sample)?;
-        let mut comp = HashMap::new();
+        let mut plan = None;
         if let Some(spec) = &req.comp {
             spec.validate()
                 .map_err(|e| RpcError::new("comp", e.to_string()))?;
-            let cols = flowstate_compensation::apply(&s.data.frame, spec)
-                .map_err(|e| RpcError::new("comp", e.to_string()))?;
-            for (idx, data) in cols {
-                if let Some(c) = s.data.frame.column(idx) {
-                    comp.insert(c.meta.name.clone(), Arc::new(data));
-                }
-            }
+            let p =
+                comp_plan(&s.data.frame, spec).map_err(|e| RpcError::new("comp", e.to_string()))?;
+            plan = (!p.is_empty()).then_some(p);
         }
         s.comp = req.comp;
         let backups = std::mem::take(&mut s.caches.backups);
         s.caches = Caches {
-            comp,
+            comp_plan: plan,
             backups,
             ..Caches::default()
         };
@@ -639,14 +784,17 @@ impl Session {
             Some(m) => m.iter_ones().collect(),
             None => (0..s.data.frame.n_events()).collect(),
         };
-        // Only columns the engine actually compensated count; a sample without a matrix exports raw.
-        let compensated = req.compensated && !s.caches.comp.is_empty();
+        // Only columns the engine compensates count; a sample without a matrix exports raw.
+        let compensated = req.compensated && s.caches.comp_plan.is_some();
         let mut frame = EventFrame::new(idx.len());
-        for c in s.data.frame.columns() {
-            let source: &[f32] = match (compensated, s.caches.comp.get(&c.meta.name)) {
-                (true, Some(a)) => a,
-                _ => &c.data,
+        let (data, caches) = (&s.data, &mut s.caches);
+        for c in data.frame.columns() {
+            let comp = if compensated {
+                comp_column(data, caches, &c.meta.name)
+            } else {
+                None
             };
+            let source: &[f32] = comp.as_deref().map_or(&c.data, |v| v.as_slice());
             let data: Vec<f32> = idx.iter().map(|&i| source[i]).collect();
             frame
                 .push_column(

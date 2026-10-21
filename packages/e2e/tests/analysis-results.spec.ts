@@ -64,9 +64,11 @@ test.describe('analysis results', () => {
     }
 
     await res.getByRole('button', { name: 'Make gates from clusters' }).click()
-    await expect(res.getByText(/^6 gates added\./)).toBeVisible()
+    // one of the six metaclusters holds < 0.1% of events: flagged and skipped
+    await expect(res.getByTestId('tiny-clusters')).toContainText('Metacluster 5')
+    await expect(res.getByText(/^5 gates added\. 1 near-empty metacluster/)).toBeVisible()
     await res.getByRole('button', { name: 'Make gates from clusters' }).click()
-    await expect(res.getByText(/6 gates already present/)).toBeVisible()
+    await expect(res.getByText(/5 gates already present/)).toBeVisible()
 
     // abundance table + CSV export
     await res.getByLabel('Table').check()
@@ -88,6 +90,7 @@ test.describe('analysis results', () => {
       timeout: 15_000,
     })
     await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 6')).toHaveCount(1)
+    await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 5')).toHaveCount(0)
     expect(errors).toEqual([])
   })
 
@@ -102,7 +105,7 @@ test.describe('analysis results', () => {
     await page.getByRole('button', { name: /^UMAP/ }).click()
     await chooseParams(page)
     const form = page.getByRole('form', { name: /UMAP settings/ })
-    await form.getByLabel('Events per sample').fill('3000')
+    await form.getByLabel('Events in total').fill('3000')
     await form.getByLabel('Epochs').fill('40')
     await form.getByRole('button', { name: 'Run' }).click()
     const res = page.getByRole('region', { name: 'Results of UMAP 1' })

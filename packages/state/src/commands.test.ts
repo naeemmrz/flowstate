@@ -255,6 +255,19 @@ describe('layouts', () => {
     expect(a3.doc.layouts.l?.pages[1]).toEqual({ id: 'pb', items: [] })
     const a4 = apply(a3.doc, { type: 'setLayoutPageSample', id: 'l', pageId: 'pb', sample: 'c' })
     expect(a4.doc.layouts.l?.pages[1]?.sample).toBe('c')
+
+    // Applied while showing sample b: the pages still come in sample order.
+    const b2 = apply(a1.doc, {
+      type: 'applyLayoutPageToSamples',
+      id: 'l',
+      pageId: first,
+      sample: 'b',
+      pages: [
+        { id: 'pa', items: [], sample: 'a' },
+        { id: 'pc', items: [], sample: 'c' },
+      ],
+    })
+    expect(b2.doc.layouts.l?.pages.map((p) => p.id)).toEqual(['pa', first, 'pc', 'end'])
   })
 
   it('page dimensions follow size and orientation', () => {

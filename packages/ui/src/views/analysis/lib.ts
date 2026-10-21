@@ -16,6 +16,8 @@ export interface OptionField {
   min?: number
   max?: number
   step?: number
+  /** Whole numbers only. */
+  integer?: boolean
   help: string
   options?: { value: string; label: string }[]
 }
@@ -28,7 +30,10 @@ export interface KindMeta {
   embedding: boolean
   /** Writes a cluster column `<name>` with 1-based ids. */
   clusters: boolean
+  /** Default downsampling: events per sample, or in total when `capTotal`. */
   defaultMax: number
+  /** The event cap is for all samples together, split evenly across them (embeddings). */
+  capTotal?: boolean
   fields: OptionField[]
 }
 
@@ -44,6 +49,7 @@ export const KINDS: KindMeta[] = [
     fields: [
       {
         key: 'components',
+        integer: true,
         label: 'Components',
         kind: 'number',
         default: 2,
@@ -60,6 +66,7 @@ export const KINDS: KindMeta[] = [
     embedding: true,
     clusters: false,
     defaultMax: 20_000,
+    capTotal: true,
     fields: [
       {
         key: 'perplexity',
@@ -72,6 +79,7 @@ export const KINDS: KindMeta[] = [
       },
       {
         key: 'iterations',
+        integer: true,
         label: 'Iterations',
         kind: 'number',
         default: 1000,
@@ -100,9 +108,11 @@ export const KINDS: KindMeta[] = [
     embedding: true,
     clusters: false,
     defaultMax: 50_000,
+    capTotal: true,
     fields: [
       {
         key: 'n_neighbors',
+        integer: true,
         label: 'Neighbours',
         kind: 'number',
         default: 15,
@@ -123,6 +133,7 @@ export const KINDS: KindMeta[] = [
       },
       {
         key: 'epochs',
+        integer: true,
         label: 'Epochs',
         kind: 'number',
         min: 10,
@@ -142,6 +153,7 @@ export const KINDS: KindMeta[] = [
     fields: [
       {
         key: 'k',
+        integer: true,
         label: 'Clusters (k)',
         kind: 'number',
         default: 8,
@@ -162,6 +174,7 @@ export const KINDS: KindMeta[] = [
     fields: [
       {
         key: 'xdim',
+        integer: true,
         label: 'Grid width',
         kind: 'number',
         default: 10,
@@ -172,6 +185,7 @@ export const KINDS: KindMeta[] = [
       },
       {
         key: 'ydim',
+        integer: true,
         label: 'Grid height',
         kind: 'number',
         default: 10,
@@ -182,6 +196,7 @@ export const KINDS: KindMeta[] = [
       },
       {
         key: 'rlen',
+        integer: true,
         label: 'Passes',
         kind: 'number',
         default: 10,
@@ -192,6 +207,7 @@ export const KINDS: KindMeta[] = [
       },
       {
         key: 'metaclusters',
+        integer: true,
         label: 'Metaclusters',
         kind: 'number',
         default: 10,
@@ -218,6 +234,7 @@ export const KINDS: KindMeta[] = [
     fields: [
       {
         key: 'k',
+        integer: true,
         label: 'Neighbours (k)',
         kind: 'number',
         default: 30,
@@ -288,7 +305,7 @@ export function optionErrors(
       continue
     }
     if (typeof x !== 'number' || !Number.isFinite(x)) e[f.key] = 'Enter a number.'
-    else if (f.step === 1 && !Number.isInteger(x)) e[f.key] = 'Use a whole number.'
+    else if (f.integer && !Number.isInteger(x)) e[f.key] = 'Use a whole number.'
     else if (f.min !== undefined && x < f.min) e[f.key] = `Must be at least ${f.min}.`
     else if (f.max !== undefined && x > f.max) e[f.key] = `Must be at most ${f.max}.`
   }
@@ -371,9 +388,14 @@ export function estimateSeconds(
     case 'pca':
       base = 0.4 * (n / 100_000) * dd
       break
-    case 'tsne':
-      base = 102 * (n / 20_000) ** 1.15 * dd ** 0.3 * (opt('iterations', 1000) / 1000)
+    case 'tsne': {
+      // Affinities and the attractive forces cost ~ n * 3 * perplexity (measured at 30); the
+      // repulsion per iteration does not depend on it.
+      const p = opt('perplexity', 30) / 30
+      const it = opt('iterations', 1000) / 1000
+      base = 102 * (n / 20_000) ** 1.15 * dd ** 0.3 * (0.25 * p + 0.75 * it * (0.5 + 0.5 * p))
       break
+    }
     case 'umap':
       base = 25 * (n / 20_000) ** 1.08 * dd ** 0.3 * (opt('n_neighbors', 15) / 15) ** 0.5
       break
@@ -402,19 +424,60 @@ export function remainingSeconds(fraction: number, elapsedMs: number): number | 
   return ((elapsedMs / 1000) * (1 - fraction)) / fraction
 }
 
+/** `850 ms`, `12.3 s`, `2 min 5 s`, `1 h 4 min`; rounded before splitting so no `1 min 60 s`. */
 export function formatDuration(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms)) return '-'
-  const s = ms / 1000
-  if (s < 1) return `${Math.round(ms)} ms`
-  if (s < 60) return `${s.toFixed(1)} s`
-  const m = Math.floor(s / 60)
-  return `${m} min ${Math.round(s - m * 60)} s`
+  if (Math.round(ms) < 1000) return `${Math.max(0, Math.round(ms))} ms`
+  const tenths = Math.round(ms / 100) / 10
+  if (tenths < 60) return `${tenths.toFixed(1)} s`
+  const total = Math.round(ms / 1000)
+  if (total < 3600) {
+    const m = Math.floor(total / 60)
+    return `${m} min ${total - m * 60} s`
+  }
+  const mins = Math.round(total / 60)
+  const h = Math.floor(mins / 60)
+  return `${h} h ${mins - h * 60} min`
 }
 
+const DAY = 86_400
+
+/** Estimate range; anything beyond a day reads "> 1 day". */
 export function formatRange([lo, hi]: [number, number]): string {
   const f = (s: number) =>
-    s < 1 ? '<1 s' : s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`
+    s < 1
+      ? '<1 s'
+      : s < 90
+        ? `${Math.round(s)} s`
+        : s < 90 * 60
+          ? `${Math.round(s / 60)} min`
+          : `${Math.round(s / 3600)} h`
+  if (lo > DAY) return '> 1 day'
+  if (hi > DAY) return `${f(lo)} to > 1 day`
   return `${f(lo)} to ${f(hi)}`
+}
+
+/**
+ * What a run is doing at progress `f` (0..1 as reported by the engine: fitting 0..0.95, labelling
+ * the events that were not fitted 0.95..1, then results are written back).
+ */
+export function progressStage(kind: AnalysisKind | null, f: number): string {
+  if (f >= 0.999) return 'Finishing…'
+  if (f >= 0.95) return kindMeta(kind ?? 'pca').clusters ? 'Labelling all events' : 'Finishing…'
+  switch (kind) {
+    case 'phenograph':
+      return f < 0.57 ? 'Finding neighbours' : f < 0.76 ? 'Jaccard graph' : 'Louvain communities'
+    case 'tsne':
+      return f < 0.1425 ? 'Affinities' : 'Iterations'
+    case 'umap':
+      return f < 0.19 ? 'Finding neighbours' : 'Epochs'
+    case 'flowsom':
+      return 'Training the map'
+    case 'kmeans':
+      return 'Clustering'
+    default:
+      return 'Computing'
+  }
 }
 
 /* ------------------------------------------------------------------ form -> spec */
@@ -426,9 +489,51 @@ export interface FormState {
   inputs: { sampleId: string; population: string | null }[]
   params: Dim[]
   allEvents: boolean
+  /** Events per sample, or in total for kinds that cap the total (see `KindMeta.capTotal`). */
   maxEvents: number
+  /** NaN when the typed value is not a number. */
   seed: number
   options: OptionValues
+}
+
+export const DEFAULT_SEED = 42
+export const MAX_SEED = 4_294_967_295
+
+/** Typed seed: empty = the default (42). */
+export const parseSeed = (text: string): number =>
+  text.trim() === '' ? DEFAULT_SEED : Number(text)
+
+export function seedError(seed: number): string | undefined {
+  if (!Number.isFinite(seed)) return 'Enter a whole number.'
+  if (!Number.isInteger(seed)) return 'Use a whole number.'
+  if (seed < 0 || seed > MAX_SEED)
+    return `Use a number from 0 to ${MAX_SEED.toLocaleString('en-US')}.`
+  return undefined
+}
+
+export function maxEventsError(kind: AnalysisKind, n: number): string | undefined {
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) return 'Enter a positive whole number.'
+  if (n < 100)
+    return kindMeta(kind).capTotal ? 'At least 100 events.' : 'At least 100 events per sample.'
+  return undefined
+}
+
+/** Engine cap per sample: the total cap is split evenly across the samples. */
+export function perSampleCap(kind: AnalysisKind, maxEvents: number, nSamples: number): number {
+  return kindMeta(kind).capTotal
+    ? Math.max(1, Math.floor(maxEvents / Math.max(1, nSamples)))
+    : Math.floor(maxEvents)
+}
+
+/** Engine errors that are raw deserialisation messages are replaced by a plain one. */
+export function engineMessage(message: string): string {
+  if (
+    /invalid (type|value|length)|expected (a|an|u\d|i\d|f\d)|missing field|unknown (field|variant)|at line \d+ column \d+/i.test(
+      message,
+    )
+  )
+    return 'The engine could not read these settings. Check the values and run again.'
+  return message
 }
 
 /**
@@ -446,9 +551,10 @@ export function validateForm(
   if (!f.name.trim()) errors.push('Give the run a name.')
   else if (ctx.takenNames && new Set(ctx.takenNames).has(f.name.trim()))
     errors.push(`The name "${f.name.trim()}" is already used; choose another.`)
-  if (!f.allEvents && !(f.maxEvents >= 100))
-    errors.push('Downsample to at least 100 events per sample.')
-  if (!Number.isFinite(f.seed)) errors.push('Seed must be a number.')
+  const capErr = f.allEvents ? undefined : maxEventsError(f.kind, f.maxEvents)
+  if (capErr) errors.push(`Events${kindMeta(f.kind).capTotal ? '' : ' per sample'}: ${capErr}`)
+  const sErr = seedError(f.seed)
+  if (sErr) errors.push(`Seed: ${sErr}`)
   const opt = optionErrors(f.kind, f.options, ctx.n ?? 0, f.params.length)
   for (const field of kindMeta(f.kind).fields)
     if (opt[field.key]) errors.push(`${field.label}: ${opt[field.key]}`)
@@ -461,8 +567,8 @@ export function buildSpec(f: FormState): AnalysisSpec {
     name: f.name.trim(),
     inputs: f.inputs,
     params: f.params,
-    maxEventsPerSample: f.allEvents ? null : Math.floor(f.maxEvents),
-    seed: Math.floor(f.seed),
+    maxEventsPerSample: f.allEvents ? null : perSampleCap(f.kind, f.maxEvents, f.inputs.length),
+    seed: f.seed,
     options: cleanOptions(f.kind, f.options),
   }
 }
@@ -485,7 +591,7 @@ export function specFromStep(step: StepDoc): AnalysisSpec {
     inputs: (r.inputs ?? []).map((i) => ({ sampleId: i.sample, population: i.population })),
     params: r.params ?? [],
     maxEventsPerSample: r.max_events_per_sample ?? null,
-    seed: r.seed ?? 42,
+    seed: r.seed ?? DEFAULT_SEED,
     options: r.options ?? {},
   }
 }
@@ -508,6 +614,16 @@ export const transformLabel = (t: TransformSpec): string => {
     case 'linear':
       return 'linear'
   }
+}
+
+/**
+ * Default scale of an analysis feature, independent of the display transform: asinh with the
+ * cytometry cofactors (150 fluorescence, 5 mass) for markers, linear for scatter and the rest.
+ */
+export function analysisTransform(p: Pick<ParamInfo, 'kind'>): TransformSpec {
+  if (p.kind === 'mass') return { type: 'asinh', cofactor: 5 }
+  if (p.kind === 'fluor') return { type: 'asinh', cofactor: 150 }
+  return { type: 'linear' }
 }
 
 export type FeatureTransformType = 'workspace' | 'asinh' | 'logicle' | 'linear'
@@ -838,6 +954,10 @@ export interface ClusterGateOptions {
   only?: number[]
   /** Word used in names: `Cluster` (default) or `Metacluster`. */
   unit?: string
+  /** Run the gates belong to; existing gates bound to another run are never reused. */
+  stepId?: string
+  /** Cluster ids to leave out (e.g. near-empty metaclusters). */
+  skip?: number[]
 }
 
 export interface ClusterGatePlan {
@@ -864,14 +984,19 @@ const clusterIdOf = (g: GateDoc, column: string): number | null =>
  */
 export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
   const unit = o.unit ?? 'Cluster'
-  const siblings = o.existing.filter((g) => g.parent === o.parent)
+  const sameParent = o.existing.filter((g) => g.parent === o.parent)
+  const siblings = sameParent.filter(
+    (g) => o.stepId === undefined || g.stepId === undefined || g.stepId === o.stepId,
+  )
   const byId = new Map<number, GateDoc>()
   for (const g of siblings) {
     const c = clusterIdOf(g, o.column)
     if (c !== null && Number.isInteger(c) && !byId.has(c)) byId.set(c, g)
   }
-  const taken = new Set(siblings.filter((g) => ![...byId.values()].includes(g)).map((g) => g.name))
-  const ids = o.only ?? Array.from({ length: o.n }, (_, i) => i + 1)
+  const reused = new Set(byId.values())
+  const taken = new Set(sameParent.filter((g) => !reused.has(g)).map((g) => g.name))
+  const skip = new Set(o.skip ?? [])
+  const ids = (o.only ?? Array.from({ length: o.n }, (_, i) => i + 1)).filter((i) => !skip.has(i))
   const plan: ClusterGatePlan = { add: [], update: [], ids: [] }
   for (const id of ids) {
     const base = `${o.runName} · ${unit} ${id}`
@@ -886,6 +1011,7 @@ export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
       dims: [{ param: o.column, transform: { type: 'linear' } }],
       shape: { kind: 'range', x: [id - 0.5, id + 0.5] },
       color: categoricalColor(id - 1),
+      ...(o.stepId ? { stepId: o.stepId } : {}),
     }
     plan.ids.push(want.id)
     if (!prev) plan.add.push(want)
@@ -897,6 +1023,13 @@ export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
       plan.update.push(want)
   }
   return plan
+}
+
+/** Clusters (1-based ids) holding less than `frac` of all events (0.1% by default). */
+export function tinyClusters(counts: number[], frac = 0.001): number[] {
+  const total = counts.reduce((a, b) => a + b, 0)
+  if (total <= 0) return []
+  return counts.flatMap((c, i) => (c / total < frac ? [i + 1] : []))
 }
 
 /** Ramer-Douglas-Peucker simplification of a freehand lasso path (pixel or data units). */

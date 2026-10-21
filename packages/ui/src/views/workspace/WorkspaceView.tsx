@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { commands } from '../../commands/registry'
+import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
 import { useProjectCommands } from '../../project'
 import { RecentProjects } from '../../project/ProjectDialogs'
 import { useRecent } from '../../project/recent'
@@ -19,10 +21,14 @@ import { selectedGroupAtom, selectedSampleAtom, toastAtom, viewAtom } from '../.
 import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
-import { runGroupedImport, runImport } from './importFlow'
+import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
+import { MemoryPrompt } from './MemoryPrompt'
 import {
   findDuplicates,
+  groupLabel,
+  keywordLabel,
   keywordNames,
+  ordinal,
   rangeBetween,
   type Sort,
   type SortKey,
@@ -35,6 +41,22 @@ import { openWorkspaceFile, WspImportPanel } from './WspImport'
 import { wspImportAtom } from './wspState'
 import './workspace.css'
 import { confirmDelete } from '../../shell/settings'
+
+/** Fit the first gating plot to its data once the gating view opens (after "Try with sample data"). */
+function fitWhenGatingOpens() {
+  const off = commands.subscribe(() => {
+    if (!commands.get('gating.fit')) return
+    off()
+    setTimeout(() => void commands.run('gating.fit'), 400)
+  })
+}
+
+/** Focus the first row of the sample table once it renders. */
+function focusFirstRow() {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>('.fsx-ws-table tbody tr')?.focus({ preventScroll: true }),
+  )
+}
 
 let removeBatch = 0
 /** Remove samples as one undo step. */
@@ -116,21 +138,32 @@ export function WorkspaceView() {
   const doImport = useCallback(
     async (files: File[], skipped: string[] = [], target?: string) => {
       if (files.length === 0 && skipped.length === 0) return
-      setReport(await runImport(files, skipped, target ?? groupId ?? DEFAULT_GROUP_ID))
+      const startedAt = Date.now()
+      const r = await runImport(files, skipped, target ?? groupId ?? DEFAULT_GROUP_ID)
+      if (!onlyWorkspaces(r)) setReport((prev) => mergeReports(prev, r, startedAt))
+      if (r.added > 0) focusFirstRow()
+      return r
     },
     [groupId, setReport],
   )
 
   const loadSamples = useCallback(async () => {
     const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/'
-    const names = ['fortessa_fcs30.fcs', 'test_comp_example.fcs']
+    const names = ['demo_pbmc.fcs', 'fortessa_fcs30.fcs', 'test_comp_example.fcs']
     const files = await Promise.all(
       names.map(
         async (n) => new File([await (await fetch(`${base}samples/${n}`)).arrayBuffer()], n),
       ),
     )
-    await doImport(files)
-  }, [doImport])
+    const r = await doImport(files)
+    // The demo sample opens first in gating, fitted to its data.
+    const first = useWorkspace.getState().doc.sampleOrder[0]
+    if (r && r.added > 0 && first) {
+      setSelected(first)
+      setSelection([first])
+      fitWhenGatingOpens()
+    }
+  }, [doImport, setSelected, setSelection])
 
   const onDropFiles = async (e: DragEvent) => {
     e.preventDefault()
@@ -138,8 +171,9 @@ export function WorkspaceView() {
     if (e.dataTransfer.types.includes(SAMPLE_DRAG_MIME)) return
     const dropped = await collectDroppedGroups(e.dataTransfer)
     if (dropped.groups.length === 0) return doImport(dropped.loose, dropped.skipped)
+    const startedAt = Date.now()
     const { report, groupId: gid } = await runGroupedImport(dropped, groupId ?? DEFAULT_GROUP_ID)
-    setReport(report)
+    if (!onlyWorkspaces(report)) setReport((prev) => mergeReports(prev, report, startedAt))
     if (gid) setGroupId(gid)
   }
 
@@ -225,6 +259,9 @@ export function WorkspaceView() {
         order[Math.max(0, Math.min(order.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1)))]
       if (next) {
         setSelected(next)
+        tableRef.current
+          ?.querySelector<HTMLElement>(`tr[data-id="${CSS.escape(next)}"]`)
+          ?.focus({ preventScroll: false })
         if (e.shiftKey && selected)
           setSelection(rangeBetween(order, selection[0] ?? selected, next))
         else setSelection([next])
@@ -253,6 +290,8 @@ export function WorkspaceView() {
   const availableTags = tagNames(allSamples).filter((k) => !columns.includes(`tag:${k}`))
 
   const colLabel = (c: string) => c.slice(c.indexOf(':') + 1)
+  const colTitle = (c: string) => (c.startsWith('kw:') ? keywordLabel(colLabel(c)) : colLabel(c))
+  const empty = allSamples.length === 0
 
   return (
     <div className="fsx-ws">
@@ -283,7 +322,7 @@ export function WorkspaceView() {
         <div className="fsx-toolbar" role="toolbar" aria-label="Workspace actions">
           <button
             type="button"
-            className="fsx-btn fsx-btn-primary"
+            className={empty ? 'fsx-btn' : 'fsx-btn fsx-btn-primary'}
             onClick={() => fileInput.current?.click()}
           >
             <FileUp size={14} /> Import FCS files…
@@ -340,7 +379,13 @@ export function WorkspaceView() {
               onBlur={() => setAddingTag(false)}
             />
           ) : (
-            <button type="button" className="fsx-btn" onClick={() => setAddingTag(true)}>
+            <button
+              type="button"
+              className="fsx-btn"
+              disabled={empty}
+              data-tip={empty ? 'Import samples first' : 'Add a column of your own labels'}
+              onClick={() => setAddingTag(true)}
+            >
               <Plus size={14} /> Tag column
             </button>
           )}
@@ -360,19 +405,21 @@ export function WorkspaceView() {
             </select>
           )}
           <span className="fsx-spacer" />
-          {visibleSel.length > 0 && (
-            <button
-              type="button"
-              className="fsx-btn fsx-btn-danger"
-              onClick={() => {
-                removeSamples(visibleSel)
-                setSelection([])
-              }}
-            >
-              <Trash2 size={14} /> Remove {visibleSel.length}
-            </button>
-          )}
-          <span className="fsx-muted fs-num">
+          {/* Always laid out (hidden when nothing is selected) so selecting never reflows the toolbar. */}
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-danger"
+            style={visibleSel.length > 0 ? undefined : { visibility: 'hidden' }}
+            disabled={visibleSel.length === 0}
+            aria-hidden={visibleSel.length === 0}
+            onClick={() => {
+              removeSamples(visibleSel)
+              setSelection([])
+            }}
+          >
+            <Trash2 size={14} /> Remove {visibleSel.length}
+          </button>
+          <span className="fsx-muted fs-num fsx-ws-count">
             {visible.length} sample{visible.length === 1 ? '' : 's'}
           </span>
         </div>
@@ -380,35 +427,32 @@ export function WorkspaceView() {
         {importing > 0 && (
           <div className="fsx-ws-progress" role="progressbar" aria-label="Importing" />
         )}
-        {allSamples.length === 0 ? (
+        {empty ? (
           <div className="fsx-ws-drop">
-            <FileUp size={32} />
-            <h2>Drop FCS files, folders or a .flowstate project here</h2>
-            <p>
-              Files are parsed locally in the engine; nothing is uploaded. Drag samples onto a group
-              to organise them.
-            </p>
-            <button
-              type="button"
-              className="fsx-btn fsx-btn-primary"
-              onClick={() => fileInput.current?.click()}
-            >
-              Choose files…
-            </button>
-            <button
-              type="button"
-              className="fsx-btn"
-              data-testid="load-samples"
-              onClick={() => void loadSamples()}
-            >
-              Try with sample data
-            </button>
-            {hasRecent && (
-              <>
-                <h3 className="fs-recent-head">Recent projects</h3>
-                <RecentProjects />
-              </>
-            )}
+            <EmptyState
+              icon={FileUp}
+              title="Drop FCS files, folders, a FlowJo workspace or a .flowstate project here"
+              hint="Files are parsed locally in the engine; nothing is uploaded."
+              action={{ label: 'Import FCS files…', onClick: () => fileInput.current?.click() }}
+              secondary={
+                <>
+                  <button
+                    type="button"
+                    className="fsx-btn"
+                    data-testid="load-samples"
+                    onClick={() => void loadSamples()}
+                  >
+                    Try with sample data
+                  </button>
+                  {hasRecent && (
+                    <>
+                      <h3 className="fs-recent-head">Recent projects</h3>
+                      <RecentProjects />
+                    </>
+                  )}
+                </>
+              }
+            />
           </div>
         ) : (
           <section
@@ -453,7 +497,7 @@ export function WorkspaceView() {
                     <th
                       key={c}
                       className="fsx-ws-extra"
-                      title={colLabel(c)}
+                      data-tip={colLabel(c)}
                       onClick={() => headerSort(c as SortKey)}
                       onContextMenu={(e) => {
                         e.preventDefault()
@@ -461,12 +505,12 @@ export function WorkspaceView() {
                       }}
                     >
                       {c.startsWith('tag:') ? '# ' : ''}
-                      {colLabel(c)}
+                      {colTitle(c)}
                       {arrow(c as SortKey)}
                       <button
                         type="button"
                         className="fsx-ws-th-x"
-                        aria-label={`Remove column ${colLabel(c)}`}
+                        aria-label={`Remove column ${colTitle(c)}`}
                         title="Remove column"
                         onClick={(e) => {
                           e.stopPropagation()
@@ -518,6 +562,7 @@ export function WorkspaceView() {
         )}
         {report && <ImportReportPanel onClose={closeReport} />}
       </section>
+      <MemoryPrompt />
       {colMenu && (
         <ContextMenu
           x={colMenu.x}
@@ -534,7 +579,7 @@ export function WorkspaceView() {
             },
             null,
             {
-              label: `Remove column ${colLabel(colMenu.col)}`,
+              label: `Remove column ${colTitle(colMenu.col)}`,
               danger: true,
               onSelect: () => removeColumn(colMenu.col),
             },
@@ -568,9 +613,13 @@ function SampleRow(props: {
   const status = useRuntime((x) => x.status[s.id])
   const error = useRuntime((x) => x.errors[s.id])
   const comp = s.compensationId ? comps[s.compensationId] : undefined
+  const group = groups[s.groupId]
+  const tailored = Object.keys(group?.tailored[s.id] ?? {}).filter((g) => group?.gates[g]).length
   return (
     <tr
       aria-selected={props.selected}
+      data-id={s.id}
+      tabIndex={-1}
       draggable
       onDragStart={props.onDragStart}
       onClick={props.onClick}
@@ -611,6 +660,23 @@ function SampleRow(props: {
                 duplicate
               </span>
             )}
+            {tailored > 0 && (
+              <span
+                className="fsx-chip fsx-chip-accent"
+                data-testid="tailored-badge"
+                data-tip={`This sample has its own version of ${tailored} gate${tailored === 1 ? '' : 's'} (open the inspector to revert to the group gate)`}
+              >
+                tailored {tailored}
+              </span>
+            )}{' '}
+            {s.every && (
+              <span
+                className="fsx-chip"
+                data-tip={`Subsample: every ${ordinal(s.every)} event of the file is loaded`}
+              >
+                subsample
+              </span>
+            )}
           </>
         )}
       </td>
@@ -618,8 +684,8 @@ function SampleRow(props: {
       <td className="fsx-r">{s.params.length}</td>
       <td>{s.keywords.$CYT ?? ''}</td>
       {props.showGroup && (
-        <td className="fsx-ws-groupcell" title={groups[s.groupId]?.name ?? ''}>
-          {groups[s.groupId]?.name ?? ''}
+        <td className="fsx-ws-groupcell" title={groupLabel(groups[s.groupId]?.name ?? '')}>
+          {groupLabel(groups[s.groupId]?.name ?? '')}
         </td>
       )}
       {props.columns.map((c) =>
@@ -659,7 +725,7 @@ function SampleRow(props: {
       <td>
         {comp ? (
           <span className="fsx-chip fsx-chip-ok" title={comp.name}>
-            {comp.origin === 'acquisition' ? 'acquisition' : comp.name}
+            {comp.origin === 'acquisition' ? 'From file' : comp.name}
           </span>
         ) : s.spillover ? (
           <span className="fsx-chip fsx-chip-warn">matrix not applied</span>
@@ -689,7 +755,7 @@ function SampleRow(props: {
 function GroupsPane(props: {
   groupId: string | null
   setGroupId: (g: string | null) => void
-  onImport: (files: File[], skipped: string[], groupId: string) => Promise<void>
+  onImport: (files: File[], skipped: string[], groupId: string) => Promise<unknown>
   toast: (text: string) => void
 }) {
   const doc = useWorkspace((s) => s.doc)
@@ -729,12 +795,12 @@ function GroupsPane(props: {
   const deleteGroup = (gid: string, name: string) => {
     const n = count(gid)
     const moved = `${n} sample${n === 1 ? '' : 's'}`
-    if (n > 0 && !confirmDelete(`group "${name}" (its ${moved} move to All Samples)`)) return
+    if (n > 0 && !confirmDelete(`group "${name}" (its ${moved} move to All samples)`)) return
     dispatch({ type: 'removeGroup', id: gid })
     if (props.groupId === gid) props.setGroupId(null)
     props.toast(
       n > 0
-        ? `Deleted group ${name}; ${moved} moved to All Samples · Ctrl+Z to undo`
+        ? `Deleted group ${name}; ${moved} moved to All samples · Ctrl+Z to undo`
         : `Deleted group ${name} · Ctrl+Z to undo`,
     )
   }
@@ -801,21 +867,12 @@ function GroupsPane(props: {
 
   return (
     <nav className="fsx-ws-groups" aria-label="Groups">
-      <div className="fsx-toolbar">
-        <strong>Groups</strong>
-        <span className="fsx-spacer" />
-        <button
-          type="button"
-          className="fsx-btn fsx-btn-ghost"
-          aria-label="New group"
-          onClick={() => setAdding(true)}
-        >
-          <FolderPlus size={14} />
-        </button>
-      </div>
+      <PanelHeader title="Groups">
+        <IconButton icon={FolderPlus} label="New group" onClick={() => setAdding(true)} />
+      </PanelHeader>
       <div role="listbox" aria-label="Groups">
         {row(null, 'All groups')}
-        {doc.groupOrder.map((gid) => row(gid, doc.groups[gid]?.name ?? gid))}
+        {doc.groupOrder.map((gid) => row(gid, groupLabel(doc.groups[gid]?.name ?? gid)))}
         {adding && (
           <div className="fsx-ws-group">
             <input
@@ -883,6 +940,13 @@ function ImportReportPanel({ onClose }: { onClose: () => void }) {
             <li key={`${w.name}-${w.message}`}>
               {w.name}: {w.message}
             </li>
+          ))}
+        </ul>
+      )}
+      {(report.workspaces?.length ?? 0) > 0 && (
+        <ul className="fsx-muted" aria-label="Workspaces">
+          {report.workspaces?.map((n) => (
+            <li key={n}>{n}: opened in the FlowJo / Gating-ML import above</li>
           ))}
         </ul>
       )}

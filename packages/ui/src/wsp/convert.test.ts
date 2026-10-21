@@ -4,7 +4,11 @@ import {
   checkPair,
   compareCounts,
   describeCheck,
+  droppedGroups,
+  FLOWJO_GROUPS_TAG,
   flowjoCount,
+  groupNameOf,
+  identityMismatch,
   matchAll,
   planImport,
   verificationCsv,
@@ -271,5 +275,46 @@ describe('matching and verification', () => {
       },
     ])
     expect(csv).toContain('"a,b",P,1,1,0,0.0000,exact')
+  })
+})
+
+describe('FlowJo groups', () => {
+  it('goes to the group owning the gates and keeps every membership as a tag', () => {
+    const s = sample('A', 2, ['All Samples', 'Stim', 'Day 1'], 'a')
+    for (const g of s.gates) g.owning_group = 'Day 1'
+    expect(groupNameOf(s)).toBe('Day 1')
+    expect(droppedGroups(s)).toEqual(['All Samples', 'Stim'])
+    const d = doc()
+    const plan = planImport(imp([s]), [{ imported: s, docSampleId: 'd1' }], d)
+    for (const c of plan.commands) reduce(d, c)
+    const gid = d.samples.d1?.groupId as string
+    expect(d.groups[gid]?.name).toBe('Day 1')
+    expect(d.samples.d1?.tags[FLOWJO_GROUPS_TAG]).toBe('All Samples, Stim, Day 1')
+    expect(plan.notes.join(' ')).toContain('Stim')
+  })
+
+  it('a sample only in All Samples stays where it is and loses nothing', () => {
+    const s = sample('A', 2, ['All Samples'])
+    expect(groupNameOf(s)).toBeNull()
+    expect(droppedGroups(s)).toEqual([])
+  })
+})
+
+describe('identityMismatch', () => {
+  const s = sample('A', 2, [])
+  const docSample = (keywords: Record<string, string>, nEvents = 100) =>
+    ({ ...doc().samples.d1, keywords, nEvents }) as SampleDoc
+  it('flags a different event count, file name, date or start time', () => {
+    const p = { imported: s, docSampleId: 'd1' }
+    expect(identityMismatch(p, docSample({ $TOT: '100' }))).toEqual([])
+    expect(identityMismatch(p, docSample({ $TOT: '200000' }, 200000))[0]).toContain(
+      '200,000 events in the FCS file, 100 in the workspace',
+    )
+    const w = { ...s, keywords: { $TOT: '100', $DATE: '15-SEP-2017', $FIL: 'a.fcs' } }
+    const q = { imported: w, docSampleId: 'd1' }
+    expect(identityMismatch(q, docSample({ $DATE: '15-Sep-2017', $FIL: 'A.FCS' }))).toEqual([])
+    expect(identityMismatch(q, docSample({ $date: '16-SEP-2017' }))).toEqual([
+      '$DATE 16-SEP-2017 here, 15-SEP-2017 in the workspace',
+    ])
   })
 })

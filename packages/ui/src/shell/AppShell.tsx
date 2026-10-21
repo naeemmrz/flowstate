@@ -1,5 +1,5 @@
 import { useWorkspace } from '@flowstate/state'
-import { useAtom, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { type CSSProperties, useEffect } from 'react'
 import { commands } from '../commands/registry'
 import { applyTheme, THEMES } from '../design-system/themes'
@@ -16,16 +16,17 @@ import {
   viewAtom,
 } from './atoms'
 import { CommandPalette } from './CommandPalette'
-import { useEngine } from './EngineProvider'
 import { Inspector } from './Inspector'
-import { PanelResizer } from './PanelResizer'
 import { Rail } from './Rail'
+import { ShortcutsDialog, shortcutsOpenAtom } from './ShortcutsDialog'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
 import { applyUiSettings, useSettings } from './settings'
 import { TooltipLayer } from './TooltipLayer'
+import { redoWithFeedback, undoWithFeedback } from './undo'
 import { useAutosave } from './useAutosave'
 import { useShortcuts } from './useShortcuts'
+import { remoteCommandDefs } from './viewCommands'
 
 const views: [View, string, string][] = [
   ['workspace', 'Go to Workspace', '1'],
@@ -38,14 +39,13 @@ const views: [View, string, string][] = [
 ]
 
 export function AppShell() {
-  const engine = useEngine()
   const setView = useSetAtom(viewAtom)
   const setPalette = useSetAtom(paletteOpenAtom)
-  const [inspectorOpen, setInspector] = useAtom(inspectorOpenAtom)
-  const [inspectorW, setInspectorW] = useAtom(inspectorWidthAtom)
+  const setInspector = useSetAtom(inspectorOpenAtom)
+  const inspectorW = useAtomValue(inspectorWidthAtom)
+  const setShortcuts = useSetAtom(shortcutsOpenAtom)
   const [theme, setTheme] = useAtom(themeAtom)
   const setToast = useSetAtom(toastAtom)
-  const ws = useWorkspace()
   useShortcuts()
   useAutosave()
   useProjectFiles()
@@ -128,54 +128,49 @@ export function AppShell() {
         run: () => setTheme(t.id),
       })),
       {
+        id: 'view.theme.system',
+        title: 'Theme: Match system',
+        group: 'View',
+        run: () => setTheme('system'),
+      },
+      {
+        id: 'help.shortcuts',
+        title: 'Keyboard shortcuts',
+        group: 'Help',
+        shortcut: '?',
+        run: () => setShortcuts(true),
+      },
+      // Undo/redo stay listed (greyed out at either end); the keys then say why nothing happened.
+      {
         id: 'edit.undo',
         title: 'Undo',
         group: 'Workspace',
         shortcut: 'mod+z',
-        run: () => ws.undo(),
-        when: () => ws.canUndo(),
+        enabled: () => useWorkspace.getState().canUndo(),
+        run: () => {
+          const t = undoWithFeedback((m) => window.confirm(m))
+          if (t) toast(t)
+        },
       },
       {
         id: 'edit.redo',
         title: 'Redo',
         group: 'Workspace',
         shortcut: 'mod+shift+z',
-        run: () => ws.redo(),
-        when: () => ws.canRedo(),
+        enabled: () => useWorkspace.getState().canRedo(),
+        run: () => toast(redoWithFeedback()),
       },
       {
         id: 'edit.redo.y',
         title: 'Redo',
         group: 'Workspace',
         shortcut: 'mod+y',
-        run: () => ws.redo(),
-        when: () => ws.canRedo(),
+        hidden: true,
+        run: () => toast(redoWithFeedback()),
       },
-      // At either end of the history say so instead of doing nothing.
-      {
-        id: 'edit.undo.none',
-        title: 'Nothing to undo',
-        group: 'Workspace',
-        shortcut: 'mod+z',
-        run: () => toast('Nothing to undo'),
-        when: () => !ws.canUndo(),
-      },
-      ...['mod+shift+z', 'mod+y'].map((shortcut, i) => ({
-        id: `edit.redo.none${i}`,
-        title: 'Nothing to redo',
-        group: 'Workspace' as const,
-        shortcut,
-        run: () => toast('Nothing to redo'),
-        when: () => !ws.canRedo(),
-      })),
-      {
-        id: 'debug.hello',
-        title: 'Say hello from the Rust engine',
-        group: 'Debug',
-        run: async () => toast(engine ? await engine.hello('FlowState') : 'Engine not ready yet'),
-      },
+      ...remoteCommandDefs(setView, toast),
     ])
-  }, [engine, setPalette, setView, setInspector, setTheme, setToast, ws])
+  }, [setPalette, setView, setInspector, setTheme, setToast, setShortcuts])
 
   return (
     <div className="fs-shell" style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}>
@@ -183,17 +178,9 @@ export function AppShell() {
       <Rail />
       <Stage />
       <Inspector />
-      {inspectorOpen && (
-        <PanelResizer
-          side="right"
-          width={inspectorW}
-          onChange={setInspectorW}
-          label="Resize right panel"
-          style={{ right: inspectorW - 3 }}
-        />
-      )}
       <StatusBar />
       <CommandPalette />
+      <ShortcutsDialog />
       <ProjectDialogs />
     </div>
   )

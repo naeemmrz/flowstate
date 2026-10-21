@@ -28,9 +28,15 @@ const BIG = 1e30
 export const EMBEDDED_SUFFIX = 'embedded subsample'
 
 /** Range gate keeping events that have an embedding value (NaN outside the fitted subsample). */
-export function isEmbeddedGate(g: GateDoc, column: string, parent: string | null): boolean {
+export function isEmbeddedGate(
+  g: GateDoc,
+  column: string,
+  parent: string | null,
+  stepId?: string,
+): boolean {
   return (
     g.parent === parent &&
+    (g.stepId === undefined || stepId === undefined || g.stepId === stepId) &&
     g.dims.length === 1 &&
     g.dims[0]?.param === column &&
     g.shape.kind === 'range' &&
@@ -39,11 +45,18 @@ export function isEmbeddedGate(g: GateDoc, column: string, parent: string | null
   )
 }
 
-export function embeddedGate(id: string, runName: string, column: string, parent: string | null) {
+export function embeddedGate(
+  id: string,
+  runName: string,
+  column: string,
+  parent: string | null,
+  stepId?: string,
+) {
   return {
     id,
     name: `${runName} · ${EMBEDDED_SUFFIX}`,
     parent,
+    ...(stepId ? { stepId } : {}),
     dims: [{ param: column, transform: { type: 'linear' as const } }],
     shape: { kind: 'range' as const, x: [-BIG, BIG] as [number, number] },
   } satisfies GateDoc

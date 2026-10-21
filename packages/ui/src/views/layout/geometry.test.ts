@@ -6,7 +6,9 @@ import {
   findFreeSlot,
   freeSlot,
   gridArrange,
+  groupMin,
   reorder,
+  scaleBoxes,
   snapMove,
   snapResize,
 } from './geometry'
@@ -33,6 +35,100 @@ describe('snapMove', () => {
   it('centres on the page', () => {
     const r = snapMove(box(0, 0, 100, 80), 351, 0, [], page, { snap: true, grid: 0 })
     expect(r.x).toBe(350)
+  })
+})
+
+describe('snapping at any zoom', () => {
+  // 6 screen px: 12 pt at zoom 0.5, 6 pt at 1, 3 pt at 2.
+  const other = [box(300, 300, 200, 200)]
+  for (const [zoom, near, far] of [
+    [0.5, 11, 13],
+    [1, 5.5, 7],
+    [2, 2.5, 4],
+  ] as const) {
+    it(`snaps within 6 screen pixels at zoom ${zoom}`, () => {
+      // Left edge lands `near` / `far` points right of the neighbour's left edge (300).
+      const a = snapMove(box(100, 100, 60, 60), 200 + near, 0, other, page, { snap: true, zoom })
+      expect(a.x).toBe(300)
+      expect(a.guides).toContainEqual({ axis: 'x', pos: 300 })
+      const b = snapMove(box(100, 100, 60, 60), 200 + far, 0, other, page, { snap: true, zoom })
+      expect(b.x).toBe(Math.round(300 + far))
+      expect(b.guides.filter((g) => g.axis === 'x')).toHaveLength(0)
+    })
+    it(`resize snaps within 6 screen pixels at zoom ${zoom}`, () => {
+      const a = snapResize(box(100, 100, 60, 60), 'e', 140 + near, 0, other, page, {
+        snap: true,
+        zoom,
+      })
+      expect(a.box.x + a.box.w).toBe(300)
+      const b = snapResize(box(100, 100, 60, 60), 'e', 140 + far, 0, other, page, {
+        snap: true,
+        zoom,
+      })
+      expect(b.box.x + b.box.w).toBe(Math.round(300 + far))
+    })
+  }
+  it('snaps to the page margins and reports every guide it sits on', () => {
+    const r = snapMove(box(100, 100), -61, 0, [box(36, 400, 40, 40)], page, { snap: true })
+    expect(r.x).toBe(36)
+    expect(r.guides.filter((g) => g.axis === 'x').map((g) => g.pos)).toEqual([36])
+  })
+  it('snaps a selection by its bounding box: right edge to a neighbour', () => {
+    // Selection bounds 0..250 wide; its right edge (250 + 47) snaps to 300.
+    const r = snapMove(box(0, 0, 250, 100), 47, 0, [box(300, 300, 40, 40)], page, {
+      snap: true,
+    })
+    expect(r.x + 250).toBe(300)
+  })
+  it('equal spacing: centred between neighbours and one gap after a pair', () => {
+    const row = [box(100, 100, 50, 50), box(400, 100, 50, 50)]
+    // Centred between 150 and 400 for a 50 wide box: x = 250.
+    const c = snapMove(box(0, 100, 50, 50), 247, 0, row, page, { snap: true })
+    expect(c.x).toBe(250)
+    expect(c.gaps[0]?.gaps).toEqual([
+      [150, 250],
+      [300, 400],
+    ])
+    // After the pair (gap 250): x = 450 + 250 = 700.
+    const a = snapMove(box(0, 100, 50, 50), 703, 0, row, page, { snap: true, grid: 0 })
+    expect(a.x).toBe(700)
+    expect(a.gaps).toHaveLength(1)
+  })
+  it('alignment wins over equal spacing at the same distance', () => {
+    const r = snapMove(
+      box(0, 100, 50, 50),
+      252,
+      0,
+      [box(100, 100, 50, 50), box(400, 100, 50, 50), box(254, 300, 50, 50)],
+      page,
+      { snap: true },
+    )
+    expect(r.x).toBe(254)
+  })
+})
+
+describe('group resize', () => {
+  it('keeps the aspect from a corner about the opposite corner', () => {
+    const r = snapResize(box(100, 100, 200, 100), 'se', 200, 10, [], page, {
+      snap: false,
+      keepAspect: true,
+    })
+    expect(r.box).toEqual({ x: 100, y: 100, w: 400, h: 200 })
+  })
+  it('scales every box with the group, about the opposite handle', () => {
+    const boxes = { a: box(100, 100, 100, 100), b: box(250, 100, 50, 200) }
+    const from = bounds(Object.values(boxes))
+    const to = { x: 100, y: 100, w: from.w * 2, h: from.h }
+    const out = scaleBoxes(boxes, from, to)
+    expect(out.a).toEqual({ x: 100, y: 100, w: 200, h: 100 })
+    expect(out.b).toEqual({ x: 400, y: 100, w: 100, h: 200 })
+  })
+  it('never makes an item smaller than the minimum', () => {
+    const items = [box(0, 0, 100, 100), box(200, 0, 48, 48)]
+    const bb = bounds(items)
+    const { minW, minH } = groupMin(items, bb)
+    expect(minW).toBeCloseTo((24 * bb.w) / 48)
+    expect(minH).toBeCloseTo((24 * bb.h) / 48)
   })
 })
 

@@ -129,7 +129,9 @@ impl Compiled {
         match &self.kind {
             Kind::Linear => [0.0, pr],
             Kind::Log { .. } => [0.0, 1.0],
-            Kind::Logicle(_) => [self.apply(-pr * 0.02), self.apply(pr)],
+            // Room for negative spread, but never below the scale's own bottom (a narrow W
+            // would otherwise spend a third of the axis on empty negative decades).
+            Kind::Logicle(_) => [self.apply(-pr * 0.02).max(0.0), self.apply(pr)],
             Kind::Biex(_) => [0.0, 1.0],
             Kind::Asinh { cofactor } => [(-pr * 0.01 / cofactor).asinh(), (pr / cofactor).asinh()],
         }

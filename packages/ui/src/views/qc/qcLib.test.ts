@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bands,
   DEFAULT_QC_FORM,
+  driftChannels,
   firstProblem,
   latestQc,
   middleEllipsis,
@@ -152,8 +153,37 @@ describe('qc validation and export', () => {
   it('exports reports as CSV', () => {
     const csv = qcReportCsv([{ sample: 'donor, 1', report: report() }])
     const lines = csv.trim().split('\n')
-    expect(lines[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin')
-    expect(lines).toContain('summary,"donor, 1",Flow rate,100,10.000,,,')
+    expect(lines[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin,channel')
+    expect(lines).toContain('summary,"donor, 1",Flow rate,100,10.000,,,,')
     expect(lines.filter((l) => l.startsWith('flagged_bin'))).toHaveLength(3)
+    const r = report()
+    r.flagged_bins[2] = {
+      ...(r.flagged_bins[2] as QcReport['flagged_bins'][number]),
+      channels: ['FL1', 'FL2'],
+    }
+    expect(qcReportCsv([{ sample: 's', report: r }])).toContain(
+      'flagged_bin,s,Signal drift,20,2.000,8.000,9.000,5,FL1; FL2',
+    )
+  })
+  it('hatches drift only on the channels responsible', () => {
+    const r = report()
+    r.flagged_bins.push({
+      reason: 'signal',
+      bin: 9,
+      start_s: 20,
+      end_s: 21,
+      n_events: 20,
+      channels: ['FL2'],
+    })
+    r.flagged_bins[2] = {
+      ...(r.flagged_bins[2] as QcReport['flagged_bins'][number]),
+      channels: ['FL1'],
+    }
+    expect(bands(r, 'signal', 'FL1')).toEqual([{ x0: 8, x1: 9 }])
+    expect(bands(r, 'signal', 'FL2')).toEqual([{ x0: 20, x1: 21 }])
+    expect(bands(r, 'signal', 'FL3')).toEqual([])
+    expect(driftChannels(r)).toEqual(['FL1', 'FL2'])
+    // older reports without channels hatch every channel
+    expect(bands(report(), 'signal', 'FL3')).toEqual([{ x0: 8, x1: 9 }])
   })
 })

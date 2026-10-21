@@ -14,7 +14,7 @@ export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string
     id: 'flowstate-light',
     label: 'FlowState Light',
     blurb: 'Warm print-like neutral with a teal accent',
-    swatch: ['#f3efe6', '#fbf9f4', '#0e7c80', '#1d2b4f'],
+    swatch: ['#f3efe6', '#fbf9f4', '#0b6e72', '#1d2b4f'],
   },
   {
     id: 'contrast',

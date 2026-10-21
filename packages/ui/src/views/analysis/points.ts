@@ -90,16 +90,16 @@ export function concatClouds(
   return { x, y, c, sample, total }
 }
 
-/** Padded finite extent of a column, using robust percentiles so outliers don't squash the plot. */
-export function dataRange(v: Float32Array, pad = 0.04): [number, number] {
-  const f: number[] = []
-  for (const a of v) if (Number.isFinite(a)) f.push(a)
-  if (f.length === 0) return [0, 1]
-  f.sort((a, b) => a - b)
-  const q = (p: number) =>
-    f[Math.min(f.length - 1, Math.max(0, Math.round(p * (f.length - 1))))] as number
-  let lo = q(0.0005)
-  let hi = q(0.9995)
+/** Finite min..max of a column padded by 5% (same fit as Gating uses for derived parameters). */
+export function dataRange(v: Float32Array, pad = 0.05): [number, number] {
+  let lo = Infinity
+  let hi = -Infinity
+  for (const a of v) {
+    if (!Number.isFinite(a)) continue
+    if (a < lo) lo = a
+    if (a > hi) hi = a
+  }
+  if (!(hi >= lo)) return [0, 1]
   if (!(hi > lo)) {
     lo -= 0.5
     hi += 0.5

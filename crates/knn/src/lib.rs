@@ -69,10 +69,23 @@ fn sq_dist_bounded(a: &[f32], b: &[f32], bound: f32) -> f32 {
 
 /// Build the kNN graph. `k` is clamped to `n - 1`.
 pub fn knn(data: &[f32], n: usize, d: usize, k: usize, seed: u64) -> KnnGraph {
+    knn_with_progress(data, n, d, k, seed, &mut |_| true).expect("never cancelled")
+}
+
+/// [`knn`] reporting progress in 0..1 between blocks / passes; `progress` returning `false`
+/// cancels (`None`). Results are identical to [`knn`].
+pub fn knn_with_progress(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    k: usize,
+    seed: u64,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Option<KnnGraph> {
     if n <= EXACT_LIMIT {
-        knn_exact(data, n, d, k)
+        exact(data, n, d, k, progress)
     } else {
-        knn_approx(data, n, d, k, seed)
+        approx(data, n, d, k, seed, progress)
     }
 }
 
@@ -139,18 +152,31 @@ impl Lists {
 
 /// Exact search: blocked brute force with early abandon.
 pub fn knn_exact(data: &[f32], n: usize, d: usize, k: usize) -> KnnGraph {
+    exact(data, n, d, k, &mut |_| true).expect("never cancelled")
+}
+
+fn exact(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    k: usize,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Option<KnnGraph> {
     let k = clamp_k(n, k);
     if k == 0 || d == 0 {
-        return KnnGraph {
+        return Some(KnnGraph {
             n,
             k,
             idx: vec![0; n * k],
             dist: vec![0.0; n * k],
-        };
+        });
     }
     let mut lists = Lists::new(n, k);
     const BLOCK: usize = 256;
     for jb in (0..n).step_by(BLOCK) {
+        if (jb / BLOCK).is_multiple_of(4) && !progress(jb as f32 / n as f32) {
+            return None;
+        }
         let jend = (jb + BLOCK).min(n);
         for i in 0..n {
             let a = &data[i * d..(i + 1) * d];
@@ -166,7 +192,7 @@ pub fn knn_exact(data: &[f32], n: usize, d: usize, k: usize) -> KnnGraph {
             }
         }
     }
-    finish(n, k, lists.ids, lists.d2)
+    Some(finish(n, k, lists.ids, lists.d2))
 }
 
 fn below(rng: &mut ChaCha8Rng, n: usize) -> usize {
@@ -229,14 +255,25 @@ fn rp_leaves(
 
 /// Approximate search: random-projection forest seeding followed by NN-descent (Dong et al. 2011).
 pub fn knn_approx(data: &[f32], n: usize, d: usize, k: usize, seed: u64) -> KnnGraph {
+    approx(data, n, d, k, seed, &mut |_| true).expect("never cancelled")
+}
+
+fn approx(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    k: usize,
+    seed: u64,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Option<KnnGraph> {
     let k = clamp_k(n, k);
     if k == 0 || d == 0 {
-        return KnnGraph {
+        return Some(KnnGraph {
             n,
             k,
             idx: vec![0; n * k],
             dist: vec![0.0; n * k],
-        };
+        });
     }
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x6b6e_6e5f_7365_6564);
     let mut lists = Lists::new(n, k);
@@ -245,7 +282,10 @@ pub fn knn_approx(data: &[f32], n: usize, d: usize, k: usize, seed: u64) -> KnnG
     // 1. forest seeding
     let trees = 8 + (n as f64).log2() as usize / 3;
     let leaf = (2 * k).max(24);
-    for _ in 0..trees {
+    for t in 0..trees {
+        if !progress(0.3 * t as f32 / trees as f32) {
+            return None;
+        }
         let mut ids: Vec<u32> = (0..n as u32).collect();
         let mut leaves = Vec::new();
         rp_leaves(data, d, &mut ids, leaf, &mut rng, &mut leaves, 0);
@@ -275,7 +315,10 @@ pub fn knn_approx(data: &[f32], n: usize, d: usize, k: usize, seed: u64) -> KnnG
     // 3. NN-descent
     let rho = 0.5f64;
     let sample = ((rho * k as f64).ceil() as usize).max(4);
-    for _iter in 0..14 {
+    for iter in 0..14 {
+        if !progress(0.3 + 0.7 * iter as f32 / 14.0) {
+            return None;
+        }
         let mut new_c: Vec<Vec<u32>> = vec![Vec::new(); n];
         let mut old_c: Vec<Vec<u32>> = vec![Vec::new(); n];
         for i in 0..n {
@@ -335,7 +378,7 @@ pub fn knn_approx(data: &[f32], n: usize, d: usize, k: usize, seed: u64) -> KnnG
             break;
         }
     }
-    finish(n, k, lists.ids, lists.d2)
+    Some(finish(n, k, lists.ids, lists.d2))
 }
 
 /// Fraction of true neighbours recovered (both graphs must share `n` and `k`).
@@ -405,6 +448,32 @@ mod tests {
         let r = recall(&truth, &a);
         assert!(r >= 0.95, "recall {r}");
         assert_eq!(a, knn_approx(&x, n, d, k, 7));
+    }
+
+    #[test]
+    fn progress_is_reported_identical_and_cancellable() {
+        for n in [3000, 25_000] {
+            let (d, k) = (8, 10);
+            let x = blobs(n, d, 3);
+            let mut seen = Vec::new();
+            let g = knn_with_progress(&x, n, d, k, 5, &mut |f| {
+                seen.push(f);
+                true
+            })
+            .unwrap();
+            assert_eq!(g, knn(&x, n, d, k, 5));
+            assert!(
+                seen.len() >= 3 && seen.windows(2).all(|w| w[0] <= w[1]),
+                "{seen:?}"
+            );
+            assert!(seen.iter().all(|f| (0.0..1.0).contains(f)));
+            let mut calls = 0;
+            let stop = knn_with_progress(&x, n, d, k, 5, &mut |_| {
+                calls += 1;
+                calls < 2
+            });
+            assert!(stop.is_none());
+        }
     }
 
     #[test]

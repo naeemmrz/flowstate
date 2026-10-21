@@ -11,18 +11,21 @@ import {
   reduce,
   type SampleDoc,
 } from '@flowstate/state'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { exportPng, exportSvg } from './batch'
 import { colorMapFn, colorMapLut } from './colormaps'
 import { clearRenderCache, type RenderEnv } from './data'
+import { embedSvgFonts, fontKind, glyphIds, setFontBytes, subsetTtf } from './fonts'
 import { crc32, pngDpi, withPngDpi } from './png'
 import type { Rasterizer } from './raster'
-import { renderPage } from './render'
+import { dedupeImages, renderPage, saturatedEdges } from './render'
 import { labelTspans } from './svgText'
 import {
   gateLabelSvg,
   gatesSvg,
   overlayTileSvg,
   placeGateLabels,
+  plotBoxOf,
   plotTileSvg,
   textHeight,
   wrapText,
@@ -67,6 +70,9 @@ const sample: SampleDoc = {
 const lin = { type: 'linear' } as const
 const logicle = { type: 'logicle', t: 262144, w: 0.5, m: 4.5, a: 0 } as const
 
+/** Values the mock engine was asked to convert into scale units. */
+const converted: number[][] = []
+
 function makeEnv(): RenderEnv {
   const doc = newWorkspace()
   reduce(doc, { type: 'addSample', sample })
@@ -107,6 +113,10 @@ function makeEnv(): RenderEnv {
     },
     async axisTicks() {
       return [{ value: 0.5, label: '0', major: true }]
+    },
+    async convert(_t: unknown, vals: number[]) {
+      converted.push(vals)
+      return vals
     },
     async evaluate() {
       return { total: 1000, counts: { g1: 680 } }
@@ -530,23 +540,41 @@ describe('gate labels', () => {
       if (sameLines) expect(a.x + a.w).toBeLessThan(b.x - b.w)
     }
   }
-  it('a narrow plot shrinks a crowded quadrant row, then splits it, never overprinting', () => {
+  it('quadrant labels keep the set size: a crowded row splits, then shows the percentage', () => {
     const wide = real(300)
     expect(wide.placed.every((l) => l.font === 14 && l.lines.length === 1)).toBe(true)
     const narrow = real(160)
     rowsApart(narrow.placed)
-    const ll = narrow.placed.find((l) => l.id === 'LL')
-    expect(ll?.font).toBeGreaterThanOrEqual(14 * 0.7 - 1e-9)
-    expect(ll?.font).toBeLessThan(14)
-    // Narrower still: two lines (name / percentage) at the floor size.
-    const two = real(110)
+    expect(narrow.placed.every((l) => l.font === 14)).toBe(true)
+    // Narrower: two lines (name / percentage) at the same size.
+    const two = real(130)
     rowsApart(two.placed)
     expect(two.placed.find((l) => l.id === 'LL')?.lines).toEqual(['Q4 (LL)', '82.4%'])
     // Tiny: the percentage alone, the full label kept as a tooltip in the SVG.
     const tiny = real(70)
     const t = tiny.placed.find((l) => l.id === 'LL')
+    expect(t?.font).toBe(14)
     expect(t?.lines).toEqual(['82.4%'])
     expect(t && gateLabelSvg(t)).toContain('<title>Q4 (LL)  82.4%</title>')
+  })
+  it('a quadrant label moves to a free corner of its quadrant instead of covering the population', () => {
+    // A dense population along the left edge of the UL quadrant.
+    const nx = 20
+    const counts = new Float32Array(nx * nx)
+    for (let j = 10; j < 20; j++) for (let i = 0; i < 3; i++) counts[j * nx + i] = 100
+    const free = placeGateLabels(m, quads, 10)
+    const busy = placeGateLabels(m, quads, 10, { counts, nx, ny: nx })
+    const ul0 = free.find((l) => l.id === 'UL')
+    const ul = busy.find((l) => l.id === 'UL')
+    expect(ul0?.anchor).toBe('start') // the plot's corner by default
+    expect(ul?.anchor).toBe('end') // by the vertical split instead
+    expect(ul && ul.x).toBeLessThanOrEqual(m.px(50))
+    expect(ul?.font).toBe(10)
+  })
+  it('gate labels sit on a semi-opaque halo', () => {
+    const [l] = placeGateLabels(m, quads.slice(0, 1), 10)
+    const svg = l ? gateLabelSvg(l) : ''
+    expect(svg).toMatch(/^<rect [^>]*fill="#ffffff" fill-opacity="0\.\d+"\/><text/)
   })
   it('clamps labels of gates at the edge inside the frame and nudges overlapping ones apart', () => {
     const edge = [
@@ -594,5 +622,270 @@ describe('PNG resolution', () => {
     expect(at600.length).toBe(at300.length)
     expect(crc32(new TextEncoder().encode('IEND'))).toBe(0xae426082)
     expect(withPngDpi(new Uint8Array([1, 2, 3]), 300)).toEqual(new Uint8Array([1, 2, 3]))
+  })
+})
+
+describe('per-plot axis options', () => {
+  it('hides axis text, applies data-unit limits, and a gate label size of 0 hides labels', async () => {
+    clearRenderCache()
+    converted.length = 0
+    const env = makeEnv()
+    const base = newLayout('l2', 'Fig', DEFAULT_GROUP_ID)
+    const layout: LayoutSheet = {
+      ...base,
+      style: { ...base.style, gateLabelFont: 0 },
+      items: [
+        item({
+          id: 'p',
+          kind: 'plot',
+          sample: null,
+          population: null,
+          x_dim: { param: 'FSC-A', transform: lin },
+          y_dim: { param: 'SSC-A', transform: lin },
+          plotKind: 'density',
+          xRange: null,
+          yRange: null,
+          title: '',
+          showXLabel: false,
+          xLim: [null, 120000],
+        }),
+      ],
+    }
+    const { svg } = await renderPage(env, layout, 's1')
+    expect(svg).not.toContain('>FSC-A<')
+    expect(svg).toContain('>SSC-A<')
+    expect(svg).not.toContain('Lymphs  68')
+    expect(svg).toContain('stroke-width="0.9"') // the gate outline stays
+    expect(converted).toContainEqual([120000])
+  })
+})
+
+describe('histogram normalisation', () => {
+  const style = newLayout('l', 'L', DEFAULT_GROUP_ID).style
+  const bins = Float32Array.from({ length: 128 }, (_, i) => 1000 * Math.exp(-((i - 60) ** 2) / 50))
+  const tile = (histNorm?: 'max' | 'count' | 'total') =>
+    plotTileSvg({
+      w: 300,
+      h: 220,
+      style,
+      title: null,
+      kind: 'histogram',
+      x: { range: [0, 1], ticks: [], label: 'CD3' },
+      y: { range: [0, 1], ticks: [], label: '' },
+      imageHref: null,
+      grid: null,
+      hist: bins,
+      ...(histNorm ? { histNorm } : {}),
+      gates: [],
+    })
+  const outline = (svg: string) =>
+    [
+      ...(/<path d="([^"]+)" fill="none" stroke="#111111"/.exec(svg)?.[1] ?? '').matchAll(
+        /L[\d.]+ ([\d.]+)/g,
+      ),
+    ].map((m) => Number(m[1]))
+  const frame = (svg: string) => {
+    const m = /<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" fill="#ffffff"/.exec(
+      svg,
+    )
+    return { y: Number(m?.[1]), h: Number(m?.[2]) }
+  }
+  it('defaults to % of max with the mode at about 90% of the height, never touching the frame', () => {
+    const svg = tile()
+    const { y, h } = frame(svg)
+    const top = Math.min(...outline(svg))
+    const peak = (y + h - top) / h
+    expect(peak).toBeLessThan(0.95)
+    expect(peak).toBeGreaterThan(0.85)
+    expect(svg).toContain('>% of max<')
+    expect(svg).not.toContain('Normalised to mode')
+  })
+  it('counts and % of total label the axis to match', () => {
+    const c = tile('count')
+    expect(c).toContain('>Count<')
+    expect(c).toContain('>1000<') // a round tick near the peak count
+    const t = tile('total')
+    expect(t).toContain('>% of total<')
+    const { y, h } = frame(t)
+    expect((y + h - Math.min(...outline(t))) / h).toBeLessThan(0.95)
+  })
+})
+
+describe('off-scale edge piles', () => {
+  it('pile events are not drawn and do not set the colour range or contour levels', async () => {
+    clearRenderCache()
+    const env = makeEnv()
+    const base = env.engine as unknown as Record<string, unknown>
+    env.engine = {
+      ...base,
+      // A clamping scale: everything below 0 lands on 0, everything above 1 on 1.
+      async convert(_t: unknown, vals: number[]) {
+        return vals.map((v) => Math.min(1, Math.max(0, v)))
+      },
+      async axisInfo() {
+        return { default_range: [0, 1], ticks: [] }
+      },
+      async hist2d(r: { bins: [number, number] }) {
+        const [bx, by] = r.bins
+        const data = new Float32Array(bx * by).fill(1)
+        for (let iy = 0; iy < by; iy++) data[iy * bx] = 5000 // the pile in the first column
+        data[(by >> 1) * bx + (bx >> 1)] = 40
+        return { nx: bx, ny: by, max: 5000, count: 0, data }
+      },
+      async points() {
+        return { n: 2, total: 2, data: Float32Array.of(0, 0.5, 0.5, 0.5) }
+      },
+    } as unknown as Engine
+    const seen: { counts: number[]; scaleMax?: number | undefined; points: number[] }[] = []
+    env.raster = {
+      ...env.raster,
+      async density(a) {
+        seen.push({
+          counts: Array.from(a.counts),
+          scaleMax: a.scaleMax,
+          points: [...(a.points ?? [])],
+        })
+        return 'data:image/png;base64,X'
+      },
+    }
+    const layout = layoutSheet(newLayout('l', 'L', DEFAULT_GROUP_ID))
+    const mk = (id: string, plotKind: 'density' | 'contour') =>
+      item({
+        id,
+        kind: 'plot',
+        sample: null,
+        population: null,
+        x_dim: { param: 'CD3', transform: logicle },
+        y_dim: { param: 'SSC-A', transform: logicle },
+        plotKind,
+        xRange: null,
+        yRange: null,
+        title: '',
+      })
+    layout.items = [mk('a', 'density'), mk('b', 'contour')]
+    const { svg } = await renderPage(env, layout, 's1')
+    const d = seen[0]
+    expect(d).toBeDefined()
+    // The pile column is capped to its neighbour; the scale ignores it; the pile event is dropped.
+    expect(Math.max(...(d?.counts ?? []))).toBeLessThan(5000)
+    expect(d?.scaleMax ?? 0).toBeLessThan(100)
+    expect(d?.points).toEqual([0.5, 0.5])
+    // Contour lines: none run along the left frame edge (no ring around the pile).
+    const box = plotBoxOf(300, 240, layout.style, false)
+    const xs = [...svg.matchAll(/M([\d.]+) [\d.]+L([\d.]+) [\d.]+/g)].flatMap((m) => [
+      Number(m[1]),
+      Number(m[2]),
+    ])
+    expect(xs.length).toBeGreaterThan(0)
+    expect(xs.filter((x) => x < box.x + box.w * 0.03).length).toBe(0)
+  })
+})
+
+describe('file resolution', () => {
+  it('raster layers are drawn at >= 300 ppi at the printed size, and PNG pages are not upscaled', async () => {
+    clearRenderCache()
+    const env = makeEnv()
+    const sizes: number[] = []
+    let pngScale = 0
+    env.raster = {
+      ...env.raster,
+      async density(a) {
+        sizes.push(a.outW)
+        return 'data:image/png;base64,X'
+      },
+      async svgToPng(_svg, _w, _h, scale) {
+        pngScale = scale
+        return new Blob([new Uint8Array(8)])
+      },
+    }
+    const layout = layoutSheet(newLayout('l', 'L', DEFAULT_GROUP_ID))
+    layout.items = [
+      item({
+        id: 'a',
+        kind: 'plot',
+        sample: null,
+        population: null,
+        x_dim: { param: 'FSC-A', transform: lin },
+        y_dim: { param: 'SSC-A', transform: lin },
+        plotKind: 'density',
+        xRange: null,
+        yRange: null,
+        title: '',
+      }),
+    ]
+    const box = plotBoxOf(300, 240, layout.style, false)
+    await exportPng(env, layout, 's1')
+    expect(pngScale * 72).toBeCloseTo(300)
+    expect(sizes[0]).toBeGreaterThanOrEqual(Math.floor((box.w * 300) / 72))
+    await exportSvg(env, layout, 's1', 600)
+    expect(sizes[1]).toBeGreaterThanOrEqual(Math.floor((box.w * 600) / 72))
+  })
+  it('identical rasters are stored once in an SVG file', () => {
+    const img = (x: number) =>
+      `<image x="${x}" y="0" width="10" height="10" preserveAspectRatio="none" xlink:href="data:image/png;base64,QUJD"/>`
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">${img(0)}${img(20)}</svg>`
+    const out = dedupeImages(svg)
+    expect(out.match(/QUJD/g)?.length).toBe(1)
+    expect(out.match(/<use /g)?.length).toBe(2)
+  })
+})
+
+describe('embedded fonts', () => {
+  let ttf = new Uint8Array()
+  beforeAll(async () => {
+    // Node's fs, imported by name so the browser-typed package needs no Node typings.
+    const fs = (await import(/* @vite-ignore */ ['node', 'fs'].join(':'))) as {
+      readFileSync(p: URL): Uint8Array
+    }
+    ttf = new Uint8Array(
+      fs.readFileSync(new URL('./fonts/LiberationSans-Regular.ttf', import.meta.url)),
+    )
+  })
+  it('maps layout fonts to the embedded families', () => {
+    expect(fontKind('Helvetica, Arial, sans-serif')).toBe('sans')
+    expect(fontKind("Times, 'Times New Roman', serif")).toBe('serif')
+    expect(fontKind("Courier, 'Courier New', monospace")).toBe('mono')
+  })
+  it('subsets a TrueType font to the characters used, keeping glyph ids', () => {
+    const sub = subsetTtf(ttf, 'CD3+ 51.8%')
+    expect(sub.length).toBeLessThan(ttf.length * 0.25)
+    const ids = glyphIds(sub, [0x43, 0x5a]) // C (used), Z (not used)
+    expect(ids.get(0x43)).toBe(glyphIds(ttf, [0x43]).get(0x43))
+    // The glyph of a used character keeps its outline; an unused one is empty.
+    const dv = new DataView(sub.buffer)
+    const n = dv.getUint16(4)
+    let loca = 0
+    for (let i = 0; i < n; i++) {
+      const at = 12 + i * 16
+      if (String.fromCharCode(...sub.subarray(at, at + 4)) === 'loca') loca = dv.getUint32(at + 8)
+    }
+    const len = (g: number) => dv.getUint32(loca + (g + 1) * 4) - dv.getUint32(loca + g * 4)
+    expect(len(ids.get(0x43) as number)).toBeGreaterThan(0)
+    expect(len(ids.get(0x5a) as number)).toBe(0)
+  })
+  it('an exported SVG carries the subset font and names it first; text stays text', async () => {
+    setFontBytes('sans', false, ttf)
+    setFontBytes('sans', true, ttf)
+    const svg = await embedSvgFonts(
+      '<svg xmlns="http://www.w3.org/2000/svg"><g font-family="Helvetica, Arial, sans-serif"><text font-weight="bold">CD3+</text></g></svg>',
+    )
+    expect(svg).toContain(
+      '@font-face{font-family:FSSans;font-weight:normal;src:url(data:font/ttf;base64,',
+    )
+    expect(svg).toContain('font-weight:bold')
+    expect(svg).toContain('font-family="FSSans, Helvetica, Arial, sans-serif"')
+    expect(svg).toContain('>CD3+</text>')
+  })
+})
+
+describe('saturation piles', () => {
+  it('flags an edge column far denser than its neighbour, not a smooth edge', () => {
+    const nx = 10
+    const data = new Float32Array(nx * nx).fill(10)
+    for (let iy = 0; iy < nx; iy++) data[iy * nx + nx - 1] = 500
+    const e = saturatedEdges(data, nx, nx)
+    expect(e.x.clampedHigh).toBe(true)
+    expect(e.x.clampedLow).toBe(false)
+    expect(e.y.clampedLow).toBe(false)
   })
 })

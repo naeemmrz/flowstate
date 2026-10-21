@@ -570,3 +570,71 @@ fn fixture_header_offset_discrepancy_still_reads() {
         read(&std::fs::read(root().join("fcs/small/variable_int_example.fcs")).unwrap()).unwrap();
     assert_eq!(ds.frame, ok.frame);
 }
+
+#[test]
+fn streamed_decode_matches_whole_file_read_for_any_piece_size() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fcs/small");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let bytes = std::fs::read(&path).unwrap();
+        let Ok(whole) = read(&bytes) else { continue };
+        n += 1;
+        for piece in [1usize, 7, 4096, 1 << 20] {
+            // only the head (HEADER + TEXT) and the DATA range are handed over
+            let head_len = bytes.len().min(64 * 1024);
+            let mut d = flowstate_fcs::Decoder::begin(&bytes[..head_len], bytes.len()).unwrap();
+            let (a, b) = d.data_range();
+            assert_eq!(d.n_events(), whole.frame.n_events());
+            for chunk in bytes[a..b].chunks(piece) {
+                d.push(chunk);
+            }
+            let s = d.finish().unwrap();
+            assert_eq!(s.params, whole.params, "{path:?}");
+            assert_eq!(s.spillover, whole.spillover, "{path:?}");
+            for (x, y) in s.frame.columns().iter().zip(whole.frame.columns()) {
+                assert_eq!(x.meta.name, y.meta.name);
+                assert!(
+                    x.data
+                        .iter()
+                        .zip(&y.data)
+                        .all(|(p, q)| p.to_bits() == q.to_bits()),
+                    "{path:?} {}",
+                    x.meta.name
+                );
+            }
+        }
+    }
+    assert!(n >= 5);
+}
+
+#[test]
+fn streamed_decode_reports_missing_data() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fcs/small");
+    let bytes = std::fs::read(dir.join("test_data_diamond_01.fcs")).unwrap();
+    let mut d = flowstate_fcs::Decoder::begin(&bytes, bytes.len()).unwrap();
+    let (a, b) = d.data_range();
+    d.push(&bytes[a..b - 3]);
+    assert!(matches!(d.finish(), Err(FcsError::DataOutOfRange { .. })));
+}
+
+#[test]
+fn streamed_decode_can_keep_every_kth_event() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fcs/small");
+    let bytes = std::fs::read(dir.join("test_data_diamond_01.fcs")).unwrap();
+    let whole = read(&bytes).unwrap();
+    let mut d = flowstate_fcs::Decoder::begin(&bytes, bytes.len())
+        .unwrap()
+        .every(7);
+    let (a, b) = d.data_range();
+    for c in bytes[a..b].chunks(999) {
+        d.push(c);
+    }
+    let s = d.finish().unwrap();
+    let n = whole.frame.n_events();
+    assert_eq!(s.frame.n_events(), n.div_ceil(7));
+    for (x, y) in s.frame.columns().iter().zip(whole.frame.columns()) {
+        let want: Vec<f32> = y.data.iter().step_by(7).copied().collect();
+        assert_eq!(x.data, want);
+    }
+}

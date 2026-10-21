@@ -77,6 +77,7 @@ pub(crate) fn flow_rate(t: &TimeOrder, p: &QcParams, flow: &mut Bitset, report: 
                 start_s: s,
                 end_s: e,
                 n_events: starts[b + 1] - starts[b],
+                channels: Vec::new(),
             });
         }
     }
@@ -118,6 +119,7 @@ pub(crate) fn signal(
         return Ok(());
     }
     let mut bin_flag = vec![false; n_bins];
+    let mut bin_channels: Vec<Vec<String>> = vec![Vec::new(); n_bins];
     let median_bin = {
         let mut sizes: Vec<f64> = (0..n_bins)
             .map(|b| (starts[b + 1] - starts[b]) as f64)
@@ -154,15 +156,32 @@ pub(crate) fn signal(
         // noise floor: standard error of a bin mean of the clipped values
         let n_all = all.len() as f64;
         let mean = all.iter().map(|&v| clip(v)).sum::<f64>() / n_all;
-        let var = all.iter().map(|&v| (clip(v) - mean).powi(2)).sum::<f64>() / n_all;
-        let floor = var.sqrt() / median_bin.sqrt();
-        let flags = iterative_outliers(&levels, p.signal_k, floor, 0.0, true);
-        for (b, f) in flags.iter().enumerate() {
-            bin_flag[b] |= *f;
+        let sd = (all.iter().map(|&v| (clip(v) - mean).powi(2)).sum::<f64>() / n_all).sqrt();
+        let floor = sd / median_bin.sqrt();
+        let mut flags = iterative_outliers(&levels, p.signal_k, floor, 0.0, true);
+        // effect size against the level of the unflagged bins, then minimum run length
+        let mut good: Vec<f64> = levels
+            .iter()
+            .zip(&flags)
+            .filter(|&(v, f)| !*f && v.is_finite())
+            .map(|(v, _)| *v)
+            .collect();
+        if let Some(reference) = median_in_place(&mut good) {
+            let min_shift = p.signal_min_effect * sd;
+            for (f, &v) in flags.iter_mut().zip(&levels) {
+                *f &= (v - reference).abs() >= min_shift;
+            }
+        }
+        drop_short_runs(&mut flags, p.signal_min_run);
+        smooth_short_good_runs(&mut flags, p.signal_min_good_run);
+        for (b, &f) in flags.iter().enumerate() {
+            if f {
+                bin_flag[b] = true;
+                bin_channels[b].push(c.name.to_string());
+            }
         }
         report.channel_medians.insert(c.name.to_string(), levels);
     }
-    smooth_short_good_runs(&mut bin_flag, p.signal_min_good_run);
     report.signal_bin_centers = (0..n_bins)
         .map(|b| {
             let (s, e) = bin_times(t, &starts, b);
@@ -179,10 +198,33 @@ pub(crate) fn signal(
                 start_s: s,
                 end_s: e,
                 n_events: starts[b + 1] - starts[b],
+                channels: std::mem::take(&mut bin_channels[b]),
             });
         }
     }
     Ok(())
+}
+
+/// Flagged stretches shorter than `min_run` consecutive bins are cleared (isolated noisy bins).
+fn drop_short_runs(flags: &mut [bool], min_run: usize) {
+    if min_run <= 1 {
+        return;
+    }
+    let n = flags.len();
+    let mut i = 0;
+    while i < n {
+        if !flags[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && flags[i] {
+            i += 1;
+        }
+        if i - start < min_run {
+            flags[start..i].iter_mut().for_each(|f| *f = false);
+        }
+    }
 }
 
 /// Global 1st and 99th percentiles (reorders `v`); `None` when empty.

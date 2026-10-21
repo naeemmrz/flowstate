@@ -43,6 +43,8 @@ export function PopulationTree(p: Props) {
   const [focusId, setFocusId] = useState<string>(ROOT)
   const rows = useMemo(() => treeRows(p.gates, collapsed), [p.gates, collapsed])
   const [drag, setDrag] = useState<{ id: string; over: string | null; ok: boolean } | null>(null)
+  /** Last row hovered that refused the dragged gate: a release there explains why. */
+  const refused = useRef<{ target: string; at: number } | null>(null)
   /** A gate can move under `target` unless that is itself, one of its descendants or its parent already. */
   const canDrop = (id: string, target: string): boolean => {
     const t = target === ROOT ? null : target
@@ -65,6 +67,11 @@ export function PopulationTree(p: Props) {
     onDragOver: (e: React.DragEvent) => {
       if (!drag) return
       const ok = canDrop(drag.id, target)
+      const own = target === ROOT ? null : target
+      refused.current =
+        !ok && target !== drag.id && p.gates.find((x) => x.id === drag.id)?.parent !== own
+          ? { target, at: performance.now() }
+          : null
       if (ok) {
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
@@ -256,7 +263,14 @@ export function PopulationTree(p: Props) {
               e.dataTransfer.setData('text/plain', g.name)
               setDrag({ id: g.id, over: null, ok: false })
             }}
-            onDragEnd={() => setDrag(null)}
+            onDragEnd={(e) => {
+              setDrag(null)
+              const r = refused.current
+              refused.current = null
+              // Dropped on a row that refused it (its own subpopulation): say why.
+              if (r && e.dataTransfer.dropEffect === 'none' && performance.now() - r.at < 300)
+                p.onReparent(g.id, r.target)
+            }}
             {...dropProps(g.id)}
             onClick={(e) => {
               if (multiClick(e, g.id)) return

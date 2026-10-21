@@ -19,6 +19,7 @@ export function StatusBar() {
   const [savePrompt, setSavePrompt] = useAtom(savePromptAtom)
   const progress = useRuntime((s) => s.importProgress)
   const cancelling = useRuntime((s) => s.importCancel)
+  const loading = useRuntime((s) => s.loading)
   useEffect(() => {
     if (!engine) return
     let live = true
@@ -56,6 +57,14 @@ export function StatusBar() {
           )}
         </span>
       )}
+      {loading && !progress && (
+        <span className="fs-status-prompt" data-testid="load-status">
+          <span className="fs-dot fs-dot-busy" />
+          Loading {loading.name}
+          {loading.total > 1 ? ` (${loading.index} of ${loading.total})` : ''}…
+          {loading.fraction > 0 ? ` ${Math.round(loading.fraction * 100)}%` : ''}
+        </span>
+      )}
       {savePrompt && (
         <span className="fs-status-prompt" data-testid="save-prompt">
           Keep this project in a file:
@@ -73,7 +82,8 @@ export function StatusBar() {
         </span>
       )}
       <span className="fs-num">
-        {nSamples} sample{nSamples === 1 ? '' : 's'} · {nEvents.toLocaleString()} events
+        {nSamples} sample{nSamples === 1 ? '' : 's'} ·{' '}
+        {`${nEvents.toLocaleString()} event${nEvents === 1 ? '' : 's'}`}
       </span>
       <span className="fs-status-spacer" />
       {toast && (

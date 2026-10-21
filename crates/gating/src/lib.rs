@@ -364,10 +364,12 @@ fn build_test<T>(g: &Gate<T>, shape: &Shape) -> Result<Test, GateError> {
     }
 }
 
+/// Half-open `lo <= v < hi` (Gating-ML 2.0 / FlowJo), so gates sharing an edge partition events.
+/// An infinite (open) upper bound stays unbounded. False for NaN.
 #[inline]
 fn in_range(v: f32, b: [f64; 2]) -> bool {
     let v = f64::from(v);
-    v >= b[0] && v <= b[1] // false for NaN
+    v >= b[0] && (v < b[1] || b[1] == f64::INFINITY)
 }
 
 fn eval_geometric<T: Clone>(

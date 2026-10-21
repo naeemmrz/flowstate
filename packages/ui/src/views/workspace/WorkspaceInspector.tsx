@@ -1,10 +1,11 @@
-import { useWorkspace } from '@flowstate/state'
+import { populationPath, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useMemo, useState } from 'react'
 import '../../project/ui.css'
 import { useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { compGroupAtom, compTabAtom } from '../compensation/state'
+import { groupLabel, ordinal } from './samples'
 import { wsInspectAtom } from './state'
 import './workspace.css'
 
@@ -26,7 +27,7 @@ export function WorkspaceInspector() {
         </h3>
         <dl className="fsx-kv">
           <dt>Name</dt>
-          <dd>{group.name}</dd>
+          <dd>{groupLabel(group.name)}</dd>
           <dt>Samples</dt>
           <dd className="fs-num">{members.length}</dd>
           <dt>Populations</dt>
@@ -101,7 +102,16 @@ function SampleDetails({ id }: { id: string }) {
       )}
       <dl className="fsx-kv">
         <dt>Events</dt>
-        <dd className="fs-num">{sample.nEvents.toLocaleString()}</dd>
+        <dd className="fs-num">
+          {sample.nEvents.toLocaleString()}
+          {sample.every ? (
+            <span className="fsx-muted" title="Loaded as a subsample to fit in memory">
+              {' '}
+              (every {ordinal(sample.every)} of {Number(sample.keywords.$TOT ?? 0).toLocaleString()}
+              )
+            </span>
+          ) : null}
+        </dd>
         <dt>FCS version</dt>
         <dd>{sample.keywords.FCSVERSION ?? sample.keywords.$VERSION ?? '—'}</dd>
         <dt>Parameters</dt>
@@ -109,6 +119,8 @@ function SampleDetails({ id }: { id: string }) {
         <dt>Status</dt>
         <dd className={status === 'ready' ? '' : 'fsx-error'}>{error ?? status ?? 'pending'}</dd>
       </dl>
+
+      <TailoredGates id={id} />
 
       <label
         className="fsx-muted"
@@ -213,25 +225,23 @@ function SampleDetails({ id }: { id: string }) {
       )}
 
       <h3 className="fsx-h">Parameters</h3>
-      <div className="fsx-scroll" style={{ maxHeight: 220 }}>
-        <table className="fsx-ws-kwtable">
-          <tbody>
-            {sample.params.map((p) => (
-              <tr key={p.index}>
-                <td>
-                  P{p.index} {p.name}
-                </td>
-                <td>
-                  {p.stain ?? ''}{' '}
-                  <span className="fsx-faint">
-                    {p.kind} · {p.range}
-                  </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <table className="fsx-ws-kwtable" aria-label="Parameters">
+        <tbody>
+          {sample.params.map((p) => (
+            <tr key={p.index}>
+              <td title={`P${p.index} ${p.name}${p.stain ? ` (${p.stain})` : ''}`}>
+                P{p.index} {p.name}
+              </td>
+              <td>
+                {p.stain && p.stain !== p.name ? p.stain : ''}{' '}
+                <span className="fsx-faint">
+                  {p.kind} · {p.range}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
       <h3 className="fsx-h">Keywords</h3>
       <input
@@ -243,25 +253,66 @@ function SampleDetails({ id }: { id: string }) {
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
-      <div className="fsx-scroll" style={{ maxHeight: 320 }}>
-        <table className="fsx-ws-kwtable">
-          <tbody>
-            {keywords.map(([k, v]) => (
-              <tr key={k}>
-                <td title={k}>{k}</td>
-                <td>{v}</td>
-              </tr>
-            ))}
-            {keywords.length === 0 && (
-              <tr>
-                <td colSpan={2} className="fsx-faint">
-                  No keywords match.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <table className="fsx-ws-kwtable" aria-label="Keywords">
+        <tbody>
+          {keywords.map(([k, v]) => (
+            <tr key={k}>
+              <td title={k}>{k}</td>
+              <td>{v}</td>
+            </tr>
+          ))}
+          {keywords.length === 0 && (
+            <tr>
+              <td colSpan={2} className="fsx-faint">
+                No keywords match.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
     </>
+  )
+}
+
+/** Gates this sample has its own version of (FlowJo "tailored" gates), each revertible. */
+function TailoredGates({ id }: { id: string }) {
+  const groupId = useWorkspace((s) => s.doc.samples[id]?.groupId)
+  const group = useWorkspace((s) => (groupId ? s.doc.groups[groupId] : undefined))
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const own = Object.keys(group?.tailored[id] ?? {}).filter((g) => group?.gates[g])
+  if (!group || own.length === 0) return null
+  const revert = (gateIds: string[]) => {
+    const key = `untailor:${id}:${Date.now()}`
+    for (const gateId of gateIds)
+      dispatch({ type: 'tailorGate', groupId: group.id, sampleId: id, gateId, shape: null }, key)
+  }
+  return (
+    <section aria-label="Tailored gates" data-testid="tailored-gates">
+      <h3 className="fsx-h">Tailored gates</h3>
+      <p className="fsx-muted" style={{ margin: '0 0 4px' }}>
+        This sample has its own version of {own.length} gate{own.length === 1 ? '' : 's'} of group{' '}
+        {groupLabel(group.name)}; the other samples use the group&apos;s.
+      </p>
+      <ul className="fsx-ws-tailored">
+        {own.map((g) => (
+          <li key={g}>
+            <span title={populationPath(group.gates, g)}>{group.gates[g]?.name}</span>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-ghost"
+              onClick={() => revert([g])}
+              title="Use the group's gate for this sample again"
+            >
+              Revert to group gate
+            </button>
+          </li>
+        ))}
+      </ul>
+      {own.length > 1 && (
+        <button type="button" className="fsx-btn" onClick={() => revert(own)}>
+          Revert all {own.length} to the group gates
+        </button>
+      )}
+    </section>
   )
 }

@@ -159,7 +159,7 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await c01.fill('250')
   await expect(page.getByText('1 unusual value')).toBeVisible()
 
-  // keyboard: arrows move between editable cells, skipping the diagonal; Enter moves down
+  // keyboard: arrows move between editable cells, skipping the diagonal; Enter stays put
   await c01.focus()
   await page.keyboard.press('ArrowDown')
   await expect(matrix.locator('input[data-cell="2-1"]')).toBeFocused()
@@ -172,7 +172,7 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await page.keyboard.press('ArrowRight')
   await expect(matrix.locator('input[data-cell="0-2"]')).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(matrix.locator('input[data-cell="1-2"]')).toBeFocused()
+  await expect(matrix.locator('input[data-cell="0-2"]')).toBeFocused()
 
   // a pasted matrix with two equal rows is singular: the override is disabled with the reason
   const dets = await matrix.locator('thead .fsx-det').allInnerTexts()

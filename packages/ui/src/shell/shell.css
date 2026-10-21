@@ -62,27 +62,20 @@
   min-width: 0;
   min-height: 0;
 }
-.fs-stage-tabs {
+.fs-stage-head {
   height: 36px;
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  padding: 0 8px;
+  align-items: center;
+  padding: 0 16px;
   border-bottom: 1px solid var(--fs-border);
   background: var(--fs-bg);
+  flex: none;
 }
-.fs-tab {
-  padding: 6px 12px;
-  border-radius: var(--fs-radius) var(--fs-radius) 0 0;
-  color: var(--fs-fg-muted);
-  font-weight: 500;
-}
-.fs-tab-active {
-  background: var(--fs-bg-elev);
+.fs-stage-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--fs-fg);
-  border: 1px solid var(--fs-border);
-  border-bottom-color: var(--fs-bg-elev);
-  margin-bottom: -1px;
 }
 .fs-stage-body {
   position: relative;
@@ -97,7 +90,7 @@
   border-left: 1px solid var(--fs-border);
   background: var(--fs-bg);
   padding: 0 12px 12px;
-  overflow: auto;
+  overflow: hidden;
   min-height: 0;
 }
 .fs-panel-header {
@@ -360,12 +353,6 @@
   overflow: auto;
   padding: 12px;
 }
-.fs-inspector-foot {
-  padding: 6px 12px;
-  color: var(--fs-fg-faint);
-  border-top: 1px solid var(--fs-border);
-  font-size: 11px;
-}
 
 /* drag handle between panels */
 .fs-resizer {
@@ -443,7 +430,7 @@
   margin: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
 }
 .fs-theme-card {
@@ -617,10 +604,17 @@
   flex-direction: column;
   gap: 12px;
 }
+.fs-about h1,
 .fs-about h2,
-.fs-about h3,
 .fs-about p {
   margin: 0;
+}
+.fs-about h1 {
+  font-size: 22px;
+}
+.fs-about h2 {
+  font-size: 15px;
+  margin-top: 6px;
 }
 .fs-about ul {
   margin: 0;
@@ -646,4 +640,163 @@
 }
 .fs-about-update button:hover {
   background: var(--fs-bg-sunken);
+}
+
+/* shared components (design-system/components.tsx) */
+.fs-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.fs-phead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--fs-border);
+  box-sizing: border-box;
+  flex: none;
+}
+.fs-phead-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fs-fg);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fs-phead-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fs-iconbtn {
+  font: inherit;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  cursor: pointer;
+}
+.fs-iconbtn:hover:not(:disabled) {
+  background: var(--fs-bg-sunken);
+}
+.fs-iconbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fs-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--fs-accent-soft);
+  color: var(--fs-accent);
+  margin-bottom: 4px;
+}
+.fs-empty .fs-empty-action {
+  margin-top: 8px;
+}
+.fs-empty p {
+  max-width: 520px;
+}
+.fs-tabstrip {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--fs-bg-sunken);
+  border-radius: var(--fs-radius);
+}
+.fs-tabstrip [role="tab"] {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  padding: 3px 12px;
+  border-radius: calc(var(--fs-radius) - 2px);
+  cursor: pointer;
+}
+.fs-tabstrip [role="tab"][aria-selected="true"] {
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+
+/* keyboard shortcut sheet */
+.fs-keys {
+  max-height: 60vh;
+  overflow: auto;
+  columns: 2 280px;
+  column-gap: 24px;
+}
+.fs-keys section {
+  break-inside: avoid;
+  margin-bottom: 12px;
+}
+.fs-keys h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fs-keys dl {
+  margin: 0;
+}
+.fs-keys dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--fs-border);
+}
+.fs-keys dt {
+  color: var(--fs-fg-muted);
+}
+.fs-keys dd {
+  margin: 0;
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.fs-palette [cmdk-item][data-disabled="true"] {
+  color: var(--fs-fg-muted);
+  cursor: default;
+}
+.fs-palette-meta {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* focusable gating plot surface (keyboard gate creation) */
+.fs-g-hitarea:focus {
+  outline: none;
+}
+.fs-g-hitarea:focus-visible {
+  stroke: var(--fs-accent);
+  stroke-width: 2px;
+}
+/* "New gate from coordinates" form */
+.fs-newgate {
+  display: grid;
+  gap: 8px;
+  min-width: 300px;
+}
+.fs-newgate .fs-hint {
+  margin: 0;
 }

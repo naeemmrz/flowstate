@@ -1,6 +1,7 @@
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import {
   type ColorMapName,
+  type HistNorm,
   type LayoutItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
@@ -14,11 +15,13 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
-import { type ReactNode, useId, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
 import { COLOR_MAP_LABELS } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
-import { patchItem, removeItems, setItems } from './actions'
+import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
+import { bounds } from './geometry'
+import { formatLimit, parseLimit } from './limits'
 import { OKABE } from './palette'
 import { useActive } from './useActive'
 
@@ -38,24 +41,39 @@ function Num({
   value,
   onChange,
   min,
+  max,
   step = 1,
+  title,
 }: {
   label: string
   value: number
   onChange: (v: number) => void
   min?: number
+  max?: number
   step?: number
+  title?: string
 }) {
   const shown = Number.isFinite(value) ? Math.round(value * 100) / 100 : 0
   const [draft, setDraft] = useState<string | null>(null)
-  const ok = (v: number) => Number.isFinite(v) && (min === undefined || v >= min)
+  const ok = (v: number) =>
+    Number.isFinite(v) && (min === undefined || v >= min) && (max === undefined || v <= max)
+  // A stored value that differs from a valid draft was changed elsewhere (a text item growing to
+  // fit, say): show it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reacts to the stored value only
+  useEffect(() => {
+    setDraft((d) => {
+      const v = d === null ? Number.NaN : Number.parseFloat(d)
+      return d !== null && ok(v) && Math.abs(v - shown) > 0.005 ? null : d
+    })
+  }, [shown])
   return (
-    <label className="fs-lay-num">
+    <label className="fs-lay-num" title={title}>
       <span>{label}</span>
       <input
         type="number"
         value={draft ?? shown}
         min={min}
+        max={max}
         step={step}
         aria-invalid={draft !== null && !ok(Number.parseFloat(draft))}
         onChange={(e) => {
@@ -65,7 +83,10 @@ function Num({
         }}
         onBlur={() => {
           const v = Number.parseFloat(draft ?? '')
-          if (draft !== null && !ok(v) && min !== undefined && Number.isFinite(v)) onChange(min)
+          if (draft !== null && !ok(v) && Number.isFinite(v)) {
+            if (min !== undefined && v < min) onChange(min)
+            else if (max !== undefined && v > max) onChange(max)
+          }
           setDraft(null)
         }}
       />
@@ -261,6 +282,9 @@ function PlotEditor({
           ))}
         </select>
       </Field>
+      {item.y_dim === null && (
+        <HistNormField value={item.histNorm} onChange={(v) => patch({ histNorm: v })} />
+      )}
       {item.y_dim !== null && (item.plotKind === 'dot' || item.plotKind === 'density') && (
         <>
           <Num
@@ -300,6 +324,9 @@ function PlotEditor({
           No title
         </label>
       </Field>
+      <AxisTextEditor layout={layout} items={[item]} />
+      <LimitsEditor layout={layout} items={[item]} />
+      <PlotDisplayEditor layout={layout} items={[item]} />
       <Field label="Sample">
         <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
       </Field>
@@ -328,6 +355,30 @@ function SampleSelect({
         </option>
       ))}
     </select>
+  )
+}
+
+/** Histogram y scale: % of max (default), counts, or % of total. */
+function HistNormField({
+  value,
+  onChange,
+}: {
+  value: HistNorm | null | undefined
+  onChange: (v: HistNorm) => void
+}) {
+  return (
+    <Field label="Y scale">
+      <select
+        value={value ?? 'max'}
+        onChange={(e) => onChange(e.target.value as HistNorm)}
+        aria-label="Histogram y scale"
+        title="Histogram height: % of the tallest bin, event counts, or % of all events"
+      >
+        <option value="max">% of max</option>
+        <option value="count">Count</option>
+        <option value="total">% of total</option>
+      </select>
+    </Field>
   )
 }
 
@@ -374,6 +425,9 @@ function OverlayEditor({
           <option value="outside">Outside (top right)</option>
         </select>
       </Field>
+      <HistNormField value={item.histNorm} onChange={(v) => patch({ histNorm: v })} />
+      <AxisTextEditor layout={layout} items={[item]} />
+      <LimitsEditor layout={layout} items={[item]} />
       <h4 className="fs-lay-h">Series</h4>
       {item.series.map((s, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: series have no ids and are edited in place
@@ -510,9 +564,311 @@ function TableEditor({
         min={5}
         onChange={(v) => patch({ fontSize: v })}
       />
+      <Field label="Decimals">
+        <select
+          value={item.decimals ?? ''}
+          aria-label="Decimals"
+          title="Decimal places of values other than counts, as in Tables"
+          onChange={(e) =>
+            patch({ decimals: e.target.value === '' ? null : Number(e.target.value) })
+          }
+        >
+          <option value="">Auto (4 significant digits)</option>
+          {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </Field>
       <Field label="Sample">
         <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
       </Field>
+    </>
+  )
+}
+
+type AxisItem = LayoutPlotItem | LayoutOverlayItem
+type Lim = [number | null, number | null]
+const AXIS_KEYS = [
+  ['showXLabel', 'X axis title'],
+  ['showYLabel', 'Y axis title'],
+  ['showXTicks', 'X tick labels'],
+  ['showYTicks', 'Y tick labels'],
+] as const
+type AxisKey = (typeof AXIS_KEYS)[number][0]
+
+/** The same value for every item, or `mixed`. */
+function common<T>(vals: T[]): T | 'mixed' {
+  const [first, ...rest] = vals
+  return rest.every((v) => JSON.stringify(v) === JSON.stringify(first)) ? (first as T) : 'mixed'
+}
+
+/** Checkbox that shows a mixed state (several items disagree) as indeterminate. */
+function Check({
+  label,
+  value,
+  onChange,
+  title,
+  testId,
+}: {
+  label: string
+  value: boolean | 'mixed'
+  onChange: (v: boolean) => void
+  title?: string
+  testId?: string
+}) {
+  return (
+    <label className="fs-lay-check" title={title}>
+      <input
+        type="checkbox"
+        data-testid={testId}
+        checked={value === true}
+        ref={(el) => {
+          if (el) el.indeterminate = value === 'mixed'
+        }}
+        onChange={(e) => onChange(e.target.checked)}
+      />{' '}
+      {label}
+    </label>
+  )
+}
+
+/** Axis titles and tick labels shown on these plots (unset follows the page style). */
+function AxisTextEditor({ layout, items }: { layout: LayoutSheet; items: AxisItem[] }) {
+  const ids = items.map((i) => i.id)
+  const value = (k: AxisKey) =>
+    common(items.map((i) => i[k] ?? layout.style[k] ?? true)) as boolean | 'mixed'
+  return (
+    <Field label="Axis text">
+      <div className="fs-lay-checks">
+        {AXIS_KEYS.map(([k, label]) => (
+          <Check
+            key={k}
+            label={label}
+            testId={`layout-${k}`}
+            value={value(k)}
+            title={`Show the ${label.toLowerCase()} on ${items.length > 1 ? 'these plots' : 'this plot'}`}
+            onChange={(v) => patchItems(layout, ids, { [k]: v })}
+          />
+        ))}
+      </div>
+    </Field>
+  )
+}
+
+/** Typed axis limit: commits on Enter or blur; empty means automatic. */
+function LimitInput({
+  label,
+  value,
+  onCommit,
+  testId,
+}: {
+  label: string
+  value: number | null | 'mixed'
+  onCommit: (v: number | null) => void
+  testId?: string
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const shown = value === 'mixed' ? '' : formatLimit(value)
+  const bad = draft !== null && parseLimit(draft) === undefined
+  const commit = () => {
+    if (draft === null) return
+    const v = parseLimit(draft)
+    if (v !== undefined) onCommit(v)
+    setDraft(null)
+  }
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      data-testid={testId}
+      placeholder={value === 'mixed' ? 'Mixed' : 'Auto'}
+      title="Data value, e.g. 500K, 1.2M, 1e5 or -2000; empty for automatic"
+      value={draft ?? shown}
+      aria-invalid={bad}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit()
+        if (e.key === 'Escape') setDraft(null)
+      }}
+    />
+  )
+}
+
+/** Min and max of the X (and Y) axes in data units, for one plot or several. */
+function LimitsEditor({ layout, items }: { layout: LayoutSheet; items: AxisItem[] }) {
+  const ids = items.map((i) => i.id)
+  const plots = items.filter((i): i is LayoutPlotItem => i.kind === 'plot' && i.y_dim !== null)
+  const axes: { key: 'xLim' | 'yLim'; label: string; of: AxisItem[] }[] = [
+    { key: 'xLim', label: 'X', of: items },
+    ...(plots.length === items.length ? [{ key: 'yLim' as const, label: 'Y', of: plots }] : []),
+  ]
+  const end = (of: AxisItem[], key: 'xLim' | 'yLim', k: 0 | 1) =>
+    common(
+      of.map((i) => ((key === 'xLim' ? i.xLim : (i as LayoutPlotItem).yLim) ?? [null, null])[k]),
+    )
+  const set = (key: 'xLim' | 'yLim', k: 0 | 1, v: number | null) =>
+    patchItems(layout, ids, (it) => {
+      const cur: Lim = [...((it as LayoutPlotItem)[key] ?? [null, null])] as Lim
+      cur[k] = v
+      return { [key]: cur[0] === null && cur[1] === null ? null : cur }
+    })
+  return (
+    <Field label="Axis limits">
+      <div className="fs-lay-limits">
+        <span />
+        <span className="fs-lay-muted">Min</span>
+        <span className="fs-lay-muted">Max</span>
+        {axes.map(({ key, label, of }) => (
+          <Fragment key={key}>
+            <span>{label}</span>
+            <LimitInput
+              label={`${label} minimum`}
+              testId={`layout-${key}-min`}
+              value={end(of, key, 0)}
+              onCommit={(v) => set(key, 0, v)}
+            />
+            <LimitInput
+              label={`${label} maximum`}
+              testId={`layout-${key}-max`}
+              value={end(of, key, 1)}
+              onCommit={(v) => set(key, 1, v)}
+            />
+          </Fragment>
+        ))}
+      </div>
+      <span className="fs-hint">In data units (500K, 1e5); empty fits automatically.</span>
+    </Field>
+  )
+}
+
+/** Colour map and gate display of plots: overrides of the page style. */
+function PlotDisplayEditor({ layout, items }: { layout: LayoutSheet; items: LayoutPlotItem[] }) {
+  const ids = items.map((i) => i.id)
+  const s = layout.style
+  const cmap = common(items.map((i) => i.colorMap ?? null))
+  return (
+    <>
+      <Field label="Colour map">
+        <select
+          value={cmap === 'mixed' ? '__mixed' : (cmap ?? '')}
+          aria-label="Plot colour map"
+          onChange={(e) =>
+            e.target.value !== '__mixed' &&
+            patchItems(layout, ids, { colorMap: e.target.value || null })
+          }
+        >
+          {cmap === 'mixed' && <option value="__mixed">Mixed</option>}
+          <option value="">Page default ({COLOR_MAP_LABELS[s.colorMap]})</option>
+          {COLOR_MAPS.map((c) => (
+            <option key={c} value={c}>
+              {COLOR_MAP_LABELS[c]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Check
+        label="Show gates"
+        value={common(items.map((i) => i.showGates ?? s.showGates))}
+        onChange={(v) => patchItems(layout, ids, { showGates: v })}
+      />
+      <Check
+        label="Show gate labels"
+        value={common(items.map((i) => i.showGateLabels ?? s.showGateLabels))}
+        onChange={(v) => patchItems(layout, ids, { showGateLabels: v })}
+      />
+    </>
+  )
+}
+
+/** Properties shared by several selected items: group size and position, and plot settings. */
+function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem[] }) {
+  const ids = items.map((i) => i.id)
+  const bb = bounds(items)
+  const set = (k: 'x' | 'y' | 'w' | 'h') => (v: number) =>
+    setGroupBox(layout, ids, { [k]: v }, `layout-group-${ids.join(',')}-${k}`)
+  const axisItems = items.filter((i): i is AxisItem => i.kind === 'plot' || i.kind === 'overlay')
+  const plots = items.filter((i): i is LayoutPlotItem => i.kind === 'plot')
+  const twoD = plots.filter((p) => p.y_dim !== null)
+  const kind = common(twoD.map((p) => p.plotKind))
+  const dot = common(twoD.map((p) => p.dotSize ?? layout.style.dotSize))
+  return (
+    <>
+      <header className="fs-lay-ih">
+        <strong>{items.length} items selected</strong>
+        <button type="button" className="fs-lay-btn" onClick={() => removeItems(layout, ids)}>
+          Delete
+        </button>
+      </header>
+      <div className="fs-lay-numgrid" data-testid="layout-group-geometry">
+        <Num label="X" value={bb.x} onChange={set('x')} />
+        <Num label="Y" value={bb.y} onChange={set('y')} />
+        <Num
+          label="W"
+          value={bb.w}
+          onChange={set('w')}
+          min={20}
+          title="Scales the whole selection"
+        />
+        <Num
+          label="H"
+          value={bb.h}
+          onChange={set('h')}
+          min={20}
+          title="Scales the whole selection"
+        />
+      </div>
+      {twoD.length > 0 && (
+        <Field label="Plot type">
+          <select
+            value={kind === 'mixed' ? '__mixed' : kind}
+            aria-label="Plot type"
+            onChange={(e) =>
+              e.target.value !== '__mixed' &&
+              patchItems(
+                layout,
+                twoD.map((p) => p.id),
+                { plotKind: e.target.value },
+              )
+            }
+          >
+            {kind === 'mixed' && <option value="__mixed">Mixed</option>}
+            {KINDS.filter((k) => k !== 'histogram').map((k) => (
+              <option key={k} value={k}>
+                {k[0]?.toUpperCase()}
+                {k.slice(1)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {twoD.length > 0 && (
+        <Num
+          label="Point size"
+          value={dot === 'mixed' ? layout.style.dotSize : dot}
+          min={0.2}
+          step={0.1}
+          onChange={(v) =>
+            patchItems(
+              layout,
+              twoD.map((p) => p.id),
+              { dotSize: Math.max(0.2, v) },
+            )
+          }
+        />
+      )}
+      {axisItems.length > 0 && <AxisTextEditor layout={layout} items={axisItems} />}
+      {axisItems.length > 0 && <LimitsEditor layout={layout} items={axisItems} />}
+      {plots.length > 0 && <PlotDisplayEditor layout={layout} items={plots} />}
+      {axisItems.length < items.length && (
+        <p className="fs-hint">
+          Plot settings apply to the {axisItems.length} selected plots; use the toolbar to align,
+          distribute or reorder.
+        </p>
+      )}
     </>
   )
 }
@@ -741,7 +1097,9 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
         <Num
           label="Gate label"
           value={s.gateLabelFont}
-          min={4}
+          min={0}
+          max={48}
+          title="Gate label font size in points; 0 hides the labels"
           onChange={(v) => setStyle({ gateLabelFont: v })}
         />
         <Num
@@ -781,6 +1139,18 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
         />{' '}
         Show gate labels
       </label>
+      <Field label="Axis text (page default)">
+        <div className="fs-lay-checks">
+          {AXIS_KEYS.map(([k, label]) => (
+            <Check
+              key={k}
+              label={label}
+              value={s[k] ?? true}
+              onChange={(v) => setStyle({ [k]: v })}
+            />
+          ))}
+        </div>
+      </Field>
     </>
   )
 }
@@ -802,18 +1172,8 @@ export function LayoutInspector() {
   }
   if (items.length > 1) {
     return (
-      <div className="fs-lay-insp">
-        <header className="fs-lay-ih">
-          <strong>{items.length} items selected</strong>
-          <button
-            type="button"
-            className="fs-lay-btn"
-            onClick={() => removeItems(layout, selection)}
-          >
-            Delete
-          </button>
-        </header>
-        <p className="fs-hint">Use the toolbar to align, distribute or reorder them.</p>
+      <div className="fs-lay-insp" data-testid="layout-multi-inspector">
+        <MultiEditor layout={layout} items={items} />
       </div>
     )
   }

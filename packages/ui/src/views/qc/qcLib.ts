@@ -69,10 +69,17 @@ export interface Band {
   x1: number
 }
 
-/** Merge adjacent flagged bins of one reason into time ranges. */
-export function bands(report: QcReport, reason: string): Band[] {
+/**
+ * Merge adjacent flagged bins of one reason into time ranges; with `channel`, only the bins that
+ * channel is responsible for (bins that name no channel, from older reports, count for all).
+ */
+export function bands(report: QcReport, reason: string, channel?: string): Band[] {
   const flagged = report.flagged_bins
-    .filter((b) => b.reason === reason)
+    .filter(
+      (b) =>
+        b.reason === reason &&
+        (channel === undefined || !b.channels?.length || b.channels.includes(channel)),
+    )
     .map((b) => ({ x0: b.start_s, x1: b.end_s }))
     .sort((a, b) => a.x0 - b.x0)
   const out: Band[] = []
@@ -85,6 +92,14 @@ export function bands(report: QcReport, reason: string): Band[] {
 }
 
 /** The most recent QC step that covers a sample, with that sample's report. */
+/** Channels named by any drift flag, in report order. */
+export function driftChannels(report: QcReport): string[] {
+  const out = new Set<string>()
+  for (const b of report.flagged_bins)
+    if (b.reason === 'signal') for (const c of b.channels ?? []) out.add(c)
+  return [...out]
+}
+
 export function latestQc(
   doc: WorkspaceDoc,
   results: Record<string, StepResult>,
@@ -199,11 +214,11 @@ const REASON_LABEL: Record<string, string> = {
  */
 export function qcReportCsv(reports: { sample: string; report: QcReport }[]): string {
   const rows: (string | number)[][] = [
-    ['section', 'sample', 'reason', 'events', 'percent', 'start_s', 'end_s', 'bin'],
+    ['section', 'sample', 'reason', 'events', 'percent', 'start_s', 'end_s', 'bin', 'channel'],
   ]
   for (const { sample, report: r } of reports) {
     const pct = (n: number) => (r.n_events ? ((100 * n) / r.n_events).toFixed(3) : '0')
-    rows.push(['summary', sample, 'Total events', r.n_events, '100', '', '', ''])
+    rows.push(['summary', sample, 'Total events', r.n_events, '100', '', '', '', ''])
     rows.push([
       'summary',
       sample,
@@ -213,12 +228,13 @@ export function qcReportCsv(reports: { sample: string; report: QcReport }[]): st
       '',
       '',
       '',
+      '',
     ])
     for (const [key, label] of Object.entries(REASON_LABEL)) {
       const n = (r.by_reason as Record<string, number | undefined>)[key] ?? 0
-      rows.push(['summary', sample, label, n, pct(n), '', '', ''])
+      rows.push(['summary', sample, label, n, pct(n), '', '', '', ''])
     }
-    for (const w of r.warnings) rows.push(['warning', sample, w, '', '', '', '', ''])
+    for (const w of r.warnings) rows.push(['warning', sample, w, '', '', '', '', '', ''])
     for (const b of r.flagged_bins) {
       rows.push([
         'flagged_bin',
@@ -229,6 +245,7 @@ export function qcReportCsv(reports: { sample: string; report: QcReport }[]): st
         b.start_s.toFixed(3),
         b.end_s.toFixed(3),
         b.bin,
+        (b.channels ?? []).join('; '),
       ])
     }
   }

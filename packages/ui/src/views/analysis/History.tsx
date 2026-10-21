@@ -2,9 +2,18 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { removeStep, runAnalysis, useSteps } from '../../runtime/steps'
+import { Modal } from '../../design-system/components'
+import { deleteRun, runAnalysis, runDependents, useSteps } from '../../runtime/steps'
+import { toastAtom } from '../../shell/atoms'
 import { runSelectedAtom, runTimingsAtom } from './atoms'
-import { formatDuration, kindMeta, middleEllipsis, specFromStep, stepKind } from './lib'
+import {
+  engineMessage,
+  formatDuration,
+  kindMeta,
+  middleEllipsis,
+  specFromStep,
+  stepKind,
+} from './lib'
 import { RunProgress } from './RunProgress'
 import type { Run } from './useRuns'
 
@@ -23,6 +32,25 @@ export function History({ runs }: { runs: Run[] }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const results = useSteps((s) => s.results)
+  const restarted = useSteps((s) => s.restarted)
+  const setToast = useSetAtom(toastAtom)
+  const [confirm, setConfirm] = useState<{ run: Run; rerun: boolean } | null>(null)
+
+  const remove = (run: Run) => {
+    if (selected === run.step.id) setSelected(null)
+    // a toast about this run's gates would now point at nothing
+    setToast(null)
+    deleteRun(run.step.id)
+  }
+
+  /** Ask first when gates depend on the run (deleting it removes them). */
+  const ask = (run: Run, rerunIt: boolean) => {
+    const dep = runDependents(doc, run.step.id)
+    if (dep.gates.length > 0 || (!rerunIt && dep.columns.length > 0))
+      setConfirm({ run, rerun: rerunIt })
+    else if (rerunIt) void rerun(run)
+    else remove(run)
+  }
 
   const rerun = async (run: Run) => {
     setError(null)
@@ -30,12 +58,12 @@ export function History({ runs }: { runs: Run[] }) {
     const spec = specFromStep(run.step)
     const started = Date.now()
     try {
-      removeStep(run.step.id)
+      deleteRun(run.step.id)
       const id = await runAnalysis(spec)
       setTimings((t) => ({ ...t, [id]: Date.now() - started }))
       setSelected(id)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(engineMessage(e instanceof Error ? e.message : String(e)))
     } finally {
       setBusy(null)
     }
@@ -90,10 +118,17 @@ export function History({ runs }: { runs: Run[] }) {
                   <td>
                     <span
                       className={`fs-an-chip fs-an-chip-${r.status}`}
-                      title={r.error ?? undefined}
+                      title={r.error ? engineMessage(r.error) : undefined}
                     >
                       {STATUS_LABEL[r.status] ?? r.status}
                     </span>
+                    {restarted[r.step.id] && (
+                      <span className="fs-an-restarted" data-testid="run-restarted">
+                        {restarted[r.step.id] === 'restarted'
+                          ? 'Restarted after reload'
+                          : 'Recomputed after reload'}
+                      </span>
+                    )}
                   </td>
                   <td title={names.join(', ')}>
                     {names.length === 1
@@ -133,7 +168,7 @@ export function History({ runs }: { runs: Run[] }) {
                       aria-label={`Re-run ${r.step.name}`}
                       title="Re-run with the same settings"
                       disabled={busy !== null || r.status === 'running'}
-                      onClick={() => void rerun(r)}
+                      onClick={() => ask(r, true)}
                     >
                       <RotateCcw size={14} />
                     </button>
@@ -143,10 +178,7 @@ export function History({ runs }: { runs: Run[] }) {
                       aria-label={`Delete ${r.step.name}`}
                       title="Delete run and its parameters"
                       disabled={busy !== null || r.status === 'running'}
-                      onClick={() => {
-                        if (selected === r.step.id) setSelected(null)
-                        removeStep(r.step.id)
-                      }}
+                      onClick={() => ask(r, false)}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -159,7 +191,7 @@ export function History({ runs }: { runs: Run[] }) {
       )}
       {runs.some((r) => r.status === 'error') && (
         <p className="fs-an-error" role="alert">
-          {runs.find((r) => r.status === 'error')?.error ?? 'A run failed.'}
+          {engineMessage(runs.find((r) => r.status === 'error')?.error ?? 'A run failed.')}
         </p>
       )}
       {error && (
@@ -167,6 +199,87 @@ export function History({ runs }: { runs: Run[] }) {
           {error}
         </p>
       )}
+      {confirm && (
+        <ConfirmDelete
+          run={confirm.run}
+          rerun={confirm.rerun}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const { run, rerun: again } = confirm
+            setConfirm(null)
+            if (again) void rerun(run)
+            else remove(run)
+          }}
+        />
+      )}
     </section>
+  )
+}
+
+function ConfirmDelete({
+  run,
+  rerun,
+  onCancel,
+  onConfirm,
+}: {
+  run: Run
+  rerun: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const doc = useWorkspace((s) => s.doc)
+  const dep = runDependents(doc, run.step.id)
+  const n = dep.gates.length + dep.nested
+  return (
+    <Modal
+      title={rerun ? `Re-run “${run.step.name}”?` : `Delete “${run.step.name}”?`}
+      onClose={onCancel}
+    >
+      <div className="fs-modal-body" data-testid="run-delete-confirm">
+        {rerun && (
+          <p>
+            Re-running replaces the run. Its clusters can come out differently, so gates made from
+            it are deleted.
+          </p>
+        )}
+        {dep.columns.length > 0 && (
+          <>
+            <p>{rerun ? 'Derived parameters recomputed:' : 'Derived parameters removed:'}</p>
+            <ul className="fs-an-deplist">
+              {dep.columns.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {n > 0 && (
+          <>
+            <p>
+              {`${n} gate${n === 1 ? '' : 's'} deleted`}
+              {dep.nested > 0
+                ? ` (including ${dep.nested} sub-gate${dep.nested === 1 ? '' : 's'})`
+                : ''}
+              :
+            </p>
+            <ul className="fs-an-deplist">
+              {dep.gates.slice(0, 12).map((g) => (
+                <li key={g.id}>{g.path}</li>
+              ))}
+              {dep.gates.length > 12 && <li>and {dep.gates.length - 12} more</li>}
+            </ul>
+          </>
+        )}
+        <p className="fs-hint">Undo brings the run and its gates back together.</p>
+      </div>
+      <div className="fs-modal-actions">
+        <span className="fsx-spacer" />
+        <button type="button" className="fsx-btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="fsx-btn fsx-btn-danger" onClick={onConfirm}>
+          {rerun ? 'Re-run' : 'Delete run'}
+        </button>
+      </div>
+    </Modal>
   )
 }

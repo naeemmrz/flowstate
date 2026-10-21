@@ -321,7 +321,8 @@ export function diffMatrices(current: CompSpec, reference: CompSpec): CellDiff[]
 /** CSS colour for a cell: accent for positive spillover, danger for negative, intensity from magnitude. */
 export function heatBackground(value: number, isDiagonal: boolean): string {
   if (isDiagonal) return 'var(--fs-bg-sunken)'
-  const pct = Math.round(Math.min(1, Math.abs(value) / 0.3) * 70)
+  // Capped so the cell text keeps 4.5:1 contrast on the bright dark/high-contrast accents.
+  const pct = Math.round(Math.min(1, Math.abs(value) / 0.3) * 35)
   if (pct === 0) return 'transparent'
   const base = value >= 0 ? 'var(--fs-accent)' : 'var(--fs-danger)'
   return `color-mix(in srgb, ${base} ${pct}%, transparent)`
@@ -407,7 +408,7 @@ export function parseCellInput(
 export const isUnusual = (fraction: number) => fraction < 0 || fraction > 1
 
 /**
- * The editable cell reached from (row, col) by an arrow key or Enter, over the shown detectors,
+ * The editable cell reached from (row, col) by an arrow key, over the shown detectors,
  * skipping the diagonal; null at the edge.
  */
 export function moveCell(
@@ -419,7 +420,6 @@ export function moveCell(
   const step = {
     ArrowUp: [-1, 0],
     ArrowDown: [1, 0],
-    Enter: [1, 0],
     ArrowLeft: [0, -1],
     ArrowRight: [0, 1],
   }[key] as [number, number] | undefined

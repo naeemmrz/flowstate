@@ -2,7 +2,7 @@
 //! Deterministic: seeded ChaCha8, fixed traversal order, f64 accumulation.
 
 use crate::{DrError, Progress, check_shape, gaussian, pca::pca};
-use flowstate_knn::knn;
+use flowstate_knn::knn_with_progress;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
@@ -62,14 +62,26 @@ struct Csr {
     val: Vec<f64>,
 }
 
-fn affinities(data: &[f32], n: usize, d: usize, perplexity: f64, seed: u64) -> Csr {
+/// Progress 0..1 covers the neighbour search (0..0.8) and the perplexity calibration.
+fn affinities(
+    data: &[f32],
+    n: usize,
+    d: usize,
+    perplexity: f64,
+    seed: u64,
+    progress: Progress<'_>,
+) -> Result<Csr, DrError> {
     let k = ((3.0 * perplexity).floor() as usize).clamp(1, n - 1);
-    let g = knn(data, n, d, k, seed);
+    let g = knn_with_progress(data, n, d, k, seed, &mut |f| progress(0.8 * f))
+        .ok_or(DrError::Cancelled)?;
     let k = g.k;
     let target = perplexity.ln();
     let mut trip: Vec<(u32, u32, f64)> = Vec::with_capacity(n * k * 2);
     let mut p = vec![0.0f64; k];
     for i in 0..n {
+        if i % 8192 == 0 && !progress(0.8 + 0.2 * i as f32 / n as f32) {
+            return Err(DrError::Cancelled);
+        }
         let d2: Vec<f64> = g
             .distances(i)
             .iter()
@@ -134,7 +146,7 @@ fn affinities(data: &[f32], n: usize, d: usize, perplexity: f64, seed: u64) -> C
     for i in 0..n {
         row_ptr[i + 1] += row_ptr[i];
     }
-    Csr { row_ptr, col, val }
+    Ok(Csr { row_ptr, col, val })
 }
 
 #[derive(Clone, Copy)]
@@ -322,7 +334,11 @@ pub fn tsne(
         }
         _ => (data, d),
     };
-    let p = affinities(xs, n, xd, params.perplexity, params.seed);
+    // stages: affinities (neighbours + calibration) 0..AFF, gradient iterations AFF..1
+    const AFF: f32 = 0.15;
+    let p = affinities(xs, n, xd, params.perplexity, params.seed, &mut |f| {
+        progress(AFF * f)
+    })?;
 
     let mut rng = ChaCha8Rng::seed_from_u64(params.seed);
     let mut y = vec![0.0f64; n * 2];
@@ -446,7 +462,7 @@ pub fn tsne(
                 last_rate = last_rate.max(rate);
             }
         }
-        if iter % 10 == 0 && !progress(iter as f32 / params.n_iter as f32) {
+        if iter % 10 == 0 && !progress(AFF + (1.0 - AFF) * iter as f32 / params.n_iter as f32) {
             return Err(DrError::Cancelled);
         }
     }

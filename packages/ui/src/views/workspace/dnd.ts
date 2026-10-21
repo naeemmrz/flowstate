@@ -1,4 +1,4 @@
-import { isFcsName } from './samples'
+import { isFcsName, isWorkspaceName } from './samples'
 
 export const SAMPLE_DRAG_MIME = 'application/x-flowstate-samples'
 
@@ -52,8 +52,8 @@ export async function collectDroppedFiles(
   if (entries.length > 0) for (const e of entries) await walk(e, all)
   else all.push(...Array.from(dt.files))
   return {
-    fcs: all.filter((f) => isFcsName(f.name)),
-    skipped: all.filter((f) => !isFcsName(f.name)).map((f) => f.name),
+    fcs: all.filter((f) => isFcsName(f.name) || isWorkspaceName(f.name)),
+    skipped: all.filter((f) => !isFcsName(f.name) && !isWorkspaceName(f.name)).map((f) => f.name),
   }
 }
 
@@ -73,6 +73,8 @@ async function walkGroups(
   if (e.isFile) {
     const f = await readFile(e)
     if (!f) return
+    // a FlowJo workspace / Gating-ML file goes to the workspace import, wherever it was dropped
+    if (isWorkspaceName(f.name)) return void loose.push(f)
     if (!isFcsName(f.name)) return void skipped.push(f.name)
     if (path.length === 0) loose.push(f)
     else {
@@ -104,7 +106,7 @@ export async function collectDroppedGroups(
   const skipped: string[] = []
   if (entries.length === 0) {
     for (const f of Array.from(dt.files)) {
-      if (isFcsName(f.name)) loose.push(f)
+      if (isFcsName(f.name) || isWorkspaceName(f.name)) loose.push(f)
       else skipped.push(f.name)
     }
     return { groups: [], loose, skipped }

@@ -66,7 +66,8 @@ async function writeFcs(key: string, data: Uint8Array | Blob): Promise<void> {
     for (let i = 0; i < chunks; i++) {
       const a = i * FCS_CHUNK
       const b = Math.min(size, a + FCS_CHUNK)
-      // A view would be cloned with its whole buffer; slice copies just this chunk.
+      // A view would be cloned with its whole buffer; slice copies just this chunk. (Blob chunks
+      // would spare the copy but are not counted by the storage estimate in Chromium.)
       const part =
         data instanceof Blob
           ? new Uint8Array(await data.slice(a, b).arrayBuffer())
@@ -80,6 +81,15 @@ async function writeFcs(key: string, data: Uint8Array | Blob): Promise<void> {
   }
 }
 
+/** A stored chunk's bytes (chunks are Uint8Array, or Blob since streamed imports). */
+async function chunkBytes(v: unknown): Promise<Uint8Array | undefined> {
+  if (v instanceof Uint8Array) return v
+  if (v instanceof Blob) return new Uint8Array(await v.arrayBuffer())
+  return undefined
+}
+const chunkSize = (v: unknown) =>
+  v instanceof Blob ? v.size : ((v as { byteLength?: number } | undefined)?.byteLength ?? 0)
+
 export async function loadFcs(key: string): Promise<Uint8Array | undefined> {
   const d = await db()
   const head: unknown = await d.get('fcs', key)
@@ -89,12 +99,52 @@ export async function loadFcs(key: string): Promise<Uint8Array | undefined> {
   const out = new Uint8Array(head.size)
   let at = 0
   for (let i = 0; i < head.chunks; i++) {
-    const part: Uint8Array | undefined = await d.get('fcs', chunkKey(key, i))
+    const part = await chunkBytes(await d.get('fcs', chunkKey(key, i)))
     if (!part) return undefined
     out.set(part, at)
     at += part.byteLength
   }
   return at === head.size ? out : undefined
+}
+
+/**
+ * Random access to a stored file without assembling it: reads only the chunks a range touches.
+ * Every read returns fresh bytes (callers may transfer them to a worker).
+ */
+export async function fcsSource(
+  key: string,
+): Promise<{ size: number; read(begin: number, end: number): Promise<Uint8Array> } | undefined> {
+  const d = await db()
+  const head: unknown = await d.get('fcs', key)
+  if (head instanceof Uint8Array || head instanceof ArrayBuffer) {
+    const all = head instanceof Uint8Array ? head : new Uint8Array(head)
+    return { size: all.byteLength, read: async (a, b) => all.slice(a, b) }
+  }
+  if (!isManifest(head)) return undefined
+  let cached: { i: number; part: Uint8Array } | null = null
+  const chunk = async (i: number) => {
+    if (cached?.i === i) return cached.part
+    const part = await chunkBytes(await d.get('fcs', chunkKey(key, i)))
+    if (!part) throw new Error('The stored FCS data is incomplete')
+    cached = { i, part }
+    return part
+  }
+  return {
+    size: head.size,
+    async read(a, b) {
+      const out = new Uint8Array(Math.max(0, b - a))
+      for (let at = a; at < b; ) {
+        const i = Math.floor(at / FCS_CHUNK)
+        const part = await chunk(i)
+        const off = at - i * FCS_CHUNK
+        const n = Math.min(b - at, part.byteLength - off)
+        if (n <= 0) throw new Error('The stored FCS data is incomplete')
+        out.set(part.subarray(off, off + n), at - a)
+        at += n
+      }
+      return out
+    },
+  }
 }
 
 /** Remove a stored file with all its chunks. */
@@ -203,22 +253,58 @@ const exclusive = <T>(f: () => Promise<T>): Promise<T> => {
  * Delete stored FCS files (chunks included) that neither `keep`, this tab's references, any
  * other live tab's references nor a retained autosave slot name; returns how many.
  */
-export function sweepFcs(keep: Iterable<string> = []): Promise<number> {
+export async function sweepFcs(keep: Iterable<string> = []): Promise<number> {
+  return (await sweepFcsReport(keep)).files
+}
+
+/**
+ * `sweepFcs`, also reporting the bytes freed. `ownDoc` is this tab's live document: its autosave
+ * slot may lag behind it, and its references are this tab's own.
+ */
+export function sweepFcsReport(
+  keep: Iterable<string> = [],
+  ownDoc?: string,
+): Promise<{ files: number; bytes: number }> {
   return exclusive(async () => {
     const d = await db()
     const stored = new Set((await d.getAllKeys('fcs')).map((k) => fcsKeyOf(String(k))))
     const used = await otherTabsRefs()
-    for (const k of await autosavedKeys()) used.add(k)
+    for (const k of await autosavedKeys(ownDoc)) used.add(k)
     for (const k of keep) used.add(k)
     for (const k of localRefs()) used.add(k)
-    let n = 0
+    let files = 0
+    let bytes = 0
     for (const key of stored) {
       if (used.has(key)) continue
+      bytes += await storedSize(key)
       await deleteFcs(key)
-      n++
+      files++
     }
-    return n
+    return { files, bytes }
   })
+}
+
+/** Bytes a stored file takes: its manifest's size, else the sum of its (orphaned) chunks. */
+async function storedSize(key: string): Promise<number> {
+  const d = await db()
+  const head: unknown = await d.get('fcs', key)
+  if (head instanceof Uint8Array) return head.byteLength
+  if (head instanceof ArrayBuffer) return head.byteLength
+  if (isManifest(head)) return head.size
+  let n = 0
+  let cur = await d.transaction('fcs').store.openCursor(chunkRange(key))
+  while (cur) {
+    n += chunkSize(cur.value)
+    cur = await cur.continue()
+  }
+  return n
+}
+
+/** Bytes stored for these FCS keys (whatever references them). */
+export async function storedFcsBytes(keys: Iterable<string>): Promise<number> {
+  let n = 0
+  for (const k of keys) n += await storedSize(k)
+  return n
 }
 
 /*
@@ -300,6 +386,54 @@ export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promis
   await tx.done
 }
 
+const PENDING = 'flowstate.pending'
+
+/**
+ * Emergency copy of a document whose autosave had not been written yet when the page went away.
+ * localStorage writes are synchronous, so this survives a reload or close where an IndexedDB
+ * transaction started during unload may not. `loadAutosave` folds it back into the slots.
+ */
+export function stashPendingAutosave(doc: WorkspaceDoc): void {
+  try {
+    globalThis.localStorage?.setItem(PENDING, JSON.stringify({ docId: doc.id, doc }))
+  } catch {
+    // quota or storage blocked: the IndexedDB save started alongside may still land
+  }
+}
+export function clearPendingAutosave(docId: string): void {
+  try {
+    const raw = globalThis.localStorage?.getItem(PENDING)
+    if (raw && (JSON.parse(raw) as { docId?: string }).docId === docId)
+      globalThis.localStorage?.removeItem(PENDING)
+  } catch {
+    // nothing to clear
+  }
+}
+async function restorePendingAutosave(): Promise<void> {
+  let raw: string | null = null
+  try {
+    raw = globalThis.localStorage?.getItem(PENDING) ?? null
+  } catch {
+    return
+  }
+  if (!raw) return
+  try {
+    const { doc } = JSON.parse(raw) as { docId: string; doc: unknown }
+    const mine = tabDoc()
+    const restored = migrate(doc)
+    // Another live tab's leftover is still written to its slot; only the tab id decides ownership.
+    await saveAutosave(restored)
+    if (mine && mine !== restored.id) setTabDoc(mine)
+    globalThis.localStorage?.removeItem(PENDING)
+  } catch {
+    try {
+      globalThis.localStorage?.removeItem(PENDING)
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /** The pre-slot single autosave becomes a slot. */
 async function migrateLegacyAutosave(): Promise<void> {
   const d = await db()
@@ -319,6 +453,7 @@ async function migrateLegacyAutosave(): Promise<void> {
  */
 export async function loadAutosave(): Promise<{ doc: WorkspaceDoc; own: boolean } | undefined> {
   await migrateLegacyAutosave()
+  await restorePendingAutosave()
   const d = await db()
   const mine = tabDoc()
   if (mine) {
@@ -348,8 +483,8 @@ export async function clearAutosave(docId: string): Promise<void> {
   await d.delete('project', autosaveFileKey(docId))
 }
 
-/** FCS keys used by any retained autosave slot (or the legacy autosave). */
-async function autosavedKeys(): Promise<Set<string>> {
+/** FCS keys used by any retained autosave slot (or the legacy autosave), except `except`'s. */
+async function autosavedKeys(except?: string): Promise<Set<string>> {
   const d = await db()
   const docs = [...(await d.getAll('project', slotRange())), await d.get('project', LEGACY)] as (
     | Partial<WorkspaceDoc>
@@ -357,7 +492,8 @@ async function autosavedKeys(): Promise<Set<string>> {
   )[]
   const out = new Set<string>()
   for (const doc of docs)
-    for (const s of Object.values(doc?.samples ?? {})) if (s?.fcsKey) out.add(s.fcsKey)
+    if (!except || doc?.id !== except)
+      for (const s of Object.values(doc?.samples ?? {})) if (s?.fcsKey) out.add(s.fcsKey)
   return out
 }
 

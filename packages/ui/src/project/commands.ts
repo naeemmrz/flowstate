@@ -27,6 +27,7 @@ import {
   toastAtom,
 } from '../shell/atoms'
 import { autosaveRestored } from '../shell/useAutosave'
+import { freeStorage } from '../views/workspace/freeStorage'
 import { runImport } from '../views/workspace/importFlow'
 import { importReportAtom } from '../views/workspace/state'
 import { askUnsaved, recentOpenAtom, savePromptAtom } from './dialogs'
@@ -326,7 +327,7 @@ export function ensureProjectCommands() {
       id: 'project.purge',
       title: 'Free storage used by removed samples',
       group: 'Workspace',
-      run: async () => toast(`Freed ${await purgeUnusedData()} stored file(s)`),
+      run: async () => toast(await freeStorage()),
     },
   ])
 }
