@@ -112,7 +112,7 @@ export function SettingsView() {
       <header className="fs-settings-head">
         <Logo size={44} />
         <div>
-          <h2>Settings</h2>
+          <h2>Your preferences</h2>
           <p className="fs-set-hint">
             Saved on this computer and applied immediately. Plot defaults apply to new plots.
           </p>

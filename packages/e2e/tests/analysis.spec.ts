@@ -76,6 +76,9 @@ test.describe('advanced analysis', () => {
     const somResults = page.getByRole('region', { name: 'Results of FlowSOM 1' })
     await expect(somResults).toBeVisible({ timeout: 120_000 })
     await expect(page.getByTestId('heatmap')).toBeVisible()
+    // near-empty metaclusters are hidden behind "Show N near-empty"
+    const toggle = somResults.getByTestId('toggle-empty')
+    if (await toggle.isVisible()) await toggle.click()
     await expect(page.getByTestId('heatmap-row')).toHaveCount(6)
     await expect(page.getByTestId('flowsom-tree')).toBeVisible()
     await expect(page.getByTestId('compare-samples')).toBeVisible({ timeout: 30_000 })

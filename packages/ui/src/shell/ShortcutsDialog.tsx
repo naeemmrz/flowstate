@@ -11,20 +11,118 @@ export interface ShortcutRow {
   keys: string[]
 }
 
-/** Keyboard reference generated from the command registry (one row per title, all its keys). */
+const ARROWS = 'Arrow keys'
+const k = formatShortcut
+
+/**
+ * Keys that are not (only) commands, or that only exist while their view is open: always listed.
+ * `covers` are command id prefixes whose registry rows these replace.
+ */
+export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
+  { group: 'Edit', title: 'Undo', keys: [k('mod+z')], covers: ['edit.undo'] },
+  { group: 'Edit', title: 'Redo', keys: [k('mod+shift+z'), k('mod+y')], covers: ['edit.redo'] },
+  { group: 'Gating', title: 'Fit axes to data', keys: ['F'], covers: ['gating.fit'] },
+  {
+    group: 'Gating',
+    title: 'Previous / next sample',
+    keys: [k('mod+['), k('mod+]')],
+    covers: ['gating.sample.'],
+  },
+  { group: 'Gating', title: 'Zoom in / out / reset', keys: [k('mod+='), k('mod+-'), k('mod+0')] },
+  { group: 'Gating', title: 'Zoom around the pointer', keys: [`${k('mod')}+wheel`] },
+  { group: 'Gating', title: 'Focus the plot', keys: ['F6'], covers: ['gating.focusPlot'] },
+  { group: 'Gating', title: 'Make a gate with the current tool (plot focused)', keys: ['Enter'] },
+  { group: 'Gating', title: 'Move the selected gate (Shift: larger steps)', keys: [ARROWS] },
+  {
+    group: 'Gating',
+    title: 'Delete selected gate',
+    keys: ['Delete', 'Backspace'],
+    covers: ['gating.delete'],
+  },
+  { group: 'Gating', title: 'Rename selected gate', keys: ['F2'], covers: ['gating.rename'] },
+  {
+    group: 'Gating',
+    title: 'Copy / paste gates with their child gates',
+    keys: [k('mod+c'), k('mod+v')],
+    covers: ['gating.copy', 'gating.paste'],
+  },
+  {
+    group: 'Gating',
+    title: 'Change X / Y axis parameter',
+    keys: ['X', 'Y'],
+    covers: ['gating.axis.'],
+  },
+  {
+    group: 'Layout',
+    title: 'Copy / cut / paste / duplicate items',
+    keys: [k('mod+c'), k('mod+x'), k('mod+v'), k('mod+d')],
+    covers: ['layout.copy', 'layout.cut', 'layout.paste', 'layout.duplicate'],
+  },
+  { group: 'Layout', title: 'Select all items', keys: [k('mod+a')], covers: ['layout.selectAll'] },
+  {
+    group: 'Layout',
+    title: 'Delete selected items',
+    keys: ['Delete', 'Backspace'],
+    covers: ['layout.delete.'],
+  },
+  {
+    group: 'Layout',
+    title: 'Nudge selection (Shift: 10 pt)',
+    keys: [ARROWS],
+    covers: ['layout.nudge'],
+  },
+  {
+    group: 'Layout',
+    title: 'Resize selection (Shift: 10 pt)',
+    keys: [`${k('mod+alt')}+${ARROWS.toLowerCase()}`],
+    covers: ['layout.resize'],
+  },
+  {
+    group: 'Layout',
+    title: 'Previous / next sample',
+    keys: [k('mod+['), k('mod+]')],
+    covers: ['layout.sample.'],
+  },
+  {
+    group: 'Layout',
+    title: 'Zoom page in / out / fit width',
+    keys: [k('mod+='), k('mod+-'), k('mod+0')],
+  },
+  { group: 'Layout', title: 'Drag without snapping', keys: [k('alt')] },
+  { group: 'Layout', title: 'Resize keeping the aspect ratio', keys: [k('shift')] },
+]
+
+/** Sections in the order the sheet shows them. */
+const ORDER = ['Navigate', 'Edit', 'Gating', 'Layout', 'Tables', 'Workspace', 'View', 'Help']
+
+/** A command's section in the sheet (undo/redo are edits, exporting a population is gating). */
+const sheetGroup = (c: CommandDef): string =>
+  /^edit\./.test(c.id) ? 'Edit' : /population as FCS/i.test(c.title) ? 'Gating' : c.group
+
+/**
+ * Keyboard reference: the fixed rows above plus every registered command with a key (one row per
+ * title, all its keys), grouped by section.
+ */
 export function shortcutRows(list: CommandDef[]): ShortcutRow[] {
   const rows = new Map<string, ShortcutRow>()
+  const add = (r: ShortcutRow) => {
+    const key = `${r.group}\u0000${r.title}`
+    const row = rows.get(key) ?? { group: r.group, title: r.title, keys: [] }
+    for (const x of r.keys) if (!row.keys.includes(x)) row.keys.push(x)
+    rows.set(key, row)
+  }
+  for (const { covers: _c, ...r } of EXTRA_ROWS) add(r)
+  const covered = EXTRA_ROWS.flatMap((r) => r.covers ?? [])
   for (const c of list) {
     const chord = c.shortcut ?? c.viewKey
     if (!chord) continue
+    const id = c.id.replace(/^remote\./, '')
+    if (covered.some((p) => id.startsWith(p))) continue
     const title = c.title.replace(/ \((Backspace|Ctrl\+Y)\)$/, '')
-    const k = `${c.group}\u0000${title}`
-    const row = rows.get(k) ?? { group: c.group, title, keys: [] }
-    const key = formatShortcut(chord)
-    if (!row.keys.includes(key)) row.keys.push(key)
-    rows.set(k, row)
+    add({ group: sheetGroup(c), title, keys: [formatShortcut(chord)] })
   }
-  return [...rows.values()]
+  const rank = (g: string) => (ORDER.includes(g) ? ORDER.indexOf(g) : ORDER.length)
+  return [...rows.values()].sort((a, b) => rank(a.group) - rank(b.group))
 }
 
 export function ShortcutsDialog() {
@@ -59,7 +157,7 @@ export function ShortcutsDialog() {
           </section>
         ))}
       </div>
-      <p className="fs-set-hint">
+      <p className="fs-set-hint fs-keys-note">
         Some shortcuts work only in their view (for example gate tools in Gating). Every action is
         also in the command palette.
       </p>
@@ -68,6 +166,7 @@ export function ShortcutsDialog() {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
+          data-autofocus
           // biome-ignore lint/a11y/noAutofocus: closing is the only action
           autoFocus
           onClick={() => setOpen(false)}

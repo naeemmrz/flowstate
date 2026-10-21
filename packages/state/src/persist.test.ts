@@ -54,4 +54,8 @@ describe('autosaveOverflow', () => {
     expect(autosaveOverflow(full, 'now').map((x) => x.docId)).toEqual(['g'])
     expect(autosaveOverflow(index.slice(0, 5), 'now')).toEqual([])
   })
+  it('never drops the slot of a project open in another tab', () => {
+    const full = [e('now', 9), e('a', 8), e('c', 6), e('d', 5), e('f', 4), e('g', 3)]
+    expect(autosaveOverflow(full, 'now', new Set(['g'])).map((x) => x.docId)).toEqual(['f'])
+  })
 })

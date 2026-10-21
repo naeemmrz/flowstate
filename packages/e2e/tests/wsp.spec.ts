@@ -349,3 +349,69 @@ test('Gating-ML with no gate that can be created cannot be imported, and says wh
   await expect(review.getByTestId('wsp-nothing')).toContainText('Nothing to import')
   await expect(review.getByRole('button', { name: /^Import into 1 sample/ })).toBeDisabled()
 })
+
+test('FCS files and their workspace in one pick: the FCS files load first and are matched', async ({
+  page,
+}) => {
+  await start(page, [])
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([
+      path.join(root, 'fcs/small/test_data_diamond_01.fcs'),
+      path.join(root, 'wsp/simple_diamond_example_quad_gate.wsp'),
+    ])
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  await expect(review.getByTestId('wsp-reason')).toContainText('matched by')
+  await expect(review).not.toContainText('needs FCS file')
+  await review.getByRole('button', { name: /^Import into 1 sample/ }).click()
+  await expect(page.getByTestId('wsp-summary')).toContainText('0 differ', { timeout: 60_000 })
+})
+
+test('picking another file for a workspace sample says "chosen manually", not "matched by"', async ({
+  page,
+}) => {
+  await start(page, ['test_data_diamond_01.fcs', 'data_set_simple_line_100.fcs'])
+  await page
+    .getByTestId('wsp-input')
+    .setInputFiles(path.join(root, 'wsp/single_ellipse_51_events.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  await expect(review.getByTestId('wsp-reason')).toContainText('matched by file name')
+  const select = review.getByRole('combobox').first()
+  await select.selectOption({ label: 'test_data_diamond_01 (200,000 events)' })
+  await expect(review.getByTestId('wsp-reason')).toHaveText('chosen manually')
+  await expect(review.getByTestId('wsp-mismatch')).toBeVisible()
+  await expect(select).toHaveAttribute('title', 'test_data_diamond_01 (200,000 events)')
+  // the whole option text fits in the dropdown
+  const clipped = await select.evaluate((s) => s.scrollWidth > s.clientWidth + 1)
+  expect(clipped).toBe(false)
+})
+
+test('a FlowJo import with multi-group samples shows their groups and undoes as one named step', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([diamond('diamond_A.fcs'), diamond('diamond_B.fcs')])
+  await expect(page.getByRole('row', { name: /^Select diamond_B/ })).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.getByTestId('wsp-input').setInputFiles(path.join(root, 'wsp/tailored_quad_ties.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await review.getByRole('button', { name: /^Import into 2 samples/ }).click()
+  await expect(page.getByTestId('wsp-summary')).toContainText('10 exact', { timeout: 60_000 })
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('columnheader', { name: /FlowJo groups/ })).toBeVisible()
+  await expect(page.getByLabel('FlowJo groups for diamond_B')).toHaveValue(/All Samples/)
+  await expect(page.getByTestId('flowjo-groups-hint')).toContainText(
+    'moved to the groups that own their gates',
+  )
+  await page.getByRole('row', { name: /^Select diamond_A/ }).click()
+  await page.keyboard.press('Control+z')
+  await expect(page.getByTestId('toast')).toContainText('Undid: Import FlowJo workspace')
+  await page.keyboard.press('Control+Shift+z')
+  await expect(page.getByTestId('toast')).toContainText('Redid: Import FlowJo workspace')
+})

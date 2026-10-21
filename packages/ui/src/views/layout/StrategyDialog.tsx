@@ -1,6 +1,7 @@
 import { type GroupDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { Modal } from '../../design-system/components'
 import { treeRows } from '../gating/lib'
 import { addStrategyPage } from './actions'
 import {
@@ -34,35 +35,25 @@ function under(group: GroupDoc, start: string | null): Set<string> {
 export function StrategyDialog() {
   const [open, setOpen] = useAtom(strategyOpenAtom)
   const doc = useWorkspace((s) => s.doc)
-  const { doc: full, layout, iter, sampleIds } = useActive()
+  const { doc: full, layout, iter } = useActive()
   const setActive = useSetAtom(activeLayoutAtom)
   const setPage = useSetAtom(activePageAtom)
   const setIter = useSetAtom(iterSampleAtom)
   const setSelection = useSetAtom(layoutSelectionAtom)
   const [opts, setOpts] = useState<StrategyOptions>(DEFAULT_STRATEGY)
   const [every, setEvery] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
   const sample = doc.samples[iter ?? ''] ?? doc.samples[doc.sampleOrder[0] ?? '']
   const group = sample ? doc.groups[sample.groupId] : undefined
-  const inGroup = full && sample && full.groupId === sample.groupId ? sampleIds : []
+  // The sample's group, known before any layout exists (first use offers per-sample pages too).
+  const inGroup = sample
+    ? doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === sample.groupId)
+    : []
   const rows = useMemo(() => (group ? treeRows(orderedGates(group), new Set()) : []), [group])
   const shown = useMemo(
     () => (group ? under(group, opts.start) : new Set<string>()),
     [group, opts.start],
   )
   const count = group ? strategyPlots(group, opts).length : 0
-
-  useEffect(() => {
-    if (!open) return
-    ref.current?.querySelector<HTMLElement>('select,input,button')?.focus()
-    const down = (e: PointerEvent) => {
-      const t = e.target as HTMLElement
-      // The buttons that open it toggle it themselves.
-      if (!ref.current?.contains(t) && !t.closest?.('[data-strategy-trigger]')) setOpen(false)
-    }
-    document.addEventListener('pointerdown', down, true)
-    return () => document.removeEventListener('pointerdown', down, true)
-  }, [open, setOpen])
 
   if (!open || !sample || !group) return null
   const excluded = new Set(opts.exclude)
@@ -94,23 +85,13 @@ export function StrategyDialog() {
   }
 
   return (
-    <div
-      ref={ref}
+    <Modal
+      title="Gating strategy"
+      onClose={() => setOpen(false)}
+      testId="strategy-dialog"
       className="fs-lay-strategy"
-      role="dialog"
-      aria-label="Gating strategy"
-      data-testid="strategy-dialog"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          setOpen(false)
-        }
-      }}
     >
-      <header className="fs-lay-ih">
-        <strong>Gating strategy</strong>
-        <span className="fs-lay-muted">{sample.name}</span>
-      </header>
+      <p className="fs-lay-muted fs-lay-strategy-sample">{sample.name}</p>
       <p className="fs-hint">
         One plot per gate: its parent population on the gate's axes, in hierarchy order. Gates on
         the same axes share a plot.
@@ -120,6 +101,7 @@ export function StrategyDialog() {
         <select
           value={opts.start ?? ''}
           aria-label="Start population"
+          data-no-tip
           onChange={(e) => setOpts((o) => ({ ...o, start: e.target.value || null, exclude: [] }))}
         >
           <option value="">All events</option>
@@ -187,13 +169,14 @@ export function StrategyDialog() {
           page per sample ({inGroup.length})
         </label>
       )}
-      <div className="fs-lay-row">
-        <button type="button" className="fs-lay-btn" onClick={() => setOpen(false)}>
+      <div className="fs-modal-actions">
+        <span className="fsx-spacer" />
+        <button type="button" className="fsx-btn" onClick={() => setOpen(false)}>
           Cancel
         </button>
         <button
           type="button"
-          className="fs-lay-btn fs-lay-primary"
+          className="fsx-btn fsx-btn-primary"
           data-testid="strategy-create"
           disabled={count === 0}
           onClick={create}
@@ -201,6 +184,6 @@ export function StrategyDialog() {
           Add page ({count} {count === 1 ? 'plot' : 'plots'})
         </button>
       </div>
-    </div>
+    </Modal>
   )
 }

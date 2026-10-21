@@ -101,6 +101,8 @@ test.describe('point shape', () => {
     await loadDemo(page)
     await page.getByRole('button', { name: 'Gating', exact: true }).click()
     await expect(page.getByTestId('gate-hitarea')).toBeVisible()
+    // One large plot (the 2x2 grid's cells are too small for isolated markers).
+    await page.getByRole('button', { name: '1 plot', exact: true }).click()
     // Few, large points so isolated markers exist (density plot: pseudocolour points).
     await page.getByLabel('Maximum events per plot').fill('1000')
     const size = page.getByLabel('Point size', { exact: true })

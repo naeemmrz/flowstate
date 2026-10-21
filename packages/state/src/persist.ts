@@ -179,10 +179,72 @@ interface TabRefs {
   at: number
 }
 interface Locks {
-  request: <T>(name: string, opts: object, f: () => Promise<T>) => Promise<T>
+  request: <T>(name: string, opts: object, f: (lock: unknown) => Promise<T>) => Promise<T>
   query: () => Promise<{ held?: { name?: string }[] }>
 }
 const locks = () => (globalThis.navigator as { locks?: Locks } | undefined)?.locks
+
+/*
+ * A project (doc id) is open in at most one tab: the tab holds the exclusive lock
+ * `flowstate-doc-<id>` while it has that project open. Another tab never adopts, autosaves over or
+ * restores into a held project; it opens a copy (new id) instead.
+ */
+const DOC_LOCK = 'flowstate-doc-'
+let docLock: { id: string; release: () => void } | null = null
+const claiming = new Map<string, Promise<boolean>>()
+
+/** The project this tab holds the lock of. */
+export const claimedDoc = (): string | null => docLock?.id ?? null
+
+/**
+ * Hold the lock of project `id` (releasing the previous one); false when another tab has it open.
+ * `waitMs` waits that long for it (a reloading tab's previous page may still hold it).
+ */
+export function claimDoc(id: string, waitMs = 0): Promise<boolean> {
+  if (docLock?.id === id) return Promise.resolve(true)
+  const l = locks()
+  if (!l) {
+    docLock = { id, release: () => undefined }
+    return Promise.resolve(true)
+  }
+  const running = claiming.get(id)
+  if (running) return running
+  const p = new Promise<boolean>((resolve) => {
+    const signal =
+      waitMs > 0 && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(waitMs)
+        : undefined
+    const opts = signal ? { mode: 'exclusive', signal } : { mode: 'exclusive', ifAvailable: true }
+    l.request(`${DOC_LOCK}${id}`, opts, (lock) => {
+      if (!lock) {
+        resolve(false)
+        return Promise.resolve()
+      }
+      return new Promise<void>((release) => {
+        const prev = docLock
+        docLock = { id, release }
+        prev?.release()
+        resolve(true)
+      })
+    }).catch(() => resolve(false))
+  }).finally(() => claiming.delete(id))
+  claiming.set(id, p)
+  return p
+}
+
+/** Projects other tabs have open now (empty without Web Locks). */
+export async function docsOpenElsewhere(): Promise<Set<string>> {
+  const l = locks()
+  const out = new Set<string>()
+  if (!l) return out
+  const held = (await l.query().catch(() => ({ held: [] }))).held ?? []
+  for (const h of held)
+    if (h.name?.startsWith(DOC_LOCK)) {
+      const id = h.name.slice(DOC_LOCK.length)
+      if (id !== docLock?.id) out.add(id)
+    }
+  return out
+}
 
 let tabLock: Promise<void> | null = null
 /** Hold this tab's lock until the page goes away (resolves once it is held). */
@@ -311,7 +373,7 @@ export async function storedFcsBytes(keys: Iterable<string>): Promise<number> {
  * Autosaves are kept per project: the document at `autosave/<doc id>`, its file association at
  * `autosave-file/<doc id>`, and an index of the slots (newest first, at most AUTOSAVE_SLOTS).
  * Each tab remembers its project's id in sessionStorage, so a reload brings back that tab's
- * project; a new tab gets the most recently saved one.
+ * project; a new tab gets the most recently saved one unless another tab has it open.
  */
 export const AUTOSAVE_SLOTS = 5
 const INDEX = 'autosave-index'
@@ -347,10 +409,17 @@ function setTabDoc(id: string) {
   }
 }
 
-/** Slots past the cap, oldest first to go; empty projects go before ones with samples. */
-export function autosaveOverflow(index: AutosaveEntry[], keep: string): AutosaveEntry[] {
-  const rest = index.filter((e) => e.docId !== keep)
-  const room = AUTOSAVE_SLOTS - (rest.length < index.length ? 1 : 0)
+/**
+ * Slots past the cap, oldest first to go; empty projects go before ones with samples. `keep` and
+ * `pinned` (projects open in other tabs) never go.
+ */
+export function autosaveOverflow(
+  index: AutosaveEntry[],
+  keep: string,
+  pinned: ReadonlySet<string> = new Set(),
+): AutosaveEntry[] {
+  const rest = index.filter((e) => e.docId !== keep && !pinned.has(e.docId))
+  const room = Math.max(0, AUTOSAVE_SLOTS - (index.length - rest.length))
   if (rest.length <= room) return []
   const order = [...rest].sort(
     (a, b) => Number(a.samples > 0) - Number(b.samples > 0) || a.savedAt - b.savedAt,
@@ -358,9 +427,19 @@ export function autosaveOverflow(index: AutosaveEntry[], keep: string): Autosave
   return order.slice(0, rest.length - room)
 }
 
-/** Save the document to its project's slot (and make it this tab's project). */
-export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promise<void> {
+/**
+ * Save the document to its project's slot (and make it this tab's project). A project another
+ * tab has open is never written from here; returns false then.
+ */
+export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promise<boolean> {
+  const elsewhere = await docsOpenElsewhere()
+  if (elsewhere.has(doc.id)) return false
   setTabDoc(doc.id)
+  await writeSlot(doc, filePath, elsewhere)
+  return true
+}
+
+async function writeSlot(doc: WorkspaceDoc, filePath: string | undefined, open: Set<string>) {
   const tx = (await db()).transaction('project', 'readwrite')
   const index: AutosaveEntry[] = (await tx.store.get(INDEX)) ?? []
   const entry: AutosaveEntry = {
@@ -371,7 +450,8 @@ export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promis
   }
   if (filePath) entry.filePath = filePath
   const next = [entry, ...index.filter((e) => e.docId !== doc.id)]
-  const drop = new Set(autosaveOverflow(next, doc.id).map((e) => e.docId))
+  // projects open in other tabs keep their slots
+  const drop = new Set(autosaveOverflow(next, doc.id, open).map((e) => e.docId))
   await Promise.all([
     tx.store.put(doc, slotKey(doc.id)),
     tx.store.put(
@@ -387,50 +467,71 @@ export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promis
 }
 
 const PENDING = 'flowstate.pending'
+const pendingKey = (docId: string) => `${PENDING}/${docId}`
+
+/** Pending copies in localStorage: [storage key, raw value] (one per project, plus the pre-tab one). */
+function pendingStashes(): [string, string][] {
+  const out: [string, string][] = []
+  try {
+    const ls = globalThis.localStorage
+    if (!ls) return out
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i)
+      if (k && (k === PENDING || k.startsWith(`${PENDING}/`))) {
+        const v = ls.getItem(k)
+        if (v) out.push([k, v])
+      }
+    }
+  } catch {
+    // storage blocked
+  }
+  return out
+}
+const dropStash = (k: string) => {
+  try {
+    globalThis.localStorage?.removeItem(k)
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * Emergency copy of a document whose autosave had not been written yet when the page went away.
  * localStorage writes are synchronous, so this survives a reload or close where an IndexedDB
- * transaction started during unload may not. `loadAutosave` folds it back into the slots.
+ * transaction started during unload may not. `loadAutosave` folds it back into the slots. Each
+ * project has its own copy, so two tabs closing together don't overwrite each other's.
  */
 export function stashPendingAutosave(doc: WorkspaceDoc): void {
   try {
-    globalThis.localStorage?.setItem(PENDING, JSON.stringify({ docId: doc.id, doc }))
+    globalThis.localStorage?.setItem(pendingKey(doc.id), JSON.stringify({ docId: doc.id, doc }))
   } catch {
     // quota or storage blocked: the IndexedDB save started alongside may still land
   }
 }
 export function clearPendingAutosave(docId: string): void {
-  try {
-    const raw = globalThis.localStorage?.getItem(PENDING)
-    if (raw && (JSON.parse(raw) as { docId?: string }).docId === docId)
-      globalThis.localStorage?.removeItem(PENDING)
-  } catch {
-    // nothing to clear
+  dropStash(pendingKey(docId))
+  for (const [k, raw] of pendingStashes()) {
+    try {
+      if (k === PENDING && (JSON.parse(raw) as { docId?: string }).docId === docId) dropStash(k)
+    } catch {
+      dropStash(k)
+    }
   }
 }
+/** Write leftover pending copies to their slots, except those of projects open in other tabs. */
 async function restorePendingAutosave(): Promise<void> {
-  let raw: string | null = null
-  try {
-    raw = globalThis.localStorage?.getItem(PENDING) ?? null
-  } catch {
-    return
-  }
-  if (!raw) return
-  try {
-    const { doc } = JSON.parse(raw) as { docId: string; doc: unknown }
-    const mine = tabDoc()
-    const restored = migrate(doc)
-    // Another live tab's leftover is still written to its slot; only the tab id decides ownership.
-    await saveAutosave(restored)
-    if (mine && mine !== restored.id) setTabDoc(mine)
-    globalThis.localStorage?.removeItem(PENDING)
-  } catch {
+  const elsewhere = await docsOpenElsewhere()
+  for (const [k, raw] of pendingStashes()) {
     try {
-      globalThis.localStorage?.removeItem(PENDING)
+      const { doc } = JSON.parse(raw) as { docId: string; doc: unknown }
+      const restored = migrate(doc)
+      // that tab is alive and saves its own project
+      if (elsewhere.has(restored.id)) continue
+      await writeSlot(restored, undefined, elsewhere)
     } catch {
-      // ignore
+      // unreadable: dropped below
     }
+    dropStash(k)
   }
 }
 
@@ -447,23 +548,47 @@ async function migrateLegacyAutosave(): Promise<void> {
   await d.delete('project', LEGACY_FILE)
 }
 
+/** What a starting tab restores: a project it may open, or the one it would have opened, held by another tab. */
+export type AutosaveRestore = { doc: WorkspaceDoc; own: boolean } | { held: AutosaveEntry }
+
 /**
  * The project to restore: this tab's own (even when empty), else the newest one with samples.
- * `own` says which.
+ * `own` says which. The project's lock is claimed here; when another tab has it open, `held`
+ * names it instead (a duplicated tab, or a new tab while the last project is open elsewhere).
  */
-export async function loadAutosave(): Promise<{ doc: WorkspaceDoc; own: boolean } | undefined> {
+export async function loadAutosave(): Promise<AutosaveRestore | undefined> {
   await migrateLegacyAutosave()
-  await restorePendingAutosave()
   const d = await db()
   const mine = tabDoc()
+  // a reload: the previous page of this tab may hold the lock for a moment
+  const ownClaimed = mine ? await claimDoc(mine, 2000) : false
+  await restorePendingAutosave()
+  const index: AutosaveEntry[] = (await d.get('project', INDEX)) ?? []
   if (mine) {
     const doc = await d.get('project', slotKey(mine))
-    if (doc) return { doc: migrate(doc), own: true }
+    if (doc) {
+      if (ownClaimed) return { doc: migrate(doc), own: true }
+      const m = migrate(doc)
+      const entry = index.find((e) => e.docId === mine) ?? {
+        docId: mine,
+        name: m.name,
+        savedAt: 0,
+        samples: m.sampleOrder.length,
+      }
+      return { held: entry }
+    }
   }
-  const index: AutosaveEntry[] = (await d.get('project', INDEX)) ?? []
   const newest = index.filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)[0]
   const doc = newest && (await d.get('project', slotKey(newest.docId)))
-  return doc ? { doc: migrate(doc), own: false } : undefined
+  if (!newest || !doc) return undefined
+  if (!(await claimDoc(newest.docId))) return { held: newest }
+  return { doc: migrate(doc), own: false }
+}
+
+/** A slot's document (a copy for another tab, or "Open recent"). */
+export async function readAutosave(docId: string): Promise<WorkspaceDoc | undefined> {
+  const doc = await (await db()).get('project', slotKey(docId))
+  return doc ? migrate(doc) : undefined
 }
 
 /** The autosave slots, newest first. */
@@ -490,6 +615,14 @@ async function autosavedKeys(except?: string): Promise<Set<string>> {
     | Partial<WorkspaceDoc>
     | undefined
   )[]
+  // copies not yet written to their slots (a tab that went away mid-save)
+  for (const [, raw] of pendingStashes()) {
+    try {
+      docs.push((JSON.parse(raw) as { doc?: Partial<WorkspaceDoc> }).doc)
+    } catch {
+      // unreadable
+    }
+  }
   const out = new Set<string>()
   for (const doc of docs)
     if (!except || doc?.id !== except)

@@ -16,18 +16,25 @@ import {
   clampBodyDrag,
   clampToView,
   cleanName,
+  closeSides,
   copyGates,
   defaultView,
+  fitToSpread,
   fittedRange,
+  fmtNum,
   fmtPct,
   gatesOnPlot,
   gridPops,
   intoViewOffset,
   nextGateName,
+  openAtEdges,
   outsideView,
+  parseNumber,
   pasteInto,
   resolveView,
+  sidesOfHit,
   sig4,
+  sig4Grouped,
   treeRows,
   viewIncluding,
   withAxisValues,
@@ -259,6 +266,8 @@ describe('copy / paste and boolean parents', () => {
     expect(not?.kind === 'boolean' && not.operands).toEqual([out[1]?.id])
     // Pasting next to the original renames the copy.
     expect(pasteInto(gates, null, () => `z${k++}`)?.[0]?.name).toBe('a (2)')
+    // Pasted inside a population of the same name, the copy is renamed too.
+    expect(pasteInto(gates, 'a', () => `y${k++}`)?.[0]?.name).toBe('a (2)')
     expect(booleanParent(gates, 'not', ['b'])).toBe('a')
     expect(booleanParent(gates, 'and', ['b', 'n'])).toBe('a')
     expect(booleanParent(gates, 'or', ['b', 'c'])).toBeNull()
@@ -354,5 +363,123 @@ describe('boolean gate placement', () => {
     // AND NOT: the negated operand only bounds the scope through its parent.
     expect(booleanParent(gates, 'and', ['cd4', 'treg'], [false, true])).toBe('cd4')
     expect(booleanParent(gates, 'or', ['cd4', 'treg'])).toBe('cd3')
+  })
+})
+
+describe('cluster populations', () => {
+  it('a cluster leaf opens on the axes above the id column, else on markers', () => {
+    const doc = newWorkspace()
+    const som = { ...P(5, 'SOM', 'other'), min: 1, max: 7, p01: 1, p99: 7 }
+    const s2 = { ...sample, params: [...sample.params, som] }
+    reduce(doc, { type: 'addSample', sample: s2 })
+    const G = DEFAULT_GROUP_ID
+    const id = [{ param: 'SOM', transform: lin }]
+    reduce(doc, {
+      type: 'addGates',
+      groupId: G,
+      gates: [
+        g('p', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+        g('c1', 'p', { kind: 'range', x: [0.5, 1.5] }, id),
+        g('c2', 'p', { kind: 'range', x: [1.5, 2.5] }, id),
+      ],
+    })
+    const grp = doc.groups[G]
+    if (!grp) throw new Error('no group')
+    // the analysed population still shows the id column with its cluster gates
+    expect(resolveView(doc, s2, grp, 'p').x.param).toBe('SOM')
+    // a cluster opens on the first two markers
+    const leaf = resolveView(doc, s2, grp, 'c1')
+    expect([leaf.x.param, leaf.y?.param]).toEqual(['CD3', 'CD4'])
+    // or on a plot the user set above it (an embedding, say)
+    grp.views.root = {
+      x: { param: 'SSC-A', transform: lin },
+      y: { param: 'CD3', transform: lin },
+      kind: 'dot',
+      xRange: null,
+      yRange: null,
+    }
+    const l2 = resolveView(doc, s2, grp, 'c2')
+    expect([l2.x.param, l2.y?.param]).toEqual(['SSC-A', 'CD3'])
+  })
+})
+
+describe('numbers', () => {
+  it('geometry values show thousands separators and read back with or without them', () => {
+    expect(sig4Grouped(50480)).toBe((50480).toLocaleString())
+    expect(sig4Grouped(123.456)).toBe('123.5')
+    expect(parseNumber((110500).toLocaleString())).toBe(110500)
+    expect(parseNumber('110500')).toBe(110500)
+    expect(parseNumber('  ')).toBeNull()
+    expect(parseNumber('abc')).toBeNaN()
+  })
+  it('stats use one plain format, no exponent for ordinary values', () => {
+    expect(fmtNum(97952.4)).toBe((97952).toLocaleString())
+    expect(fmtNum(101840)).toBe((101840).toLocaleString())
+    expect(fmtNum(12.345)).toBe('12.35')
+    expect(fmtNum(null)).toBe('–')
+  })
+})
+
+describe('fitting to a population', () => {
+  it('fits the 5th-99th percentiles with a margin, inside the default range', () => {
+    const r = fitToSpread({ min: 20000, p5: 40000, p99: 90000, max: 140000 }, [0, 262144])
+    expect(r).not.toBeNull()
+    const [lo, hi] = r as [number, number]
+    expect(lo).toBeLessThan(40000)
+    expect(lo).toBeGreaterThanOrEqual(20000 - 5000)
+    expect(hi).toBeGreaterThan(90000)
+    expect(hi).toBeLessThan(120000)
+  })
+  it('is scale-aware (works in scale units) and gives up when the data fill the axis', () => {
+    expect(fitToSpread({ min: 0.5, p5: 1.2, p99: 3.1, max: 3.6 }, [0, 4.5])).not.toBeNull()
+    expect(fitToSpread({ min: 0, p5: 5000, p99: 250000, max: 262000 }, [0, 262144])).toBeNull()
+    expect(fitToSpread({ min: 1, p5: 1, p99: 1, max: 1 }, [0, 10])).toBeNull()
+    expect(fitToSpread({ min: null, p5: 1, p99: 2, max: 3 }, [0, 10])).toBeNull()
+  })
+})
+
+describe('open-ended gates', () => {
+  // 0..100 on both axes over a 200 px box at (50, 10)
+  const m = {
+    box: { x: 50, y: 10, w: 200, h: 200 },
+    xr: [0, 100] as [number, number],
+    yr: [0, 100] as [number, number],
+    px: (v: number) => 50 + v * 2,
+    py: (v: number) => 210 - v * 2,
+  }
+  it('a side drawn to (or past) the frame becomes infinite', () => {
+    const all = ['w', 'e', 's', 'n'] as const
+    expect(openAtEdges({ kind: 'rect', x: [0.5, 40], y: [-3, 99.2] }, m, all)).toEqual({
+      kind: 'rect',
+      x: [null, 40],
+      y: [null, null],
+    })
+    expect(openAtEdges({ kind: 'rect', x: [5, 40], y: [5, 60] }, m, all)).toEqual({
+      kind: 'rect',
+      x: [5, 40],
+      y: [5, 60],
+    })
+    expect(openAtEdges({ kind: 'range', x: [-10, 120] }, m, all)).toEqual({
+      kind: 'range',
+      x: [null, null],
+    })
+  })
+  it('only the dragged sides open, and an open side dragged in gets a value again', () => {
+    const r = {
+      kind: 'rect' as const,
+      x: [-50, 40] as [number, number],
+      y: [5, 60] as [number, number],
+    }
+    // the east side was dragged: the west side, off-view after a zoom, stays finite
+    expect(openAtEdges(r, m, sidesOfHit({ part: 'side', which: 'e' }))).toEqual(r)
+    expect(sidesOfHit({ part: 'corner', which: 'll' })).toEqual(['w', 's'])
+    expect(sidesOfHit({ part: 'bound', which: 'hi' })).toEqual(['e'])
+    const open = {
+      kind: 'rect' as const,
+      x: [null, 40] as [null, number],
+      y: [5, 60] as [number, number],
+    }
+    expect(closeSides(open, m, ['w'])).toEqual({ kind: 'rect', x: [0, 40], y: [5, 60] })
+    expect(closeSides(open, m, ['e'])).toEqual(open)
   })
 })

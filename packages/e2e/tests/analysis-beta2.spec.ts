@@ -232,7 +232,7 @@ test.describe('analysis beta round 2', () => {
     await expect(res).toBeVisible({ timeout: 240_000 })
     await res.getByRole('button', { name: 'MEM' }).click()
     const titles = await page.getByTestId('heatmap').locator('rect > title').allTextContents()
-    const rx = /^Cluster (\d+), (.+?): median ([-\d.]+), MEM ([-\d.]+)$/
+    const rx = /^(?:Meta)?[Cc]luster (\d+), (.+?): median ([-\d.]+), MEM ([-\d.]+)$/
     const cells = titles.flatMap((t) => {
       const m = rx.exec(t)
       return m

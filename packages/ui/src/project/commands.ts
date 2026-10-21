@@ -1,10 +1,16 @@
 import {
+  type AutosaveEntry,
+  autosaveFileKey,
   BUNDLE_EXT,
+  docsOpenElsewhere,
   exportBundle,
   gatesForSample,
+  getStored,
   importBundle,
+  newId,
   newWorkspace,
   publishRefs,
+  readAutosave,
   saveAutosave,
   setFcsRefSource,
   sweepFcs,
@@ -17,6 +23,7 @@ import {
   pendingFcsKeys,
   registerProjectOpener,
   removeSampleFromEngine,
+  takeInterruptedImports,
   useRuntime,
 } from '../runtime'
 import {
@@ -30,7 +37,7 @@ import { autosaveRestored } from '../shell/useAutosave'
 import { freeStorage } from '../views/workspace/freeStorage'
 import { runImport } from '../views/workspace/importFlow'
 import { importReportAtom } from '../views/workspace/state'
-import { askUnsaved, recentOpenAtom, savePromptAtom } from './dialogs'
+import { askUnsaved, heldProjectAtom, recentOpenAtom, savePromptAtom } from './dialogs'
 import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
 import {
   baseName,
@@ -142,6 +149,40 @@ export async function openRecent(file: ProjectFile): Promise<boolean> {
     return false
   }
   return openProject({ file })
+}
+
+/**
+ * Open an autosaved session ("Open recent", the notice of a tab that started empty). A session
+ * open in another tab, or `copy`, opens as a copy with its own id: the two tabs then never share
+ * an autosave slot. Its stored FCS files are shared; a sweep keeps them while any slot uses them.
+ */
+export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<boolean> {
+  const src = await readAutosave(entry.docId).catch(() => undefined)
+  if (!src) {
+    toast('That session is no longer stored')
+    return false
+  }
+  const asCopy = copy || (await docsOpenElsewhere()).has(entry.docId)
+  if (!(await confirmReplace())) return false
+  await flushAutosave()
+  await unloadAll()
+  const doc = asCopy ? { ...src, id: newId(), name: `${src.name || 'Untitled'} (copy)` } : src
+  useWorkspace.getState().reset(doc)
+  let file: ProjectFile | null = null
+  if (!asCopy) {
+    const meta = await getStored<ProjectFile>(autosaveFileKey(src.id)).catch(() => undefined)
+    if (meta?.name) {
+      file = { name: meta.name }
+      if (meta.path) file.path = meta.path
+      if (meta.handle) file.handle = meta.handle
+    }
+  }
+  startProject(useWorkspace.getState().doc, file)
+  clearProjectUi()
+  store.set(heldProjectAtom, null)
+  toast(asCopy ? `Opened a copy of ${src.name || 'Untitled'}` : `Opened ${src.name || 'Untitled'}`)
+  await afterReplace()
+  return true
 }
 
 /** Open a `.flowstate` file given by path (double-click, second launch). */
@@ -274,7 +315,24 @@ export function ensureProjectCommands() {
   registerProjectOpener((file) => openProject({ file: { name: file.name }, data: file }))
   shareRefs()
   // Bytes left by samples removed in an earlier session, or by an import cut short by a reload.
-  void autosaveRestored.then(purgeUnusedData).catch(() => undefined)
+  void autosaveRestored
+    .then(() => {
+      // files a reload cut off from an import: say so (their bytes are swept below)
+      const cut = takeInterruptedImports()
+      if (cut.length > 0)
+        store.set(importReportAtom, {
+          at: Date.now(),
+          added: 0,
+          failed: [],
+          skipped: [],
+          duplicates: [],
+          warnings: [],
+          opened: [],
+          interrupted: cut,
+        })
+      return purgeUnusedData()
+    })
+    .catch(() => undefined)
   commands.registerAll([
     { id: 'project.new', title: 'New project', group: 'Workspace', run: () => newProject() },
     {

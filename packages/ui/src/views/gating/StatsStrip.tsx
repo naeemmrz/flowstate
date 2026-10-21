@@ -21,9 +21,11 @@ type Row = { param: string; median: number | null; mean: number | null }
 
 /** Bottom strip: counts for the selected population and median/mean of the plotted parameters. */
 export function StatsStrip(p: Props) {
-  const [rows, setRows] = useState<Row[]>([])
+  // Stats are kept with the population + axes they were computed for: never shown for another.
+  const [got, setGot] = useState<{ key: string; rows: Row[] }>({ key: '', rows: [] })
   const seq = useRef(0)
   const key = JSON.stringify([p.engineId, p.compVersion, p.chain, p.pop, p.dims])
+  const setRows = (rows: Row[]) => setGot({ key, rows })
   // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes the inputs
   useEffect(() => {
     if (!p.engine || !p.engineId || p.dims.length === 0) return setRows([])
@@ -55,16 +57,37 @@ export function StatsStrip(p: Props) {
     return () => clearTimeout(t)
   }, [key])
 
+  const fresh = got.key === key
+  // until the stats of this population and these axes arrive: its parameters with placeholders
+  const rows: Row[] = fresh
+    ? got.rows
+    : p.engineId && p.dims.length > 0
+      ? p.dims.map((d) => ({ param: d.param, median: null, mean: null }))
+      : []
+  const num = (v: number | null) => (fresh ? fmtNum(v) : '…')
+  const events = p.count === 1 ? 'event' : 'events'
+  const path = p.path.replace(/^\//, '')
+  const parts = [
+    path,
+    `${fmtCount(p.count)} ${events}`,
+    `${fmtPct(p.count, p.parentCount)} of parent`,
+    `${fmtPct(p.count, p.total)} of total`,
+    ...rows.map((r) => `${r.param}: median ${num(r.median)} · mean ${num(r.mean)}`),
+  ]
+  // One line: what does not fit is cut with an ellipsis; the whole text is in the tooltip.
   return (
-    <div className="fs-g-stats" role="status" aria-label="Population statistics">
-      <span className="fs-g-statpath" title={p.path}>
-        {p.path}
-      </span>
+    <div
+      className="fs-g-stats"
+      role="status"
+      aria-label="Population statistics"
+      data-tip={parts.join('  ·  ')}
+    >
+      <span className="fs-g-statpath">{path}</span>
       <span className="fs-g-stat">
         <b className="fs-num" data-testid="stat-count">
           {fmtCount(p.count)}
         </b>{' '}
-        events
+        {events}
       </span>
       <span className="fs-g-stat">
         <b className="fs-num">{fmtPct(p.count, p.parentCount)}</b> of parent
@@ -73,9 +96,14 @@ export function StatsStrip(p: Props) {
         <b className="fs-num">{fmtPct(p.count, p.total)}</b> of total
       </span>
       {rows.map((r) => (
-        <span className="fs-g-stat" key={r.param}>
-          {r.param}: median <b className="fs-num">{fmtNum(r.median)}</b> · mean{' '}
-          <b className="fs-num">{fmtNum(r.mean)}</b>
+        <span
+          className="fs-g-stat fs-g-stat-param"
+          key={r.param}
+          data-testid="stat-param"
+          aria-busy={!fresh}
+        >
+          {r.param}: median <b className="fs-num">{num(r.median)}</b> · mean{' '}
+          <b className="fs-num">{num(r.mean)}</b>
         </span>
       ))}
     </div>

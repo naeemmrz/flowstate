@@ -48,6 +48,32 @@ export function labelTspans(label: string, fontSize: number): string {
   return out
 }
 
+/** Superscript characters the embedded (Liberation) fonts have: ¹ to ⁹, not ⁰ or ⁻. */
+const EMBEDDED_SUP: Record<string, string> = {
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+}
+
+/**
+ * For PDFs drawn with the embedded fonts: raised superscript tspans become Unicode superscripts,
+ * so a tick label is one text run ("10²") that copies and searches without a space. Exponents
+ * with a digit the fonts lack (⁰, ⁻) stay raised tspans.
+ */
+export function unicodeSuperscripts(svg: string): string {
+  return svg.replace(
+    /<tspan dy="-[\d.]+" font-size="[\d.]+">([0-9-]+)<\/tspan>/g,
+    (all, d: string) =>
+      [...d].every((c) => EMBEDDED_SUP[c]) ? [...d].map((c) => EMBEDDED_SUP[c]).join('') : all,
+  )
+}
+
 /** Round to two decimals and drop trailing zeros so SVG stays compact and snapshot-stable. */
 export const n2 = (v: number): string => {
   const r = Math.round(v * 100) / 100

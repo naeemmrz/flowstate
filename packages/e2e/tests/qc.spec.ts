@@ -95,7 +95,7 @@ test('QC settings are validated inline and the QC tab owns its messages', async 
   const dl = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export CSV' }).click()
   const file = await dl
-  expect(file.suggestedFilename()).toBe('qc_report.csv')
+  expect(file.suggestedFilename()).toBe('qc_report_demo_pbmc.csv')
   const text = await (await import('node:fs/promises')).readFile(
     (await file.path()) as string,
     'utf8',
@@ -158,5 +158,69 @@ test('debarcoding kept anyway stays marked as low confidence', async ({ page }) 
   await page.getByRole('button', { name: 'QC & CyTOF' }).click()
   await expect(page.getByTestId('debarcode-low-confidence')).toBeVisible()
   await page.screenshot({ path: shots('cytof_debarcode_low_confidence.png') })
+  expect(errors).toEqual([])
+})
+
+const B3 = (f: string) => path.resolve(import.meta.dirname, `../../../demo/beta/b3-algo/${f}`)
+
+test('QC export: this sample by default, or every sample in the group', async ({ page }) => {
+  const files = [B3('drift_step_cd3.fcs'), B3('drift_ramp_cd4.fcs')]
+  test.skip(!files.every((f) => existsSync(f)), 'beta drift files not generated')
+  test.setTimeout(300_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles(files)
+  for (const n of ['drift_step_cd3', 'drift_ramp_cd4'])
+    await expect(page.getByText(n).first()).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: /^QC (group|all) \(2\)/ }).click()
+  await page
+    .getByRole('button', { name: /drift_step_cd3/ })
+    .first()
+    .click()
+  await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 120_000 })
+  const read = async () => {
+    const dl = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export CSV' }).click()
+    const file = await dl
+    const text = await (await import('node:fs/promises')).readFile(
+      (await file.path()) as string,
+      'utf8',
+    )
+    return { name: file.suggestedFilename(), text }
+  }
+  await expect(page.getByLabel('Samples to export')).toHaveValue('sample')
+  const one = await read()
+  expect(one.name).toBe('qc_report_drift_step_cd3.csv')
+  expect(one.text).toContain('summary,drift_step_cd3')
+  expect(one.text).not.toContain('drift_ramp_cd4')
+  await page.getByLabel('Samples to export').selectOption('group')
+  const all = await read()
+  expect(all.text).toContain('summary,drift_step_cd3')
+  expect(all.text).toContain('summary,drift_ramp_cd4')
+  expect(errors).toEqual([])
+})
+
+test('debarcoding pre-selects the palladium channels of a CyTOF file', async ({ page }) => {
+  const file = B3('barcoded_cytof.fcs')
+  test.skip(!existsSync(file), 'beta barcoded file not generated')
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles(file)
+  await expect(page.getByText('barcoded_cytof').first()).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('tab', { name: /CyTOF tools/ }).click()
+  await page.getByRole('tab', { name: 'Debarcoding' }).click()
+  const boxes = page.getByRole('group', { name: 'Barcode channels' }).getByRole('checkbox', {
+    checked: true,
+  })
+  await expect(boxes).toHaveCount(6)
+  await expect(page.getByRole('button', { name: /^Debarcode barcoded_cytof/ })).toBeEnabled()
+  await expect(page.getByText('Select the barcode channels.')).toHaveCount(0)
+  await page.screenshot({ path: shots('cytof_debarcode_preselected.png') })
   expect(errors).toEqual([])
 })

@@ -2,10 +2,12 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { type CSSProperties, useEffect } from 'react'
 import { commands } from '../commands/registry'
+import { askConfirm, ConfirmHost } from '../design-system/confirm'
 import { applyTheme, THEMES } from '../design-system/themes'
 import { ProjectDialogs } from '../project/ProjectDialogs'
 import { useProjectFiles } from '../project/useProjectFiles'
 import { useRuntimeSync, useStepSync } from '../runtime'
+import { DuplicatePrompt, MemoryPrompt } from '../views/workspace/MemoryPrompt'
 import {
   inspectorOpenAtom,
   inspectorWidthAtom,
@@ -16,12 +18,14 @@ import {
   viewAtom,
 } from './atoms'
 import { CommandPalette } from './CommandPalette'
+import { FocusKeeper } from './FocusKeeper'
 import { Inspector } from './Inspector'
 import { Rail } from './Rail'
 import { ShortcutsDialog, shortcutsOpenAtom } from './ShortcutsDialog'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
 import { applyUiSettings, useSettings } from './settings'
+import { Toaster } from './Toaster'
 import { TooltipLayer } from './TooltipLayer'
 import { redoWithFeedback, undoWithFeedback } from './undo'
 import { useAutosave } from './useAutosave'
@@ -76,6 +80,26 @@ export function AppShell() {
 
   useEffect(() => {
     const toast = (text: string) => setToast({ id: Date.now(), text })
+    // "Undid: …" offers Redo and "Redid: …" offers Undo, so a press too many is one click back.
+    const undo = async () => {
+      const t = await undoWithFeedback((m) =>
+        askConfirm({ title: 'Undo the import?', message: m, confirmLabel: 'Undo import' }),
+      )
+      if (t)
+        setToast({
+          id: Date.now(),
+          text: t,
+          ...(t.startsWith('Undid') ? { action: { label: 'Redo', run: redo } } : {}),
+        })
+    }
+    const redo = () => {
+      const t = redoWithFeedback()
+      setToast({
+        id: Date.now(),
+        text: t,
+        ...(t.startsWith('Redid') ? { action: { label: 'Undo', run: () => void undo() } } : {}),
+      })
+    }
     return commands.registerAll([
       {
         id: 'palette.open',
@@ -134,6 +158,18 @@ export function AppShell() {
         run: () => setTheme('system'),
       },
       {
+        id: 'gating.layout.grid',
+        title: 'Gating: show a 2x2 grid of plots',
+        group: 'Gating',
+        run: () => useSettings.getState().set({ gatingLayout: 'grid' }),
+      },
+      {
+        id: 'gating.layout.single',
+        title: 'Gating: show one large plot',
+        group: 'Gating',
+        run: () => useSettings.getState().set({ gatingLayout: 'single' }),
+      },
+      {
         id: 'help.shortcuts',
         title: 'Keyboard shortcuts',
         group: 'Help',
@@ -147,10 +183,7 @@ export function AppShell() {
         group: 'Workspace',
         shortcut: 'mod+z',
         enabled: () => useWorkspace.getState().canUndo(),
-        run: () => {
-          const t = undoWithFeedback((m) => window.confirm(m))
-          if (t) toast(t)
-        },
+        run: () => void undo(),
       },
       {
         id: 'edit.redo',
@@ -158,7 +191,7 @@ export function AppShell() {
         group: 'Workspace',
         shortcut: 'mod+shift+z',
         enabled: () => useWorkspace.getState().canRedo(),
-        run: () => toast(redoWithFeedback()),
+        run: redo,
       },
       {
         id: 'edit.redo.y',
@@ -166,7 +199,7 @@ export function AppShell() {
         group: 'Workspace',
         shortcut: 'mod+y',
         hidden: true,
-        run: () => toast(redoWithFeedback()),
+        run: redo,
       },
       ...remoteCommandDefs(setView, toast),
     ])
@@ -175,6 +208,7 @@ export function AppShell() {
   return (
     <div className="fs-shell" style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}>
       <TooltipLayer />
+      <FocusKeeper />
       <Rail />
       <Stage />
       <Inspector />
@@ -182,6 +216,11 @@ export function AppShell() {
       <CommandPalette />
       <ShortcutsDialog />
       <ProjectDialogs />
+      {/* import questions, whichever view an import starts from */}
+      <MemoryPrompt />
+      <DuplicatePrompt />
+      <Toaster />
+      <ConfirmHost />
     </div>
   )
 }

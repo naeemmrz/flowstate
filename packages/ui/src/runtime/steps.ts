@@ -10,6 +10,7 @@ import type {
 import type { Dim, ParamInfo } from '@flowstate/schemas'
 import {
   descendants,
+  type GateDoc,
   gatesForSample,
   newId,
   populationPath,
@@ -60,8 +61,20 @@ export const useSteps = create<StepsState>(() => ({
 }))
 const setSteps = useSteps.setState
 
+interface Materialised {
+  sampleIds: string[]
+  columns: string[]
+  kind: StepKind
+}
 /** Steps currently materialised in the engine, so undo/redo and reloads can reconcile. */
-const materialised = new Map<string, { sampleIds: string[]; columns: string[]; kind: StepKind }>()
+const materialised = new Map<string, Materialised>()
+/**
+ * Columns of a re-run's previous run, left in the engine (same names) until the new run overwrites
+ * them, so gates and plots on them keep working meanwhile. Keyed by the new step id.
+ */
+const inherited = new Map<string, Materialised>()
+/** History key shared by every change of one user action (a re-run spans two steps). */
+const keyFor = new Map<string, string>()
 let queue: Promise<void> = Promise.resolve()
 /** Abort handles of running analysis steps. */
 const controllers = new Map<string, AbortController>()
@@ -104,18 +117,40 @@ function analysisRequest(spec: AnalysisSpec): Record<string, unknown> {
 }
 
 /** History key so a step's own bookkeeping (parameter lists) undoes together with the step. */
-const stepKey = (id: string, op: 'add' | 'remove' = 'add') => `step:${op}:${id}`
+const stepKey = (id: string, op: 'add' | 'remove' = 'add') => keyFor.get(id) ?? `step:${op}:${id}`
 
-async function refreshParams(engine: Engine, sampleIds: string[], key?: string): Promise<void> {
-  const ws = useWorkspace.getState()
+/** Parameter lists compared by content, ignoring order (an undo can restore columns in another order). */
+const paramsKey = (ps: ParamInfo[]) =>
+  JSON.stringify(
+    ps
+      .map(({ index: _, ...p }) => p)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+  )
+
+/**
+ * Bring the samples' parameter lists in line with the engine. The change amends the history entry of
+ * the step that caused it; after an undo or redo the document already holds the right list.
+ */
+async function refreshParams(engine: Engine, sampleIds: string[], key: string): Promise<void> {
   for (const id of sampleIds) {
     const eid = useRuntime.getState().engineIds[id]
     if (!eid) continue
     const params: ParamInfo[] = await engine.listParams(eid)
-    const cur = ws.doc.samples[id]?.params ?? []
-    if (JSON.stringify(cur.map((p) => p.name)) !== JSON.stringify(params.map((p) => p.name))) {
-      useWorkspace.getState().dispatch({ type: 'setSampleParams', sampleId: id, params }, key)
+    const cur = useWorkspace.getState().doc.samples[id]?.params ?? []
+    if (paramsKey(cur) !== paramsKey(params)) {
+      useWorkspace
+        .getState()
+        .dispatch({ type: 'setSampleParams', sampleId: id, params }, key, { amend: true })
     }
+  }
+}
+
+async function dropColumns(engine: Engine, m: Materialised, names = m.columns): Promise<void> {
+  for (const id of m.sampleIds) {
+    const eid = useRuntime.getState().engineIds[id]
+    if (!eid) continue
+    if (m.kind === 'bead') await engine.restoreColumns(eid)
+    await engine.dropColumns(eid, names)
   }
 }
 
@@ -280,14 +315,25 @@ function columnsOf(kind: StepKind, step: StepDoc, result: StepResult): string[] 
   }
 }
 
-async function materialise(step: StepDoc): Promise<void> {
+/** Samples whose parameter lists need a refresh at the end of a reconcile pass, with the history key. */
+type Pending = Map<string, string>
+
+async function materialise(step: StepDoc, pending: Pending): Promise<void> {
   const engine = useRuntime.getState().engine
   if (!engine) return
   setSteps((s) => ({ status: { ...s.status, [step.id]: 'running' } }))
   try {
     const result = await exec(engine, step)
     const columns = columnsOf(step.kind, step, result)
+    const prev = inherited.get(step.id)
+    if (prev) {
+      inherited.delete(step.id)
+      const stale = prev.columns.filter((c) => !columns.includes(c))
+      if (stale.length) await dropColumns(engine, prev, stale)
+      for (const id of prev.sampleIds) pending.set(id, stepKey(step.id))
+    }
     materialised.set(step.id, { sampleIds: step.sampleIds, columns, kind: step.kind })
+    for (const id of step.sampleIds) pending.delete(id)
     await refreshParams(engine, step.sampleIds, stepKey(step.id))
     setSteps((s) => ({
       status: { ...s.status, [step.id]: 'ready' },
@@ -296,6 +342,12 @@ async function materialise(step: StepDoc): Promise<void> {
     dropProgress(step.id)
   } catch (e) {
     dropProgress(step.id)
+    const prev = inherited.get(step.id)
+    if (prev) {
+      inherited.delete(step.id)
+      await dropColumns(engine, prev).catch(() => {})
+      for (const id of prev.sampleIds) pending.set(id, stepKey(step.id, 'remove'))
+    }
     const message = e instanceof Error ? e.message : String(e)
     // a cancelled step has left the document; forget its status so an undo can run it again
     const gone = !useWorkspace.getState().doc.steps[step.id]
@@ -309,24 +361,28 @@ async function materialise(step: StepDoc): Promise<void> {
   }
 }
 
-async function dematerialise(stepId: string): Promise<void> {
+/** Drop a step's columns; parameter lists are refreshed at the end of the pass (see `reconcile`). */
+async function dematerialise(stepId: string, pending: Pending): Promise<void> {
   const engine = useRuntime.getState().engine
   const m = materialised.get(stepId)
   if (!engine || !m) return
   materialised.delete(stepId)
-  for (const id of m.sampleIds) {
-    const eid = useRuntime.getState().engineIds[id]
-    if (!eid) continue
-    if (m.kind === 'bead') await engine.restoreColumns(eid)
-    const keep = m.columns
-    await engine.dropColumns(eid, keep)
-  }
-  await refreshParams(engine, m.sampleIds, stepKey(stepId, 'remove'))
+  await dropColumns(engine, m)
+  for (const id of m.sampleIds) pending.set(id, stepKey(stepId, 'remove'))
   setSteps((s) => {
     const { [stepId]: _a, ...status } = s.status
     const { [stepId]: _b, ...results } = s.results
     return { status, results }
   })
+}
+
+export interface RunStepOptions {
+  /** History key to share with other changes of the same action (see `rerunAnalysis`). */
+  key?: string
+  /** Undo label; default `Run <name>`. */
+  label?: string
+  /** Step this one replaces: its columns stay in the engine until the new step overwrites them. */
+  replaces?: string
 }
 
 /** Run a new step: record it in the document (undoable) and execute it. Resolves with the step id once done. */
@@ -336,6 +392,7 @@ export async function runStep(
   sampleIds: string[],
   request: Record<string, unknown>,
   onStep?: (id: string) => void,
+  opts: RunStepOptions = {},
 ): Promise<string> {
   const step: StepDoc = {
     id: newId(),
@@ -348,7 +405,15 @@ export async function runStep(
     createdAt: Date.now(),
   }
   startedHere.add(step.id)
-  useWorkspace.getState().dispatch({ type: 'addStep', step }, stepKey(step.id))
+  if (opts.key) keyFor.set(step.id, opts.key)
+  const prev = opts.replaces ? materialised.get(opts.replaces) : undefined
+  if (opts.replaces && prev) {
+    materialised.delete(opts.replaces)
+    inherited.set(step.id, prev)
+  }
+  useWorkspace
+    .getState()
+    .dispatch({ type: 'addStep', step }, stepKey(step.id), { label: opts.label ?? `Run ${name}` })
   onStep?.(step.id)
   await stepsIdle()
   const err = useSteps.getState().errors[step.id]
@@ -356,31 +421,51 @@ export async function runStep(
   if (useSteps.getState().status[step.id] === 'error') throw new Error(err ?? 'Step failed')
   const result = useSteps.getState().results[step.id]
   if (result) {
+    const summary = (useWorkspace.getState().doc.steps[step.id]?.summary ?? {}) as Record<
+      string,
+      unknown
+    >
     useWorkspace.getState().dispatch(
       {
         type: 'updateStep',
         id: step.id,
         columns: materialised.get(step.id)?.columns ?? [],
+        summary: { ...summary, durationMs: Date.now() - step.createdAt },
       },
       stepKey(step.id),
+      { amend: true },
     )
   }
   return step.id
 }
 
+/** Wall time of a step's run as recorded when it finished (kept across undo and reload). */
+export const stepDuration = (step: StepDoc | undefined): number | undefined => {
+  const d = (step?.summary as { durationMs?: unknown } | null)?.durationMs
+  return typeof d === 'number' ? d : undefined
+}
+
 /** Record and run an analysis; `onStep` receives the step id at once (for progress and cancel). */
-export const runAnalysis = (spec: AnalysisSpec, onStep?: (id: string) => void) =>
+export const runAnalysis = (
+  spec: AnalysisSpec,
+  onStep?: (id: string) => void,
+  opts?: RunStepOptions,
+) =>
   runStep(
     'analysis',
     spec.name,
     [...new Set(spec.inputs.map((i) => i.sampleId))],
     analysisRequest(spec),
     onStep,
+    opts,
   )
 
-export function removeStep(stepId: string): void {
+export function removeStep(stepId: string, verb = 'Delete'): void {
   controllers.get(stepId)?.abort()
-  useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId }, stepKey(stepId, 'remove'))
+  const name = useWorkspace.getState().doc.steps[stepId]?.name
+  useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId }, stepKey(stepId, 'remove'), {
+    label: name ? `${verb} run ${name}` : `${verb} analysis`,
+  })
 }
 
 export interface RunDependents {
@@ -390,16 +475,18 @@ export interface RunDependents {
   gates: { groupId: string; id: string; path: string }[]
   /** Sub-gates removed along with `gates`. */
   nested: number
+  /** The sub-gates themselves, in gate order. */
+  nestedGates: { groupId: string; id: string; path: string }[]
 }
 
 /** Parameters and gates that depend on a run: the gates are bound by run id or use its columns. */
 export function runDependents(doc: WorkspaceDoc, stepId: string): RunDependents {
   const step = doc.steps[stepId]
-  if (!step) return { columns: [], gates: [], nested: 0 }
+  if (!step) return { columns: [], gates: [], nested: 0, nestedGates: [] }
   const columns = [...new Set(step.columns)]
   const cols = new Set(columns)
   const gates: RunDependents['gates'] = []
-  let nested = 0
+  const nestedGates: RunDependents['nestedGates'] = []
   for (const gid of doc.groupOrder) {
     const g = doc.groups[gid]
     if (!g) continue
@@ -412,12 +499,12 @@ export function runDependents(doc: WorkspaceDoc, stepId: string): RunDependents 
     const under = new Set<string>()
     for (const id of hit) for (const d of descendants(g.gates, id)) under.add(d)
     for (const id of g.gateOrder) {
-      if (!hit.has(id) || under.has(id)) continue
-      gates.push({ groupId: gid, id, path: populationPath(g.gates, id) })
+      const row = () => ({ groupId: gid, id, path: populationPath(g.gates, id) })
+      if (under.has(id)) nestedGates.push(row())
+      else if (hit.has(id)) gates.push(row())
     }
-    nested += [...under].length
   }
-  return { columns, gates, nested }
+  return { columns, gates, nested: nestedGates.length, nestedGates }
 }
 
 /** Delete a run with its dependent gates in one undo step. */
@@ -425,14 +512,100 @@ export function deleteRun(stepId: string): void {
   controllers.get(stepId)?.abort()
   const ws = useWorkspace.getState()
   const key = stepKey(stepId, 'remove')
+  const label = `Delete run ${ws.doc.steps[stepId]?.name ?? ''}`.trim()
   for (const g of runDependents(ws.doc, stepId).gates)
-    ws.dispatch({ type: 'removeGate', groupId: g.groupId, gateId: g.id }, key)
-  ws.dispatch({ type: 'removeStep', id: stepId }, key)
+    ws.dispatch({ type: 'removeGate', groupId: g.groupId, gateId: g.id }, key, { label })
+  useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId }, key, { label })
+}
+
+/** Centre of a range gate on `column` (the cluster id of a cluster gate), else null. */
+function rangeCentre(g: GateDoc, column: string): number | null {
+  const d = g.dims[0]
+  if (g.dims.length !== 1 || d?.param !== column || g.shape.kind !== 'range') return null
+  const [lo, hi] = g.shape.x
+  return lo === null || hi === null ? null : (lo + hi) / 2
+}
+
+/**
+ * Re-run an analysis as one undo step: the previous run is replaced, gates on its clusters and
+ * parameters are kept when they still exist afterwards (a run with the same settings and seed gives
+ * the same clusters), the rest are deleted. If the new run fails or is cancelled the previous run
+ * and its gates come back.
+ */
+export async function rerunAnalysis(
+  oldId: string,
+  spec: AnalysisSpec,
+  onStep?: (id: string) => void,
+  undoLabel?: string,
+): Promise<string> {
+  const ws = useWorkspace.getState()
+  const old = ws.doc.steps[oldId]
+  if (!old) throw new Error('This run no longer exists.')
+  const key = `rerun:${newId()}`
+  const label = undoLabel ?? `Re-run ${old.name}`
+  const dep = runDependents(ws.doc, oldId)
+  const request = analysisRequest(spec)
+  controllers.get(oldId)?.abort()
+  keyFor.set(oldId, key)
+  ws.dispatch({ type: 'removeStep', id: oldId }, key, { label })
+  let id: string
+  try {
+    id = await runStep(
+      'analysis',
+      spec.name,
+      [...new Set(spec.inputs.map((i) => i.sampleId))],
+      request,
+      onStep,
+      { key, label, replaces: oldId },
+    )
+  } catch (e) {
+    // put the previous run (and its gates) back, without leaving a redo of the failed run
+    const w = useWorkspace.getState()
+    if (w.history.past.at(-1)?.coalesce === key) {
+      w.undo()
+      useWorkspace.setState((s) => ({
+        history: { past: s.history.past, future: s.history.future.slice(1) },
+      }))
+    } else {
+      // other changes came after: the gates would point at missing parameters, so they go
+      for (const d of dep.gates)
+        w.dispatch({ type: 'removeGate', groupId: d.groupId, gateId: d.id }, `${key}:gates`, {
+          label,
+        })
+    }
+    throw e
+  }
+  const doc = useWorkspace.getState().doc
+  const columns = new Set(doc.steps[id]?.columns ?? [])
+  const oldCols = new Set(dep.columns)
+  const res = useSteps.getState().results[id]
+  const clusters = res?.kind === 'analysis' ? res.value.clusters : undefined
+  const n = clusters?.n ?? 0
+  // a cluster still exists when its id is in range and it holds events (merged-away ids are empty)
+  const exists = (c: number) =>
+    Number.isInteger(c) && c >= 1 && c <= n && (clusters?.counts[c - 1] ?? 1) > 0
+  const amend = useWorkspace.getState().history.past.at(-1)?.coalesce === key
+  const dispatch = (cmd: Parameters<typeof ws.dispatch>[0]) =>
+    useWorkspace.getState().dispatch(cmd, amend ? key : `${key}:gates`, {
+      label,
+      ...(amend ? { amend: true } : {}),
+    })
+  for (const d of dep.gates) {
+    const gate = doc.groups[d.groupId]?.gates[d.id]
+    if (!gate) continue
+    const lost = gate.dims.some((x) => oldCols.has(x.param) && !columns.has(x.param))
+    const c = rangeCentre(gate, spec.name)
+    const gone = c !== null && columns.has(spec.name) && !exists(c)
+    if (lost || gone) dispatch({ type: 'removeGate', groupId: d.groupId, gateId: d.id })
+    else if (gate.stepId === oldId)
+      dispatch({ type: 'updateGate', groupId: d.groupId, gateId: d.id, patch: { stepId: id } })
+  }
+  return id
 }
 
 /** Stop a running or queued analysis: the fit worker is stopped and the run leaves the document. */
 export function cancelStep(stepId: string): void {
-  removeStep(stepId)
+  removeStep(stepId, 'Cancel')
 }
 
 export function stepsIdle(): Promise<void> {
@@ -458,9 +631,16 @@ function reconcile(): void {
     const doc = useWorkspace.getState().doc
     const { engineIds, engine } = useRuntime.getState()
     if (!engine) return
+    const pending: Pending = new Map()
     // steps that left the document (removed or undone) lose their columns
     for (const id of [...materialised.keys()]) {
-      if (!doc.steps[id]) await dematerialise(id)
+      if (!doc.steps[id]) await dematerialise(id, pending)
+    }
+    for (const [id, m] of [...inherited]) {
+      if (doc.steps[id]) continue
+      inherited.delete(id)
+      await dropColumns(engine, m)
+      for (const s of m.sampleIds) pending.set(s, stepKey(id, 'remove'))
     }
     // steps in the document run in order once all their samples are loaded
     for (const id of doc.stepOrder) {
@@ -469,8 +649,10 @@ function reconcile(): void {
       const status = useSteps.getState().status[id]
       if (status === 'error' && !materialised.has(id)) continue
       if (!step.sampleIds.every((s) => engineIds[s])) continue
-      await materialise(step)
+      await materialise(step, pending)
     }
+    // one refresh after all drops and adds, so an undone re-run does not churn the parameter lists
+    for (const [sample, key] of pending) await refreshParams(engine, [sample], key)
   })
 }
 
@@ -488,6 +670,7 @@ export function useStepSync(): void {
 /** Engine was replaced (e.g. restarted): forget what was materialised. */
 export function resetSteps(): void {
   materialised.clear()
+  inherited.clear()
   for (const c of controllers.values()) c.abort()
   setSteps({ status: {}, results: {}, errors: {}, progress: {}, restarted: {} })
 }

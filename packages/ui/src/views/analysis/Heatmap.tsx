@@ -1,12 +1,15 @@
+import { Copy } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   type ClusterSummaryView,
   categoricalColor,
+  cellText,
   dendrogramSegments,
   type HeatMode,
   hac,
   heatMatrix,
   heatValueToT,
+  memLabel,
   rdbu,
 } from './lib'
 
@@ -26,13 +29,27 @@ export interface HeatmapProps {
   summary: ClusterSummaryView
   selected: number | null
   onSelect: (cluster: number | null) => void
+  /** Cluster ids (1-based) left out (near-empty clusters). */
+  hidden?: number[]
+  /** `Cluster` or `Metacluster`. */
+  unit?: string
 }
 
 /** Clusters x markers: median expression (z-score or min-max per marker) or MEM enrichment scores. */
-export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) {
+export function Heatmap({
+  markers,
+  summary,
+  selected,
+  onSelect,
+  hidden = [],
+  unit = 'Cluster',
+}: HeatmapProps) {
   const [mode, setMode] = useState<HeatMode>('zscore')
   const [order, setOrder] = useState(true)
   const [dendro, setDendro] = useState(false)
+  const [values, setValues] = useState(false)
+  const [labelMin, setLabelMin] = useState(1)
+  const [copied, setCopied] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const [avail, setAvail] = useState(800)
   useLayoutEffect(() => {
@@ -70,11 +87,17 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
     return hac(t, cols, rows)
   }, [order, matrix, rows, cols])
 
-  const rowOrder = rowH?.order ?? Array.from({ length: rows }, (_, i) => i)
+  const hide = new Set(hidden)
+  // near-empty clusters are left out of the drawing (the dendrogram is then hidden too)
+  const rowOrder = (rowH?.order ?? Array.from({ length: rows }, (_, i) => i)).filter(
+    (c) => !hide.has(c + 1),
+  )
+  const shown = rowOrder.length
   const colOrder = colH?.order ?? Array.from({ length: cols }, (_, j) => j)
   const total = summary.counts.reduce((a, b) => a + b, 0) || 1
 
-  const leftPad = dendro && rowH ? DENDRO : 0
+  const rowDendro = dendro && rowH && hide.size === 0
+  const leftPad = rowDendro ? DENDRO : 0
   const topPad = dendro && colH ? DENDRO : 0
   const gridX = LABEL_W + leftPad
   const gridY = TOP + topPad
@@ -84,9 +107,26 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
   const bottom = Math.ceil(longest * CHAR_W * SIN) + 18
   const overhangLeft = Math.max(0, longest * CHAR_W * COS - gridX - CELL_W / 2)
   const width = gridX + cols * CELL_W + 8
-  const height = gridY + rows * CELL_H + bottom
+  const height = gridY + shown * CELL_H + bottom
 
-  const rowSegs = dendro && rowH ? dendrogramSegments(rowH) : []
+  const rowSegs = rowDendro && rowH ? dendrogramSegments(rowH) : []
+  const memRows = hasMem
+    ? rowOrder.map((c) => ({
+        id: c + 1,
+        text: memLabel(
+          Array.from({ length: cols }, (_, j) => summary.mem[c * summary.d + j] ?? 0),
+          markers.slice(0, cols),
+          labelMin,
+        ),
+      }))
+    : []
+  const copyLabels = () => {
+    const text = memRows.map((r) => `${unit} ${r.id}\t${r.text}`).join('\n')
+    void navigator.clipboard?.writeText(text).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    )
+  }
   const colSegs = dendro && colH ? dendrogramSegments(colH) : []
 
   return (
@@ -129,6 +169,10 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
             />
             <span>Dendrograms</span>
           </label>
+          <label className="fs-an-check">
+            <input type="checkbox" checked={values} onChange={(e) => setValues(e.target.checked)} />
+            <span>Values</span>
+          </label>
         </div>
       </header>
       <div className="fs-an-scroll" ref={scroller}>
@@ -137,10 +181,10 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
           height={height}
           viewBox={`${-overhangLeft} 0 ${width + overhangLeft} ${height}`}
           role="img"
-          aria-label={`Heatmap of ${rows} clusters by ${cols} markers`}
+          aria-label={`Heatmap of ${shown} clusters by ${cols} markers`}
           data-testid="heatmap"
         >
-          <title>{`Heatmap of ${rows} clusters by ${cols} markers`}</title>
+          <title>{`Heatmap of ${shown} clusters by ${cols} markers`}</title>
           {rowSegs.map((s) => (
             <line
               key={`r${s.x1}-${s.y1}-${s.x2}-${s.y2}`}
@@ -195,19 +239,32 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
                 {colOrder.map((marker, ci) => {
                   const v = matrix[cluster * cols + marker] ?? 0
                   const raw = summary.medians[cluster * summary.d + marker] ?? 0
+                  const t = heatValueToT(v, mode)
                   return (
-                    <rect
-                      key={marker}
-                      x={gridX + ci * CELL_W}
-                      y={y}
-                      width={CELL_W - 1}
-                      height={CELL_H - 1}
-                      fill={rdbu(heatValueToT(v, mode))}
-                    >
-                      <title>{`Cluster ${id}, ${markers[marker] ?? `P${marker + 1}`}: median ${raw.toFixed(2)}, ${
-                        mode === 'mem' ? 'MEM' : mode === 'zscore' ? 'z' : 'scaled'
-                      } ${v.toFixed(2)}`}</title>
-                    </rect>
+                    <g key={marker}>
+                      <rect
+                        x={gridX + ci * CELL_W}
+                        y={y}
+                        width={CELL_W - 1}
+                        height={CELL_H - 1}
+                        fill={rdbu(t)}
+                      >
+                        <title>{`${unit} ${id}, ${markers[marker] ?? `P${marker + 1}`}: median ${raw.toFixed(2)}, ${
+                          mode === 'mem' ? 'MEM' : mode === 'zscore' ? 'z' : 'scaled'
+                        } ${v.toFixed(2)}`}</title>
+                      </rect>
+                      {values && (
+                        <text
+                          x={gridX + ci * CELL_W + (CELL_W - 1) / 2}
+                          y={y + CELL_H / 2 + 3.5}
+                          textAnchor="middle"
+                          className={`fs-an-hval${Math.abs(t - 0.5) > 0.3 ? ' is-dark' : ''}`}
+                          data-testid="heatmap-value"
+                        >
+                          {cellText(v, mode)}
+                        </text>
+                      )}
+                    </g>
                   )
                 })}
                 {/* biome-ignore lint/a11y/useSemanticElements: SVG row selection target */}
@@ -239,7 +296,7 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
               className="fs-an-hlabel"
               textAnchor="end"
               data-testid="heatmap-col"
-              transform={`translate(${gridX + ci * CELL_W + CELL_W / 2 + 4} ${gridY + rows * CELL_H + 10}) rotate(-50)`}
+              transform={`translate(${gridX + ci * CELL_W + CELL_W / 2 + 4} ${gridY + shown * CELL_H + 10}) rotate(-50)`}
             >
               {markers[marker] ?? `P${marker + 1}`}
             </text>
@@ -260,9 +317,47 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
           {mode === 'zscore' && 'Median per marker, standardised across clusters.'}
           {mode === 'minmax' && 'Median per marker, scaled to the range across clusters.'}
           {mode === 'mem' &&
-            'Marker enrichment (cytoMEM) of each cluster against all other events, on asinh(x/150) of the raw values (x/5 for mass).'}
+            "Marker enrichment (cytoMEM: |median| and IQR of each cluster against all other events, IQR floor 0.5, scaled so the largest |MEM| is 10) on the run's transformed compensated values (asinh/150 by default, asinh/5 for mass)."}
+          {hide.size > 0 &&
+            ` ${hide.size} near-empty ${unit.toLowerCase()}${hide.size === 1 ? '' : 's'} hidden.`}
         </span>
       </div>
+      {mode === 'mem' && memRows.length > 0 && (
+        <div className="fs-an-memlabels" data-testid="mem-labels">
+          <div className="fs-an-inline">
+            <label className="fs-an-field-inline">
+              <span>Show markers with |MEM| ≥</span>
+              <input
+                className="fs-an-input fs-an-input-narrow"
+                type="number"
+                min={0}
+                max={10}
+                step={1}
+                aria-label="MEM label threshold"
+                value={labelMin}
+                onChange={(e) => {
+                  const v = Number(e.target.value)
+                  if (Number.isFinite(v)) setLabelMin(Math.max(0, Math.min(10, v)))
+                }}
+              />
+            </label>
+            <button type="button" className="fs-an-btn" onClick={copyLabels}>
+              <Copy size={14} /> {copied ? 'Copied' : 'Copy labels'}
+            </button>
+          </div>
+          <ul className="fs-an-memlist">
+            {memRows.map((r) => (
+              <li key={r.id}>
+                <span className="fs-an-dot" style={{ background: categoricalColor(r.id - 1) }} />
+                <span className="fs-an-memid fs-num">{`${unit} ${r.id}`}</span>
+                <code className="fs-an-memtext" data-testid="mem-label">
+                  {r.text}
+                </code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   )
 }

@@ -358,7 +358,8 @@ export function PopulationTree(p: Props) {
       })}
       {rows.length === 0 && (
         <p className="fs-hint fs-g-treehint">
-          Pick a gate tool (R, P, E, Q, G) and draw on the plot to create populations.
+          Pick a gate tool in the toolbar above the plot (R, P, E, Q, G, M) and draw on the plot to
+          create populations.
         </p>
       )}
     </div>

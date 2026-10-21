@@ -90,6 +90,17 @@ const MB = 1e6
 const fmtMB = (n: number) => `${Math.round(n / MB).toLocaleString()} MB`
 const sampleBytes = (s: { nEvents: number; params: unknown[] }) => s.nEvents * s.params.length * 4
 
+/** A number from localStorage (hidden override for tests and small machines), else `dflt`. */
+function tunable(key: string, dflt: number): number {
+  try {
+    const v = Number(globalThis.localStorage?.getItem(key))
+    return v > 0 ? v : dflt
+  } catch {
+    return dflt
+  }
+}
+const dataLimit = () => tunable('flowstate.dataLimit', WASM_DATA_LIMIT)
+
 /** Event data held by the samples loaded in the engine now (other than `except`). */
 function loadedBytes(except?: string): { bytes: number; n: number } {
   const doc = useWorkspace.getState().doc
@@ -108,37 +119,59 @@ function loadedBytes(except?: string): { bytes: number; n: number } {
 function capacityProblem(engine: Engine, need: number, except?: string): string | null {
   if (engine.kind !== 'wasm') return null
   const loaded = loadedBytes(except)
-  if (need + loaded.bytes <= WASM_DATA_LIMIT) return null
-  const limit = `about ${fmtMB(WASM_DATA_LIMIT)}`
-  if (need > WASM_DATA_LIMIT)
-    return `this exceeds what the browser engine can hold (${limit}). Use the desktop app or a subsample.`
-  return `together with the ${loaded.n} sample${loaded.n === 1 ? '' : 's'} already loaded (${fmtMB(loaded.bytes)}) this exceeds what the browser engine can hold (${limit}). Remove samples first, or use the desktop app or a subsample.`
+  const limitBytes = dataLimit()
+  if (need + loaded.bytes <= limitBytes) return null
+  const limit = `about ${fmtMB(limitBytes)}`
+  if (need > limitBytes)
+    return `this exceeds what the browser engine can hold (${limit}), even as a subsample. Use the desktop app.`
+  return `together with the ${loaded.n} sample${loaded.n === 1 ? '' : 's'} already loaded (${fmtMB(loaded.bytes)}) this exceeds what the browser engine can hold (${limit}). Remove samples first, or use the desktop app.`
 }
 
-/**
- * Resident memory of the browser engine per byte of event data ($TOT × $PAR × 4): the decoded
- * columns plus bounded caches (compensated detectors in use, transformed columns). Files are
- * streamed in, so their bytes are never held next to the columns. Measured on a 5M × 47 file
- * (940 MB): the tab holds about 1.3× after load and plotting; caches can add up to 1×.
+/*
+ * Memory of the tab per byte of event data ($TOT × $PAR × 4), measured in Chromium (renderer RSS):
+ * - a 5M × 47 file (940 MB) peaks at 2.8 GB while it loads and plots: PEAK_FACTOR for the file
+ *   being loaded, on top of BASE_RESIDENT;
+ * - loaded samples stay at about 2.2× their data in a working session (4 files, 1.4 GB of data:
+ *   3.4 GB; 48 × 30 MB: 3.5 GB): RESIDENT_FACTOR.
+ * The decision uses the peak: base + resident(loaded) + peak(file) for each file in turn.
  */
-export const RESIDENT_FACTOR = 1.8
-/** Resident memory the browser engine can use in practice (wasm32 heap within one tab). */
-export const MEMORY_BUDGET = 2.5e9
+export const BASE_RESIDENT = 0.35e9
+export const RESIDENT_FACTOR = 2.2
+export const PEAK_FACTOR = 2.6
+/** Peak memory a tab can reach safely (the wasm32 heap is 4 GB, Chromium kills a tab near 4 GB). */
+export const MEMORY_BUDGET = 3.2e9
+/** Coarsest subsample offered (every n-th event). */
+export const MAX_EVERY = 100
+const budget = () => tunable('flowstate.memoryBudget', MEMORY_BUDGET)
 
-export interface MemoryCheck {
+/** Estimated steady resident bytes of a sample in the engine. */
+export const residentBytes = (events: number, params: number) =>
+  events * params * 4 * RESIDENT_FACTOR
+
+export interface PlannedFile {
   name: string
   events: number
   params: number
-  /** Estimated resident bytes for this file, and for the samples already loaded. */
+}
+export interface MemoryCheck {
+  /** Every FCS file of the import, in order. */
+  files: PlannedFile[]
+  /** The files that make it not fit (the largest, fewest such). */
+  culprits: string[]
+  /** Estimated peak bytes of the whole import, and resident bytes of what is loaded already. */
   estimate: number
   loaded: number
   budget: number
-  /** Suggested subsample: keep every n-th event. */
-  every: number
+  /** Loading every event is possible at all (within what the engine can hold), though risky. */
+  canLoadAll: boolean
+  /** Keep every n-th event of every file so that all fit; null when even that can't. */
+  every: number | null
+  /** How many of the first files fit with all their events. */
+  fitFirst: number
 }
-export type MemoryChoice = 'load' | 'subsample' | 'skip'
+export type MemoryChoice = 'load' | 'subsample' | 'first' | 'skip'
 let memoryPrompt: ((c: MemoryCheck) => Promise<MemoryChoice>) | null = null
-/** How the user is asked before loading a file that would exceed the memory budget (set by the UI). */
+/** How the user is asked before an import that would exceed the memory budget (set by the UI). */
 export function registerMemoryPrompt(f: (c: MemoryCheck) => Promise<MemoryChoice>): () => void {
   memoryPrompt = f
   return () => {
@@ -146,32 +179,136 @@ export function registerMemoryPrompt(f: (c: MemoryCheck) => Promise<MemoryChoice
   }
 }
 
-/** Estimated resident bytes of a sample in the engine. */
-export const residentBytes = (events: number, params: number) =>
-  events * params * 4 * RESIDENT_FACTOR
+/** Event data planned by imports still running (their files not loaded yet). */
+let reserved = 0
 
-/** Every n-th event to keep (1 = all), or null when the user chose not to load the file. */
-async function memoryChoice(
-  engine: Engine,
-  name: string,
-  size: { tot: number; par: number },
-): Promise<number | null> {
-  if (engine.kind !== 'wasm' || !memoryPrompt) return 1
-  const estimate = residentBytes(size.tot, size.par)
-  const loaded = loadedBytes().bytes * RESIDENT_FACTOR
-  if (estimate + loaded <= MEMORY_BUDGET) return 1
-  const room = Math.max(MEMORY_BUDGET - loaded, MEMORY_BUDGET / 10)
-  const every = Math.max(2, Math.ceil(estimate / room))
-  const choice = await memoryPrompt({
-    name,
-    events: size.tot,
-    params: size.par,
-    estimate,
-    loaded,
-    budget: MEMORY_BUDGET,
+const fileData = (f: PlannedFile, every: number) => Math.ceil(f.events / every) * f.params * 4
+
+/**
+ * Peak bytes of loading `files` one after another (each subsampled to every `every`-th event) on
+ * top of `loaded` bytes of event data, or null when the engine cannot hold them at all.
+ */
+export function batchPeak(
+  files: PlannedFile[],
+  loaded: number,
+  every = 1,
+  limit = WASM_DATA_LIMIT,
+): number | null {
+  let acc = loaded
+  let peak = BASE_RESIDENT + acc * RESIDENT_FACTOR
+  for (const f of files) {
+    const d = fileData(f, every)
+    if (acc + d > limit) return null
+    peak = Math.max(peak, BASE_RESIDENT + acc * RESIDENT_FACTOR + d * PEAK_FACTOR)
+    acc += d
+  }
+  return peak
+}
+
+/** The memory question for an import, or null when it fits as it is. */
+export function planMemory(
+  files: PlannedFile[],
+  loaded: number,
+  limit = WASM_DATA_LIMIT,
+  cap = MEMORY_BUDGET,
+): MemoryCheck | null {
+  const fits = (fs: PlannedFile[], every = 1) => {
+    const p = batchPeak(fs, loaded, every, limit)
+    return p !== null && p <= cap
+  }
+  if (files.length === 0 || fits(files)) return null
+  let every: number | null = null
+  for (let k = 2; k <= MAX_EVERY; k++)
+    if (fits(files, k)) {
+      every = k
+      break
+    }
+  let fitFirst = 0
+  while (fitFirst < files.length && fits(files.slice(0, fitFirst + 1))) fitFirst++
+  // the biggest files (later ones first among equals) whose absence lets the rest fit
+  const order = files
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => fileData(b.f, 1) - fileData(a.f, 1) || b.i - a.i)
+  const out = new Set<number>()
+  for (const { i } of order) {
+    if (fits(files.filter((_, j) => !out.has(j)))) break
+    out.add(i)
+  }
+  const all = batchPeak(files, loaded, 1, Number.POSITIVE_INFINITY) ?? 0
+  return {
+    files,
+    culprits: files.filter((_, j) => out.has(j)).map((f) => f.name),
+    estimate: all,
+    loaded: BASE_RESIDENT + loaded * RESIDENT_FACTOR,
+    budget: cap,
+    canLoadAll: batchPeak(files, loaded, 1, limit) !== null,
     every,
-  })
-  return choice === 'skip' ? null : choice === 'subsample' ? every : 1
+    fitFirst,
+  }
+}
+
+/** Existing samples a file re-imports: same name and event count. */
+export interface DuplicateCheck {
+  names: string[]
+}
+export type DuplicateChoice = 'skip' | 'replace' | 'keep'
+let duplicatePrompt: ((c: DuplicateCheck) => Promise<DuplicateChoice>) | null = null
+/** How the user is asked about FCS files that are already in the project (set by the UI). */
+export function registerDuplicatePrompt(
+  f: (c: DuplicateCheck) => Promise<DuplicateChoice>,
+): () => void {
+  duplicatePrompt = f
+  return () => {
+    if (duplicatePrompt === f) duplicatePrompt = null
+  }
+}
+
+const stem = (name: string) => name.replace(/\.(fcs|lmd)$/i, '')
+/** The sample a file with this name and $TOT already is in the document, if any. */
+function existingSample(name: string, tot: number): string | null {
+  const doc = useWorkspace.getState().doc
+  for (const id of doc.sampleOrder) {
+    const s = doc.samples[id]
+    if (!s || s.name !== stem(name)) continue
+    const total = Number(s.keywords.$TOT ?? s.nEvents * (s.every ?? 1))
+    if (total === tot) return id
+  }
+  return null
+}
+
+/*
+ * Files waiting in an import are kept in sessionStorage (per tab, survives a reload), so a reload
+ * mid-import can report the ones it cut off. Each entry has the sample id the file was going to get.
+ */
+const QUEUE = 'flowstate.importQueue'
+let importQueue: { name: string; id: string }[] = []
+const saveQueue = () => {
+  try {
+    if (importQueue.length > 0)
+      globalThis.sessionStorage?.setItem(QUEUE, JSON.stringify(importQueue))
+    else globalThis.sessionStorage?.removeItem(QUEUE)
+  } catch {
+    // storage blocked: no report after a reload
+  }
+}
+/** Files an import cut short by a reload never added (call once the project is restored). */
+export function takeInterruptedImports(): string[] {
+  let raw: string | null = null
+  try {
+    raw = globalThis.sessionStorage?.getItem(QUEUE) ?? null
+    globalThis.sessionStorage?.removeItem(QUEUE)
+  } catch {
+    return []
+  }
+  if (!raw || importQueue.length > 0) return []
+  try {
+    const doc = useWorkspace.getState().doc
+    return (JSON.parse(raw) as { name: string; id: string }[])
+      .filter((e) => !doc.samples[e.id])
+      .map((e) => e.name)
+  } catch {
+    return []
+  }
 }
 
 /*
@@ -306,112 +443,51 @@ export async function importFiles(
   const list = [...files]
   // One import is one undo step (its matrices and samples together).
   const batch = `import:${newId()}`
+  const ids = list.map(() => newId())
+  const mine = list.map((f, i) => ({ name: f.name, id: ids[i] as string }))
+  importQueue.push(...mine)
+  saveQueue()
+  const dequeue = (id: string) => {
+    importQueue = importQueue.filter((e) => e.id !== id)
+    saveQueue()
+  }
   queued += list.length
   set((s) => ({ importing: s.importing + 1 }))
+  /** Event data this import has reserved per file (released as each file is done). */
+  const held = new Map<number, number>()
   try {
-    for (const file of list) {
+    const plan = await planBatch(engine, list)
+    for (const [i, bytes] of plan.reserve) held.set(i, bytes)
+    for (const bytes of held.values()) reserved += bytes
+    for (const [i, file] of list.entries()) {
+      const id = ids[i] as string
       done++
-      if (get().importCancel) {
-        failed.push({ name: file.name, message: 'Not imported: the import was cancelled' })
-        continue
-      }
-      set({ importProgress: { name: file.name, index: done, total: queued } })
-      const id = newId()
-      let eid: string | null = null
       try {
-        const head = new Uint8Array(await file.slice(0, HEAD).arrayBuffer())
-        if (ZIP.every((b, i) => head[i] === b)) {
-          if (!openProjectFile) throw new Error('Projects cannot be opened here')
-          if (await openProjectFile(file)) opened.push(file.name)
+        if (get().importCancel) {
+          failed.push({ name: file.name, message: 'Not imported: the import was cancelled' })
           continue
         }
-        const size = await readFcsSize(file, head)
-        if (!size) throw new Error('Not an FCS file')
-        // beyond what the engine can hold at all, refuse (below); else ask when over the budget
-        const every =
-          capacityProblem(engine, size.tot * size.par * 4) === null
-            ? await memoryChoice(engine, file.name, size)
-            : 1
-        if (every === null)
-          throw new Error(
-            `Not imported: ${size.tot.toLocaleString()} events × ${size.par} parameters need more memory than the browser engine has room for`,
-          )
-        const problem = capacityProblem(engine, Math.ceil(size.tot / every) * size.par * 4)
-        if (problem)
-          throw new Error(
-            `${fmtMB(file.size)} (${size.tot.toLocaleString()} events × ${size.par} parameters); ${problem}`,
-          )
-        const info = await serial(() =>
-          engine.loadFcsFrom
-            ? engine.loadFcsFrom(file.name, fileSource(file), { every })
-            : file.arrayBuffer().then((b) => engine.loadFcs(file.name, new Uint8Array(b))),
-        )
-        eid = info.id
-        pendingFcsKeys.add(id)
-        await saveFcs(id, file)
-        const names = new Set(info.params.map((p) => p.name))
-        const unknown = info.spillover?.detectors.find((d) => !names.has(d))
-        const spillover = unknown === undefined ? info.spillover : null
-        if (unknown !== undefined) {
-          const msg = `Spillover matrix names a detector (${unknown}) that is not in the file; imported without compensation`
-          warnings.push({ name: file.name, message: msg })
+        const skipped = plan.skip.get(i)
+        if (skipped) {
+          failed.push({ name: file.name, message: skipped })
+          continue
         }
-        const ws = useWorkspace.getState()
-        let compId: string | null = null
-        if (spillover) {
-          compId = newId()
-          ws.dispatch(
-            {
-              type: 'addCompensation',
-              comp: {
-                id: compId,
-                name: `${file.name.replace(/\.fcs$/i, '')} (acquisition)`,
-                spec: spillover,
-                origin: 'acquisition',
-              },
-            },
-            batch,
-          )
-        }
-        ws.dispatch(
-          {
-            type: 'addSample',
-            transformDefaults: preferredTransformDefaults(ws.doc.transformDefaults, info.params),
-            sample: {
-              id,
-              name: file.name.replace(/\.(fcs|lmd)$/i, ''),
-              nEvents: info.n_events,
-              params: info.params,
-              keywords: info.keywords,
-              spillover,
-              fcsKey: id,
-              groupId,
-              compensationId: compId,
-              transforms: {},
-              tags: {},
-              ...(every > 1 ? { every } : {}),
-            },
-          },
-          batch,
-        )
-        set((s) => ({
-          engineIds: { ...s.engineIds, [id]: info.id },
-          status: { ...s.status, [id]: 'ready' },
-        }))
-        if (unknown !== undefined)
-          set((s) => ({
-            errors: { ...s.errors, [id]: warnings[warnings.length - 1]?.message ?? '' },
-          }))
-        await syncCompensation(id)
-        added.push(id)
-      } catch (e) {
-        if (eid && !get().engineIds[id]) void engine.unloadSample(eid).catch(() => undefined)
-        failed.push({ name: file.name, message: importMessage(file.name, message(e)) })
+        set({ importProgress: { name: file.name, index: done, total: queued } })
+        await importOne(engine, file, i, id, plan, batch, groupId, {
+          added,
+          failed,
+          warnings,
+          opened,
+        })
       } finally {
-        pendingFcsKeys.delete(id)
+        reserved -= held.get(i) ?? 0
+        held.delete(i)
+        dequeue(id)
       }
     }
   } finally {
+    for (const bytes of held.values()) reserved -= bytes
+    for (const e of mine) dequeue(e.id)
     set((s) => {
       const importing = s.importing - 1
       if (importing > 0) return { importing }
@@ -421,6 +497,228 @@ export async function importFiles(
     })
   }
   return { added, failed, warnings, opened }
+}
+
+interface BatchPlan {
+  heads: Map<number, Uint8Array>
+  sizes: Map<number, { tot: number; par: number }>
+  /** File index -> why it is not imported (the user's choice). */
+  skip: Map<number, string>
+  /** File index -> keep every n-th event. */
+  every: Map<number, number>
+  /** File index -> the existing sample whose data it replaces. */
+  replace: Map<number, string>
+  /** File index -> event data it will add to the engine. */
+  reserve: Map<number, number>
+}
+
+const dims = (s: { tot: number; par: number }) =>
+  `${s.tot.toLocaleString()} event${s.tot === 1 ? '' : 's'} × ${s.par} parameter${s.par === 1 ? '' : 's'}`
+
+/**
+ * One decision per import, before anything loads: files already in the project (skip / replace /
+ * keep both), then memory for the whole batch (load all / subsample all alike / first N / none).
+ */
+async function planBatch(engine: Engine, list: File[]): Promise<BatchPlan> {
+  const plan: BatchPlan = {
+    heads: new Map(),
+    sizes: new Map(),
+    skip: new Map(),
+    every: new Map(),
+    replace: new Map(),
+    reserve: new Map(),
+  }
+  for (const [i, file] of list.entries()) {
+    try {
+      const head = new Uint8Array(await file.slice(0, HEAD).arrayBuffer())
+      plan.heads.set(i, head)
+      if (ZIP.every((b, k) => head[k] === b)) continue
+      const size = await readFcsSize(file, head)
+      if (size) plan.sizes.set(i, size)
+    } catch {
+      // unreadable: reported when its turn comes
+    }
+  }
+  const dups = [...plan.sizes].flatMap(([i, sz]) => {
+    const id = existingSample((list[i] as File).name, sz.tot)
+    return id ? [[i, id] as const] : []
+  })
+  if (dups.length > 0 && duplicatePrompt) {
+    const choice = await duplicatePrompt({ names: dups.map(([i]) => (list[i] as File).name) })
+    for (const [i, id] of dups) {
+      if (choice === 'skip')
+        plan.skip.set(i, 'Not imported: already in the project (skipped at your choice)')
+      else if (choice === 'replace') plan.replace.set(i, id)
+    }
+  }
+  if (engine.kind !== 'wasm') return plan
+  const todo = [...plan.sizes].filter(([i]) => !plan.skip.has(i))
+  const doc = useWorkspace.getState().doc
+  // replaced samples give back what they hold
+  let freed = 0
+  for (const id of plan.replace.values()) {
+    const s = doc.samples[id]
+    if (s && get().engineIds[id]) freed += sampleBytes(s)
+  }
+  const loaded = Math.max(0, loadedBytes().bytes + reserved - freed)
+  const check = planMemory(
+    todo.map(([i, sz]) => ({ name: (list[i] as File).name, events: sz.tot, params: sz.par })),
+    loaded,
+    dataLimit(),
+    budget(),
+  )
+  // nothing to choose (not even a subsample fits): those files are refused when their turn comes
+  if (check && (check.canLoadAll || check.every !== null || check.fitFirst > 0)) {
+    const choice: MemoryChoice = memoryPrompt ? await memoryPrompt(check) : 'load'
+    todo.forEach(([i, sz], k) => {
+      if (choice === 'skip')
+        plan.skip.set(
+          i,
+          `Not imported: skipped at your choice (${dims(sz)} would not fit in the browser engine's memory)`,
+        )
+      else if (choice === 'first' && k >= check.fitFirst)
+        plan.skip.set(
+          i,
+          `Not imported: skipped at your choice (only the first ${check.fitFirst} file${check.fitFirst === 1 ? '' : 's'} fit in memory)`,
+        )
+      else if (choice === 'subsample' && check.every) plan.every.set(i, check.every)
+    })
+  }
+  for (const [i, sz] of todo)
+    if (!plan.skip.has(i))
+      plan.reserve.set(i, Math.ceil(sz.tot / (plan.every.get(i) ?? 1)) * sz.par * 4)
+  return plan
+}
+
+async function importOne(
+  engine: Engine,
+  file: File,
+  i: number,
+  id: string,
+  plan: BatchPlan,
+  batch: string,
+  groupId: string,
+  out: {
+    added: string[]
+    failed: { name: string; message: string }[]
+    warnings: { name: string; message: string }[]
+    opened: string[]
+  },
+): Promise<void> {
+  const { added, failed, warnings, opened } = out
+  let eid: string | null = null
+  const target = plan.replace.get(i)
+  try {
+    const head = plan.heads.get(i) ?? new Uint8Array(await file.slice(0, HEAD).arrayBuffer())
+    if (ZIP.every((b, k) => head[k] === b)) {
+      if (!openProjectFile) throw new Error('Projects cannot be opened here')
+      if (await openProjectFile(file)) opened.push(file.name)
+      return
+    }
+    const size = plan.sizes.get(i) ?? (await readFcsSize(file, head))
+    if (!size) throw new Error('Not an FCS file')
+    const every = plan.every.get(i) ?? 1
+    const problem = capacityProblem(
+      engine,
+      Math.ceil(size.tot / every) * size.par * 4,
+      // the sample being replaced is unloaded first
+      target,
+    )
+    if (problem) throw new Error(`${fmtMB(file.size)} (${dims(size)}); ${problem}`)
+    const info = await serial(() =>
+      engine.loadFcsFrom
+        ? engine.loadFcsFrom(file.name, fileSource(file), { every })
+        : file.arrayBuffer().then((b) => engine.loadFcs(file.name, new Uint8Array(b))),
+    )
+    eid = info.id
+    pendingFcsKeys.add(id)
+    await saveFcs(id, file)
+    const names = new Set(info.params.map((p) => p.name))
+    const unknown = info.spillover?.detectors.find((d) => !names.has(d))
+    const spillover = unknown === undefined ? info.spillover : null
+    if (unknown !== undefined) {
+      const msg = `Spillover matrix names a detector (${unknown}) that is not in the file; imported without compensation`
+      warnings.push({ name: file.name, message: msg })
+    }
+    const ws = useWorkspace.getState()
+    if (target && ws.doc.samples[target]) {
+      // same sample (gates, group, tags, tailoring stay); its data comes from the new file
+      await removeSampleFromEngine(target)
+      ws.dispatch(
+        {
+          type: 'replaceSampleData',
+          id: target,
+          fcsKey: id,
+          nEvents: info.n_events,
+          params: info.params,
+          keywords: info.keywords,
+          spillover,
+          every: every > 1 ? every : null,
+        },
+        batch,
+      )
+      set((s) => ({
+        engineIds: { ...s.engineIds, [target]: info.id },
+        status: { ...s.status, [target]: 'ready' },
+      }))
+      await syncCompensation(target)
+      added.push(target)
+      return
+    }
+    let compId: string | null = null
+    if (spillover) {
+      compId = newId()
+      ws.dispatch(
+        {
+          type: 'addCompensation',
+          comp: {
+            id: compId,
+            name: `${file.name.replace(/\.fcs$/i, '')} (acquisition)`,
+            spec: spillover,
+            origin: 'acquisition',
+          },
+        },
+        batch,
+      )
+    }
+    ws.dispatch(
+      {
+        type: 'addSample',
+        transformDefaults: preferredTransformDefaults(ws.doc.transformDefaults, info.params),
+        sample: {
+          id,
+          name: stem(file.name),
+          nEvents: info.n_events,
+          params: info.params,
+          keywords: info.keywords,
+          spillover,
+          fcsKey: id,
+          groupId,
+          compensationId: compId,
+          transforms: {},
+          tags: {},
+          ...(every > 1 ? { every } : {}),
+        },
+      },
+      batch,
+    )
+    set((s) => ({
+      engineIds: { ...s.engineIds, [id]: info.id },
+      status: { ...s.status, [id]: 'ready' },
+    }))
+    if (unknown !== undefined)
+      set((s) => ({
+        errors: { ...s.errors, [id]: warnings[warnings.length - 1]?.message ?? '' },
+      }))
+    await syncCompensation(id)
+    added.push(id)
+  } catch (e) {
+    const owner = target ?? id
+    if (eid && get().engineIds[owner] !== eid) void engine.unloadSample(eid).catch(() => undefined)
+    failed.push({ name: file.name, message: importMessage(file.name, message(e)) })
+  } finally {
+    pendingFcsKeys.delete(id)
+  }
 }
 
 /** Storage and engine failures in words. */
@@ -446,7 +744,7 @@ export function ensureLoaded(sampleId: string): Promise<void> {
     patch(
       sampleId,
       'error',
-      `${sample.name} has ${sample.nEvents.toLocaleString()} events × ${sample.params.length} parameters; ${problem}`,
+      `${sample.name} has ${dims({ tot: sample.nEvents, par: sample.params.length })}; ${problem}`,
     )
     return Promise.resolve()
   }

@@ -105,7 +105,7 @@ export function identityMismatch(p: Pair, sample: SampleDoc | undefined): string
   const fcsTot = Number(kw(sample.keywords, '$TOT') ?? sample.nEvents)
   if (Number.isFinite(wsTot) && Number.isFinite(fcsTot) && wsTot !== fcsTot)
     out.push(
-      `${fcsTot.toLocaleString()} events in the FCS file, ${wsTot.toLocaleString()} in the workspace`,
+      `${fcsTot.toLocaleString()} event${fcsTot === 1 ? '' : 's'} in the FCS file, ${wsTot.toLocaleString()} in the workspace`,
     )
   const norm = (k: string, v: string) => (k === '$FIL' ? base(v) : v.toUpperCase())
   for (const k of ['$FIL', '$DATE', '$BTIM']) {

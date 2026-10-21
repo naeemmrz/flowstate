@@ -143,30 +143,75 @@ export function TabStrip<T extends string>({
   )
 }
 
-/** Modal on top of the app (native <dialog>: focus trap, Esc closes). Styles in project/dialogs.css. */
+/** Focus `el` once the current update settles, unless something else took focus meanwhile. */
+export function refocus(el: Element | null | undefined): void {
+  setTimeout(() => {
+    const a = document.activeElement
+    if (el instanceof HTMLElement && el.isConnected && (!a || a === document.body)) el.focus()
+  }, 0)
+}
+
+/**
+ * Modal on top of the app (native <dialog>: centred, focus trapped, Esc closes). Focus goes back
+ * to the element that had it when the modal opened. Styles in project/dialogs.css.
+ */
 export function Modal({
   title,
   onClose,
   children,
   wide,
+  role,
+  testId,
+  className,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  role?: 'dialog' | 'alertdialog'
+  testId?: string
+  className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   useEffect(() => {
+    const opener = document.activeElement
     const d = ref.current
-    if (d && !d.open) d.showModal()
+    if (d && !d.open) {
+      d.showModal()
+      // React's autoFocus runs before the dialog is open; mark the default control instead.
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    }
+    return () => refocus(opener)
   }, [])
+  /** Tab and Shift+Tab cycle inside the dialog instead of leaving for the browser's own UI. */
+  const trapTab = (e: KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key !== 'Tab') return
+    const items = [
+      ...e.currentTarget.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => el.getClientRects().length > 0)
+    const first = items[0]
+    const last = items.at(-1)
+    if (!first || !last) return
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
   return (
     <dialog
       ref={ref}
-      className="fs-modal"
+      className={className ? `fs-modal ${className}` : 'fs-modal'}
       style={wide ? { width: 'min(720px, calc(100vw - 32px))' } : undefined}
       aria-labelledby={id}
+      role={role === 'alertdialog' ? 'alertdialog' : undefined}
+      data-testid={testId}
+      onKeyDown={trapTab}
       onCancel={(e) => {
         e.preventDefault()
         onClose()

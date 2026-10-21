@@ -21,7 +21,7 @@ import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { bounds } from './geometry'
-import { formatLimit, parseLimit } from './limits'
+import { formatLimit, limitError, parseLimit } from './limits'
 import { OKABE } from './palette'
 import { useActive } from './useActive'
 
@@ -35,7 +35,20 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** Number field: values below `min` are never stored (on blur the field settles at `min`). */
+/** The allowed values of a number field, for its message. */
+function rangeText(min?: number, max?: number, integer?: boolean): string {
+  const what = integer ? 'a whole number' : 'a number'
+  if (min !== undefined && max !== undefined) return `Enter ${what} from ${min} to ${max}`
+  if (min !== undefined) return `Enter ${what} of at least ${min}`
+  if (max !== undefined) return `Enter ${what} up to ${max}`
+  return `Enter ${what}`
+}
+
+/**
+ * Number field: invalid values are never stored. While the typed value is out of range (or not a
+ * whole number where one is needed) the field is marked invalid with a message; on blur it settles
+ * at the nearest allowed value.
+ */
 function Num({
   label,
   value,
@@ -43,6 +56,7 @@ function Num({
   min,
   max,
   step = 1,
+  integer,
   title,
 }: {
   label: string
@@ -51,21 +65,27 @@ function Num({
   min?: number
   max?: number
   step?: number
+  integer?: boolean
   title?: string
 }) {
   const shown = Number.isFinite(value) ? Math.round(value * 100) / 100 : 0
   const [draft, setDraft] = useState<string | null>(null)
+  const msgId = useId()
   const ok = (v: number) =>
-    Number.isFinite(v) && (min === undefined || v >= min) && (max === undefined || v <= max)
+    Number.isFinite(v) &&
+    (!integer || Number.isInteger(v)) &&
+    (min === undefined || v >= min) &&
+    (max === undefined || v <= max)
   // A stored value that differs from a valid draft was changed elsewhere (a text item growing to
   // fit, say): show it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reacts to the stored value only
   useEffect(() => {
     setDraft((d) => {
-      const v = d === null ? Number.NaN : Number.parseFloat(d)
+      const v = d === null ? Number.NaN : Number(d)
       return d !== null && ok(v) && Math.abs(v - shown) > 0.005 ? null : d
     })
   }, [shown])
+  const bad = draft !== null && draft.trim() !== '' && !ok(Number(draft))
   return (
     <label className="fs-lay-num" title={title}>
       <span>{label}</span>
@@ -75,21 +95,29 @@ function Num({
         min={min}
         max={max}
         step={step}
-        aria-invalid={draft !== null && !ok(Number.parseFloat(draft))}
+        aria-invalid={bad}
+        aria-describedby={bad ? msgId : undefined}
         onChange={(e) => {
           setDraft(e.target.value)
-          const v = Number.parseFloat(e.target.value)
-          if (ok(v)) onChange(v)
+          const v = Number(e.target.value)
+          if (e.target.value.trim() !== '' && ok(v)) onChange(v)
         }}
         onBlur={() => {
-          const v = Number.parseFloat(draft ?? '')
-          if (draft !== null && !ok(v) && Number.isFinite(v)) {
-            if (min !== undefined && v < min) onChange(min)
-            else if (max !== undefined && v > max) onChange(max)
+          const v = Number(draft ?? '')
+          if (draft !== null && draft.trim() !== '' && !ok(v) && Number.isFinite(v)) {
+            let c = integer ? Math.round(v) : v
+            if (min !== undefined) c = Math.max(min, c)
+            if (max !== undefined) c = Math.min(max, c)
+            onChange(c)
           }
           setDraft(null)
         }}
       />
+      {bad && (
+        <small id={msgId} className="fs-lay-err" role="alert">
+          {rangeText(min, max, integer)}
+        </small>
+      )}
     </label>
   )
 }
@@ -291,6 +319,7 @@ function PlotEditor({
             label="Point size"
             value={item.dotSize ?? layout.style.dotSize}
             min={0.2}
+            max={20}
             step={0.1}
             onChange={(v) => patch({ dotSize: Math.max(0.2, v) })}
           />
@@ -657,25 +686,40 @@ function AxisTextEditor({ layout, items }: { layout: LayoutSheet; items: AxisIte
   )
 }
 
-/** Typed axis limit: commits on Enter or blur; empty means automatic. */
+/**
+ * Typed axis limit: commits on Enter or blur; empty means automatic. A value that cannot be used
+ * (unreadable, or refused by `check`) stays in the field, marked invalid, and is not applied.
+ */
 function LimitInput({
   label,
   value,
   onCommit,
+  check,
+  onError,
   testId,
 }: {
   label: string
   value: number | null | 'mixed'
   onCommit: (v: number | null) => void
+  check: (v: number | null) => string | null
+  onError: (msg: string | null) => void
   testId?: string
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const shown = value === 'mixed' ? '' : formatLimit(value)
-  const bad = draft !== null && parseLimit(draft) === undefined
+  const parsed = draft === null ? null : parseLimit(draft)
+  const error =
+    draft === null
+      ? null
+      : parsed === undefined
+        ? 'Not a number: use 500K, 1.2M, 1e5 or -2000'
+        : check(parsed)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reports changes of the message only
+  useEffect(() => onError(error), [error])
+  useEffect(() => () => onError(null), [onError])
   const commit = () => {
-    if (draft === null) return
-    const v = parseLimit(draft)
-    if (v !== undefined) onCommit(v)
+    if (draft === null || error !== null || parsed === undefined) return
+    onCommit(parsed)
     setDraft(null)
   }
   return (
@@ -687,7 +731,7 @@ function LimitInput({
       placeholder={value === 'mixed' ? 'Mixed' : 'Auto'}
       title="Data value, e.g. 500K, 1.2M, 1e5 or -2000; empty for automatic"
       value={draft ?? shown}
-      aria-invalid={bad}
+      aria-invalid={error !== null}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -700,22 +744,54 @@ function LimitInput({
 
 /** Min and max of the X (and Y) axes in data units, for one plot or several. */
 function LimitsEditor({ layout, items }: { layout: LayoutSheet; items: AxisItem[] }) {
+  const { sample } = useActive()
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  // One stable callback per field, so a field's cleanup clears only its own message.
+  const [reporters] = useState(() => new Map<string, (msg: string | null) => void>())
+  const reporter = (k: string) => {
+    let f = reporters.get(k)
+    if (!f) {
+      f = (msg) =>
+        setErrors((e) => {
+          if ((e[k] ?? null) === msg) return e
+          const { [k]: _, ...rest } = e
+          return msg === null ? rest : { ...rest, [k]: msg }
+        })
+      reporters.set(k, f)
+    }
+    return f
+  }
   const ids = items.map((i) => i.id)
   const plots = items.filter((i): i is LayoutPlotItem => i.kind === 'plot' && i.y_dim !== null)
   const axes: { key: 'xLim' | 'yLim'; label: string; of: AxisItem[] }[] = [
     { key: 'xLim', label: 'X', of: items },
     ...(plots.length === items.length ? [{ key: 'yLim' as const, label: 'Y', of: plots }] : []),
   ]
+  const limOf = (i: AxisItem, key: 'xLim' | 'yLim'): Lim =>
+    (key === 'xLim' ? i.xLim : (i as LayoutPlotItem).yLim) ?? [null, null]
   const end = (of: AxisItem[], key: 'xLim' | 'yLim', k: 0 | 1) =>
-    common(
-      of.map((i) => ((key === 'xLim' ? i.xLim : (i as LayoutPlotItem).yLim) ?? [null, null])[k]),
-    )
+    common(of.map((i) => limOf(i, key)[k]))
   const set = (key: 'xLim' | 'yLim', k: 0 | 1, v: number | null) =>
     patchItems(layout, ids, (it) => {
       const cur: Lim = [...((it as LayoutPlotItem)[key] ?? [null, null])] as Lim
       cur[k] = v
       return { [key]: cur[0] === null && cur[1] === null ? null : cur }
     })
+  // Checked against every selected plot: its scale, parameter range and other limit.
+  const check = (of: AxisItem[], key: 'xLim' | 'yLim', k: 0 | 1) => (v: number | null) => {
+    for (const i of of) {
+      const dim = key === 'xLim' ? i.x_dim : (i as LayoutPlotItem).y_dim
+      if (!dim) continue
+      const range = sample?.params.find((p) => p.name === dim.param)?.range ?? 262144
+      const msg = limitError(v, k, limOf(i, key)[k === 0 ? 1 : 0], {
+        scale: dim.transform.type,
+        range,
+      })
+      if (msg) return msg
+    }
+    return null
+  }
+  const shown = Object.entries(errors)
   return (
     <Field label="Axis limits">
       <div className="fs-lay-limits">
@@ -725,22 +801,29 @@ function LimitsEditor({ layout, items }: { layout: LayoutSheet; items: AxisItem[
         {axes.map(({ key, label, of }) => (
           <Fragment key={key}>
             <span>{label}</span>
-            <LimitInput
-              label={`${label} minimum`}
-              testId={`layout-${key}-min`}
-              value={end(of, key, 0)}
-              onCommit={(v) => set(key, 0, v)}
-            />
-            <LimitInput
-              label={`${label} maximum`}
-              testId={`layout-${key}-max`}
-              value={end(of, key, 1)}
-              onCommit={(v) => set(key, 1, v)}
-            />
+            {([0, 1] as const).map((k) => (
+              <LimitInput
+                key={k}
+                label={`${label} ${k === 0 ? 'minimum' : 'maximum'}`}
+                testId={`layout-${key}-${k === 0 ? 'min' : 'max'}`}
+                value={end(of, key, k)}
+                check={check(of, key, k)}
+                onError={reporter(`${label} ${k === 0 ? 'min' : 'max'}`)}
+                onCommit={(v) => set(key, k, v)}
+              />
+            ))}
           </Fragment>
         ))}
       </div>
-      <span className="fs-hint">In data units (500K, 1e5); empty fits automatically.</span>
+      {shown.length > 0 ? (
+        shown.map(([k, msg]) => (
+          <small key={k} className="fs-lay-err" role="alert" data-testid="layout-limit-error">
+            {k}: {msg}
+          </small>
+        ))
+      ) : (
+        <span className="fs-hint">In data units (500K, 1e5); empty fits automatically.</span>
+      )}
     </Field>
   )
 }
@@ -850,6 +933,7 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
           label="Point size"
           value={dot === 'mixed' ? layout.style.dotSize : dot}
           min={0.2}
+          max={20}
           step={0.1}
           onChange={(v) =>
             patchItems(
@@ -974,17 +1058,23 @@ function ItemEditor({
   )
 }
 
-/** Author written into exported PDFs; a preference of this browser, not of the layout. */
+/**
+ * Author written into exported PDFs: saved with the project. The name last typed in this browser
+ * is the default for projects that have none yet.
+ */
 function AuthorField() {
-  const [author, setAuthor] = useAtom(pdfAuthorAtom)
+  const [local, setLocal] = useAtom(pdfAuthorAtom)
+  const saved = useWorkspace((s) => s.doc.pdfAuthor)
+  const dispatch = useWorkspace((s) => s.dispatch)
   return (
     <input
       type="text"
-      value={author}
+      value={saved ?? local}
       placeholder="Name written into PDF exports"
       aria-label="PDF author"
       onChange={(e) => {
-        setAuthor(e.target.value)
+        dispatch({ type: 'setPdfAuthor', author: e.target.value }, 'pdf-author')
+        setLocal(e.target.value)
         store(PDF_AUTHOR_KEY, e.target.value)
       }}
     />
@@ -1099,13 +1189,15 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
           value={s.gateLabelFont}
           min={0}
           max={48}
-          title="Gate label font size in points; 0 hides the labels"
+          integer
+          title="Gate label font size in whole points (0 to 48); 0 hides the labels"
           onChange={(v) => setStyle({ gateLabelFont: v })}
         />
         <Num
           label="Point size"
           value={s.dotSize}
           min={0.2}
+          max={20}
           step={0.1}
           onChange={(v) => setStyle({ dotSize: v })}
         />
@@ -1139,6 +1231,18 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
         />{' '}
         Show gate labels
       </label>
+      <label
+        className="fs-lay-check"
+        title="Add † to gates (and table populations) tailored for the drawn sample, with a footnote on the page"
+      >
+        <input
+          type="checkbox"
+          data-testid="layout-mark-tailored"
+          checked={s.markTailored ?? true}
+          onChange={(e) => setStyle({ markTailored: e.target.checked })}
+        />{' '}
+        Mark tailored gates (†)
+      </label>
       <Field label="Axis text (page default)">
         <div className="fs-lay-checks">
           {AXIS_KEYS.map(([k, label]) => (
@@ -1166,14 +1270,21 @@ export function LayoutInspector() {
   if (items.length === 1 && items[0]) {
     return (
       <div className="fs-lay-insp">
-        <ItemEditor layout={layout} item={items[0]} sampleId={iter} params={sample.params} />
+        {/* Keyed by item: a draft typed for one item never carries over to the next. */}
+        <ItemEditor
+          key={items[0].id}
+          layout={layout}
+          item={items[0]}
+          sampleId={iter}
+          params={sample.params}
+        />
       </div>
     )
   }
   if (items.length > 1) {
     return (
       <div className="fs-lay-insp" data-testid="layout-multi-inspector">
-        <MultiEditor layout={layout} items={items} />
+        <MultiEditor key={selection.join(',')} layout={layout} items={items} />
       </div>
     )
   }

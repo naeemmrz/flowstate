@@ -406,7 +406,8 @@ export function addStrategyPage(
   let layoutId: string
   let pageId: string
   if (!layout || layout.groupId !== sample.groupId) {
-    const l = newLayout(newId(), 'Gating strategy', sample.groupId)
+    // Named after the group, so it does not read as a copy of the "Gating strategy" button.
+    const l = newLayout(newId(), `${group.name} strategy`, sample.groupId)
     const first = l.pages[0] as LayoutPageDoc
     first.items = strategyItems(group, pageDims(l.page), opts, marker)
     dispatch({ type: 'addLayout', layout: l })
@@ -490,7 +491,7 @@ export async function runExport(
   const group = env.doc.groups[full.groupId]?.name ?? ''
   const meta = (ids: string[]) => ({
     title: full.name,
-    author: prefs.get(pdfAuthorAtom).trim(),
+    author: (useWorkspace.getState().doc.pdfAuthor ?? prefs.get(pdfAuthorAtom)).trim(),
     subject:
       ids.length === 1
         ? `${env.doc.samples[ids[0] as string]?.name ?? ''}${group ? ` · ${group}` : ''}`
@@ -498,6 +499,10 @@ export async function runExport(
   })
   const base = safeName(layout.name)
   const sampleName = (id: string) => safeName(env.doc.samples[id]?.name ?? id)
+  // One page of a multi-page layout carries its page number, so pages do not overwrite each other.
+  const pageNo = full.pages.findIndex((p) => p.id === layout.pageId)
+  const one = (id: string) =>
+    `${base}_${sampleName(id)}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
   const set = (p: Partial<ExportState>) =>
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
   try {
@@ -505,9 +510,9 @@ export async function runExport(
     const onProgress = (p: { done: number; total: number; label: string }) =>
       set({ label: p.label, done: p.done, total: p.total })
     if (kind === 'svg')
-      downloadBlob(`${base}_${sampleName(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
+      downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
     else if (kind === 'png')
-      downloadBlob(`${base}_${sampleName(iter)}.png`, await exportPng(env, layout, iter, dpi))
+      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi))
     else if (kind === 'copy') await copyPngToClipboard(await exportPng(env, layout, iter, dpi))
     else if (kind === 'pdf')
       downloadBlob(

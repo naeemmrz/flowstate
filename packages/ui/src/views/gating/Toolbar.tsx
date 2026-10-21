@@ -132,7 +132,7 @@ export function Toolbar(p: Props) {
           disabled={p.disabled}
           onClick={() => p.onZoom('reset')}
         >
-          1:1
+          Reset
         </button>
         <button
           type="button"

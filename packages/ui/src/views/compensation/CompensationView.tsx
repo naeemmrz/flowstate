@@ -410,7 +410,7 @@ export function CompensationView() {
 
   const removeMatrix = (id: string) => {
     const name = doc.compensations[id]?.name
-    if (deleteMatrix(id)) setNotice({ kind: 'ok', text: `Deleted ${name}` })
+    void deleteMatrix(id).then((ok) => ok && setNotice({ kind: 'ok', text: `Deleted ${name}` }))
   }
 
   const onEdit = (spec: CompSpec, key: string) => {

@@ -17,6 +17,8 @@ export interface ImportReport {
   opened: string[]
   /** FlowJo workspaces / Gating-ML files among the files, opened in the workspace import review. */
   workspaces?: string[]
+  /** Files an import cut short by a reload never added. */
+  interrupted?: string[]
 }
 export const importReportAtom = atom<ImportReport | null>(null)
 /** What the inspector shows: the last clicked sample, or the last clicked group. */

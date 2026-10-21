@@ -324,6 +324,36 @@
     max-height: 48%;
   }
 }
+.fsx-ws-main > .fsx-toolbar {
+  flex-wrap: nowrap;
+}
+/* Narrow main area (1280 px wide with the inspector open): tighter cells, no sample count (the status bar has it). */
+@media (max-width: 1400px) {
+  .fsx-ws-count {
+    display: none;
+  }
+  .fsx-ws-table th,
+  .fsx-ws-table td {
+    padding: 0 6px;
+  }
+  .fsx-ws-table th {
+    letter-spacing: 0;
+  }
+  .fsx-ws-table .fsx-ws-check {
+    padding-left: 8px;
+  }
+  .fsx-ws-table td.fsx-ws-groupcell,
+  .fsx-ws-table td.fsx-ws-kwcell {
+    max-width: 120px;
+  }
+}
+.fs-modal.fsx-mem-prompt {
+  width: min(560px, calc(100vw - 32px));
+}
+.fsx-mem-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .fsx-wsp-head {
   display: flex;
   align-items: center;
@@ -387,4 +417,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fsx-ws-group-hint {
+  margin: 0 8px 4px 16px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--fs-fg-muted);
+}
+/* While a workspace import is under review, it gets the free height; the sample table keeps a few rows. */
+.fsx-ws-main[data-review="true"] > .fsx-wsp {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}
+/* the review scrolls as a whole: mapping rows are never squeezed into a scroll box of their own */
+.fsx-ws-main[data-review="true"] > .fsx-wsp > .fsx-wsp-table-wrap {
+  flex: none;
+}
+.fsx-ws-main[data-review="true"] > .fsx-ws-table-wrap {
+  flex: 0 1 auto;
+  min-height: calc(var(--fs-row) * 3.5);
 }

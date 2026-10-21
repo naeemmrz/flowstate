@@ -28,6 +28,7 @@ import {
 } from './atoms'
 import { layoutFromPlot } from './items'
 import './layout.css'
+import { modalOpen } from '../../shell/useShortcuts'
 import { PageCanvas } from './PageCanvas'
 import { PagesPanel } from './PagesPanel'
 import { Sidebar } from './Sidebar'
@@ -96,7 +97,7 @@ export function LayoutView() {
   useEffect(() => {
     const clamp = (z: number) => Math.min(4, Math.max(0.2, +z.toFixed(2)))
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || modalOpen()) return
       if (e.key === '+' || e.key === '=') setZoom(clamp(zoomRef.current * 1.15))
       else if (e.key === '-' || e.key === '_') setZoom(clamp(zoomRef.current / 1.15))
       else if (e.key === '0') fitToWidth()
@@ -165,7 +166,7 @@ export function LayoutView() {
     const exp = (kind: Parameters<typeof runExport>[0], title: string) => ({
       id: `layout.export.${kind}`,
       title,
-      group: 'Workspace' as const,
+      group: 'Layout' as const,
       when: () => !!S.current.layout && !!S.current.env && !!S.current.iter,
       run: () => {
         const { layout: l, full: f, env: e, iter: i, sampleIds: ids } = S.current
@@ -176,7 +177,7 @@ export function LayoutView() {
       {
         id: 'layout.duplicate',
         title: 'Duplicate selected layout items',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+d',
         when: need,
         run: () => {
@@ -187,7 +188,7 @@ export function LayoutView() {
       {
         id: 'layout.copy',
         title: 'Copy selected layout items',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+c',
         when: () => need() && free(),
         run: () => {
@@ -198,7 +199,7 @@ export function LayoutView() {
       {
         id: 'layout.cut',
         title: 'Cut selected layout items',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+x',
         when: () => need() && free(),
         run: () => {
@@ -209,7 +210,7 @@ export function LayoutView() {
       {
         id: 'layout.paste',
         title: 'Paste layout items',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+v',
         when: () => !!S.current.layout && hasCopiedItems() && free(),
         run: () => {
@@ -220,7 +221,7 @@ export function LayoutView() {
       {
         id: 'layout.selectAll',
         title: 'Select all layout items',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+a',
         when: () => !!S.current.layout && free(),
         run: () => setSelection((S.current.layout?.items ?? []).map((i) => i.id)),
@@ -228,7 +229,7 @@ export function LayoutView() {
       ...(['delete', 'backspace'] as const).map((k) => ({
         id: `layout.delete.${k}`,
         title: 'Delete selected layout items',
-        group: 'Workspace' as const,
+        group: 'Layout' as const,
         shortcut: k,
         when: need,
         run: () => {
@@ -247,7 +248,7 @@ export function LayoutView() {
         {
           id: `layout.nudge.${k}`,
           title: `Nudge selection ${k.replace('arrow', '')}`,
-          group: 'Workspace' as const,
+          group: 'Layout' as const,
           shortcut: k,
           when: need,
           run: nudge(dx, dy),
@@ -255,7 +256,7 @@ export function LayoutView() {
         {
           id: `layout.nudge10.${k}`,
           title: `Nudge selection ${k.replace('arrow', '')} by 10`,
-          group: 'Workspace' as const,
+          group: 'Layout' as const,
           shortcut: `shift+${k}`,
           when: need,
           run: nudge(dx * 10, dy * 10),
@@ -264,7 +265,7 @@ export function LayoutView() {
         ...[1, 10].map((n) => ({
           id: `layout.resize${n}.${k}`,
           title: `Resize selection: ${dx ? (dx > 0 ? 'wider' : 'narrower') : dy > 0 ? 'taller' : 'shorter'} by ${n} pt`,
-          group: 'Workspace' as const,
+          group: 'Layout' as const,
           shortcut: `mod+alt+${n === 10 ? 'shift+' : ''}${k}`,
           when: need,
           run: () => {
@@ -276,7 +277,7 @@ export function LayoutView() {
       {
         id: 'layout.sample.prev',
         title: 'Layout: previous sample',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+[',
         when: () => S.current.sampleIds.length > 1,
         run: () => step(-1),
@@ -284,7 +285,7 @@ export function LayoutView() {
       {
         id: 'layout.sample.next',
         title: 'Layout: next sample',
-        group: 'Workspace',
+        group: 'Layout',
         shortcut: 'mod+]',
         when: () => S.current.sampleIds.length > 1,
         run: () => step(1),
@@ -322,14 +323,23 @@ export function LayoutView() {
   createRef.current = createFromGating
   useEffect(
     () =>
-      commands.register({
-        id: 'layout.create',
-        title: 'Create layout from current gating plot',
-        group: 'Layout',
-        when: () => useWorkspace.getState().doc.sampleOrder.length > 0,
-        run: () => createRef.current(),
-      }),
-    [],
+      commands.registerAll([
+        {
+          id: 'layout.create',
+          title: 'Create layout from current gating plot',
+          group: 'Layout',
+          when: () => useWorkspace.getState().doc.sampleOrder.length > 0,
+          run: () => createRef.current(),
+        },
+        {
+          id: 'layout.strategy',
+          title: 'Gating strategy page…',
+          group: 'Layout',
+          when: () => useWorkspace.getState().doc.sampleOrder.length > 0,
+          run: () => setStrategy(true),
+        },
+      ]),
+    [setStrategy],
   )
   // After creating a layout, keyboard focus goes to its page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the active layout changes

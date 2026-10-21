@@ -56,9 +56,31 @@ interface Rendered {
 }
 
 /**
- * Render every page for every sample: sample by sample, each sample's pages in page order. A page
- * pinned to one sample is drawn once (in the first pass), for its own sample.
+ * The (page, sample) pairs to export, in a stable order: sample by sample (in the order given),
+ * each sample's pages in page order, a page pinned to a sample placed with that sample. Pages
+ * pinned to a sample outside `sampleIds` come last, once each.
  */
+export function exportOrder(
+  samples: Record<string, unknown>,
+  sheets: Pick<LayoutSheet, 'sample'>[],
+  sampleIds: string[],
+): { pageIndex: number; sampleId: string }[] {
+  const pinnedTo = (s: Pick<LayoutSheet, 'sample'>) => sheetSample(samples, s, '')
+  const out: { pageIndex: number; sampleId: string }[] = []
+  for (const iter of sampleIds)
+    for (const [p, sheet] of sheets.entries()) {
+      const pin = pinnedTo(sheet)
+      if (pin === '' || pin === iter) out.push({ pageIndex: p, sampleId: pin || iter })
+    }
+  if (sampleIds.length > 0)
+    for (const [p, sheet] of sheets.entries()) {
+      const pin = pinnedTo(sheet)
+      if (pin !== '' && !sampleIds.includes(pin)) out.push({ pageIndex: p, sampleId: pin })
+    }
+  return out
+}
+
+/** Render every (page, sample) pair of `exportOrder`. */
 async function pagesFor(
   env: RenderEnv,
   sheets: Sheets,
@@ -69,23 +91,18 @@ async function pagesFor(
   const list = asList(sheets)
   const out: Rendered[] = []
   const e = forFile(env, opts.dpi)
-  const pinned = (s: LayoutSheet) => sheetSample(e.doc.samples, s, '') !== ''
-  const nPinned = list.filter(pinned).length
-  const total = sampleIds.length > 0 ? nPinned + sampleIds.length * (list.length - nPinned) : 0
-  for (const [k, iter] of sampleIds.entries()) {
-    for (const [p, sheet] of list.entries()) {
-      if (k > 0 && pinned(sheet)) continue
-      if (opts.signal?.aborted) throw new ExportCancelled()
-      const sid = sheetSample(e.doc.samples, sheet, iter)
-      await ensureLoaded(sid)
-      const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
-      opts.onProgress?.({
-        done: out.length,
-        total,
-        label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
-      })
-      out.push({ sampleId: sid, pageIndex: p, page: await renderPage(e, sheet, sid) })
-    }
+  const order = exportOrder(e.doc.samples, list, sampleIds)
+  for (const { pageIndex: p, sampleId: sid } of order) {
+    if (opts.signal?.aborted) throw new ExportCancelled()
+    const sheet = list[p] as LayoutSheet
+    await ensureLoaded(sid)
+    const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
+    opts.onProgress?.({
+      done: out.length,
+      total: order.length,
+      label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
+    })
+    out.push({ sampleId: sid, pageIndex: p, page: await renderPage(e, sheet, sid) })
   }
   return out
 }

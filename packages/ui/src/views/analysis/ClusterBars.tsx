@@ -5,11 +5,24 @@ export function ClusterBars({
   summary,
   selected,
   onSelect,
+  hidden = [],
+  nEmpty = 0,
+  showEmpty = false,
+  onShowEmpty,
+  unit = 'Cluster',
 }: {
   summary: ClusterSummaryView
   selected: number | null
   onSelect: (c: number | null) => void
+  /** Cluster ids (1-based) left out (near-empty clusters). */
+  hidden?: number[]
+  /** Near-empty clusters there are, shown or not. */
+  nEmpty?: number
+  showEmpty?: boolean
+  onShowEmpty?: (show: boolean) => void
+  unit?: string
 }) {
+  const hide = new Set(hidden)
   const total = summary.counts.reduce((a, b) => a + b, 0) || 1
   const max = Math.max(1, ...summary.counts)
   return (
@@ -17,10 +30,23 @@ export function ClusterBars({
       <header className="fs-an-sechead">
         <h3>Cluster sizes</h3>
         <span className="fs-an-muted fs-num">{total.toLocaleString()} events</span>
+        {nEmpty > 0 && onShowEmpty && (
+          <button
+            type="button"
+            className="fs-an-link"
+            data-testid="toggle-empty"
+            onClick={() => onShowEmpty(!showEmpty)}
+          >
+            {showEmpty
+              ? `Hide ${nEmpty} near-empty`
+              : `Show ${nEmpty} near-empty ${unit.toLowerCase()}${nEmpty === 1 ? '' : 's'}`}
+          </button>
+        )}
       </header>
       <ul className="fs-an-bars">
         {summary.counts.map((c, i) => {
           const id = i + 1
+          if (hide.has(id)) return null
           return (
             <li key={id}>
               <button

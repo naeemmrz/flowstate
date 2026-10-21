@@ -3,6 +3,7 @@ import { useAtom, useSetAtom } from 'jotai'
 import { FileUp, FolderPlus, Plus, Trash2, X } from 'lucide-react'
 import {
   type DragEvent,
+  Fragment,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -18,21 +19,22 @@ import { useRecent } from '../../project/recent'
 import '../../project/ui.css'
 import { removeSampleFromEngine, useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { FLOWJO_GROUPS_TAG } from '../../wsp/convert'
 import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
 import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
-import { MemoryPrompt } from './MemoryPrompt'
+import { nameList } from './MemoryPrompt'
 import {
   findDuplicates,
   groupLabel,
   keywordLabel,
   keywordNames,
-  ordinal,
   rangeBetween,
   type Sort,
   type SortKey,
   sortSamples,
+  subsampleNote,
   tagNames,
   uniqueName,
 } from './samples'
@@ -60,15 +62,17 @@ function focusFirstRow() {
 
 let removeBatch = 0
 /** Remove samples as one undo step. */
-export function removeSamples(ids: string[]) {
-  if (ids.length === 0) return
-  if (!confirmDelete(ids.length === 1 ? 'this sample' : `${ids.length} samples`)) return
+export async function removeSamples(ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return false
+  if (!(await confirmDelete(ids.length === 1 ? 'this sample' : `${ids.length} samples`)))
+    return false
   const ws = useWorkspace.getState()
   const key = `remove-samples:${++removeBatch}`
   for (const id of ids) {
     ws.dispatch({ type: 'removeSample', id }, key)
     void removeSampleFromEngine(id)
   }
+  return true
 }
 
 /** Columns the cells of a pasted block go to: `from` and the tag columns after it. */
@@ -268,8 +272,7 @@ export function WorkspaceView() {
       }
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && visibleSel.length > 0) {
       e.preventDefault()
-      removeSamples(visibleSel)
-      setSelection([])
+      void removeSamples(visibleSel).then((ok) => ok && setSelection([]))
     } else if (e.key === 'F2' && selected) {
       setRenaming(selected)
     } else if (e.key === 'Enter' && selected) {
@@ -308,6 +311,7 @@ export function WorkspaceView() {
         className="fsx-ws-main"
         aria-label="Samples and import"
         data-drop={dropping}
+        data-review={wsp?.stage === 'review'}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes(SAMPLE_DRAG_MIME)) {
             e.preventDefault()
@@ -343,9 +347,11 @@ export function WorkspaceView() {
             type="button"
             className="fsx-btn"
             disabled={!engine}
+            aria-label="Import FlowJo workspace / Gating-ML…"
+            data-tip="Import a FlowJo workspace (.wsp) or a Gating-ML file"
             onClick={() => wspInput.current?.click()}
           >
-            <FileUp size={14} /> Import FlowJo workspace / Gating-ML…
+            <FileUp size={14} /> FlowJo / Gating-ML…
           </button>
           <input
             ref={wspInput}
@@ -413,8 +419,7 @@ export function WorkspaceView() {
             disabled={visibleSel.length === 0}
             aria-hidden={visibleSel.length === 0}
             onClick={() => {
-              removeSamples(visibleSel)
-              setSelection([])
+              void removeSamples(visibleSel).then((ok) => ok && setSelection([]))
             }}
           >
             <Trash2 size={14} /> Remove {visibleSel.length}
@@ -560,9 +565,10 @@ export function WorkspaceView() {
             </table>
           </section>
         )}
-        {report && <ImportReportPanel onClose={closeReport} />}
+        {report && (
+          <ImportReportPanel onClose={closeReport} onRetry={() => fileInput.current?.click()} />
+        )}
       </section>
-      <MemoryPrompt />
       {colMenu && (
         <ContextMenu
           x={colMenu.x}
@@ -671,10 +677,12 @@ function SampleRow(props: {
             )}{' '}
             {s.every && (
               <span
-                className="fsx-chip"
-                data-tip={`Subsample: every ${ordinal(s.every)} event of the file is loaded`}
+                className="fsx-chip fsx-chip-warn"
+                data-testid="subsample-chip"
+                data-tip={subsampleNote(s.every)}
+                title={subsampleNote(s.every)}
               >
-                subsample
+                subsample 1/{s.every}
               </span>
             )}
           </>
@@ -766,6 +774,8 @@ function GroupsPane(props: {
 
   const count = (gid: string | null) =>
     Object.values(doc.samples).filter((s) => gid === null || s.groupId === gid).length
+  // a FlowJo import put its samples in the groups owning their gates, emptying "All samples"
+  const movedByFlowJo = Object.values(doc.samples).some((s) => s.tags[FLOWJO_GROUPS_TAG])
 
   const onDrop = async (e: DragEvent, gid: string) => {
     e.preventDefault()
@@ -792,10 +802,11 @@ function GroupsPane(props: {
     return free
   }
 
-  const deleteGroup = (gid: string, name: string) => {
+  const deleteGroup = async (gid: string, name: string) => {
     const n = count(gid)
     const moved = `${n} sample${n === 1 ? '' : 's'}`
-    if (n > 0 && !confirmDelete(`group "${name}" (its ${moved} move to All samples)`)) return
+    if (n > 0 && !(await confirmDelete(`group "${name}" (its ${moved} move to All samples)`)))
+      return
     dispatch({ type: 'removeGroup', id: gid })
     if (props.groupId === gid) props.setGroupId(null)
     props.toast(
@@ -854,7 +865,7 @@ function GroupsPane(props: {
               aria-label={`Delete group ${name}`}
               onClick={(e) => {
                 e.stopPropagation()
-                deleteGroup(gid, name)
+                void deleteGroup(gid, name)
               }}
             >
               <Trash2 size={12} />
@@ -871,8 +882,18 @@ function GroupsPane(props: {
         <IconButton icon={FolderPlus} label="New group" onClick={() => setAdding(true)} />
       </PanelHeader>
       <div role="listbox" aria-label="Groups">
-        {row(null, 'All groups')}
-        {doc.groupOrder.map((gid) => row(gid, groupLabel(doc.groups[gid]?.name ?? gid)))}
+        {row(null, 'Every sample')}
+        {doc.groupOrder.map((gid) => (
+          <Fragment key={gid}>
+            {row(gid, groupLabel(doc.groups[gid]?.name ?? gid))}
+            {gid === DEFAULT_GROUP_ID && count(gid) === 0 && movedByFlowJo && (
+              <p className="fsx-ws-group-hint" data-testid="flowjo-groups-hint">
+                Samples were moved to the groups that own their gates (see the {FLOWJO_GROUPS_TAG}{' '}
+                column).
+              </p>
+            )}
+          </Fragment>
+        ))}
         {adding && (
           <div className="fsx-ws-group">
             <input
@@ -898,7 +919,7 @@ function GroupsPane(props: {
   )
 }
 
-function ImportReportPanel({ onClose }: { onClose: () => void }) {
+function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry: () => void }) {
   const [report] = useAtom(importReportAtom)
   const failed = (report?.failed.length ?? 0) + (report?.warnings.length ?? 0)
   // A clean report goes away by itself; one with failures or warnings stays until dismissed.
@@ -911,6 +932,36 @@ function ImportReportPanel({ onClose }: { onClose: () => void }) {
   const problems =
     report.failed.length + report.skipped.length + report.duplicates.length + report.warnings.length
   const onlyOpened = report.added === 0 && report.opened.length > 0
+  const cut = report.interrupted ?? []
+  if (cut.length > 0)
+    return (
+      <div className="fsx-ws-report" role="status" data-testid="import-report">
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <strong data-testid="import-interrupted">
+            Import interrupted: {nameList(cut, 6)} {cut.length === 1 ? 'was' : 'were'} not imported
+          </strong>
+          <span className="fsx-spacer" style={{ flex: 1 }} />
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-primary"
+            data-tip="The browser cannot reopen files by itself: choose them again (or drop them here)"
+            onClick={() => {
+              onClose()
+              onRetry()
+            }}
+          >
+            Retry…
+          </button>
+          <button type="button" className="fsx-btn fsx-btn-ghost" onClick={onClose}>
+            Dismiss
+          </button>
+        </div>
+        <p className="fsx-muted" style={{ margin: '4px 0 0' }}>
+          The page was reloaded while they were waiting to import. Choose them again or drop them
+          here to import them.
+        </p>
+      </div>
+    )
   return (
     <div className="fsx-ws-report" role="status" data-testid="import-report">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

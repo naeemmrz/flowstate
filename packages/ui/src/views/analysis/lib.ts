@@ -247,8 +247,10 @@ export const KINDS: KindMeta[] = [
         label: 'Resolution',
         kind: 'number',
         default: 1,
+        min: 0.05,
+        max: 10,
         step: 0.1,
-        help: 'Louvain resolution: above 1 splits into more communities.',
+        help: 'Louvain resolution, 1 as in PhenoGraph. Above 1 splits into more communities, below 1 into fewer (0.05 to 10).',
       },
     ],
   },
@@ -340,10 +342,26 @@ export function optionErrors(
     }
     case 'phenograph':
       if (big) check('k', (x) => x <= n - 1, `At most ${fmtInt(n - 1)}.`)
-      check('resolution', (x) => x > 0, 'Must be greater than 0.')
       break
   }
   return e
+}
+
+/** Values that are allowed but unusual (shown under the field; Run stays enabled). */
+export function optionWarnings(kind: AnalysisKind, v: OptionValues): Record<string, string> {
+  const w: Record<string, string> = {}
+  const r = v.resolution
+  if (
+    kind === 'phenograph' &&
+    typeof r === 'number' &&
+    Number.isFinite(r) &&
+    r >= 0.05 &&
+    r <= 10
+  ) {
+    if (r < 0.1) w.resolution = 'Very low: most events may end up in one or two clusters.'
+    else if (r > 5) w.resolution = 'Very high: expect many small clusters that split populations.'
+  }
+  return w
 }
 
 /** Middle ellipsis so names that differ at the end (donor1.fcs / donor2.fcs) stay distinguishable. */
@@ -418,11 +436,40 @@ export function estimateSeconds(
   return [lo, Math.max(lo * 1.5, base * 1.5)]
 }
 
-/** Seconds left from live progress (fraction 0..1) and elapsed ms; null until there is signal. */
+/**
+ * Seconds left from live progress (fraction 0..1) and elapsed ms; null until there is enough signal
+ * (10% done and 2 s elapsed): early rates are dominated by set-up and badly off.
+ */
 export function remainingSeconds(fraction: number, elapsedMs: number): number | null {
-  if (!(fraction > 0.02) || elapsedMs < 1500) return null
+  if (!(fraction >= 0.1) || elapsedMs < 2000) return null
   return ((elapsedMs / 1000) * (1 - fraction)) / fraction
 }
+
+export interface Eta {
+  /** Smoothed seconds left at `at` (ms). */
+  s: number
+  at: number
+}
+
+/**
+ * Exponential smoothing of the remaining-time estimate: the previous estimate counts down with the
+ * clock and moves a fraction `alpha` towards each new raw estimate, so it does not jump about.
+ */
+export function smoothEta(
+  prev: Eta | null,
+  raw: number | null,
+  now: number,
+  alpha = 0.2,
+): Eta | null {
+  if (raw === null) return null
+  if (!prev) return { s: raw, at: now }
+  const predicted = Math.max(0, prev.s - (now - prev.at) / 1000)
+  return { s: predicted + alpha * (raw - predicted), at: now }
+}
+
+/** Percentage shown while running: never 100 before the results are in. */
+export const progressPercent = (fraction: number): number =>
+  Math.min(99, Math.floor(Math.max(0, fraction) * 1000) / 10)
 
 /** `850 ms`, `12.3 s`, `2 min 5 s`, `1 h 4 min`; rounded before splitting so no `1 min 60 s`. */
 export function formatDuration(ms: number | undefined): string {
@@ -459,11 +506,14 @@ export function formatRange([lo, hi]: [number, number]): string {
 
 /**
  * What a run is doing at progress `f` (0..1 as reported by the engine: fitting 0..0.95, labelling
- * the events that were not fitted 0.95..1, then results are written back).
+ * the events that were not fitted 0.95..0.98, cluster summaries 0.98..0.99; the engine never reports
+ * 1, which is set once the results are being written back).
  */
 export function progressStage(kind: AnalysisKind | null, f: number): string {
   if (f >= 0.999) return 'Finishing…'
-  if (f >= 0.95) return kindMeta(kind ?? 'pca').clusters ? 'Labelling all events' : 'Finishing…'
+  const clusters = kindMeta(kind ?? 'pca').clusters
+  if (f >= 0.98) return clusters ? 'Cluster medians and MEM' : 'Finishing…'
+  if (f >= 0.95) return clusters ? 'Labelling all events' : 'Finishing…'
   switch (kind) {
     case 'phenograph':
       return f < 0.57 ? 'Finding neighbours' : f < 0.76 ? 'Jaccard graph' : 'Louvain communities'
@@ -542,17 +592,22 @@ export function engineMessage(message: string): string {
  */
 export function validateForm(
   f: FormState,
-  ctx: { n?: number; takenNames?: Iterable<string> } = {},
+  ctx: { n?: number; takenNames?: Iterable<string>; paramNames?: Iterable<string> } = {},
 ): string[] {
   const errors: string[] = []
   if (f.inputs.length === 0) errors.push('Choose at least one sample.')
   if (f.params.length === 0) errors.push('Choose at least one parameter.')
   if (f.kind !== 'pca' && f.params.length < 2) errors.push('Choose at least two parameters.')
   if (!f.name.trim()) errors.push('Give the run a name.')
+  else if (ctx.paramNames && new Set(ctx.paramNames).has(f.name.trim()))
+    errors.push(
+      `"${f.name.trim()}" is the name of a parameter of these samples; the run's results need a different name.`,
+    )
   else if (ctx.takenNames && new Set(ctx.takenNames).has(f.name.trim()))
     errors.push(`The name "${f.name.trim()}" is already used; choose another.`)
   const capErr = f.allEvents ? undefined : maxEventsError(f.kind, f.maxEvents)
-  if (capErr) errors.push(`Events${kindMeta(f.kind).capTotal ? '' : ' per sample'}: ${capErr}`)
+  if (capErr)
+    errors.push(`${kindMeta(f.kind).capTotal ? 'Events in total' : 'Events per sample'}: ${capErr}`)
   const sErr = seedError(f.seed)
   if (sErr) errors.push(`Seed: ${sErr}`)
   const opt = optionErrors(f.kind, f.options, ctx.n ?? 0, f.params.length)
@@ -794,6 +849,34 @@ export function heatMatrix(
   return mode === 'zscore' ? zscoreColumns(medians, rows, cols) : minmaxColumns(medians, rows, cols)
 }
 
+/** Short marker name for labels: the stain of `Channel · Stain`, else the label itself. */
+export const shortMarker = (label: string): string => {
+  const i = label.lastIndexOf(' · ')
+  return i >= 0 ? label.slice(i + 3) : label
+}
+
+/**
+ * MEM label of one cluster as cytoMEM writes it (`create_labels`): MEM rounded to integers, markers
+ * with |MEM| at or above `threshold` (1 by default), enriched ones highest first, then depleted ones
+ * most negative first: `▲ CD3+10 CD8+8 ▼ CD4-7` (`None` for an empty side).
+ */
+export function memLabel(row: ArrayLike<number>, markers: string[], threshold = 1): string {
+  const vals = markers.map((m, j) => ({ m: shortMarker(m), v: Math.round(row[j] ?? 0) }))
+  const pos = vals.filter((x) => x.v >= threshold && x.v > 0).sort((a, b) => b.v - a.v)
+  const neg = vals.filter((x) => x.v <= -threshold && x.v < 0).sort((a, b) => a.v - b.v)
+  const side = (xs: typeof vals) =>
+    xs.length ? xs.map((x) => `${x.m}${x.v > 0 ? '+' : ''}${x.v}`).join(' ') : 'None'
+  return `▲ ${side(pos)} ▼ ${side(neg)}`
+}
+
+/** Text for a heatmap cell value: MEM as a signed integer, others to one decimal. */
+export const cellText = (v: number, mode: HeatMode): string =>
+  mode === 'mem'
+    ? `${Math.round(v) > 0 ? '+' : ''}${Math.round(v)}`
+    : mode === 'minmax'
+      ? v.toFixed(2).replace(/^0\./, '.')
+      : v.toFixed(1)
+
 /* ------------------------------------------------------------------ hierarchical clustering */
 
 export interface Merge {
@@ -1023,6 +1106,55 @@ export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
       plan.update.push(want)
   }
   return plan
+}
+
+/**
+ * Add a merge of cluster ids to a run's merge groups: groups that share an id with the new one are
+ * joined, so every id is in at most one group. Groups are sorted, ids 1-based.
+ */
+export function addMerge(groups: number[][], ids: number[]): number[][] {
+  let merged = new Set(ids)
+  const rest: number[][] = []
+  for (const g of groups) {
+    if (g.some((i) => merged.has(i))) merged = new Set([...merged, ...g])
+    else rest.push(g)
+  }
+  const out = [...rest, [...merged].sort((a, b) => a - b)].filter((g) => g.length > 1)
+  return out.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
+}
+
+/**
+ * Pairs of clusters (1-based ids) whose median phenotypes are much closer to each other than
+ * clusters typically are (distance below `ratio` of the median pairwise distance): often one
+ * population split in two. Empty clusters are ignored.
+ */
+export function similarPairs(
+  medians: ArrayLike<number>,
+  n: number,
+  d: number,
+  counts: number[],
+  ratio = 0.25,
+): [number, number][] {
+  const live = Array.from({ length: n }, (_, i) => i).filter((i) => (counts[i] ?? 0) > 0)
+  const dist: { a: number; b: number; v: number }[] = []
+  for (let x = 0; x < live.length; x++)
+    for (let y = x + 1; y < live.length; y++) {
+      const a = live[x] as number
+      const b = live[y] as number
+      let s = 0
+      for (let j = 0; j < d; j++) {
+        const u = (medians[a * d + j] ?? 0) - (medians[b * d + j] ?? 0)
+        s += u * u
+      }
+      dist.push({ a, b, v: Math.sqrt(s) })
+    }
+  if (dist.length < 3) return []
+  const sorted = dist.map((p) => p.v).sort((p, q) => p - q)
+  const mid = sorted[Math.floor(sorted.length / 2)] ?? 0
+  return dist
+    .filter((p) => p.v < ratio * mid)
+    .sort((p, q) => p.v - q.v)
+    .map((p) => [p.a + 1, p.b + 1])
 }
 
 /** Clusters (1-based ids) holding less than `frac` of all events (0.1% by default). */

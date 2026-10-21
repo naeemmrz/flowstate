@@ -2,6 +2,7 @@ import type { Dim } from '@flowstate/schemas'
 import { useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import { useMemo } from 'react'
+import { stepDuration } from '../../runtime/steps'
 import { clusterSelectedAtom, runSelectedAtom, runTimingsAtom } from './atoms'
 import { formatDuration, kindMeta, stepKind, transformLabel } from './lib'
 import { paramLabelMap, runCoverage } from './results'
@@ -33,6 +34,14 @@ export function AnalysisInspector() {
   const clusters = result?.clusters
   const idx = cluster !== null ? cluster - 1 : -1
   const total = clusters?.counts.reduce((a, b) => a + b, 0) ?? 0
+  const top = clusters
+    ? topMarkers(
+        clusters.mem,
+        idx,
+        clusters.d,
+        (req.params ?? []).map((d) => labels[d.param] ?? d.param),
+      )
+    : []
   return (
     <div className="fs-an-inspect">
       <dl className="fs-props">
@@ -57,7 +66,7 @@ export function AnalysisInspector() {
         <dt>Seed</dt>
         <dd className="fs-num">{req.seed ?? '-'}</dd>
         <dt>Time</dt>
-        <dd className="fs-num">{formatDuration(timings[run.step.id])}</dd>
+        <dd className="fs-num">{formatDuration(timings[run.step.id] ?? stepDuration(run.step))}</dd>
         {result?.modularity !== undefined && (
           <>
             <dt>Modularity</dt>
@@ -89,7 +98,13 @@ export function AnalysisInspector() {
             {Object.entries(req.options).map(([k, v]) => (
               <div key={k} className="fs-an-kv">
                 <dt>{k}</dt>
-                <dd className="fs-num">{String(v)}</dd>
+                <dd className="fs-num">
+                  {k === 'merge' && Array.isArray(v)
+                    ? (v as unknown[])
+                        .map((g) => (Array.isArray(g) ? g.join('+') : String(g)))
+                        .join(', ')
+                    : String(v)}
+                </dd>
               </div>
             ))}
           </dl>
@@ -120,16 +135,12 @@ export function AnalysisInspector() {
               {total ? `${((100 * (clusters.counts[idx] ?? 0)) / total).toFixed(1)}%` : '-'}
             </dd>
           </dl>
-          <p className="fs-hint">Top enriched markers (MEM)</p>
+          <p className="fs-hint">Top enriched markers (MEM ≥ +1)</p>
+          {top.length === 0 && <p className="fs-an-muted">None</p>}
           <ul className="fs-an-plainlist">
-            {topMarkers(
-              clusters.mem,
-              idx,
-              clusters.d,
-              (req.params ?? []).map((d) => labels[d.param] ?? d.param),
-            ).map((t) => (
+            {top.map((t) => (
               <li key={t.name}>
-                {t.name} <span className="fs-an-muted fs-num">{t.score.toFixed(1)}</span>
+                {t.name} <span className="fs-an-muted fs-num">{`+${Math.round(t.score)}`}</span>
               </li>
             ))}
           </ul>
@@ -147,5 +158,5 @@ function topMarkers(mem: number[], row: number, d: number, names: string[]) {
   return scores
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
-    .filter((s) => s.score > 0)
+    .filter((s) => Math.round(s.score) >= 1)
 }

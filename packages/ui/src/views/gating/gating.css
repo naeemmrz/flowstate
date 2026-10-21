@@ -207,8 +207,8 @@ fieldset.fs-g-swatches {
 .fs-g-pile {
   fill: var(--fs-warning, #e0a030);
   opacity: 0.85;
-  pointer-events: auto;
-  cursor: help;
+  /* a marker only: gate drags that start near the axis go through to the plot */
+  pointer-events: none;
 }
 .fs-g-grid {
   stroke: var(--fs-border);
@@ -601,7 +601,9 @@ fieldset.fs-g-swatches {
   display: flex;
   gap: 16px;
   align-items: baseline;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
   padding: 6px 12px;
   border-top: 1px solid var(--fs-border);
   background: var(--fs-bg);
@@ -611,10 +613,21 @@ fieldset.fs-g-swatches {
 .fs-g-statpath {
   color: var(--fs-fg);
   font-weight: 600;
+  flex: 0 1 auto;
+  min-width: 6em;
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fs-g-stat {
+  flex: none;
+}
+.fs-g-stat-param {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fs-g-stat b {
   color: var(--fs-fg);
@@ -796,14 +809,20 @@ fieldset.fs-g-swatches {
   position: absolute;
   inset: 0;
   padding: 8px 12px;
-  overflow-y: auto;
+  overflow: hidden;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  /* two rows fill the stage; further rows scroll, and rows never shrink below a usable size */
-  grid-auto-rows: max(calc(50% - 4px), 300px);
+  /* the 2x2 grid always fits the stage: each cell is half of it in both directions */
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+/* more than four plots: rows keep a usable size and scroll */
+.fs-g-multi[data-many] {
+  overflow-y: auto;
+  grid-template-rows: none;
+  grid-auto-rows: max(calc(50% - 4px), 280px);
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  gap: 8px;
 }
 .fs-g-cell {
   display: flex;
@@ -837,8 +856,9 @@ fieldset.fs-g-swatches {
 .fs-g-cell-empty {
   align-items: center;
   justify-content: center;
-  border-style: dashed;
-  color: var(--fs-fg-faint);
+  border-color: transparent;
+  background: var(--fs-bg);
+  color: var(--fs-fg-muted);
   font-size: 12px;
   text-align: center;
   padding: 12px;
@@ -894,9 +914,13 @@ fieldset.fs-g-swatches {
   flex: 1 1 auto;
   min-width: 2.5em;
 }
+.fs-g-tree .fs-g-row {
+  gap: 4px;
+}
 .fs-g-tree .fs-g-rowcount {
   flex: none;
   white-space: nowrap;
+  font-size: 11px;
 }
 .fs-g-tree .fs-g-row:hover .fs-g-rowpct:has(+ .fs-g-rowdel),
 .fs-g-tree .fs-g-row:focus-within .fs-g-rowpct:has(+ .fs-g-rowdel) {
@@ -904,7 +928,10 @@ fieldset.fs-g-swatches {
 }
 .fs-g-tree .fs-g-rowpct {
   flex: none;
-  width: 46px;
+  width: auto;
+  min-width: 3.4em;
+  white-space: nowrap;
+  font-size: 11px;
 }
 /* biome-ignore lint/style/noDescendingSpecificity: tree rows only; display is still set by hover rules */
 .fs-g-tree .fs-g-rowdel {

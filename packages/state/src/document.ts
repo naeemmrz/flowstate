@@ -135,6 +135,8 @@ export interface LayoutStyle {
   showYLabel?: boolean
   showXTicks?: boolean
   showYTicks?: boolean
+  /** Mark gates tailored for the drawn sample with "†" and a footnote (unset: on). */
+  markTailored?: boolean
 }
 
 /** Per-plot axis text overrides; unset (or null) follows the layout style. */
@@ -362,6 +364,8 @@ export interface WorkspaceDoc {
   layoutOrder: string[]
   steps: Record<string, StepDoc>
   stepOrder: string[]
+  /** Author written into exported PDFs; unset uses this browser's last-used name. */
+  pdfAuthor?: string
 }
 
 export function newGroup(id: string, name: string): GroupDoc {

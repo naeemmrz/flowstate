@@ -1,8 +1,9 @@
 import type { Dim } from '@flowstate/schemas'
-import { newId, useWorkspace } from '@flowstate/state'
+import { newId, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { rerunAnalysis } from '../../runtime/steps'
 import {
   selectedGateAtom,
   selectedPopAtom,
@@ -10,20 +11,24 @@ import {
   toastAtom,
   viewAtom,
 } from '../../shell/atoms'
-import { clusterSelectedAtom } from './atoms'
+import { clusterSelectedAtom, runSelectedAtom } from './atoms'
 import { ClusterBars } from './ClusterBars'
 import { Compare } from './Compare'
 import { EmbeddingPlot } from './EmbeddingPlot'
 import { FlowSomTree } from './FlowSomTree'
 import { Heatmap } from './Heatmap'
 import {
+  addMerge,
   clusterGates,
   clusterSummary,
   engineMessage,
   kindMeta,
   populationOptions,
+  similarPairs,
+  specFromStep,
   stepKind,
   tinyClusters,
+  zscoreColumns,
 } from './lib'
 import { paramLabelMap, runCoverage } from './results'
 import type { Run } from './useRuns'
@@ -41,16 +46,54 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const [parent, setParent] = useState<string | null>(null)
   const [madeIds, setMadeIds] = useState<string[]>([])
   const [made, setMade] = useState<{ added: number; kept: number; skipped: number } | null>(null)
+  const [showEmpty, setShowEmpty] = useState(false)
+  const [mergeSel, setMergeSel] = useState<number[]>([])
+  const [mergeError, setMergeError] = useState<string | null>(null)
+  const setRunSelected = useSetAtom(runSelectedAtom)
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the run changes
   useEffect(() => {
     setMadeIds([])
     setMade(null)
+    setMergeSel([])
+    setMergeError(null)
   }, [run.step.id])
 
   const kind = stepKind(run.step)
   const summary = clusterSummary(run.result ?? undefined)
-  const tiny = summary ? tinyClusters(summary.counts) : []
+  const merges = ((run.step.request as { options?: { merge?: number[][] } }).options?.merge ??
+    []) as number[][]
+  // ids folded into another cluster by a merge: always empty, never shown or gated
+  const mergedAway = new Set(merges.flatMap((g) => g.slice(1)))
+  const tiny = summary ? tinyClusters(summary.counts).filter((c) => !mergedAway.has(c)) : []
+  const hidden = [...mergedAway, ...(showEmpty ? [] : tiny)]
   const unitWord = kind === 'flowsom' ? 'metacluster' : 'cluster'
+  const Unit = kind === 'flowsom' ? 'Metacluster' : 'Cluster'
+  const similar = summary ? similarPairs(summary.medians, summary.n, summary.d, summary.counts) : []
+
+  /** Merge the chosen clusters: a re-run with the merge recorded, one undo step; gates are kept. */
+  const merge = async (ids: number[]) => {
+    if (ids.length < 2) return
+    setMergeError(null)
+    const spec = specFromStep(run.step)
+    const sorted = [...ids].sort((a, b) => a - b)
+    const next = { ...spec, options: { ...spec.options, merge: addMerge(merges, sorted) } }
+    try {
+      const id = await rerunAnalysis(
+        run.step.id,
+        next,
+        (sid) => setRunSelected(sid),
+        `Merge ${unitWord}s ${sorted.join(', ')} of ${run.step.name}`,
+      )
+      setRunSelected(id)
+      setClusterSel(sorted[0] ?? null)
+      setToast({
+        id: Date.now(),
+        text: `${Unit}s ${sorted.join(', ')} merged into ${Unit.toLowerCase()} ${sorted[0]}.`,
+      })
+    } catch (e) {
+      setMergeError(engineMessage(e instanceof Error ? e.message : String(e)))
+    }
+  }
   const clusterColumn = run.columns?.cluster ?? null
   const markers = (run.step.request as { params?: Dim[] }).params?.map((d) => d.param) ?? []
   const labels = useMemo(
@@ -83,6 +126,24 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     setView('gating')
   }
 
+  /** Input markers of a cluster (0-based) ranked by |MEM| (z-score of medians without MEM). */
+  const topMarkers = (cluster: number): string[] => {
+    if (!summary) return []
+    const d = summary.d
+    const hasMem = summary.mem.length === summary.n * d && summary.mem.some((v) => v !== 0)
+    const z = hasMem ? null : zscoreColumns(summary.medians, summary.n, d)
+    const score = (j: number) => Math.abs((hasMem ? summary.mem : (z ?? []))[cluster * d + j] ?? 0)
+    return markers
+      .map((m, j) => ({ m, s: score(j) }))
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.m)
+  }
+  const clusterIdOf = (g: { shape: { kind: string; x?: unknown } }): number | null => {
+    if (g.shape.kind !== 'range') return null
+    const [lo, hi] = g.shape.x as [number | null, number | null]
+    return lo === null || hi === null ? null : Math.round((lo + hi) / 2)
+  }
+
   const makeGates = (only?: number[]) => {
     if (!summary || !clusterColumn || !group) return
     const plan = clusterGates({
@@ -94,11 +155,13 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
       makeId: newId,
       unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
       stepId: run.step.id,
-      ...(only ? { only } : { skip: tiny }),
+      ...(only ? { only } : { skip: [...tiny, ...mergedAway] }),
     })
     // one undo step for the whole batch
     const key = `cluster-gates-${newId()}`
-    if (plan.add.length) dispatch({ type: 'addGates', groupId: group.id, gates: plan.add }, key)
+    const label = only ? `Gate ${unitWord} ${only.join(', ')}` : 'Make gates from clusters'
+    if (plan.add.length)
+      dispatch({ type: 'addGates', groupId: group.id, gates: plan.add }, key, { label })
     for (const g of plan.update) {
       dispatch(
         {
@@ -108,6 +171,30 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           patch: { name: g.name, shape: g.shape, ...(g.color ? { color: g.color } : {}) },
         },
         key,
+        { label },
+      )
+    }
+    // a cluster gate opens on its two most distinctive markers, not on the cluster-id parameter
+    for (const g of plan.add) {
+      const c = clusterIdOf(g)
+      const axes = c !== null ? topMarkers(c - 1) : []
+      const [x, y] = axes
+      if (!x || !y || group.views[g.id]) continue
+      dispatch(
+        {
+          type: 'setView',
+          groupId: group.id,
+          popKey: g.id,
+          view: {
+            x: { param: x, transform: transformFor(doc, refId, x) },
+            y: { param: y, transform: transformFor(doc, refId, y) },
+            kind: 'density',
+            xRange: null,
+            yRange: null,
+          },
+        },
+        key,
+        { label },
       )
     }
     setMadeIds(plan.ids)
@@ -161,7 +248,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
         </span>
       </header>
 
-      <div className="fs-an-grid">
+      <div className={summary || run.result.flowsom || ev ? 'fs-an-grid' : 'fs-an-grid is-single'}>
         <EmbeddingPlot
           run={run}
           derived={derived}
@@ -169,106 +256,193 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           labels={labels}
         />
 
-        <div className="fs-an-side">
-          {clusterColumn && summary && (
-            <section className="fs-an-section" aria-label="Gates from clusters">
-              <header className="fs-an-sechead">
-                <h3>Gates from clusters</h3>
-              </header>
-              <label className="fs-an-field-inline">
-                <span>Inside</span>
-                <select
-                  className="fs-an-select"
-                  aria-label="Parent population for cluster gates"
-                  value={parent ?? ''}
-                  onChange={(e) => setParent(e.target.value || null)}
-                >
-                  {popOpts.map((o) => (
-                    <option key={o.id ?? 'all'} value={o.id ?? ''}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="fs-an-rowbtns">
-                <button
-                  type="button"
-                  className="fs-an-btn fs-an-btn-primary"
-                  onClick={() => makeGates()}
-                >
-                  Make gates from clusters
-                </button>
-                <button
-                  type="button"
-                  className="fs-an-btn"
-                  disabled={clusterSel === null}
-                  onClick={() => clusterSel !== null && makeGates([clusterSel])}
-                >
-                  {clusterSel === null ? 'Gate selected cluster' : `Gate cluster ${clusterSel}`}
-                </button>
-              </div>
-              {tiny.length > 0 && (
-                <p className="fs-an-warn" role="note" data-testid="tiny-clusters">
-                  <AlertTriangle size={14} aria-hidden /> {tiny.length} {unitWord}
-                  {tiny.length === 1 ? ' holds' : 's hold'} &lt; 0.1% of events (
-                  {tiny
-                    .map((i) => `${kind === 'flowsom' ? 'Metacluster' : 'Cluster'} ${i}`)
-                    .join(', ')}
-                  ). {tiny.length === 1 ? 'It is' : 'They are'} skipped when making gates from
-                  clusters; consider fewer {unitWord}s.
-                </p>
-              )}
-              <p className="fs-hint">
-                One gate per cluster on the {run.step.name} parameter. They appear in the Gating
-                view and in tables. Clicking again updates the same gates instead of adding copies.
-              </p>
-              {madeIds.length > 0 && made && (
-                <p className="fs-an-ok" role="status">
-                  {made.added > 0
-                    ? `${made.added} gate${made.added === 1 ? '' : 's'} added${made.kept ? `, ${made.kept} already present` : ''}.`
-                    : `${made.kept} gate${made.kept === 1 ? '' : 's'} already present; updated.`}{' '}
-                  {made.skipped > 0 &&
-                    `${made.skipped} near-empty ${unitWord}${made.skipped === 1 ? '' : 's'} (< 0.1% of events) skipped. `}
-                  <button type="button" className="fs-an-link" onClick={() => gating(madeIds[0])}>
-                    Show in Gating
+        {(summary || run.result.flowsom || ev) && (
+          <div className="fs-an-side">
+            {clusterColumn && summary && (
+              <section className="fs-an-section" aria-label="Gates from clusters">
+                <header className="fs-an-sechead">
+                  <h3>Gates from clusters</h3>
+                </header>
+                <label className="fs-an-field-inline">
+                  <span>Inside</span>
+                  <select
+                    className="fs-an-select"
+                    aria-label="Parent population for cluster gates"
+                    value={parent ?? ''}
+                    onChange={(e) => setParent(e.target.value || null)}
+                  >
+                    {popOpts.map((o) => (
+                      <option key={o.id ?? 'all'} value={o.id ?? ''}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="fs-an-rowbtns">
+                  <button
+                    type="button"
+                    className="fs-an-btn fs-an-btn-primary"
+                    onClick={() => makeGates()}
+                  >
+                    Make gates from clusters
                   </button>
+                  <button
+                    type="button"
+                    className="fs-an-btn"
+                    disabled={clusterSel === null}
+                    onClick={() => clusterSel !== null && makeGates([clusterSel])}
+                  >
+                    {clusterSel === null ? 'Gate selected cluster' : `Gate cluster ${clusterSel}`}
+                  </button>
+                </div>
+                {tiny.length > 0 && (
+                  <p className="fs-an-warn" role="note" data-testid="tiny-clusters">
+                    <AlertTriangle size={14} aria-hidden /> {tiny.length} {unitWord}
+                    {tiny.length === 1 ? ' holds' : 's hold'} &lt; 0.1% of events (
+                    {tiny
+                      .map((i) => `${kind === 'flowsom' ? 'Metacluster' : 'Cluster'} ${i}`)
+                      .join(', ')}
+                    ). {tiny.length === 1 ? 'It is' : 'They are'} skipped when making gates from
+                    clusters; consider fewer {unitWord}s.
+                  </p>
+                )}
+                <p className="fs-hint">
+                  One gate per cluster on the {run.step.name} parameter. They appear in the Gating
+                  view and in tables. Clicking again updates the same gates instead of adding
+                  copies.
                 </p>
-              )}
-            </section>
-          )}
-          {summary && (
-            <ClusterBars summary={summary} selected={clusterSel} onSelect={setClusterSel} />
-          )}
-          {run.result.flowsom && (
-            <FlowSomTree som={run.result.flowsom} selected={clusterSel} onSelect={setClusterSel} />
-          )}
-          {ev && (
-            <section className="fs-an-section" aria-label="Explained variance">
-              <header className="fs-an-sechead">
-                <h3>Explained variance</h3>
-                <span className="fs-an-muted fs-num" data-testid="pca-total">
-                  {`PC1–${ev.length} explain ${(100 * evTotal).toFixed(1)}% of variance`}
-                </span>
-              </header>
-              <ul className="fs-an-bars">
-                {ev.map((v, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: components have a fixed order
-                  <li key={i} className="fs-an-barrow-static">
-                    <span className="fs-an-barlabel fs-num">PC{i + 1}</span>
-                    <span className="fs-an-bartrack">
-                      <span
-                        className="fs-an-barfill"
-                        style={{ width: `${Math.min(100, 100 * v)}%` }}
-                      />
-                    </span>
-                    <span className="fs-an-barvalue fs-num">{`${(100 * v).toFixed(1)}%`}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="fs-hint">Share of the total variance of all input parameters.</p>
-            </section>
-          )}
-        </div>
+                {madeIds.length > 0 && made && (
+                  <p className="fs-an-ok" role="status">
+                    {made.added > 0
+                      ? `${made.added} gate${made.added === 1 ? '' : 's'} added${made.kept ? `, ${made.kept} already present` : ''}.`
+                      : `${made.kept} gate${made.kept === 1 ? '' : 's'} already present; updated.`}{' '}
+                    {made.skipped > 0 &&
+                      `${made.skipped} near-empty ${unitWord}${made.skipped === 1 ? '' : 's'} (< 0.1% of events) skipped. `}
+                    <button type="button" className="fs-an-link" onClick={() => gating(madeIds[0])}>
+                      Show in Gating
+                    </button>
+                  </p>
+                )}
+              </section>
+            )}
+            {clusterColumn && summary && (
+              <section className="fs-an-section" aria-label={`Merge ${unitWord}s`}>
+                <header className="fs-an-sechead">
+                  <h3>Merge {unitWord}s</h3>
+                </header>
+                {similar.length > 0 && (
+                  <p className="fs-an-warn" role="note" data-testid="similar-clusters">
+                    <AlertTriangle size={14} aria-hidden />{' '}
+                    {similar
+                      .slice(0, 3)
+                      .map(([a, b]) => `${a} and ${b}`)
+                      .join('; ')}{' '}
+                    have very similar phenotypes: possibly one population split in two.{' '}
+                    <button
+                      type="button"
+                      className="fs-an-link"
+                      onClick={() => setMergeSel(similar[0] ?? [])}
+                    >
+                      Select {similar[0]?.join(' and ')}
+                    </button>
+                  </p>
+                )}
+                <fieldset className="fs-an-plainset fs-an-mergeset">
+                  <legend className="fs-sr">{`${Unit}s to merge`}</legend>
+                  {summary.counts.map((c, i) => {
+                    const id = i + 1
+                    if (c === 0) return null
+                    return (
+                      <label key={id} className="fs-an-check">
+                        <input
+                          type="checkbox"
+                          aria-label={`${Unit} ${id}`}
+                          checked={mergeSel.includes(id)}
+                          onChange={(e) =>
+                            setMergeSel((m) =>
+                              e.target.checked ? [...m, id] : m.filter((x) => x !== id),
+                            )
+                          }
+                        />
+                        <span className="fs-num">{id}</span>
+                      </label>
+                    )
+                  })}
+                </fieldset>
+                <div className="fs-an-rowbtns">
+                  <button
+                    type="button"
+                    className="fs-an-btn"
+                    disabled={mergeSel.length < 2}
+                    onClick={() => void merge(mergeSel)}
+                  >
+                    {mergeSel.length < 2
+                      ? `Merge ${unitWord}s`
+                      : `Merge ${unitWord}s ${[...mergeSel].sort((a, b) => a - b).join(', ')}`}
+                  </button>
+                </div>
+                {mergeError && (
+                  <p className="fs-an-error" role="alert">
+                    {mergeError}
+                  </p>
+                )}
+                <p className="fs-hint">
+                  Merged {unitWord}s take the lowest id; their gates are kept and one undo restores
+                  the split.
+                  {kind === 'phenograph' &&
+                    ' PhenoGraph can split one large uniform population in two; a lower resolution (e.g. 0.5) or a larger k gives fewer clusters.'}
+                  {merges.length > 0 &&
+                    ` Merged so far: ${merges.map((g) => g.join('+')).join(', ')}.`}
+                </p>
+              </section>
+            )}
+            {summary && (
+              <ClusterBars
+                summary={summary}
+                selected={clusterSel}
+                onSelect={setClusterSel}
+                hidden={hidden}
+                nEmpty={tiny.length}
+                showEmpty={showEmpty}
+                onShowEmpty={setShowEmpty}
+                unit={Unit}
+              />
+            )}
+            {run.result.flowsom && (
+              <FlowSomTree
+                som={run.result.flowsom}
+                selected={clusterSel}
+                onSelect={setClusterSel}
+              />
+            )}
+            {ev && (
+              <section className="fs-an-section" aria-label="Explained variance">
+                <header className="fs-an-sechead">
+                  <h3>Explained variance</h3>
+                  <span className="fs-an-muted fs-num" data-testid="pca-total">
+                    {`PC1–${ev.length} explain ${(100 * evTotal).toFixed(1)}% of variance`}
+                  </span>
+                </header>
+                <ul className="fs-an-bars">
+                  {ev.map((v, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: components have a fixed order
+                    <li key={i} className="fs-an-barrow-static">
+                      <span className="fs-an-barlabel fs-num">PC{i + 1}</span>
+                      <span className="fs-an-bartrack">
+                        <span
+                          className="fs-an-barfill"
+                          style={{ width: `${Math.min(100, 100 * v)}%` }}
+                        />
+                      </span>
+                      <span className="fs-an-barvalue fs-num">{`${(100 * v).toFixed(1)}%`}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="fs-hint">Share of the total variance of all input parameters.</p>
+              </section>
+            )}
+          </div>
+        )}
       </div>
 
       {summary && (
@@ -277,6 +451,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           summary={summary}
           selected={clusterSel}
           onSelect={setClusterSel}
+          hidden={hidden}
+          unit={Unit}
         />
       )}
       {summary && clusterColumn && (
@@ -288,6 +464,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           sampleIds={sampleIds}
           selected={clusterSel}
           onSelect={setClusterSel}
+          hidden={hidden}
         />
       )}
     </section>

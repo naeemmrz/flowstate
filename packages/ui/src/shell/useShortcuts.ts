@@ -9,13 +9,24 @@ const editable = (t: EventTarget | null) =>
     (t instanceof HTMLInputElement &&
       !/^(checkbox|radio|button|submit|reset|range|color|file)$/.test(t.type)))
 
+/** A modal is open: a native modal <dialog>, an aria-modal dialog or the command palette. */
+export const modalOpen = (): boolean =>
+  !!document.querySelector(
+    'dialog[open]:modal, [role="dialog"][aria-modal="true"], .fs-palette-content',
+  )
+
 /** Global keyboard dispatch: every registered shortcut routes to its command. */
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A modal dialog (confirm, options, the palette) owns the keyboard until it closes.
+      const modal = modalOpen()
       const typing = editable(e.target)
       for (const c of commands.list()) {
         if (!c.shortcut) continue
+        // Ctrl+K still closes the palette itself.
+        if (modal && !(c.id === 'palette.open' && document.querySelector('.fs-palette-content')))
+          continue
         // Single-key accelerators never fire while typing; chords with a modifier always do.
         const hasMod = /mod|alt/.test(c.shortcut)
         if (typing && !hasMod) continue

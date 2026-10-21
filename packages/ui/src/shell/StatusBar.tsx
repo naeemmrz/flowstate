@@ -1,11 +1,10 @@
 import { useWorkspace } from '@flowstate/state'
-import { useAtom, useAtomValue } from 'jotai'
+import { useAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { saveProject } from '../project/commands'
 import { savePromptAtom } from '../project/dialogs'
 import { projectName, useDirty, useProjectFile } from '../project/fileState'
 import { cancelImport, useRuntime } from '../runtime'
-import { toastAtom } from './atoms'
 import { useEngine } from './EngineProvider'
 
 export function StatusBar() {
@@ -13,7 +12,6 @@ export function StatusBar() {
   const [version, setVersion] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const doc = useWorkspace((s) => s.doc)
-  const toast = useAtomValue(toastAtom)
   const dirty = useDirty()
   const file = useProjectFile((s) => s.file)
   const [savePrompt, setSavePrompt] = useAtom(savePromptAtom)
@@ -86,11 +84,6 @@ export function StatusBar() {
         {`${nEvents.toLocaleString()} event${nEvents === 1 ? '' : 's'}`}
       </span>
       <span className="fs-status-spacer" />
-      {toast && (
-        <span className="fs-toast" data-testid="toast" key={toast.id}>
-          {toast.text}
-        </span>
-      )}
       <span data-testid="engine-status" className="fs-status-engine">
         {engine ? (
           failure ? (

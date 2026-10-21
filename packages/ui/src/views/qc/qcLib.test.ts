@@ -3,6 +3,7 @@ import { newWorkspace } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
   bands,
+  barcodeChannels,
   DEFAULT_QC_FORM,
   driftChannels,
   firstProblem,
@@ -185,5 +186,23 @@ describe('qc validation and export', () => {
     expect(driftChannels(r)).toEqual(['FL1', 'FL2'])
     // older reports without channels hatch every channel
     expect(bands(report(), 'signal', 'FL3')).toEqual([{ x0: 8, x1: 9 }])
+  })
+})
+
+describe('barcode channels', () => {
+  it('finds palladium and barcode-named mass channels in mass order', () => {
+    const p = (name: string, stain: string | null = null, kind = 'mass') => ({ name, stain, kind })
+    expect(
+      barcodeChannels([
+        p('Pd106Di'),
+        p('Pd102Di'),
+        p('Cd111Di'),
+        p('108Pd', '108Pd_BC4'),
+        p('Pd110Di'),
+        p('In115Di', 'CD45'),
+        p('FL1-A', 'Pd102', 'fluor'),
+      ]),
+    ).toEqual(['Pd102Di', 'Pd106Di', '108Pd', 'Pd110Di'])
+    expect(barcodeChannels([p('Ir191Di'), p('Ir193Di')])).toEqual([])
   })
 })

@@ -94,7 +94,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
     const el = wrap.current
     if (!el) return
     const measure = () =>
-      setSize({ w: Math.max(240, el.clientWidth), h: Math.max(200, el.clientHeight) })
+      setSize({ w: Math.max(150, el.clientWidth), h: Math.max(130, el.clientHeight) })
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -105,10 +105,15 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const box: PlotBox = useMemo(() => {
     const avW = Math.max(60, size.w - MARGIN.left - MARGIN.right)
     const avH = Math.max(60, size.h - MARGIN.top - MARGIN.bottom)
-    // 2-D plots stay square and centred so the whole plot fits the stage at any window shape.
+    // 2-D plots stay square and centred so the whole plot fits the stage (or grid cell) at any shape.
     const side = Math.min(avW, avH)
     return square
-      ? { x: MARGIN.left + Math.floor((avW - side) / 2), y: MARGIN.top, w: side, h: side }
+      ? {
+          x: MARGIN.left + Math.floor((avW - side) / 2),
+          y: MARGIN.top + Math.floor((avH - side) / 2),
+          w: side,
+          h: side,
+        }
       : { x: MARGIN.left, y: MARGIN.top, w: avW, h: avH }
   }, [size, square])
   const ready = p.xAxis !== null && p.yAxis !== null

@@ -341,7 +341,7 @@ fn spread_labels(
             if *l == u32::MAX {
                 *l = nearest(&c.all_feat[i * d..(i + 1) * d], centers, d);
             }
-            if i % 20_000 == 19_999 && !progress(0.95 + 0.05 * (done + i) as f32 / total as f32) {
+            if i % 20_000 == 19_999 && !progress(0.95 + 0.03 * (done + i) as f32 / total as f32) {
                 return Err(RpcError::new("cancelled", "Run cancelled."));
             }
         }
@@ -376,6 +376,47 @@ fn fit_err(e: impl std::fmt::Display) -> RpcError {
     } else {
         err(m)
     }
+}
+
+/// Label map (0-based) for `options.merge` (`[[2, 4], [5, 6, 7]]`, 1-based cluster ids):
+/// every id of a group maps to the group's smallest id. `None` when absent or empty.
+fn merge_map(o: &Value, k: usize) -> Result<Option<Vec<u32>>, RpcError> {
+    let Some(groups) = o.get("merge") else {
+        return Ok(None);
+    };
+    if groups.is_null() {
+        return Ok(None);
+    }
+    let bad = || err("Merge: give groups of cluster numbers, e.g. [[2, 4]].");
+    let groups = groups.as_array().ok_or_else(bad)?;
+    let mut map: Vec<u32> = (0..k as u32).collect();
+    let mut seen = vec![false; k];
+    for g in groups {
+        let ids = g
+            .as_array()
+            .ok_or_else(bad)?
+            .iter()
+            .map(|v| v.as_u64().ok_or_else(bad))
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.len() < 2 {
+            return Err(err("Merge: each group needs at least two clusters."));
+        }
+        for &id in &ids {
+            if id == 0 || id as usize > k {
+                return Err(err(format!("Merge: there is no cluster {id} (1 to {k}).")));
+            }
+            if std::mem::replace(&mut seen[id as usize - 1], true) {
+                return Err(err(format!(
+                    "Merge: cluster {id} is in more than one group."
+                )));
+            }
+        }
+        let to = ids.iter().min().copied().unwrap_or(1) as u32 - 1;
+        for &id in &ids {
+            map[id as usize - 1] = to;
+        }
+    }
+    Ok((!groups.is_empty()).then_some(map))
 }
 
 /// Run the method on the fitted events and spread the outputs over every member.
@@ -419,7 +460,8 @@ pub fn fit(
     let mut labels_fit: Option<Vec<u32>> = None;
     let mut labels_all: Option<Vec<Vec<u32>>> = None;
     let mut propagated = false;
-    // fitting reports 0..0.95, spreading to the remaining events 0.95..1
+    // fitting reports 0..0.95, labelling the remaining events 0.95..0.98, cluster summaries
+    // 0.98..0.99; 1 is left for the caller once the results are written back
 
     // per-chunk columns from values of the fitted events only (NaN elsewhere)
     let scatter = |vals: &dyn Fn(usize) -> f32| -> Vec<Vec<f32>> {
@@ -568,6 +610,43 @@ pub fn fit(
         other => return Err(err(format!("Unknown analysis method {other:?}."))),
     }
 
+    // `options.merge`: groups of 1-based cluster ids folded into the group's smallest id; the
+    // other ids stay as empty clusters so existing ids (and gates on them) keep their meaning
+    let mut k0 = 0usize;
+    if let (Some(fit_l), Some(all_l)) = (&mut labels_fit, &mut labels_all) {
+        k0 = fit_l
+            .iter()
+            .chain(all_l.iter().flatten())
+            .map(|&l| l as usize + 1)
+            .max()
+            .unwrap_or(0);
+        if let Some(fs) = summary.get("flowsom")
+            && let Some(m) = fs["node_meta"].as_array()
+        {
+            k0 = k0.max(
+                m.iter()
+                    .filter_map(Value::as_u64)
+                    .map(|v| v as usize + 1)
+                    .max()
+                    .unwrap_or(0),
+            );
+        }
+        if let Some(map) = merge_map(o, k0)? {
+            for l in fit_l.iter_mut().chain(all_l.iter_mut().flatten()) {
+                *l = map[*l as usize];
+            }
+            if let Some(Value::Array(meta)) = summary
+                .get_mut("flowsom")
+                .and_then(|fs| fs.get_mut("node_meta"))
+            {
+                for v in meta.iter_mut() {
+                    if let Some(x) = v.as_u64() {
+                        *v = json!(map[x as usize]);
+                    }
+                }
+            }
+        }
+    }
     if let (Some(fit_l), Some(all_l)) = (&labels_fit, &labels_all) {
         names.push(name.clone());
         values.push(
@@ -577,11 +656,19 @@ pub fn fit(
                 .collect(),
         );
         propagated = true;
-        let sum = cl::cluster_medians(&feats, n, d, fit_l).map_err(fit_err)?;
+        if !progress(0.98) {
+            return Err(RpcError::new("cancelled", "Run cancelled."));
+        }
+        let mut sum = cl::cluster_medians(&feats, n, d, fit_l).map_err(fit_err)?;
         // MEM on asinh(x / cofactor) of the raw values, as cytoMEM (not the display transform)
-        let mem = cl::mem_scores(&mem_feats, n, d, fit_l).map_err(fit_err)?;
+        let mut mem = cl::mem_scores(&mem_feats, n, d, fit_l).map_err(fit_err)?;
+        // trailing clusters emptied by a merge (or never fitted) keep their rows, as zeros
+        let nc = sum.n_clusters.max(k0);
+        sum.medians.resize(nc * d, 0.0);
+        mem.scores.resize(nc * d, 0.0);
+        sum.n_clusters = nc;
         // sizes over every labelled event, not just the fitted ones
-        let mut counts = vec![0u64; sum.n_clusters];
+        let mut counts = vec![0u64; nc];
         for v in all_l {
             for &l in v {
                 if let Some(c) = counts.get_mut(l as usize) {
@@ -597,7 +684,7 @@ pub fn fit(
             }),
         );
     }
-    progress(1.0);
+    progress(0.99);
     summary.insert("n_used".into(), json!(n));
     summary.insert("n_total".into(), json!(n_total));
     summary.insert("propagated".into(), json!(propagated));

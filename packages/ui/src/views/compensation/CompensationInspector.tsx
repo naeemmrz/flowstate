@@ -74,7 +74,7 @@ export function CompensationInspector() {
           className="fsx-btn fsx-btn-danger"
           style={{ marginTop: 12 }}
           title="Delete this matrix (samples using it go back to the acquisition matrix)"
-          onClick={() => deleteMatrix(comp.id)}
+          onClick={() => void deleteMatrix(comp.id)}
         >
           <Trash2 size={14} /> Delete matrix
         </button>

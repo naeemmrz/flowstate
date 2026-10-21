@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { askConfirm } from '../../design-system/confirm'
 import type { RenderEnv } from '../../export'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
@@ -178,7 +179,18 @@ export function PagesPanel({
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault()
       e.stopPropagation()
-      doRemove(pageId)
+      // A stray Delete must never drop a whole page silently.
+      const n = full.pages[i]?.items.length ?? 0
+      if (full.pages.length <= 1) return
+      void askConfirm({
+        title: `Delete page ${i + 1}?`,
+        message: `The page and its ${n} ${n === 1 ? 'item' : 'items'} are removed (Undo brings them back).`,
+        confirmLabel: 'Delete page',
+        danger: true,
+      }).then((ok) => {
+        if (ok) doRemove(pageId)
+        else focusSoon(pageId)
+      })
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       open(pageId)

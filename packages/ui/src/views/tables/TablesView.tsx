@@ -35,6 +35,7 @@ import {
   serializePrism,
   serializeTable,
   sortRows,
+  subsampleText,
   templateCountsAndParent,
   uniqueTableName,
 } from './compute'
@@ -68,18 +69,26 @@ export function TablesView() {
   const focusNew = useRef(false)
   const gridRef = useRef<HTMLElement>(null)
 
-  // The last table shown in this workspace comes back after a reload.
+  // The last table shown in this workspace comes back after a reload; else (a project just
+  // opened, say) its first table is shown.
   useEffect(() => {
-    try {
-      if (selected && doc.tables[selected]) localStorage.setItem(lastTableKey(doc.id), selected)
-      else if (!selected) {
-        const last = localStorage.getItem(lastTableKey(doc.id))
-        if (last && doc.tables[last]) setSelected(last)
+    if (selected && doc.tables[selected]) {
+      try {
+        localStorage.setItem(lastTableKey(doc.id), selected)
+      } catch {
+        // storage unavailable: nothing is remembered
       }
-    } catch {
-      // storage unavailable: nothing is remembered
+      return
     }
-  }, [selected, doc.id, doc.tables, setSelected])
+    let last: string | null = null
+    try {
+      last = localStorage.getItem(lastTableKey(doc.id))
+    } catch {
+      // storage unavailable: fall back to the first table
+    }
+    const next = last && doc.tables[last] ? last : doc.tableOrder.find((id) => doc.tables[id])
+    if (next && next !== selected) setSelected(next)
+  }, [selected, doc.id, doc.tables, doc.tableOrder, setSelected])
 
   const samples = useMemo(
     () =>
@@ -95,8 +104,15 @@ export function TablesView() {
   const gates = group?.gates ?? {}
   const pl = useMemo(() => paramLabelsOf(samples), [samples])
   const rows = useMemo(
-    () => (table ? sortRows(buildRows(table, samples, stats.data, gates), sort.col, sort.dir) : []),
-    [table, samples, stats.data, gates, sort],
+    () =>
+      table
+        ? sortRows(
+            buildRows(table, samples, stats.data, gates, group?.tailored),
+            sort.col,
+            sort.dir,
+          )
+        : [],
+    [table, samples, stats.data, gates, group?.tailored, sort],
   )
 
   const wsGroup = useAtomValue(selectedGroupAtom)
@@ -177,7 +193,8 @@ export function TablesView() {
         : serializeTable(table, rows, gates, ',', pl)
     downloadBytes(
       `${safeFileName(base)}${format === 'long' ? '_long' : ''}.csv`,
-      format === 'csv' ? csv : withBom(csv),
+      // Headers hold "·": a BOM lets Excel read every variant as UTF-8 (R and pandas skip it).
+      withBom(csv),
       'text/csv;charset=utf-8',
     )
   }
@@ -474,16 +491,44 @@ export function TablesView() {
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.sample.id}>
-                        <td title={r.sample.name}>{r.sample.name}</td>
+                        <td
+                          title={
+                            r.sample.every
+                              ? `${r.sample.name}: subsample, ${subsampleText(r.sample.every)}`
+                              : r.sample.name
+                          }
+                        >
+                          {r.sample.name}
+                          {r.sample.every && (
+                            <sup className="fsx-tbl-tailored" data-testid="table-subsample">
+                              ‡
+                            </sup>
+                          )}
+                        </td>
                         {table.columns.map((c, i) => {
                           const v = r.cells[i] ?? null
                           if (isMissingColumn(c, gates))
                             return <td key={c.id} data-missing aria-label="missing population" />
+                          const mine = r.tailored?.[i] ?? []
                           return (
-                            <td key={c.id} data-meta={isMetaColumn(c)}>
+                            <td
+                              key={c.id}
+                              data-meta={isMetaColumn(c)}
+                              data-tailored={mine.length > 0 || undefined}
+                              title={
+                                mine.length > 0
+                                  ? `Gate tailored for this sample: ${mine.join(', ')}`
+                                  : undefined
+                              }
+                            >
                               {isMetaColumn(c)
                                 ? String(v ?? '')
                                 : formatCell(c, typeof v === 'number' ? v : null, table.decimals)}
+                              {mine.length > 0 && (
+                                <sup className="fsx-tbl-tailored" data-testid="table-tailored">
+                                  †
+                                </sup>
+                              )}
                             </td>
                           )
                         })}

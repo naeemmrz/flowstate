@@ -53,7 +53,7 @@ export function Stage() {
   const dflt = LEFT_DEFAULTS[view]
   const leftW = dflt === undefined ? undefined : (lefts[view] ?? dflt)
   return (
-    <main className="fs-stage" aria-label={viewTitles[view]}>
+    <main id="fs-main" className="fs-stage" aria-label={viewTitles[view]} tabIndex={-1}>
       <header className="fs-stage-head">
         {/* About carries its own h1 ("FlowState"). */}
         {view === 'about' ? (

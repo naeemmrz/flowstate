@@ -1,15 +1,20 @@
 import {
   autosaveFileKey,
+  claimDoc,
   clearPendingAutosave,
   getStored,
   loadAutosave,
+  newId,
   putStored,
   saveAutosave,
   stashPendingAutosave,
   useWorkspace,
 } from '@flowstate/state'
+import { getDefaultStore } from 'jotai'
 import { useEffect, useRef } from 'react'
+import { heldProjectAtom } from '../project/dialogs'
 import { type ProjectFile, useProjectFile } from '../project/fileState'
+import { toastAtom } from './atoms'
 import { settings } from './settings'
 
 /** The autosaved session's file and whether it had unsaved changes. */
@@ -29,6 +34,24 @@ function fileMeta(): AutosaveFile {
   return file ? { ...file, dirty } : { name: '', dirty }
 }
 
+/**
+ * Hold the lock of the open project. When another tab has it open (the same .flowstate opened
+ * twice, a recoverable session picked in both), this tab's project becomes a copy with its own id,
+ * so the two never write one autosave slot.
+ */
+async function claimOpenDoc(): Promise<void> {
+  const id = useWorkspace.getState().doc.id
+  if (await claimDoc(id).catch(() => true)) return
+  if (useWorkspace.getState().doc.id !== id) return
+  const fresh = newId()
+  useWorkspace.setState((s) => (s.doc.id === id ? { doc: { ...s.doc, id: fresh } } : {}))
+  await claimDoc(fresh).catch(() => true)
+  getDefaultStore().set(toastAtom, {
+    id: Date.now(),
+    text: 'This project is open in another tab: this tab has its own copy now',
+  })
+}
+
 /** Restore the last session on start, then persist the document shortly after every change. */
 export function useAutosave(): void {
   const restored = useRef(false)
@@ -38,9 +61,11 @@ export function useAutosave(): void {
     void (async () => {
       try {
         const slot = await loadAutosave()
-        const saved = slot?.doc
+        // The project this tab would open is open in another tab: start empty, offer a copy.
+        if (live && slot && 'held' in slot) getDefaultStore().set(heldProjectAtom, slot.held)
+        const saved = slot && 'doc' in slot ? slot.doc : undefined
         // This tab's own project comes back even when empty; another tab's only with data.
-        if (live && slot && saved && (slot.own || saved.sampleOrder.length > 0)) {
+        if (live && slot && 'doc' in slot && saved && (slot.own || saved.sampleOrder.length > 0)) {
           const meta = await getStored<AutosaveFile>(autosaveFileKey(saved.id)).catch(
             () => undefined,
           )
@@ -62,7 +87,10 @@ export function useAutosave(): void {
         // IndexedDB unavailable (private window): run without persistence.
       }
       restored.current = true
-      if (live) restoredDone()
+      if (live) {
+        void claimOpenDoc()
+        restoredDone()
+      }
     })()
     let pending = false
     let lastWrite = 0
@@ -102,12 +130,21 @@ export function useAutosave(): void {
     window.addEventListener('beforeunload', flush)
     document.addEventListener('visibilitychange', onHide)
     const offDoc = useWorkspace.subscribe((s, prev) => {
-      if (s.doc !== prev.doc) schedule()
+      if (s.doc === prev.doc) return
+      schedule()
+      // work started in this tab: the "open in another tab" notice has served (Open recent has it)
+      if (restored.current && getDefaultStore().get(heldProjectAtom))
+        getDefaultStore().set(heldProjectAtom, null)
     })
     // Saving or opening changes the file association without touching the document.
     const offFile = useProjectFile.subscribe(schedule)
+    // A project opened here (new, open, recent) is claimed for this tab.
+    const offId = useWorkspace.subscribe((s, prev) => {
+      if (restored.current && s.doc.id !== prev.doc.id) void claimOpenDoc()
+    })
     return () => {
       live = false
+      offId()
       offDoc()
       offFile()
       clearTimeout(timer)

@@ -28,6 +28,7 @@ const LABELS: Partial<Record<Command['type'], string>> = {
   updateStep: 'Update analysis',
   removeStep: 'Delete analysis',
   setSampleParams: 'Update parameters',
+  replaceSampleData: 'Replace sample data',
   addTable: 'New table',
   updateTable: 'Edit table',
   removeTable: 'Delete table',
@@ -59,17 +60,22 @@ export function samplesRemovedByUndo(): string[] {
  * Undo with feedback. Undoing an import asks first, since it drops the imported samples.
  * Returns the toast text (null when cancelled).
  */
-export function undoWithFeedback(ask: (msg: string) => boolean): string | null {
-  const ws = useWorkspace.getState()
-  const entry = ws.history.past.at(-1)
+export async function undoWithFeedback(
+  ask: (msg: string) => boolean | Promise<boolean>,
+): Promise<string | null> {
+  const entry = useWorkspace.getState().history.past.at(-1)
   if (!entry) return 'Nothing to undo'
   const removed = samplesRemovedByUndo()
   if (removed.length > 0) {
     const n = removed.length
-    if (!ask(`Undo will remove ${n} imported sample${n === 1 ? '' : 's'}. Continue?`)) return null
+    const ok = await ask(`Undo will remove ${n} imported sample${n === 1 ? '' : 's'}. Continue?`)
+    if (!ok) return null
   }
+  const ws = useWorkspace.getState()
+  // The history moved on while the question was open: nothing is undone behind the user's back.
+  if (ws.history.past.at(-1) !== entry) return null
   ws.undo()
-  return `Undid: ${commandLabel(entry.command)}`
+  return `Undid: ${entry.label ?? commandLabel(entry.command)}`
 }
 
 export function redoWithFeedback(): string {
@@ -77,5 +83,5 @@ export function redoWithFeedback(): string {
   const entry = ws.history.future[0]
   if (!entry) return 'Nothing to redo'
   ws.redo()
-  return `Redid: ${commandLabel(entry.command)}`
+  return `Redid: ${entry.label ?? commandLabel(entry.command)}`
 }

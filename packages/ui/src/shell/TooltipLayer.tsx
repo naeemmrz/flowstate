@@ -20,9 +20,17 @@ function describe(el: HTMLElement): string | null {
   return null
 }
 
-/** One global tooltip: shows the description of the hovered or keyboard-focused control. */
+/**
+ * The app's one tooltip (so two never show at once): the description of the hovered or
+ * keyboard-focused control.
+ */
 export function TooltipLayer() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [tip, setTip] = useState<{
+    text: string
+    key: string | null
+    x: number
+    y: number
+  } | null>(null)
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
@@ -33,15 +41,19 @@ export function TooltipLayer() {
     const show = (target: EventTarget | null, delay: number) => {
       window.clearTimeout(timer.current)
       const el = (target as HTMLElement | null)?.closest?.<HTMLElement>(SELECTOR)
-      if (!el || el.closest('.fs-rail-btn') || el.dataset.noTip !== undefined) return setTip(null)
+      if (!el || el.dataset.noTip !== undefined) return setTip(null)
       const text = describe(el)
       if (!text) return setTip(null)
       timer.current = window.setTimeout(() => {
         if (!el.isConnected) return
         const r = el.getBoundingClientRect()
+        const key = el.getAttribute('data-tip-key')
+        // Rail buttons: to the right of the button.
+        if (el.getAttribute('data-tip-side') === 'right')
+          return setTip({ text, key, x: r.right + 8, y: r.top + r.height / 2 - 12 })
         const x = Math.min(window.innerWidth - 290, Math.max(8, r.left + r.width / 2 - 100))
         const below = r.bottom + 40 < window.innerHeight
-        setTip({ text, x, y: below ? r.bottom + 6 : r.top - 30 })
+        setTip({ text, key, x, y: below ? r.bottom + 6 : r.top - 30 })
       }, delay)
     }
     const over = (e: Event) => show(e.target, 450)
@@ -69,6 +81,7 @@ export function TooltipLayer() {
   return (
     <div className="fs-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
       {tip.text}
+      {tip.key && <kbd className="fs-kbd fs-tip-key">{tip.key}</kbd>}
     </div>
   )
 }

@@ -149,7 +149,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 260px;
+}
+/* many samples scroll inside their box; parameters show every row and the panel scrolls */
+.fs-an-list-samples {
+  max-height: 50vh;
   overflow: auto;
 }
 .fs-an-samplerow,
@@ -461,6 +464,9 @@
   gap: 18px;
   align-items: start;
 }
+.fs-an-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
 @media (max-width: 1100px) {
   .fs-an-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -540,6 +546,17 @@
 .fs-an-capture {
   cursor: crosshair;
   touch-action: none;
+}
+.fs-an-plotwrap,
+.fs-an-legend {
+  user-select: none;
+}
+.fs-an-pile {
+  fill: var(--fs-warning, #e0a030);
+  opacity: 0.85;
+}
+.fs-an-fixedparent {
+  font-weight: 600;
 }
 .fs-an-loadbar {
   position: absolute;
@@ -965,4 +982,55 @@
 }
 .fs-an-stage {
   color: var(--fs-fg-muted);
+}
+
+.fs-an-hval {
+  font-size: 10px;
+  /* the diverging scale is pale in the middle in both themes */
+  fill: #1b1f24;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.fs-an-hval.is-dark {
+  fill: #fff;
+}
+.fs-an-memlabels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.fs-an-memlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.fs-an-memlist li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.fs-an-memid {
+  min-width: 8em;
+  color: var(--fs-fg-muted);
+}
+.fs-an-memtext {
+  font-size: 12px;
+  user-select: all;
+  white-space: normal;
+}
+.fs-an-input-narrow {
+  width: 4.5em;
+}
+
+.fs-an-mergeset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.fs-an-fieldwarn {
+  color: var(--fs-warning);
 }

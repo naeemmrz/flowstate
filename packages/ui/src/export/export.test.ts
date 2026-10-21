@@ -19,7 +19,7 @@ import { embedSvgFonts, fontKind, glyphIds, setFontBytes, subsetTtf } from './fo
 import { crc32, pngDpi, withPngDpi } from './png'
 import type { Rasterizer } from './raster'
 import { dedupeImages, renderPage, saturatedEdges } from './render'
-import { labelTspans } from './svgText'
+import { labelTspans, unicodeSuperscripts } from './svgText'
 import {
   gateLabelSvg,
   gatesSvg,
@@ -173,6 +173,14 @@ describe('svg text', () => {
     expect(s).toContain('<tspan dy=')
     expect(s).toContain('>3</tspan>')
     expect(s).not.toContain('³')
+  })
+  it('turns raised exponents back into one Unicode run for embedded-font PDFs', () => {
+    expect(unicodeSuperscripts(`<text>${labelTspans('10²', 8)}</text>`)).toBe('<text>10²</text>')
+    expect(unicodeSuperscripts(`<text>${labelTspans('−10⁴⁵', 8)}</text>`)).toBe(
+      '<text>−10⁴⁵</text>',
+    )
+    // Liberation has no ⁰ or ⁻: those stay raised tspans.
+    expect(unicodeSuperscripts(labelTspans('10¹⁰', 8))).toContain('<tspan')
   })
   it('escapes markup', () => {
     expect(labelTspans('a<b & "c"', 8)).toBe('a&lt;b &amp; &quot;c&quot;')
@@ -887,5 +895,65 @@ describe('saturation piles', () => {
     expect(e.x.clampedHigh).toBe(true)
     expect(e.x.clampedLow).toBe(false)
     expect(e.y.clampedLow).toBe(false)
+  })
+})
+
+describe('tailored gates', () => {
+  const page = (style: Partial<LayoutSheet['style']> = {}): LayoutSheet => {
+    const l = newLayout('lt', 'T', DEFAULT_GROUP_ID)
+    return {
+      ...l,
+      style: { ...l.style, ...style },
+      items: [
+        item({
+          id: 'p',
+          kind: 'plot',
+          sample: null,
+          population: null,
+          x_dim: { param: 'FSC-A', transform: lin },
+          y_dim: { param: 'SSC-A', transform: lin },
+          plotKind: 'density',
+          xRange: null,
+          yRange: null,
+          title: null,
+        }),
+        item({
+          id: 'b',
+          kind: 'table',
+          y: 300,
+          h: 60,
+          sample: null,
+          populations: [null, 'g1'],
+          stats: ['count'],
+          param: null,
+          fontSize: 8,
+        }),
+      ],
+    }
+  }
+  const tailoredEnv = () => {
+    const env = makeEnv()
+    reduce(env.doc, {
+      type: 'tailorGate',
+      groupId: DEFAULT_GROUP_ID,
+      sampleId: 's1',
+      gateId: 'g1',
+      shape: { kind: 'rect', x: [60000, 150000], y: [10000, 90000] },
+    })
+    return env
+  }
+  it('mark the gate label and the table population with † and add one footnote', async () => {
+    clearRenderCache()
+    const { svg } = await renderPage(tailoredEnv(), page(), 's1')
+    expect(svg).toContain('Lymphs†')
+    expect(svg.match(/Gate tailored for this sample/g)).toHaveLength(1)
+  })
+  it('can be turned off, and an untailored sample has no mark', async () => {
+    clearRenderCache()
+    const off = await renderPage(tailoredEnv(), page({ markTailored: false }), 's1')
+    expect(off.svg).not.toContain('†')
+    clearRenderCache()
+    const plain = await renderPage(makeEnv(), page(), 's1')
+    expect(plain.svg).not.toContain('†')
   })
 })

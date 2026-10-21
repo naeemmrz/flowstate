@@ -1,6 +1,6 @@
 import type { Engine } from '@flowstate/engine'
 import { describe, expect, it } from 'vitest'
-import { colourRange, concatClouds, dataRange, finiteGate, loadCloud } from './points'
+import { colourRange, concatClouds, dataRange, edgePiles, finiteGate, loadCloud } from './points'
 
 const lin = { type: 'linear' } as const
 
@@ -68,5 +68,17 @@ describe('point clouds', () => {
     expect(b).toBeGreaterThan(a)
     expect(dataRange(new Float32Array([]))).toEqual([0, 1])
     expect(colourRange(new Float32Array([1, 2, 3, 4, 100]))[0]).toBe(1)
+  })
+
+  it('finds points piled on a clamping axis edge and fits the range without them', () => {
+    const x = Float32Array.from([0, 0, 1, 2, 3])
+    const y = Float32Array.from([5, 6, 0, 7, 8])
+    const { piled, piles } = edgePiles(x, y, [0, null], [0, null])
+    expect(piles).toEqual({ left: 2, right: 0, bottom: 1, top: 0 })
+    expect([...piled]).toEqual([1, 1, 1, 0, 0])
+    const [lo, hi] = dataRange(x, 0, piled)
+    expect([lo, hi]).toEqual([2, 3])
+    // all piled: fall back to every point
+    expect(dataRange(x, 0, new Uint8Array(5).fill(1))).toEqual([0, 3])
   })
 })

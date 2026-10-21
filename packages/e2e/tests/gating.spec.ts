@@ -493,8 +493,8 @@ test.describe('gating', () => {
     await page.getByTestId('zoom-in').click()
     await page.getByTestId('tree-Gate 1').click()
     await page.keyboard.press('Delete')
-    await expect(page.getByTestId('gating-note')).toContainText('Deleted Gate 1 and 1 child gate')
-    await page.getByTestId('gating-note').getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByTestId('toast')).toContainText('Deleted Gate 1 and 1 child gate')
+    await page.getByTestId('toast-action').click()
     await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
     // Undo past the gates: zooming never added a step.
     await page.keyboard.press('Control+z')
@@ -605,7 +605,7 @@ test.describe('gating: default grid and gates outside the view', () => {
     const empty = page.getByTestId('gating-multi-empty')
     await expect(cells).toHaveCount(1)
     await expect(empty).toHaveCount(3)
-    await expect(empty.first()).toContainText('click a population to add a plot')
+    await expect(empty.first()).toContainText('click a population to add it here')
     await expect(page.getByTestId('layout-grid')).toHaveAttribute('aria-pressed', 'true')
 
     await rectGate(page, 0.27, 0.1, 0.52, 0.26)
@@ -613,8 +613,8 @@ test.describe('gating: default grid and gates outside the view', () => {
     await expect(cells).toHaveCount(3)
     await expect(empty).toHaveCount(1)
     await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('All events')
-    await expect(cells.nth(1).locator('.fs-g-cellname')).toHaveText('/Gate 1')
-    await expect(cells.nth(2).locator('.fs-g-cellname')).toHaveText('/Gate 2')
+    await expect(cells.nth(1).locator('.fs-g-cellname')).toHaveText('Gate 1')
+    await expect(cells.nth(2).locator('.fs-g-cellname')).toHaveText('Gate 2')
     await expect(cells.nth(0)).toHaveAttribute('data-active', '')
 
     // Four square plots fit the window without scrolling.
@@ -639,7 +639,7 @@ test.describe('gating: default grid and gates outside the view', () => {
 
     // Drilling into a population puts it first.
     await page.getByTestId('tree-Gate 1').dblclick()
-    await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('/Gate 1')
+    await expect(cells.nth(0).locator('.fs-g-cellname')).toHaveText('Gate 1')
     await expect(cells).toHaveCount(1)
 
     await page.getByTestId('layout-single').click()
@@ -736,4 +736,52 @@ test.describe('gating: default grid and gates outside the view', () => {
     await page.keyboard.press('Control+z')
     await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
   })
+})
+
+test("the stats strip never shows a new population's name with another population's statistics", async ({
+  page,
+}) => {
+  await loadDemo(page)
+  const strip = page.getByRole('status', { name: 'Population statistics' })
+  await expect(strip.getByTestId('stat-param').first()).toContainText(/median \d/, {
+    timeout: 15_000,
+  })
+  const allEvents = (await strip.getByTestId('stat-param').allInnerTexts()).join(' | ')
+  // every state the strip goes through from now on
+  await page.evaluate(() => {
+    const w = window as unknown as { __strip: string[] }
+    w.__strip = []
+    const el = document.querySelector('[aria-label="Population statistics"]')
+    const snap = () => {
+      const s = document.querySelector('[aria-label="Population statistics"]')
+      if (!s) return
+      const path = s.querySelector('.fs-g-statpath')?.textContent ?? ''
+      const params = [...s.querySelectorAll('[data-testid="stat-param"]')]
+        .map((p) => (p as HTMLElement).innerText)
+        .join(' | ')
+      w.__strip.push(`${path}§${params}`)
+    }
+    new MutationObserver(snap).observe(el?.parentElement ?? document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    })
+  })
+  await page.getByTestId('tool-rect').click()
+  const a = await at(page, 0.27, 0.1)
+  const b = await at(page, 0.52, 0.26)
+  await page.mouse.move(a.x, a.y)
+  await page.mouse.down()
+  await page.mouse.move(b.x, b.y, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(strip.locator('.fs-g-statpath')).toHaveText(/Gate 1/)
+  await expect(strip.getByTestId('stat-param').first()).toContainText(/median \d/, {
+    timeout: 15_000,
+  })
+  const seen = await page.evaluate(() => (window as unknown as { __strip: string[] }).__strip)
+  const stale = seen.filter((s) => s.startsWith('Gate 1') && s.endsWith(`§${allEvents}`))
+  expect(stale).toEqual([])
+  expect(seen.some((s) => s.startsWith('Gate 1'))).toBe(true)
+  expect((await strip.getByTestId('stat-param').allInnerTexts()).join(' | ')).not.toBe(allEvents)
 })

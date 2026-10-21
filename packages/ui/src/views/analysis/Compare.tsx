@@ -18,6 +18,7 @@ export function Compare({
   sampleIds,
   selected,
   onSelect,
+  hidden = [],
 }: {
   column: string
   runName: string
@@ -27,7 +28,10 @@ export function Compare({
   sampleIds: string[]
   selected: number | null
   onSelect: (c: number | null) => void
+  /** Cluster ids (1-based) left out of the table (near-empty clusters; the CSV keeps them). */
+  hidden?: number[]
 }) {
+  const hide = new Set(hidden)
   const engine = useEngine()
   const doc = useWorkspace((s) => s.doc)
   const engineIds = useRuntime((s) => s.engineIds)
@@ -150,13 +154,15 @@ export function Compare({
             <thead>
               <tr>
                 <th scope="col">Sample</th>
-                {Array.from({ length: n }, (_, ci) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
-                  <th key={ci} scope="col" className="fs-num">
-                    <span className="fs-an-dot" style={{ background: categoricalColor(ci) }} />
-                    {ci + 1}
-                  </th>
-                ))}
+                {Array.from({ length: n }, (_, ci) =>
+                  hide.has(ci + 1) ? null : (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
+                    <th key={ci} scope="col" className="fs-num">
+                      <span className="fs-an-dot" style={{ background: categoricalColor(ci) }} />
+                      {ci + 1}
+                    </th>
+                  ),
+                )}
                 <th scope="col" className="fs-num">
                   Total
                 </th>
@@ -171,13 +177,15 @@ export function Compare({
                     <th scope="row" className="fs-an-abund-name" title={names[si]}>
                       {names[si]}
                     </th>
-                    {row.map((c, ci) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
-                      <td key={ci} className="fs-num">
-                        {c.toLocaleString()}
-                        <span className="fs-an-muted">{` ${((freq[si]?.[ci] ?? 0) * 100).toFixed(1)}%`}</span>
-                      </td>
-                    ))}
+                    {row.map((c, ci) =>
+                      hide.has(ci + 1) ? null : (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
+                        <td key={ci} className="fs-num">
+                          {c.toLocaleString()}
+                          <span className="fs-an-muted">{` ${((freq[si]?.[ci] ?? 0) * 100).toFixed(1)}%`}</span>
+                        </td>
+                      ),
+                    )}
                     <td className="fs-num">{total.toLocaleString()}</td>
                   </tr>
                 )

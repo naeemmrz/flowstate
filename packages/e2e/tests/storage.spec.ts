@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page, test } from '@playwright/test'
 
@@ -198,7 +198,7 @@ function fcsHeaderOnly(tot: number, par: number): Buffer {
   return Buffer.from(header + text, 'latin1')
 }
 
-test('files the browser engine cannot hold are refused before loading, with sizes', async ({
+test('a file above what the browser engine can hold offers a subsample; one even a subsample cannot fit is refused', async ({
   page,
 }) => {
   const errors: string[] = []
@@ -211,12 +211,29 @@ test('files the browser engine cannot hold are refused before loading, with size
     },
     { name: 'notes.fcs', mimeType: 'application/octet-stream', buffer: Buffer.from('hello') },
   ])
+  const ask = page.getByTestId('memory-prompt')
+  await expect(ask).toContainText('giant.fcs is very large')
+  await expect(ask).toContainText('All events cannot be loaded here at all')
+  await expect(ask).toContainText('every 2nd event')
+  await expect(ask.getByRole('button', { name: 'Load all events anyway' })).toHaveCount(0)
+  await expect(ask.getByRole('button', { name: 'Load a subsample' })).toBeFocused()
+  await ask.getByRole('button', { name: "Don't import" }).click()
   const failed = page.getByLabel('Failed files')
-  await expect(failed).toContainText(
-    '10,000,000 events × 47 parameters); this exceeds what the browser engine can hold (about 1,600 MB). Use the desktop app or a subsample.',
-  )
+  await expect(failed).toContainText('giant.fcs: Not imported: skipped at your choice')
   await expect(failed).toContainText('notes.fcs: Not an FCS file')
   expect(await fcsKeys(page)).toEqual([])
+
+  await page.getByTestId('fcs-input').setInputFiles([
+    {
+      name: 'vast.fcs',
+      mimeType: 'application/octet-stream',
+      buffer: fcsHeaderOnly(4_000_000_000, 47),
+    },
+  ])
+  await expect(failed).toContainText(
+    '4,000,000,000 events × 47 parameters); this exceeds what the browser engine can hold (about 1,600 MB), even as a subsample. Use the desktop app.',
+  )
+  await expect(page.getByTestId('memory-prompt')).toHaveCount(0)
   // the engine is still usable
   await page.getByTestId('fcs-input').setInputFiles(DEMO)
   await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
@@ -235,7 +252,9 @@ test('removing a sample and freeing storage keeps the bytes undo needs', async (
   await page.getByRole('button', { name: 'Remove 1' }).click()
   await expect(row).toHaveCount(0)
   await palette(page, 'Free storage used by removed samples')
-  await expect(page.getByTestId('toast')).toContainText('Freed 0 stored file(s)')
+  // keep what undo needs
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByTestId('toast')).toContainText('Freed 0 stored files')
   await page.keyboard.press('Control+z')
   await expect(row).toBeVisible()
   await expect(row).toContainText('ready', { timeout: 30_000 })
@@ -262,7 +281,7 @@ test("tabs keep their own projects: New project in one leaves the other's data a
     await ask.getByRole('button', { name: "Don't save" }).click()
   await expect(b.getByRole('row', { name: /^Select demo_pbmc/ })).toHaveCount(0)
   await palette(b, 'Free storage used by removed samples')
-  await expect(b.getByTestId('toast')).toContainText('Freed 0 stored file(s)')
+  await expect(b.getByTestId('toast')).toContainText('Freed 0 stored files')
   expect(await fcsKeys(b)).toEqual(keysA)
 
   // A's sample still loads from the store: drop it from A's engine via remove + undo
@@ -292,7 +311,7 @@ test("tabs keep their own projects: New project in one leaves the other's data a
   // A closed: its project lives on in its autosave slot, so nothing is freed
   await a.close()
   await palette(b, 'Free storage used by removed samples')
-  await expect(b.getByTestId('toast')).toContainText('Freed 0 stored file(s)')
+  await expect(b.getByTestId('toast')).toContainText('Freed 0 stored files')
   expect((await fcsKeys(b)).length).toBeGreaterThan(keysA.length)
   expect(errors).toEqual([])
 })
@@ -375,14 +394,11 @@ test('free storage can release the bytes kept for undo, and says how much it fre
   await page.getByRole('button', { name: 'Remove 1' }).click()
   await expect(row).toHaveCount(0)
   expect((await fcsKeys(page)).length).toBeGreaterThan(0)
-  let asked = ''
-  page.once('dialog', (d) => {
-    asked = d.message()
-    void d.accept()
-  })
   await palette(page, 'Free storage used by removed samples')
-  await expect(page.getByTestId('toast')).toContainText(/Freed 1 stored file\(s\) \(\d+ (MB|kB)\)/)
-  expect(asked).toContain('kept so removed samples can come back with Undo')
+  const ask = page.getByTestId('confirm-dialog')
+  await expect(ask).toContainText('kept so removed samples can come back with Undo')
+  await ask.getByTestId('confirm-ok').click()
+  await expect(page.getByTestId('toast')).toContainText(/Freed 1 stored file \(\d+ (MB|kB)\)/)
   await expect.poll(() => fcsKeys(page)).toEqual([])
   // the removal can no longer be undone (its bytes are gone)
   await page.keyboard.press('Control+z')
@@ -411,5 +427,235 @@ test('a file over the memory budget asks first: load anyway, a subsample, or not
   await ask.getByRole('button', { name: "Don't import" }).click()
   await expect(page.getByLabel('Failed files')).toContainText('big.fcs: Not imported')
   expect(await fcsKeys(page)).toEqual([])
+  expect(errors).toEqual([])
+})
+
+const rowOf = (page: Page, name: string) =>
+  page.getByRole('row', { name: new RegExp(`^Select ${name}`) })
+
+test('a second tab never takes over a project open in another tab, and nothing is lost', async ({
+  context,
+}) => {
+  test.setTimeout(180_000)
+  const errors: string[] = []
+  const a = await context.newPage()
+  await start(a, errors)
+  await a.getByTestId('fcs-input').setInputFiles(DEMO)
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await a.waitForTimeout(1500)
+
+  // B opens while A has the last project: B starts empty and says why
+  const b = await context.newPage()
+  await start(b, errors)
+  const notice = b.getByTestId('held-notice')
+  await expect(notice).toContainText('Your last project is open in another tab')
+  await expect(rowOf(b, 'demo_pbmc')).toHaveCount(0)
+  await b.getByTestId('fcs-input').setInputFiles(FORTESSA)
+  await expect(rowOf(b, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  await b.waitForTimeout(1500)
+
+  // A keeps working, then both reload: each has its own project
+  await a.bringToFront()
+  await a.getByRole('button', { name: /Tag column/ }).click()
+  await a.getByLabel('New tag name').fill('Donor')
+  await a.keyboard.press('Enter')
+  await a.getByLabel('Donor for demo_pbmc').fill('D1')
+  await a.waitForTimeout(1500)
+  await a.reload()
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await expect(rowOf(a, 'fortessa_fcs30')).toHaveCount(0)
+  await expect(a.getByTestId('held-notice')).toHaveCount(0)
+  await b.reload()
+  await expect(rowOf(b, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  await expect(rowOf(b, 'demo_pbmc')).toHaveCount(0)
+
+  // B removes its sample and frees storage: A's stored data stays
+  const keys = (await fcsKeys(a)).length
+  await b.getByLabel('Select fortessa_fcs30').check()
+  await b.getByRole('button', { name: 'Remove 1' }).click()
+  await palette(b, 'Free storage used by removed samples')
+  // the removed file is kept for undo until confirmed
+  await b.getByTestId('confirm-ok').click()
+  await expect(b.getByTestId('toast')).toContainText('Freed')
+  expect((await fcsKeys(a)).length).toBeGreaterThan(0)
+  expect((await fcsKeys(a)).length).toBeLessThan(keys)
+  await a.reload()
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+
+  // a third tab: a copy of the last project, and the sessions in "Open recent"
+  const c = await context.newPage()
+  await start(c, errors)
+  await expect(c.getByTestId('held-notice')).toBeVisible()
+  await c.getByRole('button', { name: 'Open a copy here' }).click()
+  await expect(rowOf(c, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await expect(c.getByTestId('held-notice')).toHaveCount(0)
+  await palette(c, 'Open recent')
+  const recent = c.getByRole('dialog', { name: 'Open recent project' })
+  await expect(recent.getByRole('list', { name: 'Recoverable sessions' })).toBeVisible()
+  await expect(
+    recent.getByTestId('session-row').filter({ hasText: 'open in another tab' }),
+  ).not.toHaveCount(0)
+  await expect(
+    recent.getByTestId('session-row').filter({ hasText: 'open in this tab' }),
+  ).toHaveCount(1)
+  await expect(recent).toContainText('1 sample · saved')
+  await recent.getByRole('button', { name: 'Close' }).click()
+
+  // the copy is separate: A's project is untouched by the copy's edits
+  await c.getByLabel('Select demo_pbmc').check()
+  await c.getByRole('button', { name: 'Remove 1' }).click()
+  await c.waitForTimeout(1500)
+  await a.reload()
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await a.getByLabel('Show tag column').selectOption('Donor')
+  await expect(a.getByLabel('Donor for demo_pbmc')).toHaveValue('D1')
+  expect(errors).toEqual([])
+})
+
+test('the reverse: the second tab edits, the first reloads, and keeps its own work', async ({
+  context,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  const a = await context.newPage()
+  await start(a, errors)
+  await a.getByTestId('fcs-input').setInputFiles(DEMO)
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await a.waitForTimeout(1500)
+  const b = await context.newPage()
+  await start(b, errors)
+  await expect(b.getByTestId('held-notice')).toBeVisible()
+  await b.getByTestId('fcs-input').setInputFiles(FORTESSA)
+  await expect(rowOf(b, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  // A imports a second sample, B removes its own, A reloads first
+  await a.bringToFront()
+  await a.getByTestId('fcs-input').setInputFiles(BAD_SPILL)
+  await expect(rowOf(a, 'variable_int_example')).toBeVisible({ timeout: 30_000 })
+  await b.bringToFront()
+  await b.getByLabel('Select fortessa_fcs30').check()
+  await b.getByRole('button', { name: 'Remove 1' }).click()
+  await b.waitForTimeout(1500)
+  await a.reload()
+  await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await expect(rowOf(a, 'variable_int_example')).toContainText('ready', { timeout: 30_000 })
+  await b.reload()
+  await expect(rowOf(b, 'fortessa_fcs30')).toHaveCount(0)
+  await expect(rowOf(b, 'demo_pbmc')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+/** A small FCS file under another name (several "wells" of one plate). */
+const well = (name: string) => ({
+  name,
+  mimeType: 'application/octet-stream',
+  buffer: readFileSync(FORTESSA),
+})
+
+test('a drop that does not fit asks once for the whole batch; a subsample applies to every file', async ({
+  page,
+}) => {
+  // a tiny memory budget: two of these files fit with all their events, four only as a subsample
+  await page.addInitScript(() => localStorage.setItem('flowstate.memoryBudget', '352500000'))
+  const errors: string[] = []
+  await start(page, errors)
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([well('well_1.fcs'), well('well_2.fcs'), well('well_3.fcs'), well('well_4.fcs')])
+  const ask = page.getByTestId('memory-prompt')
+  await expect(ask).toContainText('4 files need more memory')
+  await expect(ask.getByTestId('memory-culprits')).toContainText('well_3.fcs and well_4.fcs')
+  await expect(ask.getByRole('button', { name: 'Load only the first 2' })).toBeVisible()
+  await expect(ask.getByRole('button', { name: 'Load all events anyway' })).toBeVisible()
+  const sub = ask.getByRole('button', { name: 'Subsample all 4 files' })
+  await expect(sub).toBeFocused()
+  // padding: the last button stays inside the dialog
+  const [d, btn] = await Promise.all([ask.boundingBox(), sub.boundingBox()])
+  expect(btn && d && btn.x + btn.width <= d.x + d.width - 8).toBe(true)
+  await page.keyboard.press('Enter')
+  for (const n of [1, 2, 3, 4]) {
+    const r = rowOf(page, `well_${n}`)
+    await expect(r).toContainText('ready', { timeout: 30_000 })
+    await expect(r).toContainText('5,793')
+    await expect(r.getByTestId('subsample-chip')).toHaveAttribute(
+      'title',
+      /every 2nd event .*counts are from half the events/,
+    )
+  }
+  await expect(page.getByTestId('memory-prompt')).toHaveCount(0)
+
+  // only the first ones that fit: the others are reported as skipped by choice
+  await page.getByTestId('fcs-input').setInputFiles([well('well_5.fcs'), well('well_6.fcs')])
+  await page.getByTestId('memory-prompt').getByRole('button', { name: 'Cancel import' }).click()
+  const failed = page.getByLabel('Failed files')
+  await expect(failed).toContainText('well_5.fcs: Not imported: skipped at your choice')
+  await expect(failed).not.toContainText('more memory than the browser engine has room for')
+  expect(errors).toEqual([])
+})
+
+test('re-importing a file that is already in the project offers skip, replace or keep both', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  await start(page, errors)
+  const input = page.getByTestId('fcs-input')
+  await input.setInputFiles(FORTESSA)
+  const row = rowOf(page, 'fortessa_fcs30')
+  await expect(row).toContainText('ready', { timeout: 30_000 })
+
+  await input.setInputFiles(FORTESSA)
+  const ask = page.getByTestId('duplicate-prompt')
+  await expect(ask).toContainText('fortessa_fcs30.fcs is already in the project')
+  await expect(ask.getByRole('button', { name: 'Skip it' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('Failed files')).toContainText(
+    'fortessa_fcs30.fcs: Not imported: already in the project (skipped at your choice)',
+  )
+  await expect(row).toHaveCount(1)
+
+  await input.setInputFiles(FORTESSA)
+  await ask.getByRole('button', { name: 'Replace' }).click()
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('ready', { timeout: 30_000 })
+  await expect(page.getByTestId('import-report')).toContainText('Imported 1 file')
+
+  await input.setInputFiles(FORTESSA)
+  await ask.getByRole('button', { name: 'Keep both' }).click()
+  await expect(row).toHaveCount(2, { timeout: 30_000 })
+  expect(errors).toEqual([])
+})
+
+test('a reload during an import reports the files that were not imported', async ({ page }) => {
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles(FORTESSA)
+  await expect(rowOf(page, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  // what an import cut off by a reload leaves behind: its queue, one file of which got in
+  const id = 'missing-id'
+  await page.evaluate(
+    (missing) =>
+      sessionStorage.setItem(
+        'flowstate.importQueue',
+        JSON.stringify([
+          { name: 'panel_donor2.fcs', id: missing },
+          { name: 'panel_donor3.fcs', id: `${missing}-3` },
+        ]),
+      ),
+    id,
+  )
+  await page.reload()
+  const report = page.getByTestId('import-interrupted')
+  await expect(report).toHaveText(
+    'Import interrupted: panel_donor2.fcs and panel_donor3.fcs were not imported',
+    { timeout: 30_000 },
+  )
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Retry…' }).click()
+  await (await chooser).setFiles(FORTESSA)
+  await expect(page.getByTestId('duplicate-prompt')).toBeVisible({ timeout: 30_000 })
+  await page.keyboard.press('Escape')
+  // a later reload does not report it again
+  await page.reload()
+  await expect(rowOf(page, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  await expect(page.getByTestId('import-interrupted')).toHaveCount(0)
   expect(errors).toEqual([])
 })

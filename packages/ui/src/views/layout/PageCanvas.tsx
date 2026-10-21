@@ -43,7 +43,7 @@ import {
   snapMove,
   snapResize,
 } from './geometry'
-import { plotItemFor } from './items'
+import { plotItemFor, plotTileSize } from './items'
 import { useItemSvg } from './useRender'
 
 export const POP_DRAG_MIME = 'application/x-flowstate-population'
@@ -148,6 +148,18 @@ export function PageCanvas({
     setItems(l, items, token)
   }, [])
 
+  /**
+   * Canvas gestures take keyboard focus: a focused inspector field commits (on blur) before the
+   * selection changes, and Delete, Ctrl+C/V/X/D/Z then act on the items, not on a page thumbnail
+   * or a text field.
+   */
+  const takeFocus = () => {
+    const a = document.activeElement
+    if (a instanceof HTMLElement && a !== document.body) a.blur()
+    const scroller = surface.current?.closest<HTMLElement>('[data-testid="layout-scroll"]')
+    scroller?.focus({ preventScroll: true })
+  }
+
   /** Start a move (of the selection) or a resize (of one item, or of the whole selection). */
   const begin = (
     e: RPointerEvent,
@@ -157,6 +169,7 @@ export function PageCanvas({
   ) => {
     if (e.button !== 0) return
     e.stopPropagation()
+    takeFocus()
     let sel = selection
     if (mode === 'move' && item) {
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -251,6 +264,7 @@ export function PageCanvas({
   /** Rubber-band selection on empty page; Ctrl/Cmd/Shift adds to the current selection. */
   const beginMarquee = (e: RPointerEvent) => {
     if (e.button !== 0) return
+    takeFocus()
     const rect = e.currentTarget.getBoundingClientRect()
     const add = e.ctrlKey || e.metaKey || e.shiftKey
     const base = add ? selection : []
@@ -303,7 +317,10 @@ export function PageCanvas({
     const y = Math.max(0, (e.clientY - rect.top) / zoom - 20)
     const { pop } = JSON.parse(raw) as { pop: string | null }
     const doc = useWorkspace.getState().doc
-    const item = plotItemFor(doc, sample, pop, { x, y })
+    const item = {
+      ...plotItemFor(doc, sample, pop, { x, y }),
+      ...plotTileSize(pageDims(layout.page), layout.items),
+    }
     setItems(layout, [...layout.items, item])
     setSelection([item.id])
   }

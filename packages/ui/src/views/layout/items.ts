@@ -15,16 +15,30 @@ import {
   newId,
   newLayout,
   type PlotView,
+  pageDims,
   type SampleDoc,
   sheetSample,
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
 import { textHeight } from '../../export/tile'
-import { resolveView } from '../gating/lib'
+import { isIdDim, resolveView } from '../gating/lib'
 import { OKABE } from './palette'
 
 export const DEFAULT_TILE = { w: 220, h: 200 }
+
+/**
+ * Size of a plot added to a page: the first plot or overlay on a page is a figure in its own
+ * right (about 40% of the page width, fitting the page below a heading); later ones are tiles.
+ */
+export function plotTileSize(
+  page: { width: number; height: number },
+  items: readonly LayoutItem[],
+): { w: number; h: number } {
+  if (items.some((i) => i.kind === 'plot' || i.kind === 'overlay')) return { ...DEFAULT_TILE }
+  const w = Math.round(page.width * 0.4)
+  return { w, h: Math.max(DEFAULT_TILE.h, Math.min(Math.round(w * 0.92), page.height - 120)) }
+}
 
 export function dimFor(doc: WorkspaceDoc, sampleId: string, p: ParamInfo | undefined): Dim {
   return {
@@ -37,9 +51,10 @@ export function dimFor(doc: WorkspaceDoc, sampleId: string, p: ParamInfo | undef
  * A leaf population (no gates below it, no saved view) is shown on the axes it was gated on: there
  * is nothing below it to suggest other axes.
  */
-function leafView(group: GroupDoc, population: string | null): PlotView | null {
+function leafView(sample: SampleDoc, group: GroupDoc, population: string | null): PlotView | null {
   const gate = population ? group.gates[population] : undefined
   if (!gate || group.views[population as string] || gate.shape.kind === 'boolean') return null
+  if (gate.dims.some((d) => isIdDim(sample, d))) return null
   if (Object.values(group.gates).some((g) => g.parent === population)) return null
   const [x, y] = gate.dims as [Dim | undefined, Dim | undefined]
   if (!x) return null
@@ -57,7 +72,7 @@ export function plotItemFor(
 ): LayoutPlotItem {
   const group = doc.groups[sample.groupId]
   const view =
-    (group && leafView(group, population)) ||
+    (group && leafView(sample, group, population)) ||
     resolveView(
       doc,
       sample,
@@ -244,7 +259,10 @@ export function layoutFromPlot(
   if (first)
     first.items = [
       { ...textItem({ x: 36, y: 24 }, '{sample}'), w: 400 },
-      plotItemFor(doc, sample, population, { x: 36, y: 64 }),
+      {
+        ...plotItemFor(doc, sample, population, { x: 36, y: 64 }),
+        ...plotTileSize(pageDims(l.page), []),
+      },
     ]
   return l
 }

@@ -3,7 +3,13 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Modal } from '../../design-system/components'
-import { deleteRun, runAnalysis, runDependents, useSteps } from '../../runtime/steps'
+import {
+  deleteRun,
+  rerunAnalysis,
+  runDependents,
+  stepDuration,
+  useSteps,
+} from '../../runtime/steps'
 import { toastAtom } from '../../shell/atoms'
 import { runSelectedAtom, runTimingsAtom } from './atoms'
 import {
@@ -58,12 +64,15 @@ export function History({ runs }: { runs: Run[] }) {
     const spec = specFromStep(run.step)
     const started = Date.now()
     try {
-      deleteRun(run.step.id)
-      const id = await runAnalysis(spec)
+      const id = await rerunAnalysis(run.step.id, spec, (sid) => {
+        if (selected === run.step.id) setSelected(sid)
+      })
       setTimings((t) => ({ ...t, [id]: Date.now() - started }))
       setSelected(id)
     } catch (e) {
-      setError(engineMessage(e instanceof Error ? e.message : String(e)))
+      const msg = engineMessage(e instanceof Error ? e.message : String(e))
+      const back = !!useWorkspace.getState().doc.steps[run.step.id]
+      setError(back ? `Re-run of ${run.step.name} stopped: ${msg} The previous run was kept.` : msg)
     } finally {
       setBusy(null)
     }
@@ -154,11 +163,14 @@ export function History({ runs }: { runs: Run[] }) {
                       const res = results[r.step.id]
                       if (r.status === 'running' || r.status === 'pending')
                         return <RunProgress stepId={r.step.id} name={r.step.name} compact />
+                      const ms = timings[r.step.id] ?? stepDuration(r.step)
                       if (res?.kind === 'analysis' && res.cached)
                         return (
-                          <span title="Restored from the saved result; not recomputed">saved</span>
+                          <span title="Restored from the saved result; not recomputed">
+                            {ms === undefined ? 'saved' : formatDuration(ms)}
+                          </span>
                         )
-                      return formatDuration(timings[r.step.id])
+                      return formatDuration(ms)
                     })()}
                   </td>
                   <td className="fs-an-actions">
@@ -230,6 +242,7 @@ function ConfirmDelete({
   const doc = useWorkspace((s) => s.doc)
   const dep = runDependents(doc, run.step.id)
   const n = dep.gates.length + dep.nested
+  const all = [...dep.gates, ...dep.nestedGates]
   return (
     <Modal
       title={rerun ? `Re-run “${run.step.name}”?` : `Delete “${run.step.name}”?`}
@@ -238,8 +251,9 @@ function ConfirmDelete({
       <div className="fs-modal-body" data-testid="run-delete-confirm">
         {rerun && (
           <p>
-            Re-running replaces the run. Its clusters can come out differently, so gates made from
-            it are deleted.
+            Re-running replaces the run. With the same settings and seed it gives the same clusters,
+            so its gates are kept; gates of clusters or parameters that no longer exist afterwards
+            are deleted.
           </p>
         )}
         {dep.columns.length > 0 && (
@@ -255,21 +269,25 @@ function ConfirmDelete({
         {n > 0 && (
           <>
             <p>
-              {`${n} gate${n === 1 ? '' : 's'} deleted`}
+              {`${n} gate${n === 1 ? '' : 's'} ${rerun ? 'depend on it' : 'deleted'}`}
               {dep.nested > 0
                 ? ` (including ${dep.nested} sub-gate${dep.nested === 1 ? '' : 's'})`
                 : ''}
               :
             </p>
             <ul className="fs-an-deplist">
-              {dep.gates.slice(0, 12).map((g) => (
+              {all.slice(0, 12).map((g) => (
                 <li key={g.id}>{g.path}</li>
               ))}
-              {dep.gates.length > 12 && <li>and {dep.gates.length - 12} more</li>}
+              {all.length > 12 && <li>and {all.length - 12} more</li>}
             </ul>
           </>
         )}
-        <p className="fs-hint">Undo brings the run and its gates back together.</p>
+        <p className="fs-hint">
+          {rerun
+            ? 'One undo brings back the previous run and all its gates.'
+            : 'One undo brings the run and its gates back together.'}
+        </p>
       </div>
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />

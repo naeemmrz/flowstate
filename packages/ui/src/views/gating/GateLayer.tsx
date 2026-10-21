@@ -37,10 +37,13 @@ import { type GateTool, labelOffsetsAtom } from './atoms'
 import {
   clampBodyDrag,
   clampToView,
+  closeSides,
   fmtPct,
   intoViewOffset,
   NAME_MAX,
+  openAtEdges,
   outsideView,
+  sidesOfHit,
   viewIncluding,
 } from './lib'
 
@@ -56,6 +59,8 @@ interface GateHandle {
   /** Scale-space position of the handle (null: the ellipse rotation handle, which follows the pointer). */
   val: Pt | null
   round: boolean
+  /** Handle of an open (infinite) side, sitting on the plot frame. */
+  open?: boolean
 }
 
 const sameHit = (a: Hit, b: Hit) => JSON.stringify(a) === JSON.stringify(b)
@@ -259,8 +264,8 @@ export function GateLayer(props: GateLayerProps) {
           (pin([L, T])[1] + pin([R, B])[1]) / 2,
         ]
         const out: GateHandle[] = []
-        const add = (key: string, hit: Hit, at: Pt, val: Pt, ok: boolean) => {
-          if (ok) out.push({ key, hit, at, val, round: false })
+        const add = (key: string, hit: Hit, at: Pt, val: Pt, ok: boolean, open = false) => {
+          if (ok) out.push({ key, hit, at, val, round: open, ...(open ? { open } : {}) })
         }
         const { open } = r
         add('ul', { part: 'corner', which: 'ul' }, [L, T], [r.x0, r.y1], !open.w && !open.n)
@@ -271,20 +276,28 @@ export function GateLayer(props: GateLayerProps) {
         add('e', { part: 'side', which: 'e' }, [R, cy], [r.x1, m.vy(cy)], !open.e)
         add('s', { part: 'side', which: 's' }, [cx, B], [m.vx(cx), r.y0], !open.s)
         add('w', { part: 'side', which: 'w' }, [L, cy], [r.x0, m.vy(cy)], !open.w)
+        // Open sides keep a handle on the frame: dragging it in gives the side a value again.
+        add('on', { part: 'side', which: 'n' }, [cx, T], [m.vx(cx), r.y1], open.n, true)
+        add('oe', { part: 'side', which: 'e' }, [R, cy], [r.x1, m.vy(cy)], open.e, true)
+        add('os', { part: 'side', which: 's' }, [cx, B], [m.vx(cx), r.y0], open.s, true)
+        add('ow', { part: 'side', which: 'w' }, [L, cy], [r.x0, m.vy(cy)], open.w, true)
         return out
       }
       case 'range': {
         const mid = box.y + box.h / 2
         return (['lo', 'hi'] as const).flatMap((which, i) => {
-          const v = s.x[i]
-          if (v === null || v === undefined) return []
+          const raw = s.x[i]
+          const open = raw === null || raw === undefined
+          const [lo, hi] = m.xr[0] <= m.xr[1] ? m.xr : [m.xr[1], m.xr[0]]
+          const v = open ? (i === 0 ? lo : hi) : raw
           return [
             {
               key: which,
               hit: { part: 'bound', which },
               at: [m.px(v), mid],
               val: [v, m.vy(mid)],
-              round: false,
+              round: open,
+              ...(open ? { open } : {}),
             },
           ]
         })
@@ -326,7 +339,8 @@ export function GateLayer(props: GateLayerProps) {
     if (!g) return null
     for (const h of handlesOf(g)) {
       const q = pin(h.at)
-      if (isPinned(h.at, q) && Math.hypot(px - q[0], py - q[1]) <= PIN_TOL) return { gate: g, h }
+      if ((h.open || isPinned(h.at, q)) && Math.hypot(px - q[0], py - q[1]) <= PIN_TOL)
+        return { gate: g, h }
     }
     return null
   }
@@ -359,7 +373,7 @@ export function GateLayer(props: GateLayerProps) {
           kind: 'move',
           gateId: gate.id,
           hit: h.hit,
-          start: gate.shape,
+          start: closeSides(gate.shape, m, sidesOfHit(h.hit)),
           from: h.val ?? val,
           anchor: h.val,
           key: `gate-${gate.id}-${Date.now()}`,
@@ -409,6 +423,7 @@ export function GateLayer(props: GateLayerProps) {
         }
       }
       target.setPointerCapture(e.pointerId)
+      start = closeSides(start, m, sidesOfHit(h))
       gesture.current = { kind: 'move', gateId: gate.id, hit: h, start, from: val, anchor, key }
       return
     }
@@ -478,7 +493,9 @@ export function GateLayer(props: GateLayerProps) {
         const c = clampToView([val[0] + off[0], val[1] + off[1]], m.xr, m.yr)
         to = [c[0] - off[0], c[1] - off[1]]
       }
-      schedule([{ id: g.gateId, shape: dragShape(g.start, g.hit, g.from, to) }], g.key)
+      // A side dragged onto the frame opens; dragged back in it gets a value again.
+      const moved = dragShape(g.start, g.hit, g.from, to)
+      schedule([{ id: g.gateId, shape: openAtEdges(moved, m, sidesOfHit(g.hit)) }], g.key)
     } else if (g.kind === 'quad') {
       const c = clampToView(
         [g.start.x + val[0] - g.from[0], g.start.y + val[1] - g.from[1]],
@@ -530,7 +547,8 @@ export function GateLayer(props: GateLayerProps) {
           : g.tool === 'ellipse'
             ? ellipseFromDrag(g.p0, p1)
             : rangeFromDrag(g.p0, p1)
-      props.onCreate(shape, e.shiftKey)
+      // Drawn to (or past) the frame: that side is open-ended.
+      props.onCreate(openAtEdges(shape, m, ['w', 'e', 's', 'n']), e.shiftKey)
     }
   }
 
@@ -998,8 +1016,11 @@ export function GateLayer(props: GateLayerProps) {
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
               e.stopPropagation()
-              if (e.key === 'Enter') props.onRename(renamingGate.id, e.currentTarget.value)
-              if (e.key === 'Escape') props.onRename(renamingGate.id, null)
+              if (e.key === 'Enter' || e.key === 'Escape') {
+                props.onRename(renamingGate.id, e.key === 'Enter' ? e.currentTarget.value : null)
+                // Back to the plot, where the arrow keys move the gate just named.
+                rectRef.current?.focus({ preventScroll: true })
+              }
               if (e.key === 'Tab' && renamingGate.quadId) {
                 // Quadrants are named one after another.
                 e.preventDefault()

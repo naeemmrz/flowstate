@@ -2,8 +2,10 @@ import type { GateDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import { fittedRange } from '../gating/lib'
 import {
+  addMerge,
   analysisTransform,
   buildSpec,
+  cellText,
   cleanOptions,
   clusterGates,
   defaultOptions,
@@ -17,6 +19,7 @@ import {
   hac,
   heatMatrix,
   heatValueToT,
+  memLabel,
   minmaxColumns,
   niceTicks,
   parseSeed,
@@ -24,6 +27,7 @@ import {
   progressStage,
   rdbu,
   seedError,
+  similarPairs,
   simplifyPath,
   tinyClusters,
   uniqueName,
@@ -69,7 +73,7 @@ describe('request building', () => {
     expect(validateForm(form())).toEqual([])
     expect(validateForm(form({ inputs: [] }))).toContain('Choose at least one sample.')
     expect(validateForm(form({ params: [] })).length).toBeGreaterThan(0)
-    expect(validateForm(form({ maxEvents: 5 }))).toContain('Events: At least 100 events.')
+    expect(validateForm(form({ maxEvents: 5 }))).toContain('Events in total: At least 100 events.')
     expect(
       validateForm(form({ kind: 'kmeans', options: defaultOptions('kmeans'), maxEvents: -100 }))[0],
     ).toBe('Events per sample: Enter a positive whole number.')
@@ -307,6 +311,8 @@ describe('beta round 2 fixes', () => {
     expect(progressStage('tsne', 0.05)).toBe('Affinities')
     expect(progressStage('tsne', 0.5)).toBe('Iterations')
     expect(progressStage('flowsom', 1)).toBe('Finishing…')
+    expect(progressStage('flowsom', 0.96)).toBe('Labelling all events')
+    expect(progressStage('kmeans', 0.99)).toBe('Cluster medians and MEM')
     expect(progressStage('umap', 0.05)).toBe('Finding neighbours')
     expect(progressStage('umap', 0.5)).toBe('Epochs')
   })
@@ -356,5 +362,30 @@ describe('beta round 2 fixes', () => {
     const r = fittedRange(sample, { param: 'UMAP 1_1', transform: { type: 'linear' } })
     expect(r?.[0]).toBeCloseTo(-13.35)
     expect(r?.[1]).toBeCloseTo(16.35)
+  })
+
+  it('writes cytoMEM-style labels and cell values', () => {
+    const markers = ['BUV395-A · CD3', 'CD4', 'BV421-A · CD8', 'CD19']
+    expect(memLabel([9.6, -6.7, 8.2, 1.4], markers)).toBe('▲ CD3+10 CD8+8 CD19+1 ▼ CD4-7')
+    expect(memLabel([9.6, -6.7, 8.2, 1.4], markers, 2)).toBe('▲ CD3+10 CD8+8 ▼ CD4-7')
+    expect(memLabel([0.4, -1.2, 0, 0], markers)).toBe('▲ None ▼ CD4-1')
+    expect(memLabel([0.4, 0.2, 0, 0], markers)).toBe('▲ None ▼ None')
+    expect(cellText(7.6, 'mem')).toBe('+8')
+    expect(cellText(-0.04, 'zscore')).toBe('-0.0')
+    expect(cellText(0.456, 'minmax')).toBe('.46')
+  })
+
+  it('joins overlapping merge groups and finds near-identical clusters', () => {
+    expect(addMerge([], [4, 2])).toEqual([[2, 4]])
+    expect(addMerge([[2, 4]], [4, 7])).toEqual([[2, 4, 7]])
+    expect(addMerge([[2, 4]], [5, 6])).toEqual([
+      [2, 4],
+      [5, 6],
+    ])
+    expect(addMerge([], [3])).toEqual([])
+    // clusters 1 and 3 differ only a little in the first marker; 2 and 4 are far from everything
+    const med = [5, 0, 0, 0, 8, 8, 4.2, 0, 0, 0, 9, -6, 0, 8, 0]
+    expect(similarPairs(med, 5, 3, [10, 10, 10, 10, 10])).toEqual([[1, 3]])
+    expect(similarPairs(med, 5, 3, [10, 10, 0, 10, 10])).toEqual([])
   })
 })

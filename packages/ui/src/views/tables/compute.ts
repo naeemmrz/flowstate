@@ -238,8 +238,10 @@ const isPercent = (stat: TableColumn['stat']) =>
 
 /**
  * A statistic as text, shared by the grid, the file exports and layout tables. Counts are whole
- * numbers; other values use `decimals` fixed places, or automatically 4 significant digits
- * (values of 1000 and more are rounded to whole numbers). Missing values are ''.
+ * numbers; other values use `decimals` fixed places, or automatically: percentages (and CVs) 2
+ * decimals so a column lines up (71.52, 0.07, 27.30; a non-zero value under 0.005 keeps 2
+ * significant digits rather than showing 0.00), anything else 4 significant digits (values of
+ * 1000 and more rounded to whole numbers). Missing values are ''.
  */
 export function formatStat(
   value: number | null | undefined,
@@ -251,6 +253,11 @@ export function formatStat(
   let s: string
   if (decimals !== null && decimals !== undefined)
     s = value.toFixed(Math.max(0, Math.min(6, Math.round(decimals))))
+  else if (isPercent(stat))
+    s =
+      value !== 0 && Math.abs(value) < 0.005
+        ? String(Number(value.toPrecision(2)))
+        : value.toFixed(2)
   else if (Math.abs(value) >= 1000) s = String(Math.round(value))
   else s = String(Number(value.toPrecision(4)))
   return Number(s) === 0 ? s.replace(/^-/, '') : s
@@ -267,6 +274,31 @@ export function formatCell(c: TableColumn, v: number | null, decimals?: number |
 export interface TableRow {
   sample: SampleDoc
   cells: (number | string | null)[]
+  /** Per cell: names of the gates on its population's path tailored for this sample. */
+  tailored?: string[][]
+}
+
+/** Per sample: the gates it has its own (tailored) version of (`GroupDoc.tailored`). */
+export type TailoredGates = Record<string, Record<string, unknown>>
+
+/**
+ * Names of the gates on the path to a column's population (the population and its ancestors)
+ * that the sample has its own version of, root first.
+ */
+export function tailoredOnPath(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  mine: Record<string, unknown> | undefined,
+): string[] {
+  if (!mine || isMetaColumn(c) || c.population === null) return []
+  const out: string[] = []
+  for (let id: string | null = c.population, k = 0; id && k < 256; k++) {
+    const g: GateDoc | undefined = gates[id]
+    if (!g) break
+    if (mine[id]) out.unshift(g.name)
+    id = g.parent
+  }
+  return out
 }
 
 export function buildRows(
@@ -274,13 +306,57 @@ export function buildRows(
   samples: SampleDoc[],
   stats: Record<string, SampleStats | undefined>,
   gates: Record<string, GateDoc>,
+  tailored: TailoredGates = {},
 ): TableRow[] {
   return samples.map((s) => ({
     sample: s,
     cells: table.columns.map((c) =>
       isMetaColumn(c) ? metaValue(c, s) : cellValue(c, stats[s.id], gates),
     ),
+    tailored: table.columns.map((c) => tailoredOnPath(c, gates, tailored[s.id])),
   }))
+}
+
+/**
+ * Footnote lines naming each sample's tailored gates used by the given columns (none when no
+ * value comes from a tailored gate).
+ */
+export function tailoredNotes(rows: TableRow[], cols: number[], o: ExportOptions = {}): string[] {
+  const mark = o.ascii ? '*' : '†'
+  const out: string[] = []
+  for (const r of rows) {
+    const names = new Set(cols.flatMap((i) => r.tailored?.[i] ?? []))
+    if (names.size > 0)
+      out.push(textOf(`${mark} Gate tailored for ${r.sample.name}: ${[...names].join(', ')}`, o))
+  }
+  return out
+}
+
+/** "2nd", "3rd", "11th" … */
+const nth = (n: number) => {
+  const t = n % 100
+  const u = n % 10
+  return `${n}${t >= 11 && t <= 13 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'}`
+}
+
+/** Mark of a subsampled sample (counts from part of its events). */
+export const subsampleMark = (o: ExportOptions = {}) => (o.ascii ? '#' : '‡')
+
+/** What a subsample means for its numbers, e.g. "every 2nd event: counts are from half the events". */
+export const subsampleText = (every: number) =>
+  `every ${nth(every)} event: counts are from ${every === 2 ? 'half' : `1/${every} of`} the events`
+
+/**
+ * Footnote lines naming each sample loaded as a subsample (`SampleDoc.every`): its counts come
+ * from part of the file's events, so they are not comparable with fully loaded samples.
+ */
+export function subsampleNotes(rows: TableRow[], o: ExportOptions = {}): string[] {
+  const mark = subsampleMark(o)
+  return rows.flatMap((r) =>
+    r.sample.every && r.sample.every > 1
+      ? [textOf(`${mark} Subsample for ${r.sample.name}: ${subsampleText(r.sample.every)}`, o)]
+      : [],
+  )
 }
 
 export function sortRows(rows: TableRow[], col: number | null, dir: 'asc' | 'desc'): TableRow[] {
@@ -335,7 +411,8 @@ export function serializeTable(
       return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
     }),
   ])
-  return lines([header, ...body], sep)
+  const notes = [...tailoredNotes(rows, [...table.columns.keys()], o), ...subsampleNotes(rows, o)]
+  return lines([header, ...body, ...(notes.length ? [[], ...notes.map((n) => [n])] : [])], sep)
 }
 
 /**
@@ -350,8 +427,20 @@ export function serializeLong(
   o: ExportOptions = exportOptions(table),
 ): string {
   const out: (string | number | null)[][] = [
-    ['sample', 'population', 'population_name', 'statistic', 'parameter', 'label', 'value'],
+    [
+      'sample',
+      'population',
+      'population_name',
+      'statistic',
+      'parameter',
+      'label',
+      'value',
+      'tailored',
+      // only when a sample is a subsample: keep every n-th event
+      ...(rows.some((r) => r.sample.every) ? ['subsample_every'] : []),
+    ],
   ]
+  const sub = rows.some((r) => r.sample.every)
   for (const r of rows)
     for (const [i, c] of table.columns.entries()) {
       const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
@@ -365,6 +454,7 @@ export function serializeLong(
             p.slice(p.indexOf(':') + 1),
             c.label,
             v ?? '',
+            '',
           ]
         : [
             r.sample.name,
@@ -374,7 +464,9 @@ export function serializeLong(
             c.param ? (pl[c.param] ?? c.param) : '',
             c.label,
             v,
+            (r.tailored?.[i] ?? []).join('; '),
           ]
+      if (sub) row.push(r.sample.every ? String(r.sample.every) : '')
       out.push(row.map((x) => (typeof x === 'string' ? textOf(x, o) : x)))
     }
   return lines(out, ',')
@@ -405,7 +497,7 @@ export function serializePrism(
   }
   return [...groups].map(([statistic, cols]) => {
     const out: (string | number | null)[][] = [
-      ['Sample', ...rows.map((r) => textOf(r.sample.name, o))],
+      ['Population', ...rows.map((r) => textOf(r.sample.name, o))],
     ]
     for (const i of cols) {
       const c = table.columns[i] as TableColumn
@@ -417,6 +509,8 @@ export function serializePrism(
         : populationText(c, gates, !!o.headerPaths)
       out.push([textOf(name, o), ...rows.map((r) => fileNumber(c, r.cells[i] ?? null, o.decimals))])
     }
+    const notes = [...tailoredNotes(rows, cols, o), ...subsampleNotes(rows, o)]
+    if (notes.length) out.push([], ...notes.map((n) => [n]))
     return { statistic: textOf(statistic, o), csv: lines(out, ',') }
   })
 }

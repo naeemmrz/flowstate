@@ -1,69 +1,166 @@
-import { useEffect, useRef, useState } from 'react'
-import { type MemoryCheck, type MemoryChoice, registerMemoryPrompt } from '../../runtime'
+import { useEffect, useState } from 'react'
+import { Modal } from '../../design-system/components'
+import {
+  type DuplicateCheck,
+  type DuplicateChoice,
+  type MemoryCheck,
+  type MemoryChoice,
+  registerDuplicatePrompt,
+  registerMemoryPrompt,
+} from '../../runtime'
 import { ordinal } from './samples'
 
 const GB = (n: number) => `${(n / 1e9).toFixed(1)} GB`
 
-/** Asks before a file whose estimated memory would exceed what the browser engine can hold. */
+/** "a, b and c" (at most `max` names, then "and n more"). */
+export function nameList(names: string[], max = 4): string {
+  const shown = names.slice(0, max)
+  const more = names.length - shown.length
+  if (more > 0) return `${shown.join(', ')} and ${more} more`
+  return shown.length > 1
+    ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+    : (shown[0] ?? '')
+}
+
+/**
+ * One question per import whose files would not fit in the browser engine's memory: load all
+ * the same, subsample every file alike, load only the first ones that fit, or none.
+ */
 export function MemoryPrompt() {
   const [ask, setAsk] = useState<{ c: MemoryCheck; resolve: (v: MemoryChoice) => void } | null>(
     null,
   )
-  const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => registerMemoryPrompt((c) => new Promise((resolve) => setAsk({ c, resolve }))), [])
-  useEffect(() => {
-    const d = ref.current
-    if (ask && d && !d.open) d.showModal()
-  }, [ask])
   if (!ask) return null
   const { c } = ask
   const done = (v: MemoryChoice) => {
     ask.resolve(v)
     setAsk(null)
   }
-  const kept = Math.ceil(c.events / c.every)
+  const single = c.files.length === 1
+  const one = c.files[0]
+  const events = c.files.reduce((n, f) => n + f.events, 0)
+  const kept = c.every ? c.files.reduce((n, f) => n + Math.ceil(f.events / (c.every ?? 1)), 0) : 0
+  const title =
+    single && one
+      ? `${one.name} is very large`
+      : `${c.files.length} files need more memory than the browser engine has`
   return (
-    <dialog
-      ref={ref}
-      className="fs-modal"
-      aria-labelledby="fs-mem-title"
-      data-testid="memory-prompt"
-      onCancel={(e) => {
-        e.preventDefault()
-        done('skip')
-      }}
+    <Modal
+      title={title}
+      onClose={() => done('skip')}
+      testId="memory-prompt"
+      className="fsx-mem-prompt"
+      wide={!single}
     >
-      <h2 id="fs-mem-title" className="fs-modal-title">
-        {c.name} is very large
-      </h2>
       <p className="fs-modal-body">
-        {c.events.toLocaleString()} events × {c.params} parameters need about {GB(c.estimate)} of
-        memory
-        {c.loaded > 0 ? `, on top of ${GB(c.loaded)} for the samples already loaded` : ''}. The
-        browser engine can use about {GB(c.budget)}; beyond that the tab may slow down or crash.
+        {single && one
+          ? `${one.events.toLocaleString()} events × ${one.params} parameters`
+          : `${events.toLocaleString()} events in ${c.files.length} files`}{' '}
+        need about {GB(c.estimate)} of memory at the peak of loading
+        {c.loaded > 0 ? ` (${GB(c.loaded)} is in use already)` : ''}. The browser engine can use
+        about {GB(c.budget)}; beyond that the tab may slow down or crash.
+        {!single && c.culprits.length > 0 && (
+          <>
+            {' '}
+            It does not fit because of{' '}
+            <strong data-testid="memory-culprits">{nameList(c.culprits)}</strong>.
+          </>
+        )}
+        {!c.canLoadAll && ' All events cannot be loaded here at all.'}
       </p>
-      <p className="fs-modal-body">
-        A subsample keeps every {ordinal(c.every)} event ({kept.toLocaleString()} events), spread
-        evenly over the acquisition. The full file is still stored with the project.
-      </p>
-      <div className="fs-modal-actions">
+      {c.every && (
+        <p className="fs-modal-body">
+          A subsample keeps every {ordinal(c.every)} event of {single ? 'the file' : 'every file'} (
+          {kept.toLocaleString()} events), spread evenly over the acquisition
+          {single ? '' : ', so the files stay comparable'}. Counts then come from those events only.
+          The full files are still stored with the project.
+        </p>
+      )}
+      <div className="fs-modal-actions fsx-mem-actions">
         <button type="button" className="fsx-btn" onClick={() => done('skip')}>
-          Don't import
+          {single ? "Don't import" : 'Cancel import'}
         </button>
         <span className="fsx-spacer" />
-        <button type="button" className="fsx-btn" onClick={() => done('load')}>
-          Load all events anyway
+        {c.canLoadAll && (
+          <button
+            type="button"
+            className="fsx-btn"
+            data-autofocus={c.every ? undefined : true}
+            onClick={() => done('load')}
+          >
+            Load all events anyway
+          </button>
+        )}
+        {!single && c.fitFirst > 0 && (
+          <button type="button" className="fsx-btn" onClick={() => done('first')}>
+            Load only the first {c.fitFirst}
+          </button>
+        )}
+        {c.every && (
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-primary"
+            data-autofocus
+            onClick={() => done('subsample')}
+          >
+            {single ? 'Load a subsample' : `Subsample all ${c.files.length} files`}
+          </button>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+/** Files of an import that are already in the project: skip them (default), replace or keep both. */
+export function DuplicatePrompt() {
+  const [ask, setAsk] = useState<{
+    c: DuplicateCheck
+    resolve: (v: DuplicateChoice) => void
+  } | null>(null)
+  useEffect(
+    () => registerDuplicatePrompt((c) => new Promise((resolve) => setAsk({ c, resolve }))),
+    [],
+  )
+  if (!ask) return null
+  const { names } = ask.c
+  const done = (v: DuplicateChoice) => {
+    ask.resolve(v)
+    setAsk(null)
+  }
+  const n = names.length
+  return (
+    <Modal
+      title={
+        n === 1 ? `${names[0]} is already in the project` : `${n} files are already in the project`
+      }
+      onClose={() => done('skip')}
+      testId="duplicate-prompt"
+      className="fsx-mem-prompt"
+    >
+      <p className="fs-modal-body">
+        {n === 1 ? 'A sample' : 'Samples'} with the same name and event count exist
+        {n === 1 ? 's' : ''} already{n > 1 ? `: ${nameList(names)}` : ''}. Replace keeps{' '}
+        {n === 1 ? 'its' : 'their'} gates, group and tags and loads the data from the new file
+        {n === 1 ? '' : 's'}.
+      </p>
+      <div className="fs-modal-actions fsx-mem-actions">
+        <button type="button" className="fsx-btn" onClick={() => done('keep')}>
+          Keep both
+        </button>
+        <span className="fsx-spacer" />
+        <button type="button" className="fsx-btn" onClick={() => done('replace')}>
+          Replace
         </button>
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          // biome-ignore lint/a11y/noAutofocus: default action of a modal question
-          autoFocus
-          onClick={() => done('subsample')}
+          data-autofocus
+          onClick={() => done('skip')}
         >
-          Load a subsample
+          Skip {n === 1 ? 'it' : 'them'}
         </button>
       </div>
-    </dialog>
+    </Modal>
   )
 }

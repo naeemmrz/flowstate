@@ -5,7 +5,10 @@ import {
   type FormState,
   middleEllipsis,
   optionErrors,
+  optionWarnings,
+  progressPercent,
   remainingSeconds,
+  smoothEta,
   validateForm,
 } from './lib'
 
@@ -53,8 +56,15 @@ describe('option validation', () => {
     ).toBeTruthy()
     expect(optionErrors('phenograph', { k: 200, resolution: -1 }, 150, 10)).toMatchObject({
       k: expect.stringMatching(/At most 149/),
-      resolution: expect.stringMatching(/greater than 0/),
+      resolution: expect.stringMatching(/at least 0.05/),
     })
+    expect(optionErrors('phenograph', { k: 30, resolution: 100 }, 1000, 5).resolution).toMatch(
+      /at most 10/,
+    )
+    expect(optionErrors('phenograph', { k: 30, resolution: 1e-9 }, 1000, 5).resolution).toBeTruthy()
+    expect(optionWarnings('phenograph', { resolution: 7 }).resolution).toMatch(/Very high/)
+    expect(optionWarnings('phenograph', { resolution: 0.07 }).resolution).toMatch(/Very low/)
+    expect(optionWarnings('phenograph', { resolution: 1 })).toEqual({})
     expect(optionErrors('pca', { components: 9 }, 1000, 5).components).toMatch(/At most 5/)
     expect(optionErrors('kmeans', { k: 2.5 }, 1000, 5).k).toMatch(/whole number/)
     expect(optionErrors('kmeans', { k: undefined }, 1000, 5).k).toMatch(/required/)
@@ -67,6 +77,9 @@ describe('option validation', () => {
       /already used/,
     )
     expect(validateForm(form(), { n: 20_000, takenNames: ['other'] })).toEqual([])
+    expect(validateForm(form({ name: 'FSC-A' }), { paramNames: ['FSC-A'] })[0]).toMatch(
+      /name of a parameter/,
+    )
   })
 })
 
@@ -85,6 +98,20 @@ describe('estimates', () => {
   it('extrapolates the remaining time from progress', () => {
     expect(remainingSeconds(0, 5000)).toBeNull()
     expect(remainingSeconds(0.25, 10_000)).toBeCloseTo(30)
+    // no estimate before 10% and 2 s
+    expect(remainingSeconds(0.05, 10_000)).toBeNull()
+    expect(remainingSeconds(0.5, 1500)).toBeNull()
+  })
+  it('smooths the estimate and never shows 100% while running', () => {
+    const a = smoothEta(null, 100, 0)
+    expect(a?.s).toBe(100)
+    // a raw jump to 10 s one second later moves only part of the way
+    const b = smoothEta(a, 10, 1000)
+    expect(b?.s).toBeGreaterThan(70)
+    expect(b?.s).toBeLessThan(99)
+    expect(smoothEta(b, null, 2000)).toBeNull()
+    expect(progressPercent(0.9996)).toBe(99)
+    expect(progressPercent(0.257)).toBe(25.7)
   })
 })
 

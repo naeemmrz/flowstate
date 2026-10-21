@@ -81,3 +81,21 @@
   letter-spacing: 0.04em;
   color: var(--fs-fg-faint);
 }
+/* Bottom right, above the status bar: clear of the toolbars and of the toast (bottom centre). */
+.fs-held-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border);
+  border-left: 3px solid var(--fs-warning);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+}

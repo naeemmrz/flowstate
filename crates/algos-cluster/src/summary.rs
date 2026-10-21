@@ -42,12 +42,11 @@ fn median_in_place(v: &mut [f32]) -> f32 {
     }
 }
 
-/// Linear-interpolated quantile (numpy default) of an unsorted slice; reorders it.
-fn quantile_in_place(v: &mut [f32], q: f64) -> f64 {
+/// Linear-interpolated quantile (numpy default, R type 7) of a sorted slice.
+fn quantile_sorted(v: &[f32], q: f64) -> f64 {
     if v.is_empty() {
         return 0.0;
     }
-    v.sort_by(f32::total_cmp);
     let pos = q * (v.len() - 1) as f64;
     let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
     v[lo] as f64 + (v[hi] as f64 - v[lo] as f64) * (pos - lo as f64)
@@ -82,16 +81,16 @@ pub fn cluster_medians(
     })
 }
 
-/// cytoMEM's default IQR threshold (on the asinh scale).
+/// cytoMEM's default IQR threshold (`IQR.thresh = NULL` -> 0.5, on the asinh scale).
 pub const MEM_IQR_FLOOR: f64 = 0.5;
 
-/// Marker Enrichment Modeling (Diggins et al. 2017, cytoMEM). Each cluster (pop) is compared with
-/// all other events (ref): `MEM = |MAG_pop - MAG_ref| + IQR_ref / IQR_pop - 1`, negated when
-/// `MAG_pop < MAG_ref`, where MAG is the median. IQRs below [`MEM_IQR_FLOOR`] (cytoMEM's default
-/// IQR threshold) are raised to it so near-constant markers don't explode the ratio. Scores are
-/// then scaled by `10 / max |MEM|` over the whole matrix, giving `[-10, 10]`.
-/// Feed it asinh(x / cofactor) of the raw values (cofactor 150 fluorescence, 5 mass), the scale the
-/// floor is defined on.
+/// Marker Enrichment Modeling, as in cytoMEM's `MEM()` with its defaults (Diggins et al. 2017).
+/// Each cluster (pop) is compared with all other events (ref). MAG is the absolute median, IQR the
+/// type-7 interquartile range; both IQRs are raised to [`MEM_IQR_FLOOR`]. Then
+/// `MEM = |MAG_pop - MAG_ref| + max(IQR_ref / IQR_pop - 1, 0)`, negated when `MAG_pop < MAG_ref`,
+/// and scaled by `10 / max |MEM|` over the whole matrix, giving `[-10, 10]` (unrounded; cytoMEM
+/// rounds only for heatmap labels). Feed it asinh(x / cofactor) of compensated values (cofactor
+/// 150 fluorescence, 5 mass), the scale the threshold is defined on.
 pub fn mem_scores(
     data: &[f32],
     n: usize,
@@ -102,15 +101,19 @@ pub fn mem_scores(
     let nc = check_labels(labels, n)?;
     // (mag_pop, mag_ref, iqr_pop, iqr_ref) per cluster x marker; None for empty clusters
     let mut stats: Vec<Option<[f64; 4]>> = vec![None; nc * d];
+    let mut pairs: Vec<(f32, u32)> = Vec::with_capacity(n);
     let mut pop: Vec<f32> = Vec::new();
     let mut rest: Vec<f32> = Vec::new();
-    for c in 0..nc {
-        for j in 0..d {
+    for j in 0..d {
+        // one sort per marker; each cluster and its complement are then sorted subsequences
+        pairs.clear();
+        pairs.extend((0..n).map(|i| (data[i * d + j], labels[i])));
+        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        for c in 0..nc {
             pop.clear();
             rest.clear();
-            for i in 0..n {
-                let v = data[i * d + j];
-                if labels[i] as usize == c {
+            for &(v, l) in &pairs {
+                if l as usize == c {
                     pop.push(v);
                 } else {
                     rest.push(v);
@@ -119,14 +122,14 @@ pub fn mem_scores(
             if pop.is_empty() {
                 continue;
             }
-            if rest.is_empty() {
-                rest.extend_from_slice(&pop);
-            }
-            let mp = quantile_in_place(&mut pop, 0.5);
-            let mr = quantile_in_place(&mut rest, 0.5);
-            let iqr_p = quantile_in_place(&mut pop, 0.75) - quantile_in_place(&mut pop, 0.25);
-            let iqr_r = quantile_in_place(&mut rest, 0.75) - quantile_in_place(&mut rest, 0.25);
-            stats[c * d + j] = Some([mp, mr, iqr_p, iqr_r]);
+            let r = if rest.is_empty() { &pop } else { &rest };
+            let iqr = |v: &[f32]| quantile_sorted(v, 0.75) - quantile_sorted(v, 0.25);
+            stats[c * d + j] = Some([
+                quantile_sorted(&pop, 0.5).abs(),
+                quantile_sorted(r, 0.5).abs(),
+                iqr(&pop),
+                iqr(r),
+            ]);
         }
     }
     let thresh = MEM_IQR_FLOOR;
@@ -134,7 +137,8 @@ pub fn mem_scores(
         .iter()
         .map(|s| {
             s.map_or(0.0, |[mp, mr, ip, ir]| {
-                let m = (mp - mr).abs() + ir.max(thresh) / ip.max(thresh) - 1.0;
+                let iqr_comp = (ir.max(thresh) / ip.max(thresh) - 1.0).max(0.0);
+                let m = (mp - mr).abs() + iqr_comp;
                 if mp < mr { -m } else { m }
             })
         })
@@ -193,13 +197,13 @@ mod tests {
         // IQR 1.5): MEM(c0) = |5.5 - 1.5| + 1.5 / 1.5 - 1 = 4; MEM(c1) = -4.
         // Marker 1: c0 = {0, 0, 0, 0.4} (median 0, IQR 0.1 -> floor 0.5), c1 = {0, 1, 2, 3}
         // (median 1.5, IQR 1.5). c0: -(|0 - 1.5| + 1.5 / 0.5 - 1) = -3.5;
-        // c1: |1.5 - 0| + 0.5 / 1.5 - 1 = 0.8333.
+        // c1: |1.5 - 0| + max(0.5 / 1.5 - 1, 0) = 1.5 (cytoMEM clips a negative IQR term to 0).
         let x0 = [4.0, 5.0, 6.0, 7.0, 0.0, 1.0, 2.0, 3.0];
         let x1 = [0.0, 0.0, 0.0, 0.4, 0.0, 1.0, 2.0, 3.0];
         let data: Vec<f32> = x0.iter().zip(&x1).flat_map(|(&a, &b)| [a, b]).collect();
         let labels = [0, 0, 0, 0, 1, 1, 1, 1];
         let m = mem_scores(&data, 8, 2, &labels).unwrap();
-        let raw = [4.0, -3.5, -4.0, 1.5 + 0.5 / 1.5 - 1.0];
+        let raw = [4.0, -3.5, -4.0, 1.5];
         for (got, want) in m.scores.iter().zip(raw) {
             assert!(
                 (*got as f64 - want * 10.0 / 4.0).abs() < 1e-5,
@@ -213,14 +217,14 @@ mod tests {
     fn mem_on_asinh_scale_hand_computed() {
         // Raw fluorescence, asinh(x / 150): pop = 150 * sinh({3, 4, 5}), other = 150 * sinh({0, 0.2, 0.4}).
         // pop: median 4, IQR 1 (4.5 - 3.5); other: median 0.2, IQR 0.2 -> floor 0.5.
-        // MEM(pop) = |4 - 0.2| + 0.5 / 1 - 1 = 3.3; MEM(other) = -(3.8 + 1 / 0.5 - 1) = -4.8.
+        // MEM(pop) = |4 - 0.2| + max(0.5 / 1 - 1, 0) = 3.8; MEM(other) = -(3.8 + 1 / 0.5 - 1) = -4.8.
         let raw: Vec<f32> = [3.0f32, 4.0, 5.0, 0.0, 0.2, 0.4]
             .iter()
             .map(|v| 150.0 * v.sinh())
             .collect();
         let t: Vec<f32> = raw.iter().map(|x| (x / 150.0).asinh()).collect();
         let m = mem_scores(&t, 6, 1, &[0, 0, 0, 1, 1, 1]).unwrap();
-        let (a, b) = (3.3f64, -4.8f64);
+        let (a, b) = (3.8f64, -4.8f64);
         assert!(
             (m.scores[0] as f64 - a * 10.0 / 4.8).abs() < 1e-4,
             "{:?}",
@@ -231,5 +235,20 @@ mod tests {
             "{:?}",
             m.scores
         );
+    }
+
+    #[test]
+    fn mem_uses_absolute_medians_like_cytomem() {
+        // cytoMEM takes MAG = |median|. Marker values: pop {-3, -2, -1} (|median| 2, IQR 1),
+        // other {0, 0.1, 0.2} (|median| 0.1, IQR 0.1 -> 0.5).
+        // pop: |2 - 0.1| + max(0.5 / 1 - 1, 0) = 1.9; other: -(1.9 + 1 / 0.5 - 1) = -2.9.
+        let t = [-3.0f32, -2.0, -1.0, 0.0, 0.1, 0.2];
+        let m = mem_scores(&t, 6, 1, &[0, 0, 0, 1, 1, 1]).unwrap();
+        assert!(
+            (m.scores[0] as f64 - 1.9 * 10.0 / 2.9).abs() < 1e-4,
+            "{:?}",
+            m.scores
+        );
+        assert!((m.scores[1] as f64 + 10.0).abs() < 1e-4, "{:?}", m.scores);
     }
 }

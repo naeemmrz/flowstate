@@ -3,6 +3,8 @@ import type { ParamInfo, TransformSpec } from '@flowstate/schemas'
 import { type ColorMapName, defaultTransform } from '@flowstate/state'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { formatShortcut } from '../commands/registry'
+import { askConfirm } from '../design-system/confirm'
 import { colorMapLut } from '../export/colormaps'
 
 export type UiDensity = 'compact' | 'default' | 'comfortable'
@@ -147,8 +149,16 @@ export function preferredTransformDefaults(
   return out
 }
 
-/** Ask before deleting when the user turned confirmation on; otherwise go ahead (undo is available). */
-export function confirmDelete(what: string): boolean {
-  if (!settings().confirmDelete) return true
-  return window.confirm(`Delete ${what}? You can undo this with Ctrl+Z.`)
+/**
+ * Ask before deleting (in the app's confirm dialog) when the user turned confirmation on;
+ * otherwise go ahead (undo is available).
+ */
+export function confirmDelete(what: string): Promise<boolean> {
+  if (!settings().confirmDelete) return Promise.resolve(true)
+  return askConfirm({
+    title: `Delete ${what}?`,
+    message: `You can undo this with ${formatShortcut('mod+z')}.`,
+    confirmLabel: 'Delete',
+    danger: true,
+  })
 }

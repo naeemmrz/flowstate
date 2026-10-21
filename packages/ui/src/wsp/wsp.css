@@ -28,6 +28,12 @@
   min-width: 120px;
   max-width: 260px;
 }
+/* The mapping dropdown shows the whole file name and count (also in its tooltip). */
+.fsx-wsp .fsx-ws-table .fsx-select.fsx-wsp-map {
+  width: auto;
+  min-width: 200px;
+  max-width: 100%;
+}
 /* A disabled primary action must not look clickable. */
 .fsx-wsp .fsx-btn-primary:disabled {
   opacity: 1;

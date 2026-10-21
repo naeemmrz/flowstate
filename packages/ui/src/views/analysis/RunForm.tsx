@@ -24,6 +24,7 @@ import {
   type OptionField,
   type OptionValues,
   optionErrors,
+  optionWarnings,
   parseSeed,
   perSampleCap,
   populationOptions,
@@ -130,12 +131,20 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const fitEvents = allEvents
     ? totalEvents
     : chosen.reduce((n, id) => n + Math.min(cap, doc.samples[id]?.nEvents ?? 0), 0)
-  const takenNames = useMemo(() => {
-    const s = new Set<string>([...runs.map((r) => r.step.name), ...derivedNames])
+  const takenNames = useMemo(
+    () => new Set<string>([...runs.map((r) => r.step.name), ...derivedNames]),
+    [runs, derivedNames],
+  )
+  const paramNames = useMemo(() => {
+    const s = new Set<string>()
     for (const id of chosen) for (const p of doc.samples[id]?.params ?? []) s.add(p.name)
     return s
-  }, [runs, derivedNames, chosen, doc.samples])
+  }, [chosen, doc.samples])
   const fieldErrors = optionErrors(kind, options, fitEvents, params.length)
+  const fieldWarnings = optionWarnings(kind, options)
+  // a cap above what the samples hold just means every event
+  const capped =
+    !allEvents && !capError && (meta.capTotal ? maxEvents : cap) > 0 && fitEvents >= totalEvents
   // estimate from valid values only (an out-of-range k must not give an absurd time)
   const validOptions = Object.fromEntries(
     Object.entries(options).filter(([k]) => !fieldErrors[k]),
@@ -157,7 +166,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     seed,
     options,
   }
-  const problems = validateForm(form, { n: fitEvents, takenNames })
+  const problems = validateForm(form, { n: fitEvents, takenNames, paramNames })
   const heavyWarning = allEvents && allEta[1] > ALL_EVENTS_WARN_S
 
   const toggleSample = (id: string) => {
@@ -214,7 +223,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           {doc.sampleOrder.length === 0 && (
             <p className="fs-hint">Import samples in the Workspace first.</p>
           )}
-          <ul className="fs-an-list">
+          <ul className="fs-an-list fs-an-list-samples">
             {doc.sampleOrder.map((id) => {
               const s = doc.samples[id]
               if (!s) return null
@@ -400,7 +409,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                 {capError}
               </small>
             )}
-            {meta.capTotal && !allEvents && !capError && chosen.length > 1 && (
+            {capped && totalEvents > 0 && (
+              <small className="fs-hint" data-testid="cap-all">
+                {`More than the ${totalEvents.toLocaleString()} events the samples hold: all events are used.`}
+              </small>
+            )}
+            {meta.capTotal && !allEvents && !capError && !capped && chosen.length > 1 && (
               <small className="fs-hint">
                 Split across the {chosen.length} samples: up to {cap.toLocaleString()} each.
               </small>
@@ -444,6 +458,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               field={f}
               value={options[f.key]}
               error={fieldErrors[f.key]}
+              warning={fieldWarnings[f.key]}
               onChange={(v) => setOptions((o) => ({ ...o, [f.key]: v }))}
             />
           ))}
@@ -504,11 +519,13 @@ function OptionInput({
   field,
   value,
   error,
+  warning,
   onChange,
 }: {
   field: OptionField
   value: number | string | boolean | undefined
   error?: string | undefined
+  warning?: string | undefined
   onChange: (v: number | string | boolean | undefined) => void
 }) {
   const id = useId()
@@ -576,6 +593,11 @@ function OptionInput({
       {error && (
         <small id={errId} className="fs-an-fielderr" role="alert">
           {error}
+        </small>
+      )}
+      {!error && warning && (
+        <small className="fs-an-fieldwarn" role="note">
+          {warning}
         </small>
       )}
       <small id={help} className="fs-hint">

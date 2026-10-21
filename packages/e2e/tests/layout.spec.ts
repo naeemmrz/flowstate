@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { constants, inflateSync } from 'node:zlib'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
@@ -54,6 +55,87 @@ async function download(page: Page, id: string) {
   ])
   const path = await dl.path()
   return { name: dl.suggestedFilename(), bytes: readFileSync(path) }
+}
+
+/** Every stream of a PDF, inflated when compressed. */
+function pdfStreams(pdf: Buffer): string[] {
+  const s = pdf.toString('latin1')
+  const out: string[] = []
+  const re = /stream\r?\n/g
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    const start = m.index + m[0].length
+    const end = s.indexOf('endstream', start)
+    if (end < 0) break
+    const dict = s.slice(s.lastIndexOf(' obj', m.index), m.index)
+    let data = pdf.subarray(start, end)
+    if (dict.includes('FlateDecode'))
+      try {
+        data = inflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH })
+      } catch {
+        data = Buffer.alloc(0)
+      }
+    out.push(data.toString('latin1'))
+    re.lastIndex = end + 'endstream'.length
+  }
+  return out
+}
+
+/** The text runs (one per Tj/TJ) of each page of a PDF, decoded through the fonts' ToUnicode maps. */
+function pdfPageTexts(pdf: Buffer): string[][] {
+  const streams = pdfStreams(pdf)
+  const utf16 = (h: string) =>
+    String.fromCharCode(...(h.match(/.{4}/g) ?? []).map((x) => Number.parseInt(x, 16)))
+  const maps = streams
+    .filter((t) => t.includes('begincmap'))
+    .map((t) => {
+      const map = new Map<number, string>()
+      for (const b of t.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
+        for (const [, src, dst] of (b[1] ?? '').matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g))
+          map.set(Number.parseInt(src ?? '', 16), utf16(dst ?? ''))
+      for (const b of t.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
+        for (const [, lo, hi, dst] of (b[1] ?? '').matchAll(
+          /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g,
+        )) {
+          const d = Number.parseInt(dst ?? '', 16)
+          const l = Number.parseInt(lo ?? '', 16)
+          for (let c = l; c <= Number.parseInt(hi ?? '', 16); c++)
+            map.set(c, String.fromCharCode(d + c - l))
+        }
+      return map
+    })
+  const decode = (h: string) => {
+    const codes = (h.match(/.{4}/g) ?? []).map((x) => Number.parseInt(x, 16))
+    for (const m of maps)
+      if (codes.every((c) => m.has(c))) return codes.map((c) => m.get(c)).join('')
+    return '?'
+  }
+  return streams
+    .filter((t) => /\bBT\b/.test(t) && !t.includes('begincmap'))
+    .map((t) =>
+      [...t.matchAll(/<([0-9a-fA-F]*)>\s*Tj|\[([^\]]*)\]\s*TJ/g)].map((m) =>
+        (m[1] !== undefined
+          ? [m[1]]
+          : [...(m[2] ?? '').matchAll(/<([0-9a-fA-F]*)>/g)].map((x) => x[1] ?? '')
+        )
+          .map(decode)
+          .join(''),
+      ),
+    )
+}
+
+/** Drop a file on the window, as a user dropping a project. */
+async function dropFile(page: Page, name: string, bytes: Buffer) {
+  await page.evaluate(
+    ({ name, data }) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([new Uint8Array(data)], name))
+      for (const type of ['dragenter', 'dragover', 'drop'])
+        document.body.dispatchEvent(
+          new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }),
+        )
+    },
+    { name, data: [...bytes] },
+  )
 }
 
 test.describe('layout editor', () => {
@@ -270,8 +352,15 @@ test.describe('layout editor', () => {
     await page.locator(`[data-page="${copyId}"]`).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Delete page' }).click()
     await expect(thumbs).toHaveCount(2)
+    // Delete on a focused thumbnail asks first; Cancel keeps the page.
     await thumbs.nth(0).focus()
     await page.keyboard.press('Delete')
+    await expect(page.getByTestId('confirm-dialog')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(thumbs).toHaveCount(2)
+    await thumbs.nth(0).focus()
+    await page.keyboard.press('Delete')
+    await page.getByTestId('confirm-ok').click()
     await expect(thumbs).toHaveCount(1)
     await expect(page.getByTestId('layout-page-delete')).toBeDisabled()
 
@@ -591,5 +680,168 @@ test.describe('layout editor', () => {
       expect(t).toContain(AXES[i]?.[1] as string)
     }
     expect(await pageSvg(page).innerHTML()).toContain('gating strategy')
+  })
+})
+
+test.describe('layout editor: focus, validation and exports', () => {
+  test('a clicked plot takes keyboard focus: Delete removes the plot, not the page; paste after a field edit pastes items', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await openLayout(page)
+    const plots = page.getByTestId('layout-item-plot')
+    const thumbs = page.getByTestId('layout-page-thumb')
+    await page.getByTestId('layout-page-new').click()
+    await expect(thumbs).toHaveCount(2)
+    // The thumbnail of page 1 has focus, then the plot is clicked.
+    await thumbs.nth(0).click()
+    await expect(thumbs.nth(0)).toBeFocused()
+    await plots.first().click()
+    await expect(page.getByTestId('layout-scroll')).toBeFocused()
+    await page.keyboard.press('Delete')
+    await expect(plots).toHaveCount(0)
+    await expect(thumbs).toHaveCount(2)
+    await page.keyboard.press('Control+z')
+    await expect(plots).toHaveCount(1)
+
+    // Typing a limit, then clicking the plot: the field commits and Ctrl+C/V copy the plot.
+    await plots.first().click()
+    const xmin = page.getByTestId('layout-xLim-min')
+    await xmin.fill('1000')
+    await expect(xmin).toBeFocused()
+    await plots.first().click()
+    await expect(xmin).toHaveValue('1K')
+    await page.keyboard.press('Control+c')
+    await page.keyboard.press('Control+v')
+    await expect(plots).toHaveCount(2)
+    await expect(xmin).toHaveValue('1K')
+  })
+
+  test('impossible axis limits and style values are refused with a message', async ({ page }) => {
+    await loadDemo(page)
+    await openLayout(page)
+    await page.getByTestId('layout-item-plot').first().click()
+    const xmax = page.getByTestId('layout-xLim-max')
+    const xmin = page.getByTestId('layout-xLim-min')
+    for (const bad of ['-5', '0', '1e9', 'abc']) {
+      await xmax.fill(bad)
+      await xmax.press('Enter')
+      await expect(xmax).toHaveAttribute('aria-invalid', 'true')
+      await expect(page.getByTestId('layout-limit-error')).toBeVisible()
+      await xmax.press('Escape')
+      await expect(xmax).toHaveValue('')
+    }
+    await expect(page.getByTestId('layout-limit-error')).toHaveCount(0)
+    // Min above max: the max is refused, the stored limits stay as they were.
+    await xmin.fill('200K')
+    await xmin.press('Enter')
+    await expect(xmin).toHaveValue('200K')
+    await xmax.fill('150K')
+    await xmax.press('Enter')
+    await expect(page.getByTestId('layout-limit-error')).toContainText('above the minimum')
+    await xmax.press('Escape')
+    await expect(xmax).toHaveValue('')
+
+    // Gate label size: whole points from 0 to 48.
+    await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+    const gl = page.getByRole('spinbutton', { name: 'Gate label' })
+    await gl.fill('200')
+    await expect(gl).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.getByRole('alert').filter({ hasText: '0 to 48' })).toBeVisible()
+    await gl.blur()
+    await expect(gl).toHaveValue('48')
+    await gl.fill('1.5')
+    await expect(gl).toHaveAttribute('aria-invalid', 'true')
+    await gl.blur()
+    await expect(gl).toHaveValue('2')
+  })
+
+  test('strategy offers one page per sample on first use; all-samples PDF is ordered by sample', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
+    await drawGate(page)
+    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByTestId('layout-strategy-side').click()
+    const every = page.getByRole('checkbox', { name: /One page per sample \(2\)/ })
+    await expect(every).toBeVisible()
+    await every.check()
+    await page.getByTestId('strategy-create').click()
+    const thumbs = page.getByTestId('layout-page-thumb')
+    const labels = page.getByTestId('layout-page-sample')
+    await expect(thumbs).toHaveCount(2)
+    await expect(labels).toHaveText(['donor_a', 'donor_b'])
+
+    // A page repeating for every sample, last: [donor_a page, donor_b page, repeating page].
+    await thumbs.nth(1).click()
+    await page.getByTestId('layout-page-new').click()
+    await expect(thumbs).toHaveCount(3)
+    await page.getByRole('button', { name: 'Text', exact: true }).click()
+    await page.getByLabel('Text', { exact: true }).fill('{sample} extra page')
+    await thumbs.nth(2).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Repeat for every sample' }).click()
+
+    const [dl] = await Promise.all([
+      page.waitForEvent('download'),
+      (async () => {
+        await page.getByTestId('layout-export').click()
+        await page.getByTestId('export-pdf-all').click()
+      })(),
+    ])
+    const texts = pdfPageTexts(readFileSync(await dl.path()))
+    const who = texts
+      .filter((t) => t.some((x) => /donor_/.test(x)))
+      .map((t) => {
+        const line = t.find((x) => /donor_[ab]/.test(x)) ?? ''
+        return `${/donor_([ab])/.exec(line)?.[1]}${line.includes('extra') ? '+' : ''}`
+      })
+    expect(who).toEqual(['a', 'a+', 'b', 'b+'])
+  })
+
+  test('PDF tick labels are one text run ("10²", no space)', async ({ page }) => {
+    test.setTimeout(120_000)
+    await loadDemo(page)
+    await openLayout(page)
+    await page.getByTestId('layout-item-plot').first().click()
+    await page.getByLabel('X axis scale').selectOption('log')
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('<tspan'), { timeout: 20_000 })
+      .toBe(true)
+    const pdf = await download(page, 'export-pdf')
+    const runs = pdfPageTexts(pdf.bytes).flat()
+    expect(runs.some((r) => /^10[²³⁴⁵⁶⁷⁸⁹]$/.test(r))).toBe(true)
+    expect(runs).not.toContain(' ')
+  })
+
+  test('the PDF author is saved with the project', async ({ page, browser }) => {
+    test.setTimeout(120_000)
+    const noPickers = () => {
+      const w = window as unknown as Record<string, unknown>
+      delete w.showSaveFilePicker
+      delete w.showOpenFilePicker
+    }
+    await page.addInitScript(noPickers)
+    await loadDemo(page)
+    await openLayout(page)
+    await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+    await page.getByLabel('PDF author').fill('B3 Flow')
+    const save = page.waitForEvent('download')
+    await page.keyboard.press('ControlOrMeta+s')
+    const bytes = readFileSync(await (await save).path())
+
+    // A fresh browser profile: no local preference to fall back on.
+    const ctx = await browser.newContext()
+    const fresh = await ctx.newPage()
+    await fresh.addInitScript(noPickers)
+    await fresh.goto('/')
+    await expect(fresh.getByTestId('engine-status')).toContainText(/engine v\d/, {
+      timeout: 30_000,
+    })
+    await dropFile(fresh, 'Fig.flowstate', bytes)
+    await expect(fresh.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
+    await fresh.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await expect(fresh.getByLabel('PDF author')).toHaveValue('B3 Flow', { timeout: 20_000 })
+    await ctx.close()
   })
 })

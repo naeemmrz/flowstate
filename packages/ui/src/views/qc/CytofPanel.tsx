@@ -8,6 +8,7 @@ import { removeStep, useRuntime, useSteps } from '../../runtime'
 import { addRangeGate, groupSamples, runStepOrDiscard } from './actions'
 import { BarChart, LineChart } from './Chart'
 import {
+  barcodeChannels,
   firstProblem,
   fmtNum,
   looksLikeCytof,
@@ -329,7 +330,7 @@ function preflightReasons(sample: SampleDoc | undefined, channels: string[]): st
 function DebarcodeSection({ sampleId }: { sampleId: string }) {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
-  const [form] = useAtom(debarcodeFormAtom)
+  const [form, setForm] = useAtom(debarcodeFormAtom)
   const { busy, msg, setMsg, go } = useRunner('Debarcoding')
   const [confirm, setConfirm] = useState<{ ids: string[]; reasons: string[] } | null>(null)
   const entry = useStepFor('debarcode', sampleId)
@@ -344,6 +345,19 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
   const doubtful = !!result?.quality && !result.quality.looks_barcoded && !summary?.accepted
   // kept although the channels or the result looked unreliable ("Debarcode anyway" / "Keep anyway")
   const lowConfidence = !!result && !!summary?.accepted
+  // Pre-select the palladium (barcode) channels of a CyTOF file, as CATALYST does; with the
+  // default n-choose-m key, n follows the number found.
+  const found = barcodeChannels(sample?.params ?? [])
+  const foundKey = found.join('|')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per sample's channel set
+  useEffect(() => {
+    if (form.channels.length > 0 || found.length < 2) return
+    setForm((f) => ({
+      ...f,
+      channels: found,
+      ...(f.mode === 'choose' && found.length > f.m ? { n: found.length } : {}),
+    }))
+  }, [foundKey])
 
   const request = (): Record<string, unknown> => {
     const rows = parseKeyCsv(form.csv)

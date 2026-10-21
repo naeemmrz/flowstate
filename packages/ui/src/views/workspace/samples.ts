@@ -171,3 +171,9 @@ export function ordinal(n: number): string {
   const suf = t >= 11 && t <= 13 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'
   return `${n.toLocaleString()}${suf}`
 }
+
+/** Tooltip of a subsampled sample: which events are loaded, and what that means for counts. */
+export const subsampleNote = (every: number): string =>
+  `Subsample: every ${ordinal(every)} event of the file is loaded; counts are from ${
+    every === 2 ? 'half' : `1/${every.toLocaleString()} of`
+  } the events`

@@ -70,8 +70,10 @@ import {
   booleanParent,
   chainGates,
   checkName,
+  copiedRoot,
   copyGates,
   defaultView,
+  derivedRange,
   fittedRange,
   gatesOnPlot,
   gridPops,
@@ -87,11 +89,13 @@ import { MultiPlots } from './MultiPlots'
 import { NewGateDialog } from './NewGateDialog'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
+import { type PopFitRequest, popFittedRange, rememberPopFit, usePopFit } from './popFit'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
 import { axesKeyOf, HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
 import './gating.css'
 import { confirmDelete, useSettings } from '../../shell/settings'
+import { modalOpen } from '../../shell/useShortcuts'
 
 /** Zoom factor of one zoom step (buttons and keyboard). */
 const ZOOM_STEP = 1.25
@@ -222,12 +226,31 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const paramRange = (name: string) => sample.params.find((p) => p.name === name)?.range ?? 262144
   /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
   const fitted = (d: Dim) => fittedRange(sample, d)
-  const xAxis = useAxis(engine, view.x, paramRange(view.x.param), xRange ?? fitted(view.x))
+  // A gated population's plot opens fitted to its own events (see popFit).
+  const fitReq = (d: Dim, set: [number, number] | null): PopFitRequest | null =>
+    pop && engineId && !set
+      ? {
+          engine,
+          engineId,
+          compVersion,
+          chain: chainGates(engineGates, pop),
+          pop,
+          dim: d,
+          paramRange: paramRange(d.param),
+        }
+      : null
+  const popFit = usePopFit([fitReq(view.x, xRange), isHist ? null : fitReq(yDim, yRange)])
+  const xAxis = useAxis(
+    engine,
+    popFit ? view.x : null,
+    paramRange(view.x.param),
+    xRange ?? popFit?.[0] ?? (pop ? derivedRange(sample, view.x) : fitted(view.x)),
+  )
   const yAxisReal = useAxis(
     engine,
-    isHist ? null : yDim,
+    isHist || !popFit ? null : yDim,
     paramRange(yDim.param),
-    yRange ?? fitted(yDim),
+    yRange ?? popFit?.[1] ?? (pop ? derivedRange(sample, yDim) : fitted(yDim)),
   )
   const yAxis = isHist ? HIST_AXIS : yAxisReal
 
@@ -422,27 +445,23 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     setRenaming(null)
     if (name !== null) commitName(id, name)
   }
-  const deleteGate = (id: string) => {
-    const g = group.gates[id]
-    if (!g || !confirmDelete(`gate "${g.name}"`)) return
-    const gone = new Set([id, ...descendants(group.gates, id)])
-    dispatch({ type: 'removeGate', groupId: group.id, gateId: id })
-    if (selGate && gone.has(selGate)) setSelGate(null)
-    if (selPop && gone.has(selPop)) setSelPop(g.parent)
+  const deleteGate = async (id: string) => {
+    const g = S.current.group.gates[id]
+    if (!g || !(await confirmDelete(`gate "${g.name}"`))) return
+    const grp = S.current.group
+    if (!grp.gates[id]) return
+    const gone = new Set([id, ...descendants(grp.gates, id)])
+    dispatch({ type: 'removeGate', groupId: grp.id, gateId: id })
+    if (S.current.selGate && gone.has(S.current.selGate)) setSelGate(null)
+    if (S.current.pop && gone.has(S.current.pop)) setSelPop(g.parent)
     const n = gone.size - 1
-    setNote({
+    setToast({
       id: Date.now(),
       text:
         n > 0 ? `Deleted ${g.name} and ${n} child gate${n === 1 ? '' : 's'}` : `Deleted ${g.name}`,
-      undo: true,
+      action: { label: 'Undo', run: () => void commands.run('edit.undo') },
     })
   }
-  const [note, setNote] = useState<{ id: number; text: string; undo?: boolean } | null>(null)
-  useEffect(() => {
-    if (!note) return
-    const t = setTimeout(() => setNote(null), 8000)
-    return () => clearTimeout(t)
-  }, [note])
 
   // ---------- sample-only edits ----------
   // "This sample only" is armed for the sample it was turned on for; switching sample disarms it.
@@ -473,7 +492,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }
   const pasteGates = () => {
     const s = S.current
-    const target = s.selGate && s.group.gates[s.selGate] ? s.selGate : s.pop
+    let target = s.selGate && s.group.gates[s.selGate] ? s.selGate : s.pop
+    // Pasting onto the gate just copied puts the copy next to it, not inside it.
+    if (target && target === copiedRoot()) target = s.group.gates[target]?.parent ?? null
     const gates = pasteInto(s.group.gates, target, newId)
     if (!gates?.[0]) return say('Nothing to paste: copy a gate first (Ctrl+C)')
     dispatch({ type: 'addGates', groupId: s.group.id, gates })
@@ -680,7 +701,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         hint: 'Delete this gate and everything inside it',
         icon: <Trash2 size={13} />,
         danger: true,
-        onSelect: () => deleteGate(id),
+        onSelect: () => void deleteGate(id),
       },
     ]
   }
@@ -801,6 +822,22 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const fitAxes = useCallback(async () => {
     const s = S.current
     const range = async (d: Dim): Promise<[number, number] | null> => {
+      const eid = useRuntime.getState().engineIds[s.sample.id]
+      // A gated population: fit to its own events (and remember it for when the plot reopens).
+      if (s.pop && eid) {
+        const req: PopFitRequest = {
+          engine,
+          engineId: eid,
+          compVersion: useRuntime.getState().compVersion[s.sample.id] ?? 0,
+          chain: chainGates(toEngineGates(gatesForSample(s.doc, s.sample.id)), s.pop),
+          pop: s.pop,
+          dim: d,
+          paramRange: s.sample.params.find((p) => p.name === d.param)?.range ?? 262144,
+        }
+        const r = await popFittedRange(req).catch(() => null)
+        rememberPopFit(req, r)
+        if (r) return r
+      }
       const info = s.sample.params.find((p) => p.name === d.param) as ParamInfo | undefined
       if (!info) return null
       const [lo, hi] = await engine.convert(d.transform, [info.p01, info.p99], false)
@@ -851,7 +888,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   // Ctrl/Cmd +/-/0 zoom the active plot instead of the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || modalOpen()) return
       const dir =
         e.key === '=' || e.key === '+'
           ? 'in'
@@ -984,7 +1021,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         shortcut: 'delete',
         when: () => !!S.current.selGate,
         run: () => {
-          if (S.current.selGate) deleteRef.current(S.current.selGate)
+          if (S.current.selGate) void deleteRef.current(S.current.selGate)
         },
       },
       {
@@ -994,7 +1031,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         shortcut: 'backspace',
         when: () => !!S.current.selGate,
         run: () => {
-          if (S.current.selGate) deleteRef.current(S.current.selGate)
+          if (S.current.selGate) void deleteRef.current(S.current.selGate)
         },
       },
       {
@@ -1031,6 +1068,17 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         title: 'Combine populations (AND / OR / NOT)…',
         group: 'Gating',
         run: () => actions.current.setBoolFor(S.current.selGate ? [S.current.selGate] : []),
+      },
+      {
+        id: 'gating.focusPlot',
+        title: 'Focus the plot',
+        group: 'Gating',
+        shortcut: 'F6',
+        run: () => {
+          document
+            .querySelector<SVGElement>('[data-testid="gate-hitarea"]')
+            ?.focus({ preventScroll: true })
+        },
       },
       {
         id: 'gating.newGateCoords',
@@ -1271,23 +1319,6 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                   />
                 )}
               </PlotSurface>
-            )}
-          </div>
-        )}
-        {note && (
-          <div className="fs-g-note" role="status" data-testid="gating-note" key={note.id}>
-            <span>{note.text}</span>
-            {note.undo && (
-              <button
-                type="button"
-                className="fs-g-linkbtn"
-                onClick={() => {
-                  useWorkspace.getState().undo()
-                  setNote(null)
-                }}
-              >
-                Undo
-              </button>
             )}
           </div>
         )}

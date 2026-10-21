@@ -26,3 +26,43 @@ test('an edit made just before a reload is not lost', async ({ page }) => {
     name = next
   }
 })
+
+test('a duplicated tab (same session id) does not share or overwrite the original project', async ({
+  context,
+}) => {
+  test.setTimeout(120_000)
+  const a = await context.newPage()
+  await a.goto('/')
+  await expect(a.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await a.getByTestId('fcs-input').setInputFiles(demo)
+  const row = (p: typeof a) => p.getByRole('row', { name: /^Select demo_pbmc/ })
+  await expect(row(a)).toContainText('ready', { timeout: 30_000 })
+  await a.waitForTimeout(1500)
+  const id = await a.evaluate(() => sessionStorage.getItem('flowstate-doc-id'))
+  expect(id).toBeTruthy()
+
+  // what "Duplicate tab" does: the copy starts with the original's sessionStorage
+  const b = await context.newPage()
+  await b.addInitScript((v) => {
+    if (!sessionStorage.getItem('flowstate-doc-id')) sessionStorage.setItem('flowstate-doc-id', v)
+  }, id as string)
+  await b.goto('/')
+  await expect(b.getByTestId('held-notice')).toContainText('open in another tab', {
+    timeout: 30_000,
+  })
+  await expect(row(b)).toHaveCount(0)
+  await b.getByRole('button', { name: 'Open a copy here' }).click()
+  await expect(row(b)).toContainText('ready', { timeout: 30_000 })
+  await expect(b.getByTestId('project-name')).toContainText('(copy)')
+  await b.getByRole('row', { name: /^Select demo_pbmc/ }).click()
+  const field = b.getByLabel('Inspector').getByLabel('Name', { exact: true })
+  await field.fill('renamed in B')
+  await field.press('Enter')
+  await b.waitForTimeout(1500)
+  expect(await b.evaluate(() => sessionStorage.getItem('flowstate-doc-id'))).not.toBe(id)
+
+  // the original keeps its own name for the sample
+  await a.reload()
+  await expect(row(a)).toContainText('ready', { timeout: 30_000 })
+  await expect(a.getByRole('row', { name: /^Select renamed in B/ })).toHaveCount(0)
+})

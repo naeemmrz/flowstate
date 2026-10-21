@@ -54,11 +54,50 @@ export function resolveView(
   const stored = group.views[popKey(pop)]
   if (stored) return stored
   if (pop === null || seen.has(pop)) return defaultView(doc, sample, pop)
+  return inherited(doc, sample, group, pop, seen)
+}
+
+/**
+ * An id column (cluster or metacluster numbers from an analysis): derived, whole numbers only. A
+ * plot of one cluster on it is a single spike, so such axes are not inherited.
+ */
+export function isIdDim(sample: SampleDoc, d: Dim | null | undefined): boolean {
+  const p = d ? sample.params.find((q) => q.name === d.param) : undefined
+  if (p?.kind !== 'other' || d?.transform.type !== 'linear') return false
+  return (
+    [p.min, p.max, p.p01, p.p99].every(Number.isInteger) && p.max - p.min <= 1000 && p.max > p.min
+  )
+}
+
+const onIds = (sample: SampleDoc, v: PlotView) => isIdDim(sample, v.x) || isIdDim(sample, v.y)
+
+function inherited(
+  doc: WorkspaceDoc,
+  sample: SampleDoc,
+  group: GroupDoc,
+  pop: string,
+  seen: ReadonlySet<string>,
+): PlotView {
   const child = group.gateOrder
     .map((id) => group.gates[id])
     .find((g) => g && g.parent === pop && g.shape.kind !== 'boolean' && g.dims.length > 0)
   const parent = group.gates[pop]?.parent ?? null
-  const pv = resolveView(doc, sample, group, parent, new Set([...seen, pop]))
+  const next = new Set([...seen, pop])
+  let pv = resolveView(doc, sample, group, parent, next)
+  // A leaf cluster population: its parent shows the id column. Use the nearest plot the user set
+  // above it that is not on an id column (e.g. an embedding), else the first two markers.
+  if (!child && onIds(sample, pv)) {
+    let up: PlotView | undefined
+    for (let p = parent; ; p = group.gates[p]?.parent ?? null) {
+      const v = group.views[popKey(p)]
+      if (v && !onIds(sample, v)) {
+        up = v
+        break
+      }
+      if (p === null) break
+    }
+    pv = up ?? defaultView(doc, sample, pop)
+  }
   if (child) {
     const [x, y] = child.dims as [Dim, Dim | undefined]
     if (y)
@@ -101,6 +140,57 @@ export function sig4(v: number): string {
   const a = Math.abs(v)
   if (a >= 1e6 || a < 1e-3) return Number(v.toPrecision(4)).toExponential()
   return String(Number(v.toPrecision(4)))
+}
+
+const LOCALE_PARTS = new Intl.NumberFormat().formatToParts(12345.6)
+const GROUP_SEP = LOCALE_PARTS.find((p) => p.type === 'group')?.value ?? ','
+const DECIMAL_SEP = LOCALE_PARTS.find((p) => p.type === 'decimal')?.value ?? '.'
+
+/** sig4 with thousands separators for display (50480 -> "50,480"); `parseNumber` reads it back. */
+export function sig4Grouped(v: number): string {
+  const s = sig4(v)
+  if (/e/i.test(s) || Math.abs(v) < 1000) return s
+  return Number(s).toLocaleString(undefined, { maximumFractionDigits: 20 })
+}
+
+/** A typed number, with or without thousands separators. `null` for empty, NaN when not a number. */
+export function parseNumber(text: string): number | null {
+  let s = text.trim().replace(/[\s  ]/g, '')
+  if (s === '') return null
+  // A "." group separator is ambiguous with a typed decimal point: only "," style groups are stripped.
+  if (GROUP_SEP !== '.') s = s.split(GROUP_SEP).join('')
+  if (DECIMAL_SEP !== '.') s = s.replace(DECIMAL_SEP, '.')
+  return s === '' ? Number.NaN : Number(s)
+}
+
+/** Percentiles of a population on one axis (scale units). */
+export interface AxisSpread {
+  min: number | null
+  p5: number | null
+  p99: number | null
+  max: number | null
+}
+
+/**
+ * Axis range (scale units) fitted to a population: its 5th–99th percentiles widened by a margin
+ * (more below, where the 5th percentile cuts deeper), no wider than its min..max plus the margin or
+ * the axis default, rounded outwards. Null when there is too little spread or the data fill most
+ * of the default range anyway.
+ */
+export function fitToSpread(s: AxisSpread, def: [number, number]): [number, number] | null {
+  const { min, p5, p99, max } = s
+  if (min === null || p5 === null || p99 === null || max === null) return null
+  if (![min, p5, p99, max].every(Number.isFinite)) return null
+  const span = p99 - p5
+  if (!(span > 0)) return null
+  const pad = span * 0.06
+  let lo = Math.max(min, p5 - span * 0.3) - pad
+  let hi = Math.min(max, p99 + span * 0.15) + pad
+  const step = 10 ** (Math.floor(Math.log10(hi - lo)) - 1)
+  lo = Math.max(def[0], Math.floor(lo / step) * step)
+  hi = Math.min(def[1], Math.ceil(hi / step) * step)
+  if (!(hi > lo) || hi - lo > 0.85 * (def[1] - def[0])) return null
+  return [lo, hi]
 }
 
 /** Gates needed to evaluate a population: its ancestors plus any boolean operands, transitively. */
@@ -183,8 +273,8 @@ export function fmtPct(n: number | undefined, d: number | undefined): string {
 export function fmtNum(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '–'
   const a = Math.abs(v)
-  if (a >= 1e5) return v.toExponential(2)
-  if (a >= 100) return v.toFixed(0)
+  if (a >= 1e9) return v.toExponential(2)
+  if (a >= 100) return Math.round(v).toLocaleString()
   if (a >= 1) return v.toFixed(2)
   return v.toPrecision(3)
 }
@@ -272,6 +362,12 @@ export function fittedRange(sample: SampleDoc, d: Dim): [number, number] | null 
   return [lo < 0 ? Math.floor(lo / loMag) * loMag : 0, Math.ceil(hi / mag) * mag]
 }
 
+/** The fit of a derived parameter (embedding, PC): its min..max applies to every population. */
+export function derivedRange(sample: SampleDoc, d: Dim): [number, number] | null {
+  const p = sample.params.find((q) => q.name === d.param)
+  return p?.kind === 'other' ? fittedRange(sample, d) : null
+}
+
 /** Name to apply for a typed rename, plus a message for the user (empty name, duplicate). */
 export function checkName(
   gates: Record<string, GateDoc>,
@@ -311,6 +407,9 @@ export function copyGates(gates: Record<string, GateDoc>, id: string): void {
  * Fresh copies of the clipboard gates under `parent`: new ids (quadrants get a new quad id, boolean
  * operands inside the copy are remapped), a unique name for the top gate. `null` when empty.
  */
+/** Id of the gate at the top of what was copied (null when nothing was). */
+export const copiedRoot = (): string | null => clipboard[0]?.id ?? null
+
 export function pasteInto(
   gates: Record<string, GateDoc>,
   parent: string | null,
@@ -319,11 +418,14 @@ export function pasteInto(
   if (clipboard.length === 0) return null
   const ids = new Map(clipboard.map((g) => [g.id, makeId()]))
   const quads = new Map<string, string>()
+  // Names the copy must not repeat: its new siblings' and the population it goes into.
   const siblings = new Set(
     Object.values(gates)
       .filter((g) => g.parent === parent)
       .map((g) => g.name),
   )
+  const into = parent ? gates[parent]?.name : undefined
+  if (into) siblings.add(into)
   return clipboard.map((g, i) => {
     const shape: Shape =
       g.shape.kind === 'boolean'
@@ -549,4 +651,82 @@ export function capEdgePiles(
     if (y.clampedHigh) cap((ny - 1) * nx + ix, (ny - 2) * nx + ix)
   }
   return out
+}
+
+// ---------- open-ended gates ----------
+
+/** A side of a rectangle or range gate: low / high x (w / e), low / high y (s / n). */
+export type GateSide = 'w' | 'e' | 's' | 'n'
+/** A side dropped within this many pixels of the plot frame (or past it) becomes open-ended. */
+export const OPEN_EDGE_PX = 3
+
+interface EdgeMapper {
+  px: (v: number) => number
+  py: (v: number) => number
+  xr: Span
+  yr: Span
+  box: { x: number; y: number; w: number; h: number }
+}
+
+/** Sides a handle moves (a corner moves two). */
+export function sidesOfHit(hit: { part: string; which?: string }): GateSide[] {
+  if (hit.part === 'side') return [hit.which as GateSide]
+  if (hit.part === 'bound') return [hit.which === 'lo' ? 'w' : 'e']
+  if (hit.part === 'corner' && hit.which) {
+    const w = hit.which
+    return [w[1] === 'l' ? 'w' : 'e', w[0] === 'u' ? 'n' : 's']
+  }
+  return []
+}
+
+/**
+ * Sides of a rectangle or range gate that sit on (or beyond) the plot frame become open (-Inf /
+ * +Inf), as in FlowJo: events piled at or below the axis minimum stay in the gate.
+ */
+export function openAtEdges(shape: Shape, m: EdgeMapper, sides: readonly GateSide[]): Shape {
+  const { box } = m
+  const atLeft = (v: number | null) => v !== null && m.px(v) <= box.x + OPEN_EDGE_PX
+  const atRight = (v: number | null) => v !== null && m.px(v) >= box.x + box.w - OPEN_EDGE_PX
+  const atBottom = (v: number | null) => v !== null && m.py(v) >= box.y + box.h - OPEN_EDGE_PX
+  const atTop = (v: number | null) => v !== null && m.py(v) <= box.y + OPEN_EDGE_PX
+  if (shape.kind === 'range') {
+    const [lo, hi] = shape.x
+    return {
+      kind: 'range',
+      x: [
+        sides.includes('w') && atLeft(lo) ? null : lo,
+        sides.includes('e') && atRight(hi) ? null : hi,
+      ],
+    }
+  }
+  if (shape.kind !== 'rect') return shape
+  const [x0, x1] = shape.x
+  const [y0, y1] = shape.y
+  return {
+    kind: 'rect',
+    x: [
+      sides.includes('w') && atLeft(x0) ? null : x0,
+      sides.includes('e') && atRight(x1) ? null : x1,
+    ],
+    y: [
+      sides.includes('s') && atBottom(y0) ? null : y0,
+      sides.includes('n') && atTop(y1) ? null : y1,
+    ],
+  }
+}
+
+/** Open sides among `sides` get the value of the plot edge, so a handle can drag them back in. */
+export function closeSides(shape: Shape, m: EdgeMapper, sides: readonly GateSide[]): Shape {
+  const [xl, xh] = ordered(m.xr)
+  const [yl, yh] = ordered(m.yr)
+  const on = (s: GateSide, v: number | null, edge: number) =>
+    v === null && sides.includes(s) ? edge : v
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [on('w', shape.x[0], xl), on('e', shape.x[1], xh)] }
+  if (shape.kind !== 'rect') return shape
+  return {
+    kind: 'rect',
+    x: [on('w', shape.x[0], xl), on('e', shape.x[1], xh)],
+    y: [on('s', shape.y[0], yl), on('n', shape.y[1], yh)],
+  }
 }

@@ -26,3 +26,35 @@ export function formatLimit(v: number | null | undefined): string {
   if (a >= 1e3) return `${trim(v / 1e3)}K`
   return trim(v)
 }
+
+/** What a limit is checked against: the axis scale and the parameter's range (data units). */
+export interface LimitAxis {
+  scale: string
+  range: number
+}
+
+/**
+ * Why `v`, typed for end `end` (0 min, 1 max) of an axis whose other end is `other` (null:
+ * automatic), cannot be used; null when it can. Limits must lie in the scale's domain and near the
+ * parameter's range, and the minimum must stay below the maximum.
+ */
+export function limitError(
+  v: number | null,
+  end: 0 | 1,
+  other: number | null,
+  axis: LimitAxis,
+): string | null {
+  if (v === null) return null
+  if (axis.scale === 'log' && v <= 0) return 'A log axis needs values above 0'
+  const top = Math.max(1, axis.range) * 2
+  if (Math.abs(v) > top) return `Outside the parameter's range (up to ${formatLimit(top)})`
+  if (end === 0) {
+    if (other !== null && v >= other) return `Must be below the maximum (${formatLimit(other)})`
+    if (other === null && v >= axis.range)
+      return `Must be below the axis maximum (${formatLimit(axis.range)})`
+  } else {
+    if (other !== null && v <= other) return `Must be above the minimum (${formatLimit(other)})`
+    if (other === null && v <= 0) return 'Must be above 0, or set a minimum first'
+  }
+  return null
+}

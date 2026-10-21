@@ -103,18 +103,25 @@ test('keyboard gate creation, arrow nudging, coordinates form, undo feedback', a
   await expect(page.getByTestId('tree-Gate 2').first()).toBeVisible()
 })
 
-test('undoing an import asks first', async ({ page }) => {
+test('undoing an import asks first, in the app dialog', async ({ page }) => {
   await boot(page, true)
-  let asked = ''
-  page.on('dialog', (d) => {
-    asked = d.message()
-    void d.dismiss()
-  })
+  const ask = page.getByTestId('confirm-dialog')
   // The rows show while the file is still being read; the import lands in history after that.
   await expect(async () => {
-    await page.keyboard.press('ControlOrMeta+z')
-    expect(asked).toMatch(/^Undo will remove 1 imported sample/)
+    if (!(await ask.isVisible())) await page.keyboard.press('ControlOrMeta+z')
+    await expect(ask).toContainText(/Undo will remove 1 imported sample/, { timeout: 1000 })
   }).toPass({ timeout: 30_000 })
+  // Shortcuts wait while the question is open; Escape answers "no".
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(ask).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(ask).toHaveCount(0)
+  await expect(page.getByText('demo_pbmc').first()).toBeVisible()
+  // Yes undoes it, with a Redo in the toast.
+  await page.keyboard.press('ControlOrMeta+z')
+  await ask.getByTestId('confirm-ok').click()
+  await expect(page.getByTestId('toast')).toHaveText('Undid: Import samples')
+  await page.getByTestId('toast-action').click()
   await expect(page.getByText('demo_pbmc').first()).toBeVisible()
 })
 

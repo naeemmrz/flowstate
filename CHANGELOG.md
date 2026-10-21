@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.6.1
+
+Safety
+- Two browser tabs can no longer share and overwrite one project: a project is open in one tab at a time, a second tab starts fresh with "Open a copy here", and storage clean-up never removes another tab's data. "Open recent…" lists recoverable sessions.
+- Rectangle and range gates drawn or dragged to the plot edge are open-ended on that side, as in FlowJo, so events beyond the axis are not silently dropped.
+- Layout editor: clicking a plot takes keyboard focus, so Delete and Ctrl+C/V/Z act on plots, never on a page or an inspector field; deleting a page by keyboard asks first.
+- Re-running an analysis is one undo step and restores the previous run and its gates if it fails or is cancelled.
+
+Gating
+- The 2x2 grid fits the window without scrolling; child plots open zoomed to their own events.
+- Off-scale edge markers no longer block clicks; the population tree never cuts names or percentages; pasted gates get a unique name.
+- The stats strip never shows a population's name with another population's numbers.
+
+Layout and export
+- The first plot on a page is 40% of the page width; the gating strategy dialog is a proper centred dialog and offers one page per sample from the start.
+- Invalid axis limits and label sizes are refused with a message; the PDF author is saved with the project; PDF tick labels copy as "10²".
+- All-samples PDF and PNG exports are in sample order; gates edited for one sample are marked (†) in tables, exports and figures.
+
+Analysis
+- MEM matches the published cytoMEM definition exactly and is computed 5x faster; MEM labels per cluster and values in heatmap cells.
+- "Merge clusters" for populations split in two, with a hint when two clusters look alike.
+- Progress never shows 100% before results are ready; smoother time-left estimates.
+- Analysis scatter plots show off-scale events as edge markers; debarcoding pre-selects Pd channels; QC export for this sample or the whole group.
+
+Import and memory
+- Memory check per drop, calibrated on real files: one decision for the whole batch (load all, subsample every file the same way, load the first N, or cancel), and a subsample is offered even for files above the browser limit. Subsampled samples are marked in the workspace and tables.
+- Files interrupted by a reload are reported; re-importing a file offers Skip, Replace or Keep both.
+- FCS files and their FlowJo workspace dropped together are matched automatically; the review fits a 1280x720 screen.
+
+Interface
+- Keyboard focus returns to a sensible place after dialogs, the palette and naming; F6 focuses the plot; the shortcut sheet lists every key.
+- Undo shows "Undid: …" with a Redo button; shortcuts are paused while a dialog is open; deletions are confirmed in an app dialog.
+- Thousands separators everywhere; percentages with 2 decimals in tables; "All groups" is now "Every sample".
+
 ## 0.6.0
 
 Gating

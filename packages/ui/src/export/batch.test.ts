@@ -10,7 +10,7 @@ import {
 } from '@flowstate/state'
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { exportPngZip } from './batch'
+import { exportOrder, exportPngZip } from './batch'
 import type { RenderEnv } from './data'
 
 const sample = (id: string, name: string): SampleDoc => ({
@@ -109,12 +109,34 @@ describe('multi-page export', () => {
     const files = unzipSync(new Uint8Array(await zip.arrayBuffer()))
     expect(Object.keys(files)).toEqual([
       'Donor A_p1.png',
-      'Donor B_p2.png',
       'Donor A_p3.png',
+      'Donor B_p2.png',
       'Donor B_p3.png',
     ])
     expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('pinned Donor B')
     expect(strFromU8(files['Donor B_p3.png'] as Uint8Array)).toContain('repeat Donor B')
+  })
+
+  it('orders exports by sample, then page; pinned pages go with their sample', () => {
+    const samples = { a: {}, b: {}, c: {}, d: {} }
+    // A repeating page 1, then one page pinned to each donor (the strategy "one page per sample").
+    const sheets = [
+      { sample: null },
+      { sample: 'a' },
+      { sample: 'b' },
+      { sample: 'c' },
+      { sample: 'd' },
+    ]
+    const order = exportOrder(samples, sheets, ['a', 'b', 'c', 'd']).map(
+      (o) => `${o.sampleId}${o.pageIndex + 1}`,
+    )
+    expect(order).toEqual(['a1', 'a2', 'b1', 'b3', 'c1', 'c4', 'd1', 'd5'])
+    // A page pinned to a sample outside the export comes last; a deleted sample's page repeats.
+    expect(
+      exportOrder({ a: {}, x: {} }, [{ sample: 'x' }, { sample: 'gone' }], ['a']).map(
+        (o) => `${o.sampleId}${o.pageIndex + 1}`,
+      ),
+    ).toEqual(['a2', 'x1'])
   })
 
   it('a single sheet keeps the one-file-per-sample names', async () => {

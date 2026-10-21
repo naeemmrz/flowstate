@@ -11,6 +11,7 @@ import {
   pageForSample,
   pageInsertIndex,
   plotItemFor,
+  plotTileSize,
   samplesWithoutPage,
 } from './items'
 
@@ -213,5 +214,15 @@ describe('plots of dropped populations', () => {
     const it = plotItemFor(doc, doc.samples.s as never, 'cd4', { x: 0, y: 0 })
     expect(it.x_dim.param).toBe('CD3')
     expect(it.y_dim?.param).toBe('CD4')
+  })
+})
+
+describe('plot size', () => {
+  it('the first plot on a page is about 40% of the page wide; later ones are tiles', () => {
+    const page = { width: 842, height: 595 }
+    const first = plotTileSize(page, [])
+    expect(first.w).toBe(Math.round(842 * 0.4))
+    expect(first.h).toBeLessThanOrEqual(595 - 120)
+    expect(plotTileSize(page, items).w).toBe(220)
   })
 })

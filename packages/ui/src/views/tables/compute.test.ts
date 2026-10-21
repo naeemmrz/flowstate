@@ -22,6 +22,9 @@ import {
   serializePrism,
   serializeTable,
   sortRows,
+  subsampleNotes,
+  type TableRow,
+  tailoredOnPath,
   templateCountsAndParent,
   uniqueTableName,
 } from './compute'
@@ -180,10 +183,19 @@ describe('column names', () => {
 describe('file numbers and shapes', () => {
   it('counts are exact, other values keep 4 significant digits', () => {
     expect(fileNumber(col({ stat: 'count' }), 123456)).toBe('123456')
-    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.7')
+    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.70')
     expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe('0.0001235')
     expect(fileNumber(col({ stat: 'median' }), 1234.5678)).toBe('1235')
     expect(fileNumber(col({ stat: 'median' }), null)).toBeNull()
+  })
+  it('Auto gives percentages one number of decimals per column', () => {
+    const pct = [71.5234, 0.06905, 27.3].map((v) => formatStat(v, 'percent_parent'))
+    expect(pct).toEqual(['71.52', '0.07', '27.30'])
+    expect(formatStat(100, 'percent_total')).toBe('100.00')
+    expect(formatStat(0, 'percent_parent')).toBe('0.00')
+    expect(formatStat(0.00123, 'percent_parent')).toBe('0.0012')
+    expect(formatStat(12.3456, 'cv')).toBe('12.35')
+    expect(formatStat(0.000123456, 'median')).toBe('0.0001235')
   })
   it('fixed decimals apply to every value but counts, in the grid and in files alike', () => {
     expect(formatStat(75.695, 'percent_parent', 1)).toBe('75.7')
@@ -215,10 +227,12 @@ describe('file numbers and shapes', () => {
   const rows = buildRows(table, samples, { s1: stats, s2: stats }, gates)
   it('long format has one row per sample and column', () => {
     const lines = serializeLong(table, rows, gates).trim().split('\r\n')
-    expect(lines[0]).toBe('sample,population,population_name,statistic,parameter,label,value')
-    expect(lines).toContain('S1,/Cells,Cells,Count,,,800')
-    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,,25')
-    expect(lines).toContain('S1,,,keyword,$DATE,$DATE,01-Jan-2026')
+    expect(lines[0]).toBe(
+      'sample,population,population_name,statistic,parameter,label,value,tailored',
+    )
+    expect(lines).toContain('S1,/Cells,Cells,Count,,,800,')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,,25.00,')
+    expect(lines).toContain('S1,,,keyword,$DATE,$DATE,01-Jan-2026,')
     expect(lines).toHaveLength(1 + 2 * 3)
   })
   it('long format keeps the statistic when a column is renamed', () => {
@@ -227,7 +241,7 @@ describe('file numbers and shapes', () => {
       columns: table.columns.map((c) => (c.id === 'p' ? { ...c, label: 'Live %' } : c)),
     }
     const lines = serializeLong(t, buildRows(t, samples, { s1: stats }, gates), gates).split('\r\n')
-    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25.00,')
   })
   it('Prism: one grouped table per statistic, populations as rows, samples as columns', () => {
     const t = {
@@ -236,8 +250,8 @@ describe('file numbers and shapes', () => {
     }
     const parts = serializePrism(t, buildRows(t, samples, { s1: stats, s2: stats }, gates), gates)
     expect(parts.map((p) => p.statistic)).toEqual(['Count', '% of parent'])
-    expect(parts[0]?.csv).toBe('Sample,S1,S2\r\nCells,800,800\r\n')
-    expect(parts[1]?.csv).toBe('Sample,S1,S2\r\nLive,25,25\r\nCells,80,80\r\n')
+    expect(parts[0]?.csv).toBe('Population,S1,S2\r\nCells,800,800\r\n')
+    expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25.00,25.00\r\nCells,80.00,80.00\r\n')
     expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
     expect(plainFileName('% of parent')).toBe('pct_of_parent')
   })
@@ -274,5 +288,54 @@ describe('new tables', () => {
   it('never reuse a name', () => {
     expect(uniqueTableName([], 'T')).toBe('T')
     expect(uniqueTableName([{ name: 'T' }, { name: 'T (2)' }], 'T')).toBe('T (3)')
+  })
+})
+
+describe('tailored gates in tables', () => {
+  const table = {
+    id: 't',
+    name: 'T',
+    groupId: 'g',
+    columns: [
+      col({ id: 'n', population: 'a', stat: 'count' }),
+      col({ id: 'p', population: 'b', stat: 'percent_parent' }),
+      col({ id: 'z', population: null, stat: 'count' }),
+    ],
+  } as TableDoc
+  const samples = [
+    { id: 's1', name: 'S1', tags: {}, keywords: {} },
+    { id: 's2', name: 'S2', tags: {}, keywords: {} },
+  ] as never
+  const rows = buildRows(table, samples, { s1: stats, s2: stats }, gates, { s2: { a: {} } })
+  it('flag the cells whose population path has a tailored gate', () => {
+    expect(tailoredOnPath(col({ population: 'b' }), gates, { a: {} })).toEqual(['Cells'])
+    expect(rows[0]?.tailored).toEqual([[], [], []])
+    expect(rows[1]?.tailored).toEqual([['Cells'], ['Cells'], []])
+  })
+  it('wide CSV and Prism get a footnote, long CSV a tailored column', () => {
+    const wide = serializeTable(table, rows, gates).split('\r\n')
+    expect(wide.slice(3)).toEqual(['', '† Gate tailored for S2: Cells', ''])
+    const long = serializeLong(table, rows, gates).split('\r\n')
+    expect(long[0]?.endsWith(',value,tailored')).toBe(true)
+    expect(long).toContain('S2,/Cells,Cells,Count,,,800,Cells')
+    expect(long).toContain('S1,/Cells,Cells,Count,,,800,')
+    const prism = serializePrism(table, rows, gates)
+    expect(prism[0]?.csv).toContain('\r\n\r\n† Gate tailored for S2: Cells\r\n')
+    expect(serializeTable(table, rows, gates, ',', {}, { ascii: true })).toContain(
+      '* Gate tailored for S2: Cells',
+    )
+  })
+})
+
+describe('subsampled samples', () => {
+  const row = (name: string, every?: number) =>
+    ({ sample: { name, ...(every ? { every } : {}) }, cells: [] }) as unknown as TableRow
+  it('get a footnote saying what their counts come from', () => {
+    expect(subsampleNotes([row('A'), row('B', 2), row('C', 3)])).toEqual([
+      '‡ Subsample for B: every 2nd event: counts are from half the events',
+      '‡ Subsample for C: every 3rd event: counts are from 1/3 of the events',
+    ])
+    expect(subsampleNotes([row('B', 2)], { ascii: true })[0]?.startsWith('# Subsample')).toBe(true)
+    expect(subsampleNotes([row('A')])).toEqual([])
   })
 })

@@ -8,6 +8,7 @@ import {
   withEmbeddedFamilies,
 } from './fonts'
 import type { RenderedPage } from './render'
+import { unicodeSuperscripts } from './svgText'
 
 /** Mount an SVG string off-screen: svg2pdf measures text and styles through the live DOM. */
 function mount(svg: string): { el: SVGSVGElement; dispose: () => void } {
@@ -70,7 +71,9 @@ export async function pagesToPdf(
   for (let i = 0; i < pages.length; i++) {
     const p = pages[i] as RenderedPage
     if (i > 0) pdf.addPage([p.width, p.height], orient(p))
-    const { el, dispose } = mount(embedded ? withEmbeddedFamilies(p.svg) : p.svg)
+    const { el, dispose } = mount(
+      embedded ? withEmbeddedFamilies(unicodeSuperscripts(p.svg)) : p.svg,
+    )
     try {
       await svg2pdf(el, pdf, { x: 0, y: 0, width: p.width, height: p.height })
     } finally {

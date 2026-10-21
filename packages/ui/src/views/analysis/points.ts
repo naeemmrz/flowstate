@@ -90,12 +90,56 @@ export function concatClouds(
   return { x, y, c, sample, total }
 }
 
-/** Finite min..max of a column padded by 5% (same fit as Gating uses for derived parameters). */
-export function dataRange(v: Float32Array, pad = 0.05): [number, number] {
+/** Scale values a transform clamps very low / very high values to (`null` = no clamping there). */
+export type Clamp = [number | null, number | null]
+
+export interface Piles {
+  left: number
+  right: number
+  bottom: number
+  top: number
+}
+
+const atClamp = (v: number, c: number | null, low: boolean) =>
+  c !== null && (low ? v <= c + 1e-6 * (1 + Math.abs(c)) : v >= c - 1e-6 * (1 + Math.abs(c)))
+
+/**
+ * Points a clamping scale (log) piles on an axis edge: marked in `piled` (1) so they are left out of
+ * the axis fit and drawing, and counted per edge for the edge markers (as Gating does).
+ */
+export function edgePiles(
+  x: Float32Array,
+  y: Float32Array,
+  cx: Clamp,
+  cy: Clamp,
+): { piled: Uint8Array; piles: Piles } {
+  const piled = new Uint8Array(x.length)
+  const piles: Piles = { left: 0, right: 0, bottom: 0, top: 0 }
+  for (let i = 0; i < x.length; i++) {
+    const a = x[i] as number
+    const b = y[i] as number
+    let hit = true
+    if (atClamp(a, cx[0], true)) piles.left++
+    else if (atClamp(a, cx[1], false)) piles.right++
+    else if (atClamp(b, cy[0], true)) piles.bottom++
+    else if (atClamp(b, cy[1], false)) piles.top++
+    else hit = false
+    if (hit) piled[i] = 1
+  }
+  return { piled, piles }
+}
+
+/**
+ * Finite min..max of a column padded by 5% (same fit as Gating uses for derived parameters).
+ * Rows marked in `skip` are ignored (edge piles), unless nothing else is left.
+ */
+export function dataRange(v: Float32Array, pad = 0.05, skip?: Uint8Array): [number, number] {
+  if (skip && skip.some((s) => s === 0) === false) skip = undefined
   let lo = Infinity
   let hi = -Infinity
-  for (const a of v) {
-    if (!Number.isFinite(a)) continue
+  for (let i = 0; i < v.length; i++) {
+    const a = v[i] as number
+    if (!Number.isFinite(a) || skip?.[i]) continue
     if (a < lo) lo = a
     if (a > hi) hi = a
   }

@@ -17,7 +17,16 @@ import {
   pointShapeAtom,
   renamingGateAtom,
 } from './atoms'
-import { checkName, fmtCount, fmtPct, NAME_MAX, sig4, TRANSFORM_LABELS } from './lib'
+import {
+  checkName,
+  fmtCount,
+  fmtPct,
+  NAME_MAX,
+  parseNumber,
+  sig4,
+  sig4Grouped,
+  TRANSFORM_LABELS,
+} from './lib'
 import { MaxPointsInput } from './Toolbar'
 
 /** Human names of gate shapes. */
@@ -83,8 +92,13 @@ function useRawGeometry(
 }
 
 const shown = (v: number | null | undefined) => (v === null || v === undefined ? '' : sig4(v))
+const grouped = (v: number | null | undefined) =>
+  v === null || v === undefined ? '' : sig4Grouped(v)
 
-/** Number field showing 4 significant digits; commits only when the text was edited. */
+/**
+ * Number field showing 4 significant digits (with thousands separators while not being edited);
+ * typed values are read with or without separators. Commits only when the text was edited.
+ */
 function Num({
   label,
   value,
@@ -95,11 +109,13 @@ function Num({
   onCommit: (v: number | null) => void
 }) {
   const [t, setT] = useState(shown(value))
+  const [editing, setEditing] = useState(false)
   useEffect(() => setT(shown(value)), [value])
   const commit = () => {
+    setEditing(false)
     if (t === shown(value)) return
-    if (t.trim() === '') return onCommit(null)
-    const n = Number(t)
+    const n = parseNumber(t)
+    if (n === null) return onCommit(null)
     if (Number.isFinite(n)) onCommit(n)
     else setT(shown(value))
   }
@@ -109,9 +125,27 @@ function Num({
       <input
         type="text"
         inputMode="decimal"
-        value={t}
-        placeholder={value === null ? 'open' : value === undefined ? '…' : ''}
-        onChange={(e) => setT(e.target.value)}
+        className="fs-num"
+        value={editing ? t : grouped(value)}
+        placeholder={
+          value === null
+            ? / max$/.test(label)
+              ? '+∞ (no maximum)'
+              : / min$/.test(label)
+                ? '−∞ (no minimum)'
+                : 'open'
+            : value === undefined
+              ? '…'
+              : ''
+        }
+        onFocus={() => {
+          setT(shown(value))
+          setEditing(true)
+        }}
+        onChange={(e) => {
+          setEditing(true)
+          setT(e.target.value)
+        }}
         onBlur={commit}
         onKeyDown={(e) => {
           e.stopPropagation()
@@ -449,8 +483,8 @@ function GateProps() {
         <button
           type="button"
           className="fs-g-textbtn fs-g-danger"
-          onClick={() => {
-            if (!confirmDelete(`gate "${gate.name}"`)) return
+          onClick={async () => {
+            if (!(await confirmDelete(`gate "${gate.name}"`))) return
             const gone = new Set([gate.id, ...descendants(group.gates, gate.id)])
             dispatch({ type: 'removeGate', groupId: group.id, gateId: gate.id })
             const n = gone.size - 1

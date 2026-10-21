@@ -1,4 +1,10 @@
-import { type GateDoc, type LayoutDoc, type LayoutSheet, useWorkspace } from '@flowstate/state'
+import {
+  type GateDoc,
+  type LayoutDoc,
+  type LayoutSheet,
+  pageDims,
+  useWorkspace,
+} from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { BarChart3, ChartLine, Copy, Network, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -6,7 +12,14 @@ import { IconButton, PanelHeader } from '../../design-system/components'
 import { treeRows } from '../gating/lib'
 import { addItemAuto, createLayout, duplicateLayout } from './actions'
 import { activeLayoutAtom, activePageAtom, layoutSelectionAtom, strategyOpenAtom } from './atoms'
-import { labelItemFor, overlayItemFor, plotItemFor, tableItemFor, textItem } from './items'
+import {
+  labelItemFor,
+  overlayItemFor,
+  plotItemFor,
+  plotTileSize,
+  tableItemFor,
+  textItem,
+} from './items'
 import { POP_DRAG_MIME } from './PageCanvas'
 
 export function Sidebar({
@@ -154,14 +167,24 @@ export function Sidebar({
                 type="button"
                 className="fs-lay-btn"
                 data-testid="layout-add-plot"
-                onClick={() => add(() => plotItemFor(doc, sample, null, { x: 0, y: 0 }))}
+                onClick={() =>
+                  add(() => ({
+                    ...plotItemFor(doc, sample, null, { x: 0, y: 0 }),
+                    ...plotTileSize(pageDims(layout.page), layout.items),
+                  }))
+                }
               >
                 <ChartLine size={13} /> Plot
               </button>
               <button
                 type="button"
                 className="fs-lay-btn"
-                onClick={() => add(() => overlayItemFor(doc, sample, null, { x: 0, y: 0 }))}
+                onClick={() =>
+                  add(() => ({
+                    ...overlayItemFor(doc, sample, null, { x: 0, y: 0 }),
+                    ...plotTileSize(pageDims(layout.page), layout.items),
+                  }))
+                }
               >
                 <BarChart3 size={13} /> Overlay
               </button>

@@ -366,3 +366,65 @@ fn mem_uses_asinh_of_raw_values_not_the_display_transform() {
         assert!((g - w).abs() < 1e-3, "{got:?} vs {:?}", want.scores);
     }
 }
+
+#[test]
+fn merge_option_folds_clusters_and_keeps_ids() {
+    for (kind, opts) in [
+        ("kmeans", json!({"k":4})),
+        ("flowsom", json!({"xdim":4,"ydim":4,"metaclusters":5})),
+    ] {
+        let mut a = Session::new();
+        let (id, _, fl, _) = setup(&mut a);
+        let (base, _) = call(
+            &mut a,
+            "run_analysis",
+            &req(kind, &id, &fl, 1000, opts.clone()),
+            &[],
+        );
+        let before = column(&mut a, &id, kind);
+        let mut b = Session::new();
+        let (id2, _, _, _) = setup(&mut b);
+        let mut o = opts.clone();
+        o["merge"] = json!([[4, 2]]);
+        let (m, _) = call(&mut b, "run_analysis", &req(kind, &id2, &fl, 1000, o), &[]);
+        let after = column(&mut b, &id2, kind);
+        for (x, y) in before.iter().zip(&after) {
+            let want = if *x == 4.0 { 2.0 } else { *x };
+            assert_eq!(*y, want, "{kind}");
+        }
+        let n = base["clusters"]["n"].as_u64().unwrap();
+        assert_eq!(m["clusters"]["n"].as_u64().unwrap(), n, "{kind}: ids kept");
+        let c = |v: &Value, i: usize| v["clusters"]["counts"][i].as_u64().unwrap();
+        assert_eq!(c(&m, 3), 0);
+        assert_eq!(c(&m, 1), c(&base, 1) + c(&base, 3));
+        let d = m["clusters"]["d"].as_u64().unwrap() as usize;
+        assert_eq!(
+            m["clusters"]["mem"].as_array().unwrap().len(),
+            n as usize * d
+        );
+        assert!(
+            m["clusters"]["mem"].as_array().unwrap()[3 * d..4 * d]
+                .iter()
+                .all(|v| v == 0.0)
+        );
+        if kind == "flowsom" {
+            let meta = m["flowsom"]["node_meta"].as_array().unwrap();
+            assert!(meta.iter().all(|v| v != 3));
+        }
+    }
+    let mut s = Session::new();
+    let (id, _, fl, _) = setup(&mut s);
+    for (merge, msg) in [
+        (json!([[1, 9]]), "no cluster 9"),
+        (json!([[1, 2], [2, 3]]), "more than one group"),
+        (json!([[1]]), "at least two"),
+        (json!("x"), "groups of cluster numbers"),
+    ] {
+        let r = req("kmeans", &id, &fl, 1000, json!({"k":4, "merge": merge}));
+        let e = s
+            .call("run_analysis", &r.to_string(), &[])
+            .err()
+            .expect("rejected");
+        assert!(e.to_string().contains(msg), "{e}");
+    }
+}

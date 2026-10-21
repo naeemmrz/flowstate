@@ -38,6 +38,7 @@ export function rectToPolygon(shape: Shape): Shape | null {
 /** Every mutation of the document is one of these. Serialisable, so the same log is undo, autosave, and later a CRDT op stream. */
 export type Command =
   | { type: 'renameWorkspace'; name: string }
+  | { type: 'setPdfAuthor'; author: string }
   | {
       type: 'addSample'
       sample: SampleDoc
@@ -57,7 +58,7 @@ export type Command =
       type: 'updateGate'
       groupId: string
       gateId: string
-      patch: { name?: string; shape?: Shape; color?: string; dims?: Dim[] }
+      patch: { name?: string; shape?: Shape; color?: string; dims?: Dim[]; stepId?: string }
     }
   | { type: 'removeGate'; groupId: string; gateId: string }
   | { type: 'convertGateToPolygon'; groupId: string; gateId: string }
@@ -88,6 +89,17 @@ export type Command =
   | { type: 'updateStep'; id: string; summary?: unknown; columns?: string[] }
   | { type: 'removeStep'; id: string }
   | { type: 'setSampleParams'; sampleId: string; params: ParamInfo[] }
+  /** The sample's data comes from another stored file (re-import with "Replace"); all else stays. */
+  | {
+      type: 'replaceSampleData'
+      id: string
+      fcsKey: string
+      nEvents: number
+      params: ParamInfo[]
+      keywords: Record<string, string>
+      spillover: CompSpec | null
+      every: number | null
+    }
   | { type: 'addTable'; table: TableDoc }
   | { type: 'updateTable'; table: TableDoc }
   | { type: 'removeTable'; id: string }
@@ -119,6 +131,9 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
   switch (cmd.type) {
     case 'renameWorkspace':
       doc.name = cmd.name
+      break
+    case 'setPdfAuthor':
+      doc.pdfAuthor = cmd.author
       break
     case 'addSample':
       doc.samples[cmd.sample.id] = cmd.sample
@@ -195,6 +210,7 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (cmd.patch.shape !== undefined) gate.shape = cmd.patch.shape
       if (cmd.patch.color !== undefined) gate.color = cmd.patch.color
       if (cmd.patch.dims !== undefined) gate.dims = cmd.patch.dims
+      if (cmd.patch.stepId !== undefined) gate.stepId = cmd.patch.stepId
       break
     }
     case 'reparentGate': {
@@ -326,6 +342,18 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (sm) sm.params = cmd.params
       break
     }
+    case 'replaceSampleData': {
+      const sm = doc.samples[cmd.id]
+      if (!sm) break
+      sm.fcsKey = cmd.fcsKey
+      sm.nEvents = cmd.nEvents
+      sm.params = cmd.params
+      sm.keywords = cmd.keywords
+      sm.spillover = cmd.spillover
+      if (cmd.every) sm.every = cmd.every
+      else delete sm.every
+      break
+    }
     case 'addTable':
       doc.tables[cmd.table.id] = cmd.table
       doc.tableOrder.push(cmd.table.id)
@@ -409,6 +437,8 @@ export interface HistoryEntry {
   at: number
   /** Consecutive commands with the same non-empty coalesce key merge into one undo step (e.g. a drag). */
   coalesce?: string | undefined
+  /** Undo/redo label for the whole step (e.g. "Re-run SOM"); else derived from the command. */
+  label?: string | undefined
 }
 
 export interface History {

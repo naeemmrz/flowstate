@@ -17,6 +17,7 @@ import { GateLayer, type GateLayerProps } from './GateLayer'
 import {
   chainGates,
   defaultView,
+  derivedRange,
   fittedRange,
   fmtCount,
   gatesOnPlot,
@@ -25,6 +26,7 @@ import {
   zoomKey,
 } from './lib'
 import { PlotSurface } from './PlotSurface'
+import { type PopFitRequest, usePopFit } from './popFit'
 import { HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
 
 const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) * 32))
@@ -91,17 +93,34 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   const [zooms, setZooms] = useAtom(zoomAtom)
   const zk = zoomKey(s.group.id, pop, view.x, isHist ? null : yDim)
   const zoomed = zooms[zk]
+  const chain = useMemo(() => chainGates(s.engineGates, pop), [s.engineGates, pop])
+  // A population's plot opens fitted to its own events unless a range was set or zoomed to.
+  const xSet = zoomed ? zoomed.xRange : view.xRange
+  const ySet = zoomed ? zoomed.yRange : view.yRange
+  const fitReq = (d: Dim, set: [number, number] | null): PopFitRequest | null =>
+    pop && !set
+      ? {
+          engine: s.engine,
+          engineId: s.engineId,
+          compVersion: s.compVersion,
+          chain,
+          pop,
+          dim: d,
+          paramRange: paramRange(d.param),
+        }
+      : null
+  const fit = usePopFit([fitReq(view.x, xSet), isHist ? null : fitReq(yDim, ySet)])
   const xAxis = useAxis(
     s.engine,
-    view.x,
+    fit ? view.x : null,
     paramRange(view.x.param),
-    (zoomed ? zoomed.xRange : view.xRange) ?? fittedRange(s.sample, view.x),
+    xSet ?? fit?.[0] ?? (pop ? derivedRange(s.sample, view.x) : fittedRange(s.sample, view.x)),
   )
   const yReal = useAxis(
     s.engine,
-    isHist ? null : yDim,
+    isHist || !fit ? null : yDim,
     paramRange(yDim.param),
-    (zoomed ? zoomed.yRange : view.yRange) ?? fittedRange(s.sample, yDim),
+    ySet ?? fit?.[1] ?? (pop ? derivedRange(s.sample, yDim) : fittedRange(s.sample, yDim)),
   )
   const yAxis = isHist ? HIST_AXIS : yReal
   const [box, setBox] = useState({ w: 360, h: 280 })
@@ -111,7 +130,6 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
     [],
   )
   const kind: PlotKindLite = isHist ? 'histogram' : view.kind
-  const chain = useMemo(() => chainGates(s.engineGates, pop), [s.engineGates, pop])
   const { data, busy, error } = usePlotData(
     xAxis && yAxis
       ? {
@@ -146,7 +164,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
           : { ...view, y: dim, yRange: null },
     })
   }
-  const title = pop ? populationPath(s.group.gates, pop) : 'All events'
+  const title = pop ? populationPath(s.group.gates, pop).replace(/^\//, '') : 'All events'
   const count = pop ? s.counts?.[pop] : s.total
   const h = s.handlers
   return (
@@ -238,12 +256,16 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
 /** Cells the grid always shows (empty ones invite adding a plot). */
 const GRID_CELLS = 4
 
-/** 2×2 grid of plots, one per population; more than four scroll vertically. */
+/** 2×2 grid of plots that fits the stage, one per population; more than four scroll vertically. */
 export function MultiPlots({ pops, shared }: { pops: (string | null)[]; shared: Shared }) {
   const empty = Math.max(0, GRID_CELLS - pops.length)
   return (
     <div className="fs-g-multiwrap">
-      <div className="fs-g-multi" data-testid="gating-multi">
+      <div
+        className="fs-g-multi"
+        data-testid="gating-multi"
+        data-many={pops.length > GRID_CELLS ? '' : undefined}
+      >
         {pops.map((p) => (
           <MiniPlot key={popKey(p)} s={shared} pop={p} />
         ))}
@@ -253,8 +275,9 @@ export function MultiPlots({ pops, shared }: { pops: (string | null)[]; shared: 
             key={`empty-${i}`}
             className="fs-g-cell fs-g-cell-empty"
             data-testid="gating-multi-empty"
+            data-tip={`Hold ${formatShortcut('mod')} and click a population in the Populations list (left) to plot it here`}
           >
-            <span>{formatShortcut('mod')}-click a population to add a plot</span>
+            <span>{formatShortcut('mod')}-click a population to add it here</span>
           </div>
         ))}
       </div>

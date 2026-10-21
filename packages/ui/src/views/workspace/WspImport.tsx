@@ -24,7 +24,15 @@ import {
 import { sniffFormat } from '../../wsp/sniff'
 import type { ImportedWorkspace } from '../../wsp/types'
 import '../../wsp/wsp.css'
+import { wsColumnsAtom } from './state'
 import { wspImportAtom } from './wspState'
+
+/** `reasons` entry of a mapping the user picked. */
+const MANUAL = 'manual'
+
+/** A sample in the mapping dropdown: name and event count. */
+const optionLabel = (d: { name: string; nEvents: number } | null | undefined) =>
+  d ? `${d.name} (${d.nEvents.toLocaleString()} event${d.nEvents === 1 ? '' : 's'})` : ''
 
 /** Engine messages in the words of the person importing. */
 export function friendlyError(msg: string): string {
@@ -73,6 +81,7 @@ export function WspImportPanel() {
   const doc = useWorkspace((s) => s.doc)
   const engine = useRuntime((s) => s.engine)
   const setView = useSetAtom(viewAtom)
+  const setColumns = useSetAtom(wsColumnsAtom)
   const drop = useRef<HTMLInputElement>(null)
   if (!st) return null
   const close = () => setSt(null)
@@ -373,8 +382,14 @@ export function WspImportPanel() {
       list.filter((s) => !used.has(s.id)),
     )
     let k = 0
-    const mapping = st.mapping.map((m) => (m ? m : (matches[k++]?.docSampleId ?? null)))
-    setSt({ ...st, mapping, applyTo: isTemplate ? list.map((s) => s.id) : st.applyTo })
+    const reasons = [...st.reasons]
+    const mapping = st.mapping.map((m, i) => {
+      if (m) return m
+      const hit = matches[k++]
+      reasons[i] = hit?.reason ?? null
+      return hit?.docSampleId ?? null
+    })
+    setSt({ ...st, mapping, reasons, applyTo: isTemplate ? list.map((s) => s.id) : st.applyTo })
   }
 
   const confirm = async () => {
@@ -385,9 +400,16 @@ export function WspImportPanel() {
     try {
       const ws = useWorkspace.getState()
       const plan: ImportPlan = planImport(imp, pairs, ws.doc, undefined, { duplicates: dupMode })
+      const label = isTemplate ? 'Import Gating-ML' : 'Import FlowJo workspace'
       for (const c of plan.commands) {
+        useWorkspace.getState().dispatch(c, key, dispatched ? undefined : { label })
         dispatched = true
-        useWorkspace.getState().dispatch(c, key)
+      }
+      // samples in several FlowJo groups: their groups show in a tag column at once
+      const after = useWorkspace.getState().doc
+      if (pairs.some((p) => after.samples[p.docSampleId]?.tags[FLOWJO_GROUPS_TAG])) {
+        const col = `tag:${FLOWJO_GROUPS_TAG}`
+        setColumns((cols) => (cols.includes(col) ? cols : [...cols, col]))
       }
       const rows: VerifyRow[] = []
       for (const t of plan.verify) {
@@ -495,6 +517,8 @@ export function WspImportPanel() {
         <Issues
           title={`${imp.warnings.length} warning${imp.warnings.length === 1 ? '' : 's'} from the importer`}
           items={imp.warnings}
+          // a long list folds away so the mapping below stays in view (the count shows)
+          open={imp.warnings.length <= 2}
         />
       )}
 
@@ -611,24 +635,35 @@ export function WspImportPanel() {
                   <td className="fsx-r fs-num">{s.expected_total?.toLocaleString() ?? '–'}</td>
                   <td>
                     <select
-                      className="fsx-select"
+                      className="fsx-select fsx-wsp-map"
                       aria-label={`FCS file for ${s.name}`}
+                      title={optionLabel(st.mapping[i] ? doc.samples[st.mapping[i] ?? ''] : null)}
                       value={st.mapping[i] ?? ''}
                       onChange={(e) => {
                         const mapping = [...st.mapping]
+                        const reasons = [...st.reasons]
                         mapping[i] = e.target.value || null
-                        setSt({ ...st, mapping })
+                        // the user's pick, whatever the automatic match was
+                        reasons[i] = e.target.value ? MANUAL : null
+                        setSt({ ...st, mapping, reasons })
                       }}
                     >
                       <option value="">Not imported (FCS file missing)</option>
                       {docSamples.map((d) => (
                         <option key={d.id} value={d.id}>
-                          {d.name} ({d.nEvents.toLocaleString()} events)
+                          {optionLabel(d)}
                         </option>
                       ))}
                     </select>{' '}
-                    {st.reasons[i] && st.mapping[i] && (
-                      <span className="fsx-chip fsx-chip-accent">matched by {st.reasons[i]}</span>
+                    {st.reasons[i] === MANUAL && st.mapping[i] && (
+                      <span className="fsx-chip" data-testid="wsp-reason">
+                        chosen manually
+                      </span>
+                    )}
+                    {st.reasons[i] && st.reasons[i] !== MANUAL && st.mapping[i] && (
+                      <span className="fsx-chip fsx-chip-accent" data-testid="wsp-reason">
+                        matched by {st.reasons[i]}
+                      </span>
                     )}
                     {!st.mapping[i] && (
                       <span className="fsx-chip fsx-chip-warn">needs FCS file</span>
@@ -757,9 +792,9 @@ function GroupsCell({ s }: { s: ImportedWorkspace['samples'][number] }) {
   )
 }
 
-function Issues({ title, items }: { title: string; items: string[] }) {
+function Issues({ title, items, open = true }: { title: string; items: string[]; open?: boolean }) {
   return (
-    <details className="fsx-wsp-issues" open>
+    <details className="fsx-wsp-issues" open={open}>
       <summary>
         <AlertTriangle size={14} /> {title}
       </summary>

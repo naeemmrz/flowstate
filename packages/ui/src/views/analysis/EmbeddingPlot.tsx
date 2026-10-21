@@ -1,4 +1,11 @@
-import { type Mapper, makeMapper, type Pt, pointInPolygon, viridis } from '@flowstate/plot-engine'
+import {
+  type Mapper,
+  makeMapper,
+  type Pt,
+  pileLabel,
+  pointInPolygon,
+  viridis,
+} from '@flowstate/plot-engine'
 import type { Dim, Tick } from '@flowstate/schemas'
 import { newId, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
@@ -13,9 +20,10 @@ import {
   viewAtom,
 } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
+import { clampOf } from '../gating/usePlotData'
 import { clusterSelectedAtom } from './atoms'
 import { categoricalColor, middleEllipsis, niceTicks, populationOptions, simplifyPath } from './lib'
-import { colourRange, dataRange, loadCloud, type PointCloud } from './points'
+import { type Clamp, colourRange, dataRange, edgePiles, loadCloud, type PointCloud } from './points'
 import {
   EMBEDDED_SUFFIX,
   embeddedGate,
@@ -92,10 +100,16 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     setCreated(null)
   }, [runId])
 
-  const dimOf = (param: string): Dim => ({
-    param,
-    transform: derived.has(param) ? { type: 'linear' } : transformFor(doc, refId, param),
-  })
+  // Input markers are shown on the scale the run computed on (e.g. asinh/150), so the plot agrees
+  // with the clustering and the heatmap; other parameters use the workspace scale.
+  const runDims = useMemo(
+    () => new Map(((run.step.request as { params?: Dim[] }).params ?? []).map((d) => [d.param, d])),
+    [run.step.request],
+  )
+  const dimOf = (param: string): Dim =>
+    derived.has(param)
+      ? { param, transform: { type: 'linear' } }
+      : (runDims.get(param) ?? { param, transform: transformFor(doc, refId, param) })
   const xDim = dimOf(xParam)
   const yDim = dimOf(yParam)
   const cDim = colourBy === NONE ? null : dimOf(colourBy)
@@ -150,8 +164,32 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     }),
     [size.w, size.h],
   )
-  const xr = useMemo(() => (cloud ? dataRange(cloud.x) : ([0, 1] as [number, number])), [cloud])
-  const yr = useMemo(() => (cloud ? dataRange(cloud.y) : ([0, 1] as [number, number])), [cloud])
+  // Events a clamping scale (log) piles on an axis edge: kept out of the fit, shown as edge markers.
+  const [clamps, setClamps] = useState<{ key: string; x: Clamp; y: Clamp } | null>(null)
+  const clampKey = JSON.stringify([xDim.transform, yDim.transform])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clampKey encodes the transforms
+  useEffect(() => {
+    if (!engine) return
+    let live = true
+    void Promise.all([clampOf(engine, xDim), clampOf(engine, yDim)]).then(
+      ([x, y]) => live && setClamps({ key: clampKey, x, y }),
+    )
+    return () => {
+      live = false
+    }
+  }, [engine, clampKey])
+  const edge = useMemo(() => {
+    if (!cloud || clamps?.key !== clampKey) return null
+    return edgePiles(cloud.x, cloud.y, clamps.x, clamps.y)
+  }, [cloud, clamps, clampKey])
+  const xr = useMemo(
+    () => (cloud ? dataRange(cloud.x, 0.05, edge?.piled) : ([0, 1] as [number, number])),
+    [cloud, edge],
+  )
+  const yr = useMemo(
+    () => (cloud ? dataRange(cloud.y, 0.05, edge?.piled) : ([0, 1] as [number, number])),
+    [cloud, edge],
+  )
   const m: Mapper = makeMapper(box, xr, yr)
 
   // ---- axis ticks (engine ticks for non-linear scales)
@@ -247,6 +285,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
       return `rgb(${R},${G},${B})`
     }
     const order = Array.from({ length: cloud.x.length }, (_, i) => i)
+    const piled = edge?.piled
     const dim = (i: number) => hasSel && Math.round(cloud.c?.[i] ?? -1) !== clusterSel
     // dim points first so highlighted ones draw on top
     const passes = hasSel ? [true, false] : [false]
@@ -254,6 +293,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
       ctx.globalAlpha = dimPass ? 0.1 : cloud.x.length > 20_000 ? 0.55 : 0.75
       for (const i of order) {
         if (hasSel && dim(i) !== dimPass) continue
+        if (piled?.[i]) continue
         const px = mm.px(cloud.x[i] as number)
         const py = mm.py(cloud.y[i] as number)
         if (!Number.isFinite(px) || !Number.isFinite(py)) continue
@@ -262,11 +302,14 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
       }
     }
     ctx.restore()
-  }, [cloud, size, box, xr, yr, cRange, categorical, clusterSel])
+  }, [cloud, size, box, xr, yr, cRange, categorical, clusterSel, edge])
 
   // ---- selection tools
   const [tool, setTool] = useState<Tool>('none')
   const [sel, setSel] = useState<Pt[] | null>(null)
+  /** Shape the selection becomes: a rectangle selection makes a Rectangle gate. */
+  const [selKind, setSelKind] = useState<'rect' | 'polygon'>('polygon')
+  const selForm = useRef<HTMLFormElement>(null)
   const [draft, setDraft] = useState<Pt[]>([])
   const [hover, setHover] = useState<Pt | null>(null)
   const dragging = useRef<{ kind: 'lasso' | 'rect'; pts: Pt[] } | null>(null)
@@ -298,10 +341,11 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     Math.min(box.x + box.w, Math.max(box.x, p[0])),
     Math.min(box.y + box.h, Math.max(box.y, p[1])),
   ]
-  const finish = (px: Pt[]) => {
+  const finish = (px: Pt[], kind: 'rect' | 'polygon' = 'polygon') => {
     if (px.length < 3) return
-    const simp = simplifyPath(px, 1.5)
+    const simp = kind === 'rect' ? px : simplifyPath(px, 1.5)
     if (simp.length < 3) return
+    setSelKind(kind)
     setSel(simp.map((p) => m.toVal(p)))
     setDraft([])
     setLive(null)
@@ -311,6 +355,10 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
 
   const onDown = (e: React.PointerEvent<SVGElement>) => {
     if (tool === 'none') return
+    // no text selection from clicks and double-clicks on the plot
+    e.preventDefault()
+    ;(e.currentTarget as SVGElement).closest<HTMLElement>('[role="application"]')?.focus()
+    // presses in the axis margins start at the nearest edge of the plot area
     const p = inBox(local(e))
     if (tool === 'polygon') {
       if (draft.length >= 3) {
@@ -345,7 +393,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     if (d.kind === 'rect') {
       const [a, b] = d.pts as [Pt, Pt?]
       if (!b || Math.abs(a[0] - b[0]) < 3 || Math.abs(a[1] - b[1]) < 3) return setLive(null)
-      finish([a, [b[0], a[1]], b, [a[0], b[1]]])
+      finish([a, [b[0], a[1]], b, [a[0], b[1]]], 'rect')
     } else finish(d.pts)
   }
   const cancel = () => {
@@ -391,7 +439,14 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           name,
           parent: under,
           dims: [xDim, yDim],
-          shape: { kind: 'polygon', points: sel.map(([a, b]) => [a, b]) },
+          shape:
+            selKind === 'rect'
+              ? {
+                  kind: 'rect',
+                  x: [Math.min(...sel.map((p) => p[0])), Math.max(...sel.map((p) => p[0]))],
+                  y: [Math.min(...sel.map((p) => p[1])), Math.max(...sel.map((p) => p[1]))],
+                }
+              : { kind: 'polygon', points: sel.map(([a, b]) => [a, b]) },
           ...(run.step.columns.some((c) => c === xDim.param || c === yDim.param)
             ? { stepId: run.step.id }
             : {}),
@@ -401,6 +456,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     )
     setCreated({ id, name })
     setSel(null)
+    setLive(null)
     setToast({ id: Date.now(), text: `Gate "${name}" created. Find it in the Gating view.` })
   }
 
@@ -427,6 +483,11 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     }
     return `M${pts.map((p) => p.join(',')).join('L')}`
   }
+
+  // the gate form sits below the plot: bring it into view when a selection is made
+  useEffect(() => {
+    if (sel) selForm.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [sel])
 
   const selPx = sel?.map((p) => m.toPx(p))
   const draftPx = draft.map((p) => m.toPx(p))
@@ -612,6 +673,35 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           >
             {label(yParam)}
           </text>
+          {cloud &&
+            edge &&
+            (
+              [
+                ['left', box.x, box.y, 4, box.h, 'X', 'low'],
+                ['right', box.x + box.w - 4, box.y, 4, box.h, 'X', 'high'],
+                ['bottom', box.x, box.y + box.h - 4, box.w, 4, 'Y', 'low'],
+                ['top', box.x, box.y, box.w, 4, 'Y', 'high'],
+              ] as const
+            ).map(([side, x, y, w, h, axis, end]) => {
+              const n = edge.piles[side]
+              if (n <= 0) return null
+              const tip = `${axis}: ${pileLabel(n, cloud.x.length, end)}`
+              return (
+                <rect
+                  key={side}
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={h}
+                  className="fs-an-pile"
+                  data-testid={`offscale-${axis.toLowerCase()}-${end}`}
+                  data-tip={tip}
+                  aria-label={tip}
+                >
+                  <title>{tip}</title>
+                </rect>
+              )
+            })}
           {selPx && (
             <polygon points={selPx.map((p) => p.join(',')).join(' ')} className="fs-an-sel" />
           )}
@@ -641,16 +731,19 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           {tool !== 'none' && (
             // biome-ignore lint/a11y/noStaticElementInteractions: pointer capture surface for selection
             <rect
-              x={box.x}
-              y={box.y}
-              width={box.w}
-              height={box.h}
+              x={0}
+              y={0}
+              width={size.w}
+              height={size.h}
               fill="transparent"
               className="fs-an-capture"
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
-              onDoubleClick={() => tool === 'polygon' && finish(draftPx)}
+              onDoubleClick={(e) => {
+                e.preventDefault()
+                if (tool === 'polygon') finish(draftPx)
+              }}
             />
           )}
         </svg>
@@ -727,6 +820,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
 
       {sel && (
         <form
+          ref={selForm}
           className="fs-an-selbar"
           aria-label="Create gate from selection"
           onSubmit={(e) => {
@@ -747,21 +841,30 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
               onChange={(e) => setGateName(e.target.value)}
             />
           </label>
-          <label className="fs-an-field-inline">
-            <span>Inside</span>
-            <select
-              className="fs-an-select"
-              aria-label="Parent population"
-              value={parent ?? ''}
-              onChange={(e) => setParent(e.target.value || null)}
-            >
-              {popOpts.map((o) => (
-                <option key={o.id ?? 'all'} value={o.id ?? ''}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {embeddedOnly ? (
+            <span className="fs-an-field-inline">
+              <span>Inside</span>
+              <output aria-label="Parent population" className="fs-an-fixedparent">
+                {`${run.step.name} · ${EMBEDDED_SUFFIX}`}
+              </output>
+            </span>
+          ) : (
+            <label className="fs-an-field-inline">
+              <span>Inside</span>
+              <select
+                className="fs-an-select"
+                aria-label="Parent population"
+                value={parent ?? ''}
+                onChange={(e) => setParent(e.target.value || null)}
+              >
+                {popOpts.map((o) => (
+                  <option key={o.id ?? 'all'} value={o.id ?? ''}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button type="submit" className="fs-an-btn fs-an-btn-primary">
             Create gate
           </button>

@@ -183,6 +183,7 @@ export function LayoutToolbar({
             type="button"
             className="fs-lay-btn"
             data-testid="layout-apply-all"
+            aria-label="Apply to all samples"
             title={
               todo.length > 0
                 ? 'Generate this page for every sample in the group'
@@ -191,7 +192,7 @@ export function LayoutToolbar({
             disabled={todo.length === 0}
             onClick={() => applyPageToAllSamples(full, pageId, sampleIds, repeat)}
           >
-            <Files size={13} /> Apply to all samples
+            <Files size={13} /> <span className="fs-lay-tlabel">Apply to all samples</span>
           </button>
         )}
       </fieldset>
@@ -219,7 +220,7 @@ export function LayoutToolbar({
           <option value="landscape">Landscape</option>
           <option value="portrait">Portrait</option>
         </select>
-        <span className="fs-lay-muted fs-num">
+        <span className="fs-lay-muted fs-num fs-lay-tlabel">
           {Math.round(dims.width)}×{Math.round(dims.height)} pt
         </span>
       </fieldset>
@@ -387,13 +388,14 @@ export function LayoutToolbar({
         type="button"
         className="fs-lay-btn"
         data-testid="layout-strategy"
+        aria-label="Gating strategy"
         data-strategy-trigger
         title="Add a page plotting every gate on its parent population, in hierarchy order"
         aria-haspopup="dialog"
         aria-expanded={strategy}
         onClick={() => setStrategy((o) => !o)}
       >
-        <Network size={13} /> Gating strategy
+        <Network size={13} /> <span className="fs-lay-tlabel">Gating strategy</span>
       </button>
 
       <div className="fs-lay-group fs-lay-export">

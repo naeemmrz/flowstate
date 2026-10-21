@@ -1,8 +1,16 @@
 import { useWorkspace } from '@flowstate/state'
 import { Square } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cancelStep, useSteps } from '../../runtime/steps'
-import { formatDuration, progressStage, remainingSeconds, stepKind } from './lib'
+import {
+  type Eta,
+  formatDuration,
+  progressPercent,
+  progressStage,
+  remainingSeconds,
+  smoothEta,
+  stepKind,
+} from './lib'
 
 /** Live progress of one analysis step: percentage, elapsed and remaining time, and Cancel. */
 export function RunProgress({
@@ -26,11 +34,15 @@ export function RunProgress({
     return () => clearInterval(t)
   }, [])
   const queued = !progress && status !== 'running'
-  const pct = progress ? Math.round(progress.fraction * 1000) / 10 : 0
+  const pct = progress ? progressPercent(progress.fraction) : 0
   const elapsed = progress ? now - progress.startedAt : 0
-  const finishing = !!progress && progress.fraction >= 0.999
-  const left = progress && !finishing ? remainingSeconds(progress.fraction, elapsed) : null
   const stage = progress ? progressStage(kind, progress.fraction) : ''
+  const finishing = stage === 'Finishing…'
+  const eta = useRef<Eta | null>(null)
+  const raw = progress && !finishing ? remainingSeconds(progress.fraction, elapsed) : null
+  const last = eta.current
+  if (last?.at !== now) eta.current = smoothEta(last, raw, now)
+  const left = eta.current?.s ?? null
   const label = queued
     ? 'Waiting for the run before it'
     : !progress

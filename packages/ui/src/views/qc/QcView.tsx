@@ -195,13 +195,22 @@ export function QcView() {
             engineReady={!!ready[sel.id]}
             problem={problem}
             message={message}
-            onExport={() => {
+            groupSize={group.length}
+            onExport={(scope) => {
+              const ids = new Set(scope === 'group' ? group : [sel.id])
               const reports = rows.flatMap(({ s, qc }) =>
-                qc ? [{ sample: s.name, report: qc.report }] : [],
+                qc && ids.has(s.id) ? [{ sample: s.name, report: qc.report }] : [],
               )
-              downloadBlob('qc_report.csv', new Blob([qcReportCsv(reports)], { type: 'text/csv' }))
+              const base =
+                scope === 'group' ? (groupName ?? 'group') : sel.name.replace(/\.fcs$/i, '')
+              const file = `qc_report_${base.replace(/[^\w.-]+/g, '_')}.csv`
+              downloadBlob(file, new Blob([qcReportCsv(reports)], { type: 'text/csv' }))
             }}
-            canExport={rows.some((r) => r.qc)}
+            canExport={(scope) =>
+              rows.some(
+                (r) => r.qc && (scope === 'group' ? group.includes(r.s.id) : r.s.id === sel.id),
+              )
+            }
           />
         )}
         {tab === 'cytof' && sel && <CytofPanel sampleId={sel.id} />}
@@ -210,6 +219,8 @@ export function QcView() {
   )
 }
 
+type ExportScope = 'sample' | 'group'
+
 function QcPanel(props: {
   sampleId: string
   busy: boolean
@@ -217,11 +228,13 @@ function QcPanel(props: {
   engineReady: boolean
   problem: string | null
   message: { ok: boolean; text: string } | null
-  canExport: boolean
+  canExport: (scope: ExportScope) => boolean
+  groupSize: number
   onRun: () => void
   onGate: () => void
-  onExport: () => void
+  onExport: (scope: ExportScope) => void
 }) {
+  const [scope, setScope] = useState<ExportScope>('sample')
   const doc = useWorkspace((s) => s.doc)
   const results = useSteps((s) => s.results)
   const errors = useSteps((s) => s.errors)
@@ -271,12 +284,25 @@ function QcPanel(props: {
         >
           <Filter size={13} /> Gate good events
         </button>
+        <select
+          className="fsx-select"
+          aria-label="Samples to export"
+          value={scope}
+          onChange={(e) => setScope(e.target.value as ExportScope)}
+        >
+          <option value="sample">This sample</option>
+          <option value="group">{`All samples in group (${props.groupSize})`}</option>
+        </select>
         <button
           type="button"
           className="fsx-btn"
-          disabled={!props.canExport}
-          onClick={props.onExport}
-          title="Per-reason counts and flagged time bins of every sample with a QC report"
+          disabled={!props.canExport(scope)}
+          onClick={() => props.onExport(scope)}
+          title={
+            scope === 'sample'
+              ? 'Per-reason counts and flagged time bins of this sample'
+              : "Per-reason counts and flagged time bins of every sample in this sample's group with a QC report"
+          }
         >
           <Download size={13} /> Export CSV
         </button>

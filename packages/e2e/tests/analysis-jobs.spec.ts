@@ -64,7 +64,7 @@ test.describe('analysis runs', () => {
     await page.getByRole('button', { name: /^PhenoGraph/ }).click()
     const pg = page.getByRole('form', { name: /PhenoGraph settings/ })
     await pg.getByLabel('Resolution').fill('-1')
-    await expect(pg.getByRole('alert').filter({ hasText: /greater than 0/ })).toBeVisible()
+    await expect(pg.getByRole('alert').filter({ hasText: /at least 0.05/ })).toBeVisible()
     await expect(pg.getByRole('button', { name: 'Run' })).toBeDisabled()
   })
 
@@ -147,9 +147,12 @@ test.describe('analysis runs', () => {
     await page.keyboard.press('ControlOrMeta+k')
     await page.keyboard.type('Undo')
     await page.keyboard.press('Enter')
-    await expect(history.getByRole('row', { name: /PhenoGraph 1/ })).toContainText('saved', {
-      timeout: 30_000,
-    })
+    // restored from the cache, still showing the time the run took
+    await expect(
+      history
+        .getByRole('row', { name: /PhenoGraph 1/ })
+        .getByTitle('Restored from the saved result; not recomputed'),
+    ).toContainText(/\d (ms|s)$/, { timeout: 30_000 })
     await expect(page.getByTestId('heatmap')).toBeVisible()
   })
 
@@ -176,7 +179,11 @@ test.describe('analysis runs', () => {
     await expect(page.getByRole('region', { name: 'Results of k-means 1' })).toBeVisible({
       timeout: 60_000,
     })
-    await expect(history.getByRole('row', { name: /k-means 1/ })).toContainText('saved')
+    await expect(
+      history
+        .getByRole('row', { name: /k-means 1/ })
+        .getByTitle('Restored from the saved result; not recomputed'),
+    ).toContainText(/\d (ms|s)$/)
     await expect(page.getByTestId('heatmap')).toBeVisible()
     await page.screenshot({ path: '../../demo/out/shots/ana/reload_restored.png' })
   })

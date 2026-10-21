@@ -18,25 +18,33 @@ async function looksLikeXml(f: File): Promise<boolean> {
 
 /**
  * FlowJo workspaces and Gating-ML files handed to the FCS import open in the workspace import
- * review (one at a time); returns the names opened and the files left to import as FCS.
+ * review (one at a time); returns the names opened and the files left to import as FCS. The
+ * review shows "Reading…" at once and opens (`open`) once the FCS files of the same drop are in,
+ * so its samples are matched against them.
  */
-export async function routeWorkspaceFiles(
-  files: File[],
-): Promise<{ fcs: File[]; workspaces: string[]; extra: string[] }> {
+export async function routeWorkspaceFiles(files: File[]): Promise<{
+  fcs: File[]
+  workspaces: string[]
+  extra: string[]
+  open: () => Promise<void>
+}> {
   const fcs: File[] = []
   const xml: File[] = []
   for (const f of files) ((await looksLikeXml(f)) ? xml : fcs).push(f)
   const [first, ...rest] = xml
   const engine = useRuntime.getState().engine
+  let open = async (): Promise<void> => undefined
   if (first && engine) {
     const store = getDefaultStore()
     store.set(viewAtom, 'workspace')
-    void openWorkspaceFile(first, engine, (v) => store.set(wspImportAtom, v))
+    store.set(wspImportAtom, { stage: 'running', fileName: first.name })
+    open = () => openWorkspaceFile(first, engine, (v) => store.set(wspImportAtom, v))
   }
   return {
     fcs,
     workspaces: first && engine ? [first.name] : [],
     extra: [...(first && !engine ? [first] : []), ...rest].map((f) => f.name),
+    open,
   }
 }
 
@@ -47,10 +55,17 @@ export async function runImport(
   groupId: string = DEFAULT_GROUP_ID,
 ): Promise<ImportReport> {
   const routed = await routeWorkspaceFiles(files)
-  const { added, failed, warnings, opened }: Awaited<ReturnType<typeof importFiles>> =
-    routed.fcs.length > 0
-      ? await importFiles(routed.fcs, groupId)
-      : { added: [], failed: [], warnings: [], opened: [] }
+  let result: Awaited<ReturnType<typeof importFiles>>
+  try {
+    result =
+      routed.fcs.length > 0
+        ? await importFiles(routed.fcs, groupId)
+        : { added: [], failed: [], warnings: [], opened: [] }
+  } finally {
+    // the workspace review opens after the FCS files of the same drop, matched against them
+    void routed.open()
+  }
+  const { added, failed, warnings, opened } = result
   for (const name of routed.extra)
     failed.push({ name, message: 'one workspace file at a time: import it on its own' })
   const doc = useWorkspace.getState().doc

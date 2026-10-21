@@ -322,3 +322,26 @@ export function validateGaussForm(f: GaussForm): Problems<GaussForm> {
   if (!any) out.manual = 'Set at least one pair of bounds.'
   return out
 }
+
+/**
+ * Likely barcode channels of a CyTOF file, in mass order: palladium channels (102-110Pd, e.g.
+ * `Pd102Di`, `102Pd`) or channels whose name or stain says barcode (`BC1`, `Barcode`), as CATALYST
+ * picks them.
+ */
+export function barcodeChannels(
+  params: { name: string; stain?: string | null; kind?: string }[],
+): string[] {
+  const massOf = (t: string): number | null => {
+    const m = /(?:^|[^A-Za-z])(?:Pd(1\d\d)|(1\d\d)Pd)/.exec(t) ?? /^Pd(1\d\d)/.exec(t)
+    const v = m ? Number(m[1] ?? m[2]) : Number.NaN
+    return v >= 102 && v <= 110 ? v : null
+  }
+  const hits: { name: string; mass: number }[] = []
+  for (const p of params) {
+    if (p.kind && p.kind !== 'mass') continue
+    const mass = massOf(p.name) ?? massOf(p.stain ?? '')
+    const named = /\bbarcode|\bBC\d|_BC\d/i.test(`${p.name} ${p.stain ?? ''}`)
+    if (mass !== null || named) hits.push({ name: p.name, mass: mass ?? 1000 + hits.length })
+  }
+  return hits.sort((a, b) => a.mass - b.mass).map((h) => h.name)
+}

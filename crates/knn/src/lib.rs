@@ -315,8 +315,14 @@ fn approx(
     // 3. NN-descent
     let rho = 0.5f64;
     let sample = ((rho * k as f64).ceil() as usize).max(4);
+    // Progress: the larger of the iteration share and how far the update count has fallen
+    // (roughly geometrically) from the first pass towards the stopping threshold, so an early
+    // convergence doesn't jump from a third of the way to done.
+    let stop = 0.001 * (n * k) as f64;
+    let mut first: Option<f64> = None;
+    let mut frac = 0f32;
     for iter in 0..14 {
-        if !progress(0.3 + 0.7 * iter as f32 / 14.0) {
+        if !progress(0.3 + 0.7 * frac) {
             return None;
         }
         let mut new_c: Vec<Vec<u32>> = vec![Vec::new(); n];
@@ -374,9 +380,13 @@ fn approx(
                 }
             }
         }
-        if (updates as f64) < 0.001 * (n * k) as f64 {
+        if (updates as f64) < stop {
             break;
         }
+        let u = (updates as f64).max(stop);
+        let u0 = *first.get_or_insert(u.max(stop * 10.0));
+        let conv = ((u0 / u).ln() / (u0 / stop).ln()).clamp(0.0, 0.95) as f32;
+        frac = ((iter + 1) as f32 / 14.0).max(conv).max(frac);
     }
     Some(finish(n, k, lists.ids, lists.d2))
 }

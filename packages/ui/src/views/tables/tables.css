@@ -206,3 +206,11 @@
   align-items: center;
   padding: 2px 0;
 }
+
+/* A value computed through a gate tailored for this sample. */
+.fsx-tbl-tailored {
+  margin-left: 1px;
+  font-size: 0.75em;
+  color: var(--fs-warning);
+  cursor: help;
+}

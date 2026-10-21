@@ -41,7 +41,7 @@ export const inspectorWidthAtom = atom(
 /** Default left-panel widths of the views that own a left column. */
 export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
   workspace: 240,
-  gating: 240,
+  gating: 280,
   compensation: 240,
   tables: 240,
   layout: 240,
@@ -69,7 +69,13 @@ export const leftWidthsAtom = atom(
     }
   },
 )
-export const toastAtom = atom<{ id: number; text: string } | null>(null)
+/** A short message for the user, optionally with one action (e.g. Undo). */
+export interface Toast {
+  id: number
+  text: string
+  action?: { label: string; run: () => void }
+}
+export const toastAtom = atom<Toast | null>(null)
 
 /** Ephemeral selection (not saved in the document). */
 export const selectedSampleAtom = atom<string | null>(null)

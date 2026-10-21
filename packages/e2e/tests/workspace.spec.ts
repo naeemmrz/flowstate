@@ -22,7 +22,7 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await page.getByLabel('New group name').fill('Treated')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('option', { name: /Treated/ })).toBeVisible()
-  await page.getByRole('option', { name: /All groups/ }).click()
+  await page.getByRole('option', { name: /Every sample/ }).click()
 
   // tag column + value
   await page.getByRole('button', { name: /Tag column/ }).click()
@@ -196,7 +196,7 @@ test('selection follows the group filter; batch remove is one undo step; checkbo
     'true',
   )
   await expect(page.getByRole('button', { name: /^Remove \d/ })).toHaveCount(0)
-  await page.getByRole('option', { name: /All groups/ }).click()
+  await page.getByRole('option', { name: /Every sample/ }).click()
   await expect(rows).toHaveCount(2)
   await expect(page.getByLabel('Select all')).not.toBeChecked()
 
@@ -207,11 +207,11 @@ test('selection follows the group filter; batch remove is one undo step; checkbo
   await expect(page.getByRole('option', { name: /treated 2/ })).toBeVisible()
   await page.keyboard.press('Control+z')
 
-  // ws-6: undoing "New group" while it is the filter falls back to All groups
+  // ws-6: undoing "New group" while it is the filter falls back to Every sample
   await page.getByRole('option', { name: /^Treated/ }).click()
   await page.keyboard.press('Control+z')
   await expect(page.getByRole('option', { name: /Treated/ })).toHaveCount(0)
-  await expect(page.getByRole('option', { name: /All groups/ })).toHaveAttribute(
+  await expect(page.getByRole('option', { name: /Every sample/ })).toHaveAttribute(
     'aria-selected',
     'true',
   )
@@ -228,7 +228,7 @@ test('files dropped on a group row are imported into that group', async ({ page 
   await page.getByRole('button', { name: 'New group' }).click()
   await page.getByLabel('New group name').fill('Dropped')
   await page.keyboard.press('Enter')
-  await page.getByRole('option', { name: /All groups/ }).click()
+  await page.getByRole('option', { name: /Every sample/ }).click()
 
   const b64 = fs.readFileSync(demo).toString('base64')
   const dt = await page.evaluateHandle((data) => {
@@ -459,10 +459,12 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
   expect(long.name).toBe('Counts and % parent_long.csv')
   const longLines = long.text.replace(/^﻿/, '').split('\r\n')
-  expect(longLines[0]).toBe('sample,population,population_name,statistic,parameter,label,value')
+  expect(longLines[0]).toBe(
+    'sample,population,population_name,statistic,parameter,label,value,tailored',
+  )
   // a renamed column keeps its real statistic; the label has its own column
   expect(longLines.find((l) => l.includes(',G1 n,'))).toMatch(
-    /^demo_pbmc,\/Gate 1,Gate 1,Count,,G1 n,\d+$/,
+    /^demo_pbmc,\/Gate 1,Gate 1,Count,,G1 n,\d+,$/,
   )
 
   // deleting the gate keeps its columns, marked missing, with empty cells
@@ -600,8 +602,57 @@ test('tables: decimals change the grid and the files alike; Prism has one table 
   expect(names[0]).toBe('Counts_and_pct_parent_prism_Count.csv')
   expect(names[1]).toMatch(/^Counts_and_pct_parent_prism_Median_[A-Za-z0-9._-]+\.csv$/)
   const [h, r] = (files[names[1] as string] ?? '').replace(/^\uFEFF/, '').split('\r\n')
-  expect(h).toBe('Sample,demo_pbmc')
+  expect(h).toBe('Population,demo_pbmc')
   expect(r).toMatch(/^CD3 level,/)
+  expect(errors).toEqual([])
+})
+
+test('tables: values through a tailored gate are marked in the grid and noted in the CSV', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const fixtures = path.resolve(import.meta.dirname, '../../../fixtures')
+  const diamond = (name: string) => ({
+    name,
+    mimeType: 'application/octet-stream',
+    buffer: fs.readFileSync(path.join(fixtures, 'fcs/small/test_data_diamond_01.fcs')),
+  })
+  await ready(page)
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([diamond('diamond_A.fcs'), diamond('diamond_B.fcs')])
+  await expect(page.getByRole('row', { name: /^Select diamond_B/ })).toBeVisible({
+    timeout: 30_000,
+  })
+  // diamond_B has its own version of the quadrant gates
+  await page
+    .getByTestId('wsp-input')
+    .setInputFiles(path.join(fixtures, 'wsp/tailored_quad_ties.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await review.getByRole('button', { name: /^Import into 2 samples/ }).click({ timeout: 30_000 })
+  await expect(page.getByRole('table', { name: 'Verification' })).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'Close' }).click()
+
+  await page.keyboard.press('4')
+  await page.getByRole('button', { name: /Create counts/ }).click()
+  const table = page.getByRole('table', { name: /Counts and % parent/ })
+  const rowB = table.getByRole('row').filter({ hasText: 'diamond_B' })
+  const rowA = table.getByRole('row').filter({ hasText: 'diamond_A' })
+  await expect(rowB.getByTestId('table-tailored').first()).toBeVisible({ timeout: 30_000 })
+  await expect(rowA.getByTestId('table-tailored')).toHaveCount(0)
+  await expect(rowB.locator('td[data-tailored]').first()).toHaveAttribute(
+    'title',
+    /^Gate tailored for this sample: /,
+  )
+
+  const dl = page.waitForEvent('download')
+  await page.getByRole('button', { name: /^CSV$/ }).click()
+  const csv = fs.readFileSync(await (await dl).path(), 'utf8')
+  expect(csv.startsWith('\uFEFF')).toBe(true)
+  expect(csv).toMatch(/\r\n\r\n"?† Gate tailored for diamond_B: /)
+  expect(csv).not.toContain('tailored for diamond_A')
   expect(errors).toEqual([])
 })
 

@@ -1,3 +1,4 @@
+import type { AutosaveEntry } from '@flowstate/state'
 import { atom, getDefaultStore } from 'jotai'
 
 export type UnsavedChoice = 'save' | 'discard' | 'cancel'
@@ -8,6 +9,8 @@ export const unsavedAskAtom = atom<{ name: string; resolve: (c: UnsavedChoice) =
 )
 /** The "Open recent" dialog is showing. */
 export const recentOpenAtom = atom(false)
+/** The project this tab would have restored is open in another tab (the notice offers a copy). */
+export const heldProjectAtom = atom<AutosaveEntry | null>(null)
 /** Offer "Save project…" in the status bar (browsers that can only download). */
 export const savePromptAtom = atom(false)
 

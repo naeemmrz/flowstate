@@ -18,12 +18,14 @@ import {
 import {
   capEdgePiles,
   chainGates,
+  derivedRange,
   fittedRange,
   fmtCount,
   fmtPct,
   gatesOnPlot,
   paramLabel,
 } from '../views/gating/lib'
+import { popFittedRange } from '../views/gating/popFit'
 import { formatStat } from '../views/tables/compute'
 import { colorMapLut, dotColor } from './colormaps'
 import {
@@ -103,6 +105,20 @@ export function expandTokens(
 
 const pick = <T>(v: T | null | undefined, d: T): T => (v === null || v === undefined ? d : v)
 
+/** Marks a gate (or a population below one) that the drawn sample has its own version of. */
+export const TAILORED_MARK = '†'
+export const TAILORED_NOTE = '† Gate tailored for this sample'
+/** Set on an item fragment that shows a tailored mark, so the page gets the footnote. */
+const TAILORED_ATTR = 'data-fs-tailored="1"'
+
+/** Ids of the gates `sampleId` has its own (tailored) version of. */
+function tailoredOf(env: RenderEnv, sampleId: string): Record<string, unknown> {
+  const s = env.doc.samples[sampleId]
+  return (s && env.doc.groups[s.groupId]?.tailored[sampleId]) || {}
+}
+const flagTailored = (svg: string, marked: boolean) =>
+  marked ? `<g ${TAILORED_ATTR}>${svg}</g>` : svg
+
 /** The layout style with a plot's own overrides (axis text, colour map, gates) applied. */
 export function plotStyle(style: LayoutStyle, it: LayoutPlotItem | LayoutOverlayItem): LayoutStyle {
   const out: LayoutStyle = {
@@ -162,33 +178,61 @@ async function renderPlot(
     const p = sample.params.find((q) => q.name === param)
     return p ? paramLabel(p) : param
   }
+  const chain = chainGates(c.gates, it.population)
+  // A gated population opens fitted to its own events, as in Gating (limits and set ranges win).
+  const fitted = async (d: LayoutPlotItem['x_dim']) =>
+    it.population === null
+      ? fittedRange(sample, d)
+      : ((await popFittedRange({
+          engine: env.engine,
+          engineId: c.engineId,
+          compVersion: c.compVersion,
+          chain,
+          pop: it.population,
+          dim: d,
+          paramRange: rangeOf(d.param),
+        }).catch(() => null)) ?? derivedRange(sample, d))
   const xInfo = await limitedAxis(
     env,
     it.x_dim,
     rangeOf(it.x_dim.param),
-    it.xRange ?? fittedRange(sample, it.x_dim),
+    it.xRange ?? (await fitted(it.x_dim)),
     it.xLim,
   )
-  const chain = chainGates(c.gates, it.population)
   const xAxis = { ...xInfo, label: labelOf(it.x_dim.param) }
   const sc = env.scale
   const outW = Math.round(box.w * sc)
   const outH = Math.round(box.h * sc)
   const yDim = it.y_dim
   const dotSize = Math.max(MIN_DOT, it.dotSize ?? style.dotSize)
+  const tailored = style.markTailored === false ? {} : tailoredOf(env, sampleId)
+  const labelsShown = style.showGates && style.showGateLabels && style.gateLabelFont > 0
+  let marked = false
   const gateOverlays = (view: Parameters<typeof gatesOnPlot>[2]) =>
-    gatesOnPlot(c.gates, it.population, view).map((g) => ({
-      id: g.id,
-      name: g.name,
-      shape: g.shape,
-      text: `${g.name}  ${fmtPct(counts[g.id], popCount)}`,
-    }))
+    gatesOnPlot(c.gates, it.population, view).map((g) => {
+      const mine = !!tailored[g.id]
+      if (mine && labelsShown) marked = true
+      const label = mine ? `${g.name}${TAILORED_MARK}` : g.name
+      return {
+        id: g.id,
+        name: label,
+        shape: g.shape,
+        text: `${label}  ${fmtPct(counts[g.id], popCount)}`,
+      }
+    })
 
   if (isHist || !yDim) {
     const bins = clamp(Math.round(box.w * sc * 0.6), 64, 512)
     const h = await loadHist1d(env, c, it.x_dim, xInfo.range, bins, chain, it.population)
     const [lo, hi] = await loadClamp(env, it.x_dim)
-    return plotTileSvg({
+    const gates = gateOverlays({
+      x: it.x_dim,
+      y: null,
+      kind: 'histogram',
+      xRange: null,
+      yRange: null,
+    })
+    const svg = plotTileSvg({
       w: it.w,
       h: it.h,
       style,
@@ -201,15 +245,16 @@ async function renderPlot(
       hist: h.data,
       histClamp: edgeClampOf(lo, hi, xInfo.range, h.data.length),
       histNorm: it.histNorm ?? 'max',
-      gates: gateOverlays({ x: it.x_dim, y: null, kind: 'histogram', xRange: null, yRange: null }),
+      gates,
     })
+    return flagTailored(svg, marked)
   }
 
   const yInfo = await limitedAxis(
     env,
     yDim,
     rangeOf(yDim.param),
-    it.yRange ?? fittedRange(sample, yDim),
+    it.yRange ?? (await fitted(yDim)),
     it.yLim,
   )
   const yAxis = { ...yInfo, label: labelOf(yDim.param) }
@@ -335,7 +380,7 @@ async function renderPlot(
       sizeMul: dotSize / DEFAULT_LAYOUT_STYLE.dotSize,
     })
   }
-  return plotTileSvg({
+  const svg = plotTileSvg({
     w: it.w,
     h: it.h,
     style,
@@ -349,6 +394,7 @@ async function renderPlot(
     occupancy,
     gates: overlays,
   })
+  return flagTailored(svg, marked)
 }
 
 /**
@@ -454,6 +500,8 @@ async function renderTable(
   if (!c || !sample) return placeholderSvg(it.w, it.h, 'Sample not loaded', style)
   const { counts, total } = await loadCounts(env, c)
   const gateById = new Map(c.gates.map((g) => [g.id, g]))
+  const tailored = style.markTailored === false ? {} : tailoredOf(env, sampleId)
+  let marked = false
   const needStats = it.stats.filter(
     (s) => !['count', 'percent_parent', 'percent_total'].includes(s),
   )
@@ -487,13 +535,20 @@ async function renderTable(
       const t = formatStat(stats[id ?? '__all__']?.params[paramName]?.[s] ?? null, s, it.decimals)
       return t === '' ? '—' : t
     })
-    return { name: popName(env, sampleId, pop), cells }
+    let mine = false
+    for (let g = id, k = 0; g && k < 64; g = gateById.get(g)?.parent ?? null, k++)
+      if (tailored[g]) mine = true
+    if (mine) marked = true
+    return { name: `${popName(env, sampleId, pop)}${mine ? TAILORED_MARK : ''}`, cells }
   })
   const columns = it.stats.map((s) => {
     const base = STAT_LABELS[s] ?? s
     return ['count', 'percent_parent', 'percent_total'].includes(s) ? base : `${base} ${paramName}`
   })
-  return tableSvg({ w: it.w, h: it.h, style, fontSize: it.fontSize, columns, rows })
+  return flagTailored(
+    tableSvg({ w: it.w, h: it.h, style, fontSize: it.fontSize, columns, rows }),
+    marked,
+  )
 }
 
 async function renderLabel(
@@ -625,7 +680,11 @@ export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): 
   const body = layout.items
     .map((it, i) => `<g transform="translate(${n2(it.x)} ${n2(it.y)})">${fragments[i] ?? ''}</g>`)
     .join('')
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${n2(width)}" height="${n2(height)}" viewBox="0 0 ${n2(width)} ${n2(height)}" font-family="${esc(layout.style.fontFamily)}"><rect width="${n2(width)}" height="${n2(height)}" fill="#ffffff"/>${body}</svg>`
+  // One footnote when any item shows a tailored mark.
+  const note = fragments.some((f) => f.includes(TAILORED_ATTR))
+    ? `<text x="12" y="${n2(height - 8)}" font-size="6.5" fill="#666666">${esc(TAILORED_NOTE)}</text>`
+    : ''
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${n2(width)}" height="${n2(height)}" viewBox="0 0 ${n2(width)} ${n2(height)}" font-family="${esc(layout.style.fontFamily)}"><rect width="${n2(width)}" height="${n2(height)}" fill="#ffffff"/>${body}${note}</svg>`
   return { svg, width, height }
 }
 
