@@ -1,15 +1,27 @@
 import {
   type AutosaveEntry,
   claimedDoc,
+  type DamagedEntry,
+  discardDamaged,
   docsOpenElsewhere,
   listAutosaves,
+  listDamaged,
+  readDamaged,
+  takeQuarantined,
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { FileText, History, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { openAutosave, openRecent } from './commands'
-import { heldProjectAtom, recentOpenAtom, unsavedAskAtom } from './dialogs'
+import { FileText, FileWarning, History, X } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { autosaveRestored } from '../shell/useAutosave'
+import { downloadRaw, openAutosave, openRecent } from './commands'
+import {
+  heldProjectAtom,
+  projectNotesAtom,
+  quarantineNoticeAtom,
+  recentOpenAtom,
+  unsavedAskAtom,
+} from './dialogs'
 import { stripExt } from './fileState'
 import { forgetRecent, recentKey, useRecent } from './recent'
 import './ui.css'
@@ -186,14 +198,63 @@ function RecoverableSessions(props: { onOpen: () => void }) {
   )
 }
 
+/** Autosaves that failed their checks: never loaded, kept until downloaded or discarded. */
+function DamagedSessions() {
+  const [list, setList] = useState<DamagedEntry[]>([])
+  const refresh = useCallback(
+    () =>
+      void listDamaged().then(
+        (l) => setList(l),
+        () => setList([]),
+      ),
+    [],
+  )
+  useEffect(refresh, [refresh])
+  if (list.length === 0) return null
+  return (
+    <>
+      <h3 className="fs-recent-head">Damaged sessions</h3>
+      <ul className="fs-recent" aria-label="Damaged sessions">
+        {list.map((e) => (
+          <li key={e.docId} data-testid="damaged-row">
+            <FileWarning size={14} />
+            <span className="fs-recent-name" title={e.reason}>
+              {e.name || 'Untitled'}
+              <span className="fs-recent-path">
+                damaged · {e.reason} · set aside {when(e.savedAt)}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="fsx-btn"
+              aria-label={`Download damaged ${e.name || 'Untitled'}`}
+              onClick={() => void readDamaged(e.docId).then((raw) => downloadRaw(raw, e.name))}
+            >
+              Download
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-ghost"
+              aria-label={`Discard damaged ${e.name || 'Untitled'}`}
+              onClick={() => void discardDamaged(e.docId).then(refresh, refresh)}
+            >
+              Discard
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
 function RecentDialog() {
   const [open, setOpen] = useAtom(recentOpenAtom)
   const n = useRecent((s) => s.list.length)
   const [sessions, setSessions] = useState(0)
   useEffect(() => {
     if (open)
-      void listAutosaves().then(
-        (l) => setSessions(l.length),
+      void Promise.all([listAutosaves(), listDamaged()]).then(
+        ([l, d]) => setSessions(l.length + d.length),
         () => setSessions(0),
       )
   }, [open])
@@ -206,6 +267,7 @@ function RecentDialog() {
         <RecentProjects onOpen={() => setOpen(false)} />
       )}
       <RecoverableSessions onOpen={() => setOpen(false)} />
+      <DamagedSessions />
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />
         <button type="button" className="fsx-btn" onClick={() => setOpen(false)}>
@@ -246,12 +308,86 @@ function HeldNotice() {
   )
 }
 
+/** What was repaired when the project opened. */
+function RepairNotes() {
+  const [notes, setNotes] = useAtom(projectNotesAtom)
+  if (!notes) return null
+  return (
+    <Modal title={`Opened “${notes.name}” with repairs`} onClose={() => setNotes(null)}>
+      <p className="fs-modal-body">
+        Parts of this project could not be read. They were left out; the rest opened normally.
+      </p>
+      <ul className="fs-modal-list" data-testid="repair-notes">
+        {notes.notes.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+      <div className="fs-modal-actions">
+        <span className="fsx-spacer" />
+        <button
+          type="button"
+          className="fsx-btn fsx-btn-primary"
+          // biome-ignore lint/a11y/noAutofocus: only action of the dialog
+          autoFocus
+          onClick={() => setNotes(null)}
+        >
+          OK
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+/** Damaged autosaves set aside on start: say so once. */
+function QuarantineNotice() {
+  const [list, setList] = useAtom(quarantineNoticeAtom)
+  const [, setRecent] = useAtom(recentOpenAtom)
+  useEffect(() => {
+    void autosaveRestored.then(() => {
+      const q = takeQuarantined()
+      if (q.length > 0) setList(q)
+    })
+  }, [setList])
+  if (list.length === 0) return null
+  const first = list[0] as DamagedEntry
+  return (
+    <div className="fs-held-notice" role="alert" data-testid="quarantine-notice">
+      <span>
+        {list.length === 1
+          ? `The autosaved project “${first.name || 'Untitled'}” could not be restored and was set aside: ${first.reason}`
+          : `${list.length} autosaved projects could not be restored and were set aside.`}{' '}
+        This tab started a new project.
+      </span>
+      <button
+        type="button"
+        className="fsx-btn fsx-btn-primary"
+        onClick={() => {
+          setList([])
+          setRecent(true)
+        }}
+      >
+        Download or discard…
+      </button>
+      <button
+        type="button"
+        className="fsx-btn fsx-btn-ghost"
+        aria-label="Dismiss"
+        onClick={() => setList([])}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  )
+}
+
 export function ProjectDialogs() {
   return (
     <>
       <UnsavedDialog />
       <RecentDialog />
       <HeldNotice />
+      <RepairNotes />
+      <QuarantineNotice />
     </>
   )
 }

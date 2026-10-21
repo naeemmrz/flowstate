@@ -1,7 +1,7 @@
 import type { Engine } from '@flowstate/engine'
 import { toPolygon } from '@flowstate/plot-engine'
 import type { Dim, Shape, TransformSpec } from '@flowstate/schemas'
-import { axisValues, withAxisValues } from './lib'
+import { axisValues, FAR, isFar, withAxisValues } from './lib'
 
 /**
  * Re-express one axis of a shape from one transform to another through raw values, so the gate keeps
@@ -18,11 +18,15 @@ export async function reexpressShape(
   const base = shape.kind === 'ellipse' ? (toPolygon(shape) ?? shape) : shape
   const values = axisValues(base, axis)
   if (values.length === 0) return base
-  const raw = await engine.convert(from, values, true)
-  const next = await engine.convert(to, raw, false)
-  if (next.some((v) => !Number.isFinite(v))) {
+  // Polygon vertices beyond the axis (±FAR) stay beyond it on any scale.
+  const near = values.filter((v) => !isFar(v))
+  const raw = await engine.convert(from, near, true)
+  const conv = await engine.convert(to, raw, false)
+  if (conv.some((v) => !Number.isFinite(v))) {
     throw new Error('Some gate coordinates cannot be expressed on the new scale')
   }
+  let i = 0
+  const next = values.map((v) => (isFar(v) ? Math.sign(v) * FAR : (conv[i++] as number)))
   return withAxisValues(base, axis, next)
 }
 

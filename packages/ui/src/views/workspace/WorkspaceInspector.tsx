@@ -5,8 +5,9 @@ import '../../project/ui.css'
 import { useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { compGroupAtom, compTabAtom } from '../compensation/state'
+import { describeRule, looksLikeControls } from './groupRules'
 import { groupLabel, ordinal } from './samples'
-import { wsInspectAtom } from './state'
+import { wsDialogAtom, wsInspectAtom, wsSelectionAtom } from './state'
 import './workspace.css'
 
 export function WorkspaceInspector() {
@@ -18,27 +19,109 @@ export function WorkspaceInspector() {
   const group = groupId ? doc.groups[groupId] : undefined
   if (sample && !(inspect === 'group' && group))
     return <SampleDetails key={sample.id} id={sample.id} />
-  if (group) {
-    const members = Object.values(doc.samples).filter((s) => s.groupId === group.id)
-    return (
-      <>
-        <h3 className="fsx-h" style={{ marginTop: 0 }}>
-          Group
-        </h3>
-        <dl className="fsx-kv">
-          <dt>Name</dt>
-          <dd>{groupLabel(group.name)}</dd>
-          <dt>Samples</dt>
-          <dd className="fs-num">{members.length}</dd>
-          <dt>Populations</dt>
-          <dd className="fs-num">{group.gateOrder.length}</dd>
-          <dt>Tailored</dt>
-          <dd className="fs-num">{Object.keys(group.tailored).length} samples</dd>
-        </dl>
-      </>
-    )
-  }
+  if (group) return <GroupDetails id={group.id} />
   return <p className="fsx-faint">Select a sample or group and its properties appear here.</p>
+}
+
+function GroupDetails({ id }: { id: string }) {
+  const group = useWorkspace((s) => s.doc.groups[id])
+  const samples = useWorkspace((s) => s.doc.samples)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const setDialog = useSetAtom(wsDialogAtom)
+  const members = useMemo(
+    () => Object.values(samples).filter((s) => s.groupId === id),
+    [samples, id],
+  )
+  if (!group) return null
+  const suggest = !group.controls && looksLikeControls(group.name, members)
+  return (
+    <>
+      <h3 className="fsx-h" style={{ marginTop: 0 }}>
+        Group
+      </h3>
+      <dl className="fsx-kv">
+        <dt>Name</dt>
+        <dd>{groupLabel(group.name)}</dd>
+        <dt>Samples</dt>
+        <dd className="fs-num">{members.length}</dd>
+        <dt>Populations</dt>
+        <dd className="fs-num">{group.gateOrder.length}</dd>
+        <dt>Tailored</dt>
+        <dd className="fs-num">{Object.keys(group.tailored).length} samples</dd>
+      </dl>
+      <label className="fsx-ws-controls" style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+        <input
+          type="checkbox"
+          checked={!!group.controls}
+          onChange={(e) => dispatch({ type: 'setGroupOptions', id, controls: e.target.checked })}
+        />
+        <span>
+          Compensation controls
+          <span className="fsx-faint" style={{ display: 'block' }}>
+            Single stains and unstained: left out of analysis runs and all-sample exports
+          </span>
+        </span>
+      </label>
+      {suggest && (
+        <p className="fsx-muted" data-testid="controls-suggest" style={{ margin: '4px 0 0' }}>
+          These look like compensation controls.{' '}
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-ghost"
+            onClick={() => dispatch({ type: 'setGroupOptions', id, controls: true })}
+          >
+            Mark as controls
+          </button>
+        </p>
+      )}
+      <h3 className="fsx-h">Rule</h3>
+      {group.rule ? (
+        <p className="fsx-muted" style={{ margin: '0 0 4px' }} data-testid="group-rule">
+          {describeRule(group.rule)}
+          <span className="fsx-faint" style={{ display: 'block' }}>
+            Matching files imported later join this group.
+          </span>
+        </p>
+      ) : (
+        <p className="fsx-faint" style={{ margin: '0 0 4px' }}>
+          Fill this group from a keyword, tag or name rule.
+        </p>
+      )}
+      <button
+        type="button"
+        className="fsx-btn"
+        onClick={() => setDialog({ kind: 'rule', groupId: id })}
+      >
+        {group.rule ? 'Edit rule…' : 'Add rule…'}
+      </button>
+    </>
+  )
+}
+
+/** The sample's group, with "Move to group…" (moves the selected rows when this sample is among them). */
+function GroupPicker({ id }: { id: string }) {
+  const doc = useWorkspace((s) => s.doc)
+  const selection = useAtomValue(wsSelectionAtom)
+  const setDialog = useSetAtom(wsDialogAtom)
+  const sample = doc.samples[id]
+  if (!sample) return null
+  const ids = selection.includes(id) && selection.length > 1 ? selection : [id]
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 8px' }}>
+      <span className="fsx-muted">Group</span>
+      <strong data-testid="sample-group" style={{ flex: 1, minWidth: 0 }}>
+        {groupLabel(doc.groups[sample.groupId]?.name ?? '')}
+      </strong>
+      <button
+        type="button"
+        className="fsx-btn"
+        title={`Move ${ids.length > 1 ? `the ${ids.length} selected samples` : 'this sample'} to another group (M)`}
+        onClick={() => setDialog({ kind: 'move', sampleIds: ids })}
+      >
+        Move to group…
+      </button>
+    </div>
+  )
 }
 
 function SampleDetails({ id }: { id: string }) {
@@ -119,6 +202,8 @@ function SampleDetails({ id }: { id: string }) {
         <dt>Status</dt>
         <dd className={status === 'ready' ? '' : 'fsx-error'}>{error ?? status ?? 'pending'}</dd>
       </dl>
+
+      <GroupPicker id={id} />
 
       <TailoredGates id={id} />
 

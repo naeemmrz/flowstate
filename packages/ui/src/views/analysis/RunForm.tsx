@@ -1,6 +1,6 @@
 import type { AnalysisKind } from '@flowstate/engine'
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
-import { transformFor, useWorkspace } from '@flowstate/state'
+import { gatePath, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import {
   buildSpec,
   DEFAULT_SEED,
   defaultOptions,
+  defaultRunSamples,
   engineMessage,
   estimateSeconds,
   type FeatureTransformType,
@@ -27,8 +28,10 @@ import {
   optionWarnings,
   parseSeed,
   perSampleCap,
+  populationAt,
   populationOptions,
   seedError,
+  sharedPopulations,
   transformLabel,
   transformOfType,
   uniqueName,
@@ -55,13 +58,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     [doc.stepOrder, doc.steps],
   )
 
-  // Every sample of the current group (the selected sample's group first), so multi-sample runs
-  // compare like with like by default.
-  const initialSamples = useMemo(() => {
-    const group = doc.samples[selectedSample ?? '']?.groupId ?? selectedGroup
-    const inGroup = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === group)
-    return inGroup.length ? inGroup : doc.sampleOrder
-  }, [doc.sampleOrder, doc.samples, selectedGroup, selectedSample])
+  // Every sample of the current group (never a group of compensation controls), so multi-sample
+  // runs compare like with like by default.
+  const initialSamples = useMemo(
+    () => defaultRunSamples(doc, doc.samples[selectedSample ?? '']?.groupId ?? selectedGroup),
+    [doc, selectedGroup, selectedSample],
+  )
 
   const [chosen, setChosen] = useState<string[]>(initialSamples)
   const [touched, setTouched] = useState(false)
@@ -69,7 +71,16 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   useEffect(() => {
     if (!touched) setChosen(initialSamples)
   }, [initialSamples, touched])
+  /** Per-sample population chosen by hand (gate id; null: all events), over `popAll`. */
   const [populations, setPopulations] = useState<Record<string, string | null>>({})
+  /** "Population for all samples", by name path in each sample's group ('' : all events). */
+  const [popAll, setPopAll] = useState('')
+  const shared = useMemo(() => sharedPopulations(doc, chosen), [doc, chosen])
+  const allPath = shared.find((o) => o.key === popAll)?.path ?? []
+  /** A sample's population: its own pick, else `popAll` in its group (undefined: not there). */
+  const popOf = (id: string): string | null | undefined =>
+    id in populations ? (populations[id] ?? null) : populationAt(doc, id, allPath)
+  const lacking = chosen.filter((id) => popOf(id) === undefined)
   const [allEvents, setAllEvents] = useState(false)
   const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
   const [seedText, setSeedText] = useState('')
@@ -135,6 +146,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     () => new Set<string>([...runs.map((r) => r.step.name), ...derivedNames]),
     [runs, derivedNames],
   )
+  const runNames = useMemo(() => runs.map((r) => r.step.name), [runs])
   const paramNames = useMemo(() => {
     const s = new Set<string>()
     for (const id of chosen) for (const p of doc.samples[id]?.params ?? []) s.add(p.name)
@@ -159,19 +171,71 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const form: FormState = {
     kind,
     name,
-    inputs: chosen.map((sampleId) => ({ sampleId, population: populations[sampleId] ?? null })),
+    inputs: chosen.map((sampleId) => ({ sampleId, population: popOf(sampleId) ?? null })),
     params,
     allEvents,
     maxEvents,
     seed,
     options,
   }
-  const problems = validateForm(form, { n: fitEvents, takenNames, paramNames })
+  const problems = [
+    ...(lacking.length
+      ? [
+          `${lacking.length} chosen sample${lacking.length === 1 ? ' has' : 's have'} no ${allPath.length ? `/${allPath.join('/')}` : 'such'} population: pick theirs or untick them.`,
+        ]
+      : []),
+    ...validateForm(form, { n: fitEvents, takenNames, paramNames, runNames }),
+  ]
   const heavyWarning = allEvents && allEta[1] > ALL_EVENTS_WARN_S
 
   const toggleSample = (id: string) => {
     setTouched(true)
     setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
+  }
+  /** Tick or untick every sample of a group. */
+  const toggleGroup = (ids: string[], on: boolean) => {
+    setTouched(true)
+    setChosen((c) =>
+      on ? [...c, ...ids.filter((id) => !c.includes(id))] : c.filter((x) => !ids.includes(x)),
+    )
+  }
+  // samples listed under their groups, groups in workspace order (samples of unknown groups last)
+  const sampleGroups = useMemo(() => {
+    const out: { id: string; name: string; controls: boolean; ids: string[] }[] = []
+    for (const gid of doc.groupOrder) {
+      const g = doc.groups[gid]
+      const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === gid)
+      if (g && ids.length) out.push({ id: gid, name: g.name, controls: !!g.controls, ids })
+    }
+    const rest = doc.sampleOrder.filter((id) => !doc.groups[doc.samples[id]?.groupId ?? ''])
+    if (rest.length) out.push({ id: '', name: 'Other samples', controls: false, ids: rest })
+    return out
+  }, [doc.groupOrder, doc.groups, doc.sampleOrder, doc.samples])
+  // the latest run's samples and populations, offered as a one-click start
+  const lastRun = [...runs].reverse().find((r) => r.step.sampleIds.some((id) => doc.samples[id]))
+  const sameAsLast = () => {
+    if (!lastRun) return
+    const inputs =
+      (lastRun.step.request as { inputs?: { sample: string; population: string | null }[] })
+        .inputs ?? []
+    const ids = inputs.map((i) => i.sample).filter((id) => doc.samples[id])
+    const pathOf = (i: { sample: string; population: string | null }) =>
+      JSON.stringify(
+        i.population
+          ? gatePath(doc.groups[doc.samples[i.sample]?.groupId ?? '']?.gates ?? {}, i.population)
+          : [],
+      )
+    const keys = new Set(inputs.filter((i) => doc.samples[i.sample]).map(pathOf))
+    setTouched(true)
+    setChosen(ids)
+    if (keys.size === 1) {
+      const k = [...keys][0] ?? '[]'
+      setPopAll(k === '[]' ? '' : k)
+      setPopulations({})
+    } else {
+      setPopAll('')
+      setPopulations(Object.fromEntries(inputs.map((i) => [i.sample, i.population])))
+    }
   }
 
   const setType = (param: string, type: FeatureTransformType) => {
@@ -223,36 +287,92 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           {doc.sampleOrder.length === 0 && (
             <p className="fs-hint">Import samples in the Workspace first.</p>
           )}
+          {doc.sampleOrder.length > 0 && (
+            <div className="fs-an-popall">
+              <label className="fs-an-field">
+                <span>Population for all samples</span>
+                <select
+                  className="fs-an-select"
+                  aria-label="Population for all samples"
+                  value={popAll}
+                  onChange={(e) => {
+                    setPopAll(e.target.value)
+                    setPopulations({})
+                  }}
+                >
+                  {shared.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.missing.length ? `${o.label} (not in ${o.missing.join(', ')})` : o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {lastRun && (
+                <button type="button" className="fs-an-btn fs-an-btn-quiet" onClick={sameAsLast}>
+                  Same samples as {middleEllipsis(lastRun.step.name, 24)}
+                </button>
+              )}
+            </div>
+          )}
           <ul className="fs-an-list fs-an-list-samples">
-            {doc.sampleOrder.map((id) => {
-              const s = doc.samples[id]
-              if (!s) return null
-              const on = chosen.includes(id)
-              const opts = populationOptions(doc.groups[s.groupId])
+            {sampleGroups.map((g) => {
+              const n = g.ids.filter((id) => chosen.includes(id)).length
               return (
-                <li key={id} className="fs-an-samplerow">
-                  <label className="fs-an-check">
-                    <input type="checkbox" checked={on} onChange={() => toggleSample(id)} />
-                    <span className="fs-an-samplename" title={s.name}>
-                      {middleEllipsis(s.name, 40)}
+                <li key={g.id || 'other'} className="fs-an-samplegroup">
+                  <label className="fs-an-check fs-an-grouprow">
+                    <input
+                      type="checkbox"
+                      aria-label={`All samples of ${g.name}`}
+                      checked={n === g.ids.length}
+                      ref={(el) => {
+                        if (el) el.indeterminate = n > 0 && n < g.ids.length
+                      }}
+                      onChange={() => toggleGroup(g.ids, n < g.ids.length)}
+                    />
+                    <span className="fs-an-samplename">{g.name}</span>
+                    {g.controls && <span className="fs-an-muted">controls</span>}
+                    <span className="fs-num fs-an-muted">
+                      {n}/{g.ids.length}
                     </span>
-                    <span className="fs-num fs-an-muted">{s.nEvents.toLocaleString()}</span>
                   </label>
-                  <select
-                    className="fs-an-select"
-                    aria-label={`Population for ${s.name}`}
-                    disabled={!on}
-                    value={populations[id] ?? ''}
-                    onChange={(e) =>
-                      setPopulations((p) => ({ ...p, [id]: e.target.value || null }))
-                    }
-                  >
-                    {opts.map((o) => (
-                      <option key={o.id ?? 'all'} value={o.id ?? ''}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                  <ul className="fs-an-list">
+                    {g.ids.map((id) => {
+                      const s = doc.samples[id]
+                      if (!s) return null
+                      const on = chosen.includes(id)
+                      const opts = populationOptions(doc.groups[s.groupId])
+                      const pop = popOf(id)
+                      return (
+                        <li key={id} className="fs-an-samplerow">
+                          <label className="fs-an-check">
+                            <input type="checkbox" checked={on} onChange={() => toggleSample(id)} />
+                            <span className="fs-an-samplename" title={s.name}>
+                              {middleEllipsis(s.name, 40)}
+                            </span>
+                            <span className="fs-num fs-an-muted">{s.nEvents.toLocaleString()}</span>
+                          </label>
+                          {on && (
+                            <select
+                              className="fs-an-select"
+                              aria-label={`Population for ${s.name}`}
+                              aria-invalid={pop === undefined ? true : undefined}
+                              value={pop ?? ''}
+                              onChange={(e) =>
+                                setPopulations((p) => ({ ...p, [id]: e.target.value || null }))
+                              }
+                            >
+                              {pop === undefined && <option value="">(missing: choose)</option>}
+                              {opts.map((o) => (
+                                <option key={o.id ?? 'all'} value={o.id ?? ''}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </li>
               )
             })}

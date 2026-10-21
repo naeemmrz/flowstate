@@ -361,11 +361,11 @@ pub(crate) fn gaussian_filter(sess: &mut Session, req: GaussReq) -> Result<RpcOu
 }
 
 pub(crate) fn parse_wsp(bin: &[u8], gatingml: bool) -> Result<RpcOut, RpcError> {
-    let xml = std::str::from_utf8(bin).map_err(|e| RpcError::new("bad_request", e.to_string()))?;
+    let xml = flowstate_wsp::decode_xml(bin).map_err(|e| RpcError::new("wsp", e.to_string()))?;
     let imp = if gatingml {
-        flowstate_wsp::import_gatingml(xml)
+        flowstate_wsp::import_gatingml(&xml)
     } else {
-        flowstate_wsp::import_wsp(xml)
+        flowstate_wsp::import_wsp(&xml)
     }
     .map_err(|e| RpcError::new("wsp", e.to_string()))?;
     RpcOut::json(&imp)

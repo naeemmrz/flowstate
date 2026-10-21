@@ -9,6 +9,7 @@ import {
   cleanOptions,
   clusterGates,
   defaultOptions,
+  defaultRunSamples,
   dendrogramSegments,
   engineMessage,
   estimateSeconds,
@@ -24,9 +25,11 @@ import {
   niceTicks,
   parseSeed,
   perSampleCap,
+  populationAt,
   progressStage,
   rdbu,
   seedError,
+  sharedPopulations,
   similarPairs,
   simplifyPath,
   tinyClusters,
@@ -387,5 +390,54 @@ describe('beta round 2 fixes', () => {
     const med = [5, 0, 0, 0, 8, 8, 4.2, 0, 0, 0, 9, -6, 0, 8, 0]
     expect(similarPairs(med, 5, 3, [10, 10, 10, 10, 10])).toEqual([[1, 3]])
     expect(similarPairs(med, 5, 3, [10, 10, 0, 10, 10])).toEqual([])
+  })
+})
+
+describe('run form defaults', () => {
+  const gate = (id: string, name: string, parent: string | null): GateDoc => ({
+    id,
+    name,
+    parent,
+    dims: [{ param: 'X', transform: { type: 'linear' } }],
+    shape: { kind: 'range', x: [0, 1] },
+  })
+  const group = (id: string, name: string, gates: GateDoc[], controls = false) => ({
+    id,
+    name,
+    gates: Object.fromEntries(gates.map((g) => [g.id, g])),
+    gateOrder: gates.map((g) => g.id),
+    views: {},
+    tailored: {},
+    ...(controls ? { controls } : {}),
+  })
+  const sample = (id: string, groupId: string) => ({ id, groupId }) as never
+  const doc = {
+    groups: {
+      comp: group('comp', 'Comp', [], true),
+      u: group('u', 'Unstim', [gate('u1', 'Cells', null), gate('u2', 'CD3+', 'u1')]),
+      s: group('s', 'Stim', [gate('s1', 'Cells', null), gate('s2', 'CD3+', 's1')]),
+      o: group('o', 'Other', [gate('o1', 'Cells', null)]),
+    },
+    groupOrder: ['comp', 'u', 's', 'o'],
+    samples: {
+      c1: sample('c1', 'comp'),
+      a: sample('a', 'u'),
+      b: sample('b', 's'),
+      c: sample('c', 'o'),
+    },
+    sampleOrder: ['c1', 'a', 'b', 'c'],
+  }
+  it('starts from the current group, never from the controls', () => {
+    expect(defaultRunSamples(doc, 's')).toEqual(['b'])
+    expect(defaultRunSamples(doc, 'comp')).toEqual(['a'])
+    expect(defaultRunSamples(doc, null)).toEqual(['a'])
+  })
+  it('matches populations by path across groups', () => {
+    const opts = sharedPopulations(doc, ['a', 'b', 'c'])
+    expect(opts.map((o) => o.label)).toEqual(['All events', '/Cells', '/Cells/CD3+'])
+    expect(opts[2]?.missing).toEqual(['Other'])
+    expect(populationAt(doc, 'b', ['Cells', 'CD3+'])).toBe('s2')
+    expect(populationAt(doc, 'c', ['Cells', 'CD3+'])).toBeUndefined()
+    expect(populationAt(doc, 'c', [])).toBeNull()
   })
 })

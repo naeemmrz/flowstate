@@ -1,14 +1,23 @@
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
 import { useEffect } from 'react'
-import { toastAtom } from './atoms'
+import { toastAtom, viewAtom } from './atoms'
 
 /** Messages stay this long (ms); with an action a little longer. */
 const TTL = 6000
 const TTL_ACTION = 9000
 
-/** The app's one toast: bottom centre, above the status bar; a newer message replaces it. */
+/**
+ * The app's one toast: bottom left, beside the rail and above the status bar (clear of the stage's
+ * own bottom strips); a newer message replaces it. Switching view drops a message about the
+ * previous one (one raised with the switch itself stays).
+ */
 export function Toaster() {
   const [toast, setToast] = useAtom(toastAtom)
+  const view = useAtomValue(viewAtom)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on view changes only
+  useEffect(() => {
+    setToast((cur) => (cur && Date.now() - cur.id > 1000 ? null : cur))
+  }, [view])
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(

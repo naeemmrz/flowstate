@@ -368,6 +368,13 @@ test.describe('gating', () => {
     await page.keyboard.press('Control+z')
     await expect(page.getByTestId('tree-Gate 1 (2)')).toHaveCount(0)
     await expect(page.getByTestId('tree-Gate 2')).toHaveCount(1)
+    // Pasted under another parent, a gate still gets a name no other gate has (b3-flow-10).
+    await page.getByTestId('tree-Gate 2').click()
+    await page.keyboard.press('Control+c')
+    await page.getByRole('treeitem', { name: /All events/ }).click()
+    await page.keyboard.press('Control+v')
+    await expect(page.getByTestId('tree-Gate 2 (2)')).toBeVisible()
+    await expect(page.getByTestId('toast')).toContainText('Pasted Gate 2 (2) into All events')
   })
 
   test('drag a tree row onto another to reparent it; cycles are refused; undo', async ({
@@ -470,6 +477,10 @@ test.describe('gating', () => {
     await page.getByLabel('Population name').fill('Gate 2')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('toast')).toContainText('already called')
+    // A sibling's name is refused: nothing is renamed (b4-regress-N4).
+    await expect(page.getByTestId('toast')).toContainText('kept “Gate 1”')
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    await expect(page.getByTestId('tree-Gate 2')).toHaveCount(1)
 
     // Quadrants open the name box; typing there does not trigger tool hotkeys.
     await page.getByTestId('tool-quadrant').click()
@@ -493,6 +504,16 @@ test.describe('gating', () => {
     await page.getByTestId('zoom-in').click()
     await page.getByTestId('tree-Gate 1').click()
     await page.keyboard.press('Delete')
+    // A gate with children always asks (b4-power-15); Cancel has the focus, so Enter keeps it.
+    const dlg = page.getByTestId('confirm-dialog')
+    await expect(dlg).toContainText('Delete Gate 1 and its 1 child gate?')
+    await expect(page.getByTestId('confirm-cancel')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('Delete')
+    await page.getByTestId('confirm-ok').click()
     await expect(page.getByTestId('toast')).toContainText('Deleted Gate 1 and 1 child gate')
     await page.getByTestId('toast-action').click()
     await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
@@ -685,13 +706,14 @@ test.describe('gating: default grid and gates outside the view', () => {
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(before)
     await expect.poll(() => pinned.count()).toBe(1)
 
-    // Dragging a vertex far outside stops just past the edge: its handle stays on the border.
+    // A vertex dragged past the edge of the zoomed view follows the pointer (the zoom edge is not
+    // the scale limit): its handle is pinned to the border, pointing at it.
     const v = page.locator('circle.fs-g-handle:not(.fs-g-handle-off)').first()
     const vb = await v.boundingBox()
     if (!vb) throw new Error('no vertex')
     await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2)
     await page.mouse.down()
-    await page.mouse.move(5, 5, { steps: 8 })
+    await page.mouse.move(area.x - 40, area.y + area.height * 0.5, { steps: 8 })
     await page.mouse.up()
     await expect.poll(() => pinned.count()).toBe(2)
     const p2 = await pinned.nth(0).boundingBox()
@@ -784,4 +806,210 @@ test("the stats strip never shows a new population's name with another populatio
   expect(stale).toEqual([])
   expect(seen.some((s) => s.startsWith('Gate 1'))).toBe(true)
   expect((await strip.getByTestId('stat-param').allInnerTexts()).join(' | ')).not.toBe(allEvents)
+})
+
+test.describe('gating round 4: open-ended edges, geometry fields', () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+  const SHOTS = fileURLToPath(new URL('../../../demo/out/shots/g4_', import.meta.url))
+  /** Page position `dx` px right of the plot's left edge and `dy` px above its bottom edge. */
+  const fromCorner = async (page: Page, dx: number, dy: number) => {
+    const box = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!box) throw new Error('plot not rendered')
+    return { x: box.x + dx, y: box.y + box.height - dy }
+  }
+  const drawFrom = async (
+    page: Page,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    name: string,
+  ) => {
+    await page.getByTestId('tool-rect').click()
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 6 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill(name)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId(`tree-${name}`)).toBeVisible()
+  }
+  const single = async (page: Page) => {
+    await loadDemo(page)
+    await page.getByTestId('layout-single').click()
+    await expect(page.getByTestId('gating-multi')).toHaveCount(0)
+  }
+
+  test('a gate drawn to the edge of a zoomed view keeps its values: no ±∞ (ZoomEdge, N2)', async ({
+    page,
+  }) => {
+    await single(page)
+    await page.getByTestId('zoom-in').click()
+    await page.getByTestId('zoom-in').click()
+    const box = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!box) throw new Error('no plot')
+    const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    // 2 px inside the top-right corner of the zoomed frame
+    await drawFrom(page, centre, { x: box.x + box.width - 2, y: box.y + 2 }, 'ZoomEdge')
+    await page.getByTestId('tree-ZoomEdge').click()
+    await expect(page.getByLabel('FSC-A max')).not.toHaveValue('')
+    await expect(page.getByLabel('SSC-A max')).not.toHaveValue('')
+    await expect(page.locator('[data-open]')).toHaveCount(0)
+    const zoomed = await treeCount(page, 'ZoomEdge')
+    // Past the zoomed edge, in the axis margin: still the value under the pointer.
+    await drawFrom(page, centre, { x: box.x + box.width + 12, y: box.y - 12 }, 'PastZoom')
+    await page.getByTestId('tree-PastZoom').click()
+    await expect(page.getByLabel('FSC-A max')).not.toHaveValue('')
+    await expect(page.getByLabel('SSC-A max')).not.toHaveValue('')
+    await page.getByTestId('zoom-reset').click()
+    // After the zoom is reset the gate still ends where it was drawn: the off-screen
+    // granulocytes are not swallowed.
+    await page.getByTestId('tree-ZoomEdge').click()
+    await expect(page.getByLabel('FSC-A max')).not.toHaveValue('')
+    expect(await treeCount(page, 'ZoomEdge')).toBe(zoomed)
+    await page.screenshot({ path: `${SHOTS}zoomedge_reset.png` })
+  })
+
+  test('8 px inside the axis limit (or in the margin) opens a side, with a hint; 14 px does not', async ({
+    page,
+  }) => {
+    await single(page)
+    await setAxes(page, 'CD3', 'CD4')
+    await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
+    const end = await at(page, 0.62, 0.62)
+    // b3-flow-1: a corner drag that starts a few px inside the frame
+    const a = await fromCorner(page, 7, 7)
+    await page.getByTestId('tool-rect').click()
+    await page.mouse.move(end.x, end.y)
+    await page.mouse.down()
+    await page.mouse.move(a.x, a.y, { steps: 6 })
+    // While in the snap zone the zone is shown and a hint says what the gate will include.
+    await expect(page.getByTestId('open-hint')).toHaveText(
+      'Open-ended: includes everything to the left and everything below',
+    )
+    await expect(page.getByTestId('open-snap-zone').first()).toBeVisible()
+    await page.screenshot({ path: `${SHOTS}snapzone_drag.png` })
+    await page.mouse.up()
+    await expect(page.getByTestId('open-hint')).toHaveCount(0)
+    await page.getByLabel('Gate name').fill('LiveA')
+    await page.keyboard.press('Enter')
+    // Released in the axis margin, outside the frame.
+    await drawFrom(page, end, await fromCorner(page, -12, -12), 'LiveB')
+    // Started in the axis margin.
+    await drawFrom(page, await fromCorner(page, -10, -10), end, 'LiveC')
+    // Far enough inside: closed.
+    await drawFrom(page, await fromCorner(page, 14, 14), end, 'Inner')
+    await expect.poll(() => treeCount(page, 'LiveA'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const liveA = await treeCount(page, 'LiveA')
+    await expect.poll(() => treeCount(page, 'LiveB'), { timeout: 15_000 }).toBe(liveA)
+    await expect.poll(() => treeCount(page, 'LiveC'), { timeout: 15_000 }).toBe(liveA)
+    // The events piled on the Log floor are in the open gates only.
+    await expect.poll(() => treeCount(page, 'Inner'), { timeout: 15_000 }).toBeLessThan(liveA)
+    for (const n of ['LiveA', 'LiveB', 'LiveC']) {
+      await page.getByTestId(`tree-${n}`).click()
+      await expect(page.getByLabel('CD3 min')).toHaveAttribute('placeholder', /no minimum/)
+      await expect(page.getByLabel('CD3 min')).toHaveValue('')
+      await expect(page.getByLabel('CD4 min')).toHaveValue('')
+    }
+    await page.getByTestId('tree-Inner').click()
+    await expect(page.getByLabel('CD3 min')).not.toHaveValue('')
+    // Open sides look different: dashed on the frame with an outward chevron.
+    await page.getByTestId('tree-LiveA').click()
+    await expect(page.locator('g[data-open="ws"]').first()).toBeVisible()
+    await expect(page.getByTestId('open-side').first()).toBeVisible()
+    await page.screenshot({ path: `${SHOTS}open_sides.png` })
+  })
+
+  test('a polygon taken to the axis limit runs on beyond it and keeps the piled events', async ({
+    page,
+  }) => {
+    await single(page)
+    await setAxes(page, 'CD3', 'CD4')
+    await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
+    await page.getByTestId('tool-polygon').click()
+    const box = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!box) throw new Error('no plot')
+    for (const p of [
+      { x: box.x + 3, y: box.y + box.height - 3 },
+      { x: box.x + box.width * 0.62, y: box.y + box.height - 3 },
+      { x: box.x + box.width * 0.62, y: box.y + box.height * 0.38 },
+      { x: box.x + 3, y: box.y + box.height * 0.38 },
+    ])
+      await page.mouse.click(p.x, p.y)
+    await page.keyboard.press('Enter')
+    await page.getByLabel('Gate name').fill('PolyLive')
+    await page.keyboard.press('Enter')
+    await drawFrom(
+      page,
+      await fromCorner(page, -12, -12),
+      { x: box.x + box.width * 0.62, y: box.y + box.height * 0.38 },
+      'RectLive',
+    )
+    await expect.poll(() => treeCount(page, 'RectLive'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const r = await treeCount(page, 'RectLive')
+    // Same region (edges on the same pixels), so the same events up to ties on the outline.
+    await expect
+      .poll(async () => Math.abs((await treeCount(page, 'PolyLive')) - r), { timeout: 15_000 })
+      .toBeLessThanOrEqual(Math.max(3, r * 0.001))
+    await page.getByTestId('tree-PolyLive').click()
+    await expect(page.getByTestId('poly-open-note')).toBeVisible()
+    await page.screenshot({ path: `${SHOTS}poly_open.png` })
+  })
+
+  test('geometry fields: Tab then type replaces the value; bad values are refused inline (F1)', async ({
+    page,
+  }) => {
+    await single(page)
+    await drawFrom(page, await at(page, 0.27, 0.1), await at(page, 0.52, 0.26), 'Lymph')
+    await page.getByTestId('tree-Lymph').click()
+    const max = page.getByLabel('FSC-A max')
+    const before = await max.inputValue()
+    expect(before).toMatch(/\d,\d{3}/)
+    await page.getByLabel('FSC-A min').click()
+    await page.keyboard.press('Tab')
+    await expect(max).toBeFocused()
+    // The whole plain number is selected, so typing replaces it.
+    expect(
+      await max.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([0, (await max.inputValue()).length])
+    await page.keyboard.type('120000')
+    await page.keyboard.press('Enter')
+    await expect(max).toHaveValue('120,000')
+    // fill() too
+    await max.fill('125,000')
+    await page.keyboard.press('Enter')
+    await expect(max).toHaveValue('125,000')
+    // Out of range or not a number: an inline error, the gate keeps its value.
+    await max.fill('2.215e+11')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toContainText("Outside the parameter's range")
+    await expect(max).toHaveAttribute('aria-invalid', 'true')
+    await page.keyboard.press('Escape')
+    await expect(max).toHaveValue('125,000')
+    await max.fill('125,000200000')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toContainText('Not a number')
+    await page.keyboard.press('Escape')
+    await expect(max).toHaveValue('125,000')
+    // min above max is refused too
+    const min = page.getByLabel('FSC-A min')
+    const minBefore = await min.inputValue()
+    await min.fill('130000')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toContainText('Must be below the maximum (125,000)')
+    await page.keyboard.press('Escape')
+    await expect(min).toHaveValue(minBefore)
+    expect(await treeCount(page, 'Lymph')).toBeGreaterThan(1000)
+  })
+
+  test('a gate edited for one sample has a badge in the tree', async ({ page }) => {
+    await single(page)
+    await drawFrom(page, await at(page, 0.27, 0.1), await at(page, 0.52, 0.26), 'Lymph')
+    await page.getByTestId('tree-Lymph').click()
+    await expect(page.getByTestId('tailored-badge')).toHaveCount(0)
+    await page.getByLabel('Edit for this sample only').check()
+    await page.getByLabel('FSC-A max').fill('130000')
+    await page.keyboard.press('Enter')
+    const badge = page.getByTestId('tree-Lymph').getByTestId('tailored-badge')
+    await expect(badge).toBeVisible()
+    await expect(badge).toHaveAttribute('data-tip', /Edited for this sample/)
+  })
 })

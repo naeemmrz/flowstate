@@ -60,7 +60,12 @@ export const fmtBytes = (n: number) =>
  */
 export async function freeStorage(
   ask: (message: string) => boolean | Promise<boolean> = (m) =>
-    askConfirm({ title: 'Free storage kept for Undo?', message: m, confirmLabel: 'Free it' }),
+    askConfirm({
+      title: 'Free storage kept for Undo?',
+      message: m,
+      confirmLabel: 'Free it',
+      danger: true,
+    }),
 ): Promise<string> {
   const own = useWorkspace.getState().doc.id
   const first = await sweepFcsReport([], own)

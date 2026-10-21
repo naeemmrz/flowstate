@@ -14,6 +14,7 @@ import {
   gatesForSample,
   newId,
   populationPath,
+  registerBundlePart,
   type StepDoc,
   type StepKind,
   toEngineGates,
@@ -22,7 +23,7 @@ import {
 } from '@flowstate/state'
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { hashInputs, loadRun, saveRun } from './resultCache'
+import { hashInputs, loadRun, peekRun, restoreRun, type StoredRun, saveRun } from './resultCache'
 import { registerEngineReset, useRuntime } from './runtime'
 
 export type StepStatus = 'pending' | 'running' | 'ready' | 'error'
@@ -65,6 +66,8 @@ interface Materialised {
   sampleIds: string[]
   columns: string[]
   kind: StepKind
+  /** Inherited columns: the step they belong to. */
+  replaced?: string
 }
 /** Steps currently materialised in the engine, so undo/redo and reloads can reconcile. */
 const materialised = new Map<string, Materialised>()
@@ -73,6 +76,10 @@ const materialised = new Map<string, Materialised>()
  * them, so gates and plots on them keep working meanwhile. Keyed by the new step id.
  */
 const inherited = new Map<string, Materialised>()
+/** Columns of a re-run's previous run while the re-run is being cancelled (it may come back). */
+const parked = new Map<string, Materialised>()
+/** Previous runs of the re-runs in progress. */
+const rerunning = new Set<string>()
 /** History key shared by every change of one user action (a re-run spans two steps). */
 const keyFor = new Map<string, string>()
 let queue: Promise<void> = Promise.resolve()
@@ -81,6 +88,22 @@ const controllers = new Map<string, AbortController>()
 const versions = new WeakMap<Engine, Promise<string>>()
 /** Steps started in this session (anything else in the document came from a reload). */
 const startedHere = new Set<string>()
+/** Undo labels of the user actions (run, re-run, merge) still computing, by history key. */
+const busy = new Map<string, string>()
+
+/**
+ * Label of an analysis action still computing, else null. Undo and redo wait for it: undoing half
+ * of a re-run or merge would leave its gates out of step with the runs.
+ */
+export function busyOperation(): string | null {
+  const last = [...busy.values()].at(-1)
+  if (last) return last
+  // runs restarted after a reload
+  const { doc } = useWorkspace.getState()
+  const { status } = useSteps.getState()
+  const id = doc.stepOrder.find((i) => status[i] === 'running' && doc.steps[i]?.kind === 'analysis')
+  return id ? `Run ${doc.steps[id]?.name ?? ''}`.trim() : null
+}
 
 export interface AnalysisSpec {
   kind: AnalysisKind
@@ -135,6 +158,11 @@ async function refreshParams(engine: Engine, sampleIds: string[], key: string): 
   for (const id of sampleIds) {
     const eid = useRuntime.getState().engineIds[id]
     if (!eid) continue
+    // the sample's data changed: counts, plots and tables cached on its version are stale (the
+    // parameter list may be unchanged, e.g. columns restored after a reload)
+    useRuntime.setState((s) => ({
+      compVersion: { ...s.compVersion, [id]: (s.compVersion[id] ?? 0) + 1 },
+    }))
     const params: ParamInfo[] = await engine.listParams(eid)
     const cur = useWorkspace.getState().doc.samples[id]?.params ?? []
     if (paramsKey(cur) !== paramsKey(params)) {
@@ -143,6 +171,25 @@ async function refreshParams(engine: Engine, sampleIds: string[], key: string): 
         .dispatch({ type: 'setSampleParams', sampleId: id, params }, key, { amend: true })
     }
   }
+}
+
+/**
+ * Inherited columns whose new run did not finish: back to their own run when it is in the document
+ * again (cancel, undo), kept aside while a re-run may still bring it back, else dropped.
+ */
+async function release(m: Materialised, newId: string, pending: Pending): Promise<void> {
+  const engine = useRuntime.getState().engine
+  const { replaced, ...own } = m
+  if (replaced && useWorkspace.getState().doc.steps[replaced] && !materialised.has(replaced)) {
+    materialised.set(replaced, own)
+    return
+  }
+  if (replaced && rerunning.has(replaced)) {
+    parked.set(replaced, own)
+    return
+  }
+  if (engine) await dropColumns(engine, own).catch(() => {})
+  for (const id of own.sampleIds) pending.set(id, stepKey(newId, 'remove'))
 }
 
 async function dropColumns(engine: Engine, m: Materialised, names = m.columns): Promise<void> {
@@ -345,8 +392,7 @@ async function materialise(step: StepDoc, pending: Pending): Promise<void> {
     const prev = inherited.get(step.id)
     if (prev) {
       inherited.delete(step.id)
-      await dropColumns(engine, prev).catch(() => {})
-      for (const id of prev.sampleIds) pending.set(id, stepKey(step.id, 'remove'))
+      await release(prev, step.id, pending)
     }
     const message = e instanceof Error ? e.message : String(e)
     // a cancelled step has left the document; forget its status so an undo can run it again
@@ -383,6 +429,10 @@ export interface RunStepOptions {
   label?: string
   /** Step this one replaces: its columns stay in the engine until the new step overwrites them. */
   replaces?: string
+  /** Id of the new step (default: a fresh one). */
+  id?: string
+  /** Recorded run time (default: the wall time of this run). */
+  durationMs?: number
 }
 
 /** Run a new step: record it in the document (undoable) and execute it. Resolves with the step id once done. */
@@ -395,7 +445,7 @@ export async function runStep(
   opts: RunStepOptions = {},
 ): Promise<string> {
   const step: StepDoc = {
-    id: newId(),
+    id: opts.id ?? newId(),
     kind,
     name,
     sampleIds,
@@ -409,13 +459,19 @@ export async function runStep(
   const prev = opts.replaces ? materialised.get(opts.replaces) : undefined
   if (opts.replaces && prev) {
     materialised.delete(opts.replaces)
-    inherited.set(step.id, prev)
+    inherited.set(step.id, { ...prev, replaced: opts.replaces })
   }
-  useWorkspace
-    .getState()
-    .dispatch({ type: 'addStep', step }, stepKey(step.id), { label: opts.label ?? `Run ${name}` })
+  const label = opts.label ?? `Run ${name}`
+  const op = opts.key ?? step.id
+  busy.set(op, label)
+  useWorkspace.getState().dispatch({ type: 'addStep', step }, stepKey(step.id), { label })
   onStep?.(step.id)
-  await stepsIdle()
+  try {
+    await stepsIdle()
+  } finally {
+    // a re-run (shared key) stays busy until its gates are settled
+    if (!opts.key) busy.delete(op)
+  }
   const err = useSteps.getState().errors[step.id]
   if (!useWorkspace.getState().doc.steps[step.id]) throw new Error(err ?? 'Run cancelled.')
   if (useSteps.getState().status[step.id] === 'error') throw new Error(err ?? 'Step failed')
@@ -430,7 +486,7 @@ export async function runStep(
         type: 'updateStep',
         id: step.id,
         columns: materialised.get(step.id)?.columns ?? [],
-        summary: { ...summary, durationMs: Date.now() - step.createdAt },
+        summary: { ...summary, durationMs: opts.durationMs ?? Date.now() - step.createdAt },
       },
       stepKey(step.id),
       { amend: true },
@@ -532,22 +588,89 @@ function rangeCentre(g: GateDoc, column: string): number | null {
  * the same clusters), the rest are deleted. If the new run fails or is cancelled the previous run
  * and its gates come back.
  */
+export interface RerunOptions {
+  /** Cluster ids whose gates go at once, in the same undo step (the merged-away clusters). */
+  dropClusters?: number[]
+  /** Keep the previous run's recorded time (a merge is the same run, relabelled). */
+  keepTime?: boolean
+}
+
 export async function rerunAnalysis(
   oldId: string,
   spec: AnalysisSpec,
   onStep?: (id: string) => void,
   undoLabel?: string,
+  ro: RerunOptions = {},
 ): Promise<string> {
   const ws = useWorkspace.getState()
   const old = ws.doc.steps[oldId]
   if (!old) throw new Error('This run no longer exists.')
   const key = `rerun:${newId()}`
   const label = undoLabel ?? `Re-run ${old.name}`
+  busy.set(key, label)
+  rerunning.add(oldId)
+  try {
+    return await rerun(old, spec, key, label, onStep, ro)
+  } finally {
+    busy.delete(key)
+    rerunning.delete(oldId)
+    unpark(oldId)
+  }
+}
+
+/** Columns parked for a cancelled re-run: its previous run keeps them if it is back, else they go. */
+function unpark(oldId: string): void {
+  const m = parked.get(oldId)
+  if (!m) return
+  parked.delete(oldId)
+  if (useWorkspace.getState().doc.steps[oldId] && !materialised.has(oldId)) {
+    materialised.set(oldId, m)
+    return
+  }
+  const engine = useRuntime.getState().engine
+  if (engine)
+    void dropColumns(engine, m)
+      .then(() => refreshParams(engine, m.sampleIds, stepKey(oldId, 'remove')))
+      .catch(() => {})
+}
+
+async function rerun(
+  old: StepDoc,
+  spec: AnalysisSpec,
+  key: string,
+  label: string,
+  onStep: ((id: string) => void) | undefined,
+  ro: RerunOptions,
+): Promise<string> {
+  const oldId = old.id
+  const ws = useWorkspace.getState()
   const dep = runDependents(ws.doc, oldId)
   const request = analysisRequest(spec)
+  const nextId = newId()
   controllers.get(oldId)?.abort()
   keyFor.set(oldId, key)
   ws.dispatch({ type: 'removeStep', id: oldId }, key, { label })
+  // Gates are re-bound (and merged-away cluster gates dropped) in the same step as the swap, so a
+  // reload while computing leaves no gate pointing at the old run; cancel or failure undoes it all.
+  const drop = new Set(ro.dropClusters ?? [])
+  for (const d of dep.gates) {
+    const gate = ws.doc.groups[d.groupId]?.gates[d.id]
+    if (!gate) continue
+    const c = rangeCentre(gate, spec.name)
+    const cmd =
+      c !== null && drop.has(Math.round(c))
+        ? ({ type: 'removeGate', groupId: d.groupId, gateId: d.id } as const)
+        : gate.stepId === oldId
+          ? ({
+              type: 'updateGate',
+              groupId: d.groupId,
+              gateId: d.id,
+              patch: { stepId: nextId },
+            } as const)
+          : null
+    if (cmd) useWorkspace.getState().dispatch(cmd, key, { label })
+  }
+  const time = ro.keepTime ? stepDuration(old) : undefined
   let id: string
   try {
     id = await runStep(
@@ -556,19 +679,35 @@ export async function rerunAnalysis(
       [...new Set(spec.inputs.map((i) => i.sampleId))],
       request,
       onStep,
-      { key, label, replaces: oldId },
+      {
+        key,
+        label,
+        replaces: oldId,
+        id: nextId,
+        ...(time !== undefined ? { durationMs: time } : {}),
+      },
     )
   } catch (e) {
     // put the previous run (and its gates) back, without leaving a redo of the failed run
     const w = useWorkspace.getState()
+    const dropRedo = () =>
+      useWorkspace.setState((s) => ({
+        history: {
+          past: s.history.past,
+          future: s.history.future.filter((f) => f.coalesce !== key),
+        },
+      }))
     if (w.history.past.at(-1)?.coalesce === key) {
       w.undo()
-      useWorkspace.setState((s) => ({
-        history: { past: s.history.past, future: s.history.future.slice(1) },
-      }))
+      dropRedo()
+      // before the reconciler sees the previous run back, so it is not computed again
+      unpark(oldId)
+    } else if (w.doc.steps[oldId]) {
+      // already undone (the previous run and its gates are back): only the stale redo goes
+      dropRedo()
     } else {
       // other changes came after: the gates would point at missing parameters, so they go
-      for (const d of dep.gates)
+      for (const d of dep.gates.filter((g) => w.doc.groups[g.groupId]?.gates[g.id]))
         w.dispatch({ type: 'removeGate', groupId: d.groupId, gateId: d.id }, `${key}:gates`, {
           label,
         })
@@ -627,6 +766,9 @@ export function stepsIdle(): Promise<void> {
 }
 
 function reconcile(): void {
+  // a run that left the document (undone) stops computing now, not after the queue
+  const now = useWorkspace.getState().doc
+  for (const [id, c] of controllers) if (!now.steps[id]) c.abort()
   queue = queue.then(async () => {
     const doc = useWorkspace.getState().doc
     const { engineIds, engine } = useRuntime.getState()
@@ -639,8 +781,7 @@ function reconcile(): void {
     for (const [id, m] of [...inherited]) {
       if (doc.steps[id]) continue
       inherited.delete(id)
-      await dropColumns(engine, m)
-      for (const s of m.sampleIds) pending.set(s, stepKey(id, 'remove'))
+      await release(m, id, pending)
     }
     // steps in the document run in order once all their samples are loaded
     for (const id of doc.stepOrder) {
@@ -655,6 +796,9 @@ function reconcile(): void {
     for (const [sample, key] of pending) await refreshParams(engine, [sample], key)
   })
 }
+
+/** Reconcile the engine with the document's steps now (non-React callers and tests). */
+export const syncSteps = (): void => reconcile()
 
 /** Mount once: replays recorded steps after (re)load and reconciles on undo/redo/removal. */
 export function useStepSync(): void {
@@ -671,8 +815,90 @@ export function useStepSync(): void {
 export function resetSteps(): void {
   materialised.clear()
   inherited.clear()
+  parked.clear()
   for (const c of controllers.values()) c.abort()
   setSteps({ status: {}, results: {}, errors: {}, progress: {}, restarted: {} })
 }
 
 registerEngineReset(resetSteps)
+
+/** A step's result and derived columns, now in the engine or else from the result cache. */
+async function runForFile(step: StepDoc): Promise<StoredRun | null> {
+  const engine = useRuntime.getState().engine
+  const m = materialised.get(step.id)
+  const res = useSteps.getState().results[step.id]
+  if (engine && m && res?.kind === 'analysis' && useSteps.getState().status[step.id] === 'ready') {
+    try {
+      const hash = await analysisInputHash(engine, step)
+      const samples = []
+      for (const id of step.sampleIds) {
+        const columns = await engine.getColumns(engineIdOf(id), m.columns)
+        samples.push({ sampleId: id, nEvents: columns[0]?.length ?? 0, columns })
+      }
+      return { hash, result: res.value, names: m.columns, samples }
+    } catch {
+      // fall back to the cache
+    }
+  }
+  return peekRun(step.id)
+}
+
+const f32Bytes = (a: Float32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength)
+
+/**
+ * Analysis results saved in the project file (`runs/<step>.json` + `runs/<step>/<i>.f32`, the
+ * derived columns of the step's i-th sample, float32 one after another), so opening it does not
+ * recompute them. A result whose inputs changed is recomputed as usual (see `execAnalysis`).
+ */
+registerBundlePart({
+  prefix: 'runs/',
+  async write(doc) {
+    const out: Record<string, Uint8Array> = {}
+    for (const id of doc.stepOrder) {
+      const step = doc.steps[id]
+      if (step?.kind !== 'analysis') continue
+      const run = await runForFile(step)
+      if (!run || run.samples.some((s) => s.columns.length !== run.names.length)) continue
+      const samples = run.samples.map((s) => ({ sampleId: s.sampleId, nEvents: s.nEvents }))
+      const meta = { v: 1, hash: run.hash, result: run.result, names: run.names, samples }
+      out[`${id}.json`] = new TextEncoder().encode(JSON.stringify(meta))
+      run.samples.forEach((s, i) => {
+        const all = new Float32Array(s.nEvents * run.names.length)
+        s.columns.forEach((c, k) => {
+          all.set(c.subarray(0, s.nEvents), k * s.nEvents)
+        })
+        out[`${id}/${i}.f32`] = f32Bytes(all)
+      })
+    }
+    return out
+  },
+  async store(files, doc) {
+    for (const [path, data] of Object.entries(files)) {
+      if (!path.endsWith('.json') || path.includes('/')) continue
+      const id = path.slice(0, -5)
+      if (doc.steps[id]?.kind !== 'analysis') continue
+      try {
+        const meta = JSON.parse(new TextDecoder().decode(data)) as Omit<StoredRun, 'samples'> & {
+          v: number
+          samples: { sampleId: string; nEvents: number }[]
+        }
+        if (meta.v !== 1 || !Array.isArray(meta.names) || !Array.isArray(meta.samples)) continue
+        const samples = meta.samples.map((s, i) => {
+          const raw = files[`${id}/${i}.f32`]
+          const n = s.nEvents
+          if (!raw || doc.samples[s.sampleId]?.nEvents !== n) throw new Error('mismatch')
+          if (raw.byteLength !== n * meta.names.length * 4) throw new Error('size')
+          const all = new Float32Array(raw.slice().buffer)
+          return {
+            sampleId: s.sampleId,
+            nEvents: n,
+            columns: meta.names.map((_, k) => all.slice(k * n, (k + 1) * n)),
+          }
+        })
+        restoreRun(id, { hash: meta.hash, result: meta.result, names: meta.names, samples })
+      } catch {
+        // damaged or stale: the run is recomputed on open
+      }
+    }
+  },
+})

@@ -1,5 +1,5 @@
 import { useWorkspace } from '@flowstate/state'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { type CSSProperties, useEffect } from 'react'
 import { commands } from '../commands/registry'
 import { askConfirm, ConfirmHost } from '../design-system/confirm'
@@ -11,6 +11,8 @@ import { DuplicatePrompt, MemoryPrompt } from '../views/workspace/MemoryPrompt'
 import {
   inspectorOpenAtom,
   inspectorWidthAtom,
+  narrowAtom,
+  overlayAtom,
   paletteOpenAtom,
   themeAtom,
   toastAtom,
@@ -42,6 +44,10 @@ const views: [View, string, string][] = [
   ['qc', 'Go to QC & CyTOF', '7'],
 ]
 
+/** The view's left column (see `.fs-left-open` in shell.css). */
+const LEFT_PANEL =
+  '.fs-left-open > :is(.fsq, .fsx-comp, .fsx-tbl, .fs-lay, .fsx-ws, .fs-g-root) > :first-child'
+
 export function AppShell() {
   const setView = useSetAtom(viewAtom)
   const setPalette = useSetAtom(paletteOpenAtom)
@@ -50,6 +56,9 @@ export function AppShell() {
   const setShortcuts = useSetAtom(shortcutsOpenAtom)
   const [theme, setTheme] = useAtom(themeAtom)
   const setToast = useSetAtom(toastAtom)
+  const narrow = useAtomValue(narrowAtom)
+  const [overlay, setOverlay] = useAtom(overlayAtom)
+  const view = useAtomValue(viewAtom)
   useShortcuts()
   useAutosave()
   useProjectFiles()
@@ -72,6 +81,32 @@ export function AppShell() {
     applyTheme(theme)
   }, [theme])
 
+  // Overlay panels close on a view change, on a wide window, on Escape and on a press outside them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: view and narrow are the triggers
+  useEffect(() => setOverlay(null), [view, narrow, setOverlay])
+  useEffect(() => {
+    if (!overlay) return
+    // the left overlay is the view's own first column
+    const left = () => document.querySelector(LEFT_PANEL)
+    const inside = (t: EventTarget | null) =>
+      t instanceof Element &&
+      (!t.closest('.fs-shell') ||
+        !!t.closest('.fs-overlay-panel, [data-overlay-toggle]') ||
+        !!left()?.contains(t))
+    const down = (e: PointerEvent) => {
+      if (!inside(e.target)) setOverlay(null)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverlay(null)
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [overlay, setOverlay])
+
   const density = useSettings((s) => s.density)
   const fontSize = useSettings((s) => s.fontSize)
   useEffect(() => {
@@ -83,7 +118,12 @@ export function AppShell() {
     // "Undid: …" offers Redo and "Redid: …" offers Undo, so a press too many is one click back.
     const undo = async () => {
       const t = await undoWithFeedback((m) =>
-        askConfirm({ title: 'Undo the import?', message: m, confirmLabel: 'Undo import' }),
+        askConfirm({
+          title: 'Undo the import?',
+          message: m,
+          confirmLabel: 'Undo import',
+          danger: true,
+        }),
       )
       if (t)
         setToast({
@@ -133,7 +173,10 @@ export function AppShell() {
         title: 'Toggle inspector',
         group: 'View',
         shortcut: 'mod+i',
-        run: () => setInspector((o) => !o),
+        run: () =>
+          getDefaultStore().get(narrowAtom)
+            ? setOverlay((o) => (o === 'inspector' ? null : 'inspector'))
+            : setInspector((o) => !o),
       },
       {
         id: 'view.theme',
@@ -203,10 +246,14 @@ export function AppShell() {
       },
       ...remoteCommandDefs(setView, toast),
     ])
-  }, [setPalette, setView, setInspector, setTheme, setToast, setShortcuts])
+  }, [setPalette, setView, setInspector, setTheme, setToast, setShortcuts, setOverlay])
 
   return (
-    <div className="fs-shell" style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}>
+    <div
+      className={narrow ? 'fs-shell fs-narrow' : 'fs-shell'}
+      data-overlay={overlay ?? undefined}
+      style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}
+    >
       <TooltipLayer />
       <FocusKeeper />
       <Rail />

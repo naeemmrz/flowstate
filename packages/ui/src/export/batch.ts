@@ -19,7 +19,21 @@ export interface BatchOptions {
   dpi?: number
   /** PDF document properties. */
   meta?: PdfMeta
+  /** Filled with the pages that could not draw a population (the sample's group lacks it). */
+  problems?: PageProblem[]
 }
+
+/** A page drawn with a note instead of a population. */
+export interface PageProblem {
+  sample: string
+  /** 1-based page number of the layout. */
+  page: number
+  missing: string[]
+}
+
+/** One line per problem page, for the export summary. */
+export const problemText = (p: PageProblem) =>
+  `${p.sample}, page ${p.page}: ${p.missing.join('; ')}`
 
 /** Default resolution of exported rasters (pixels per inch at the printed size). */
 export const DEFAULT_DPI = 300
@@ -102,7 +116,14 @@ async function pagesFor(
       total: order.length,
       label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
     })
-    out.push({ sampleId: sid, pageIndex: p, page: await renderPage(e, sheet, sid) })
+    const page = await renderPage(e, sheet, sid)
+    if (page.missing?.length)
+      opts.problems?.push({
+        sample: e.doc.samples[sid]?.name ?? sid,
+        page: p + 1,
+        missing: page.missing,
+      })
+    out.push({ sampleId: sid, pageIndex: p, page })
   }
   return out
 }

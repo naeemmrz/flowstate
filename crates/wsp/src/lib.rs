@@ -19,5 +19,7 @@ mod wsp;
 mod xmlu;
 
 pub use gml::import_gatingml;
-pub use model::{ImportedComp, ImportedGate, ImportedGroup, ImportedSample, WspError, WspImport};
+pub use model::{
+    ImportedComp, ImportedGate, ImportedGroup, ImportedSample, WspError, WspImport, decode_xml,
+};
 pub use wsp::import_wsp;

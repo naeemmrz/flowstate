@@ -68,19 +68,27 @@ async function deleteParts(d: IDBPDatabase, e: RunEntry): Promise<void> {
   await tx.done
 }
 
-/** Cached result + columns per sample for this step, if the inputs are unchanged. */
-export async function loadRun(
-  stepId: string,
-  hash: string,
-): Promise<{
+export interface StoredRun {
+  hash: string
   result: AnalysisResult
   names: string[]
   samples: { sampleId: string; nEvents: number; columns: Float32Array[] }[]
-} | null> {
+}
+
+/** Runs read from a project file: used before IndexedDB, which may be full or unavailable. */
+const restored = new Map<string, StoredRun>()
+
+/** Make a run read from a project file available to `loadRun` (and cache it for later sessions). */
+export function restoreRun(stepId: string, run: StoredRun): void {
+  restored.set(stepId, run)
+  void saveRun(stepId, run.hash, run.result, run.names, run.samples)
+}
+
+async function readRun(stepId: string, hash: string | null): Promise<StoredRun | null> {
   try {
     const d = await db()
     const e = (await d.get('runs', stepId)) as RunEntry | undefined
-    if (!e || e.hash !== hash) return null
+    if (!e || (hash !== null && e.hash !== hash)) return null
     const samples = []
     for (const s of e.samples) {
       const columns: Float32Array[] = []
@@ -101,11 +109,25 @@ export async function loadRun(
       samples.push({ sampleId: s.sampleId, nEvents: s.nEvents, columns })
     }
     await d.put('runs', { ...e, usedAt: Date.now() })
-    return { result: e.result, names: e.names, samples }
+    return { hash: e.hash, result: e.result, names: e.names, samples }
   } catch {
     return null
   }
 }
+
+/** Cached result + columns per sample for this step, if the inputs are unchanged. */
+export async function loadRun(stepId: string, hash: string): Promise<StoredRun | null> {
+  const r = restored.get(stepId)
+  if (r) {
+    restored.delete(stepId)
+    if (r.hash === hash) return r
+  }
+  return readRun(stepId, hash)
+}
+
+/** Whatever is cached for a step, with the hash of the inputs it was computed from. */
+export const peekRun = (stepId: string): Promise<StoredRun | null> =>
+  Promise.resolve(restored.get(stepId) ?? null).then((r) => r ?? readRun(stepId, null))
 
 /** Store a finished run (replaces any older entry of the step), then evict least recently used. */
 export async function saveRun(
@@ -166,6 +188,7 @@ async function evict(d: IDBPDatabase): Promise<void> {
 
 /** Drop a step's cached result. */
 export async function forgetRun(stepId: string): Promise<void> {
+  restored.delete(stepId)
   try {
     const d = await db()
     const e = (await d.get('runs', stepId)) as RunEntry | undefined

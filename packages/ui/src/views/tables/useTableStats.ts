@@ -7,7 +7,7 @@ import {
 } from '@flowstate/state'
 import { useEffect, useMemo, useState } from 'react'
 import { ensureLoaded, useRuntime } from '../../runtime'
-import { neededStats, type SampleStats } from './compute'
+import { type GroupView, type Needed, neededStats, type SampleStats } from './compute'
 
 const cache = new Map<string, SampleStats>()
 
@@ -19,10 +19,15 @@ export interface TableStatsState {
 }
 
 /**
- * Engine statistics for every sample of a table's group. Results are cached by (sample, comp version,
- * gates, requested columns), computed one sample at a time so the UI stays responsive.
+ * Engine statistics for every sample of a table. Each sample's group gives its own gates and
+ * columns re-bound by path (`views`; else the home group's). Results are cached by (sample, comp
+ * version, gates, requested columns), computed one sample at a time so the UI stays responsive.
  */
-export function useTableStats(table: TableDoc | undefined, sampleIds: string[]): TableStatsState {
+export function useTableStats(
+  table: TableDoc | undefined,
+  sampleIds: string[],
+  views?: Record<string, GroupView>,
+): TableStatsState {
   const doc = useWorkspace((s) => s.doc)
   const engine = useRuntime((s) => s.engine)
   const engineIds = useRuntime((s) => s.engineIds)
@@ -32,27 +37,24 @@ export function useTableStats(table: TableDoc | undefined, sampleIds: string[]):
   const [state, setState] = useState<TableStatsState>({ data: {}, done: 0, total: 0, errors: {} })
 
   const group = table ? doc.groups[table.groupId] : undefined
-  const needed = useMemo(
-    () => (table && group ? neededStats(table.columns, group.gates) : null),
-    [table, group],
-  )
+  const needed = useMemo(() => {
+    if (!table) return null
+    const byGroup: Record<string, Needed> = {}
+    for (const [g, v] of Object.entries(views ?? {})) byGroup[g] = neededStats(v.columns, v.gates)
+    const home = group ? neededStats(table.columns, group.gates) : null
+    return { home, byGroup }
+  }, [table, group, views])
 
   const jobs = useMemo(() => {
     if (!table || !needed) return []
     return sampleIds.flatMap((id) => {
       const eid = engineIds[id]
-      if (!eid) return []
+      const n = needed.byGroup[doc.samples[id]?.groupId ?? ''] ?? needed.home
+      if (!eid || !n) return []
       const gates = toEngineGates(gatesForSample(doc, id))
-      const params = needed.params.map((p) => ({ param: p, transform: transformFor(doc, id, p) }))
-      const key = JSON.stringify([
-        eid,
-        compVersion[id] ?? 0,
-        gates,
-        params,
-        needed.populations,
-        needed.stats,
-      ])
-      return [{ id, eid, gates, params, key }]
+      const params = n.params.map((p) => ({ param: p, transform: transformFor(doc, id, p) }))
+      const key = JSON.stringify([eid, compVersion[id] ?? 0, gates, params, n.populations, n.stats])
+      return [{ id, eid, gates, params, key, populations: n.populations, stats: n.stats }]
     })
   }, [table, needed, sampleIds, engineIds, compVersion, doc])
 
@@ -89,9 +91,9 @@ export function useTableStats(table: TableDoc | undefined, sampleIds: string[]):
           const r = await engine.stats({
             sample: j.eid,
             gates: j.gates,
-            populations: needed.populations,
+            populations: j.populations,
             params: j.params,
-            stats: needed.stats,
+            stats: j.stats,
             space: 'raw',
           })
           cache.set(j.key, r)

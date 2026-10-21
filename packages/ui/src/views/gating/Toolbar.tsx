@@ -20,6 +20,7 @@ import { type ComponentType, useEffect, useRef, useState } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import { useMenu } from '../../design-system/components'
 import type { GateTool } from './atoms'
+import { parseNumber } from './lib'
 import type { PlotKindLite } from './usePlotData'
 
 const TOOLS: {
@@ -302,8 +303,9 @@ export function MaxPointsInput({
       cancelled.current = false
       return setText(group(value))
     }
-    const raw = Number(text.replace(/[,\s_]/g, ''))
-    if (text.trim() === '' || !Number.isFinite(raw)) {
+    // Shown with en-US separators: read back the same way (misplaced separators are refused).
+    const raw = parseNumber(text.replace(/_/g, ''), ',', '.') ?? Number.NaN
+    if (!Number.isFinite(raw)) {
       setText(group(value))
       onMessage(
         `Events per plot must be a number between ${min.toLocaleString()} and ${max.toLocaleString()}`,
@@ -324,6 +326,7 @@ export function MaxPointsInput({
       inputMode="numeric"
       aria-label="Maximum events per plot"
       value={text}
+      onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {

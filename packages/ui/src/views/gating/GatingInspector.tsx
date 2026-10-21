@@ -1,14 +1,13 @@
 import type { Engine } from '@flowstate/engine'
 import { gateColor, OKABE_ITO } from '@flowstate/plot-engine'
 import type { Dim, Shape } from '@flowstate/schemas'
-import { descendants, populationPath, useWorkspace } from '@flowstate/state'
+import { descendants, populationPath, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { Trash2, Undo2, Users } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useGateCounts } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
-import { confirmDelete } from '../../shell/settings'
 import {
   DOT_SIZE_RANGE,
   dotSizeAtom,
@@ -17,11 +16,16 @@ import {
   pointShapeAtom,
   renamingGateAtom,
 } from './atoms'
+import { confirmGateDelete } from './confirmGate'
 import {
   checkName,
+  derivedRange,
+  ellipseCrossesAxis,
   fmtCount,
   fmtPct,
+  isFar,
   NAME_MAX,
+  numberProblem,
   parseNumber,
   sig4,
   sig4Grouped,
@@ -49,7 +53,11 @@ function scaleValues(shape: Shape): { x: (number | null)[]; y: (number | null)[]
     case 'ellipse':
       return { x: [shape.cx], y: [shape.cy] }
     case 'polygon':
-      return { x: shape.points.map((p) => p[0]), y: shape.points.map((p) => p[1]) }
+      // Vertices pushed beyond the axis (open stretches) have no data value to show.
+      return {
+        x: shape.points.map((p) => (isFar(p[0]) ? null : p[0])),
+        y: shape.points.map((p) => (isFar(p[1]) ? null : p[1])),
+      }
     case 'boolean':
       return { x: [], y: [] }
   }
@@ -95,29 +103,66 @@ const shown = (v: number | null | undefined) => (v === null || v === undefined ?
 const grouped = (v: number | null | undefined) =>
   v === null || v === undefined ? '' : sig4Grouped(v)
 
+type Span = [number, number]
+
 /**
- * Number field showing 4 significant digits (with thousands separators while not being edited);
- * typed values are read with or without separators. Commits only when the text was edited.
+ * Number field showing 4 significant digits (with thousands separators while not being edited).
+ * Focus shows the plain number, all selected, so typing replaces it. Typed values are read with
+ * or without separators and checked against the parameter's range: Enter commits, Escape reverts.
  */
 function Num({
   label,
   value,
   onCommit,
+  range,
+  other,
 }: {
   label: string
   value: number | null | undefined
   onCommit: (v: number | null) => void
+  /** The parameter's full extent in data values (typed values outside it are refused). */
+  range?: Span | null | undefined
+  /** The opposite bound (data value) of a min / max field: min must stay below max. */
+  other?: number | null | undefined
 }) {
   const [t, setT] = useState(shown(value))
+  const text = useRef(t)
   const [editing, setEditing] = useState(false)
-  useEffect(() => setT(shown(value)), [value])
-  const commit = () => {
-    setEditing(false)
-    if (t === shown(value)) return
-    const n = parseNumber(t)
-    if (n === null) return onCommit(null)
-    if (Number.isFinite(n)) onCommit(n)
-    else setT(shown(value))
+  const [error, setError] = useState<string | null>(null)
+  const errId = useId()
+  const bound = / (max|min)$/.test(label)
+  useEffect(() => {
+    if (!editing) setT(shown(value))
+  }, [value, editing])
+  const edit = (v: string) => {
+    text.current = v
+    setT(v)
+  }
+  /** Commit the typed text; false (with the reason shown) when it is not a usable value. */
+  const commit = (): boolean => {
+    const cur = text.current
+    if (cur === shown(value)) {
+      setError(null)
+      return true
+    }
+    const n = parseNumber(cur)
+    const isMin = / min$/.test(label)
+    const crossed =
+      n === null || !Number.isFinite(n) || other === null || other === undefined || !bound
+        ? null
+        : isMin && n >= other
+          ? `Must be below the maximum (${grouped(other)})`
+          : !isMin && n <= other
+            ? `Must be above the minimum (${grouped(other)})`
+            : null
+    const problem = numberProblem(cur, range, bound) ?? crossed
+    if (problem) {
+      setError(`${problem}; kept ${value === null ? 'no limit' : grouped(value)}`)
+      return false
+    }
+    setError(null)
+    onCommit(parseNumber(cur))
+    return true
   }
   return (
     <label className="fs-g-field">
@@ -127,33 +172,106 @@ function Num({
         inputMode="decimal"
         className="fs-num"
         value={editing ? t : grouped(value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errId : undefined}
         placeholder={
           value === null
             ? / max$/.test(label)
               ? '+∞ (no maximum)'
               : / min$/.test(label)
                 ? '−∞ (no minimum)'
-                : 'open'
+                : 'beyond the axis'
             : value === undefined
               ? '…'
               : ''
         }
-        onFocus={() => {
-          setT(shown(value))
+        onFocus={(e) => {
+          // The plain number goes in before React re-renders, so the selection survives.
+          const plain = shown(value)
+          e.currentTarget.value = plain
+          edit(plain)
           setEditing(true)
+          e.currentTarget.select()
         }}
+        onDoubleClick={(e) => e.currentTarget.select()}
         onChange={(e) => {
           setEditing(true)
-          setT(e.target.value)
+          edit(e.target.value)
         }}
-        onBlur={commit}
+        onBlur={() => {
+          // Leaving with an unusable value keeps the old one (the reason stays shown).
+          commit()
+          edit(shown(value))
+          setEditing(false)
+        }}
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            if (commit()) {
+              edit(shown(value))
+              e.currentTarget.blur()
+            } else e.currentTarget.select()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            setError(null)
+            edit(shown(value))
+            e.currentTarget.value = shown(value)
+            e.currentTarget.blur()
+          }
         }}
       />
+      {error && (
+        <span className="fs-g-fielderr" id={errId} role="alert">
+          {error}
+        </span>
+      )}
     </label>
   )
+}
+
+/**
+ * The full extent of each gate axis (the axis default range, or a derived parameter's span), in
+ * scale units and in data values.
+ */
+function useExtents(
+  engine: Engine | null,
+  sample: SampleDoc | undefined,
+  dims: Dim[],
+): { scale: (Span | null)[]; raw: (Span | null)[] } | null {
+  const [state, setState] = useState<{
+    key: string
+    v: { scale: (Span | null)[]; raw: (Span | null)[] }
+  } | null>(null)
+  const key = sample ? JSON.stringify([sample.id, dims]) : ''
+  const latest = useRef({ sample, dims })
+  latest.current = { sample, dims }
+  useEffect(() => {
+    const { sample: sm, dims: ds } = latest.current
+    if (!engine || !sm || key === '') return
+    let live = true
+    void Promise.all(
+      ds.map(async (d): Promise<[Span | null, Span | null]> => {
+        const p = sm.params.find((q) => q.name === d.param)
+        const scale =
+          derivedRange(sm, d) ??
+          (await engine.axisInfo(d.transform, p?.range ?? 262144)).default_range
+        const raw = await engine.convert(d.transform, scale, true)
+        const [a, b] = raw
+        const ok = a !== undefined && b !== undefined && Number.isFinite(a) && Number.isFinite(b)
+        return [scale, ok ? [a, b] : null]
+      }),
+    )
+      .then(
+        (rs) =>
+          live && setState({ key, v: { scale: rs.map((r) => r[0]), raw: rs.map((r) => r[1]) } }),
+      )
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [engine, key])
+  return state && state.key === key ? state.v : null
 }
 
 /** Properties of the selected gate: name, colour, geometry, axes, per-sample override, statistics. */
@@ -175,6 +293,7 @@ function GateProps() {
   const effShape =
     gate && sample && group ? (group.tailored[sample.id]?.[gate.id] ?? gate.shape) : null
   const rawGeom = useRawGeometry(engine, effShape, gate?.dims ?? [])
+  const ext = useExtents(engine, sample, gate?.dims ?? [])
 
   if (!sample || !group) return <p className="fs-hint">Import a sample to start gating.</p>
   if (!gate) {
@@ -238,21 +357,29 @@ function GateProps() {
           <>
             <Num
               label={`${xName} min`}
+              other={raw?.x[1]}
+              range={ext?.raw[0]}
               value={raw?.x[0]}
               onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
             />
             <Num
               label={`${xName} max`}
+              other={raw?.x[0]}
+              range={ext?.raw[0]}
               value={raw?.x[1]}
               onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
             />
             <Num
               label={`${yName} min`}
+              other={raw?.y[1]}
+              range={ext?.raw[1]}
               value={raw?.y[0]}
               onCommit={async (v) => setShape({ ...shape, y: [await toScale(1, v), shape.y[1]] })}
             />
             <Num
               label={`${yName} max`}
+              other={raw?.y[0]}
+              range={ext?.raw[1]}
               value={raw?.y[1]}
               onCommit={async (v) => setShape({ ...shape, y: [shape.y[0], await toScale(1, v)] })}
             />
@@ -263,11 +390,15 @@ function GateProps() {
           <>
             <Num
               label={`${xName} min`}
+              other={raw?.x[1]}
+              range={ext?.raw[0]}
               value={raw?.x[0]}
               onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
             />
             <Num
               label={`${xName} max`}
+              other={raw?.x[0]}
+              range={ext?.raw[0]}
               value={raw?.x[1]}
               onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
             />
@@ -278,6 +409,7 @@ function GateProps() {
           <>
             <Num
               label={`Centre ${xName}`}
+              range={ext?.raw[0]}
               value={raw?.x[0]}
               onCommit={async (v) => {
                 const c = await toScale(0, v)
@@ -286,6 +418,7 @@ function GateProps() {
             />
             <Num
               label={`Centre ${yName}`}
+              range={ext?.raw[1]}
               value={raw?.y[0]}
               onCommit={async (v) => {
                 const c = await toScale(1, v)
@@ -318,6 +451,7 @@ function GateProps() {
               <div className="fs-g-vert" key={i}>
                 <Num
                   label={`#${i + 1} ${xName}`}
+                  range={ext?.raw[0]}
                   value={raw?.x[i]}
                   onCommit={async (v) => {
                     const c = await toScale(0, v)
@@ -330,6 +464,7 @@ function GateProps() {
                 />
                 <Num
                   label={yName}
+                  range={ext?.raw[1]}
                   value={raw?.y[i]}
                   onCommit={async (v) => {
                     const c = await toScale(1, v)
@@ -418,6 +553,18 @@ function GateProps() {
       <div className="fs-panel-subheader">Geometry</div>
       <p className="fs-g-hint">In data values (the parameters' own units).</p>
       <div className="fs-g-fields">{fields()}</div>
+      {shape.kind === 'polygon' && shape.points.some((p) => isFar(p[0]) || isFar(p[1])) && (
+        <p className="fs-g-hint" data-testid="poly-open-note">
+          Drawn to the axis limit: the dashed stretches run on beyond the axis, so events off the
+          scale there are inside the gate.
+        </p>
+      )}
+      {ext?.scale[0] && ellipseCrossesAxis(shape, { x: ext.scale[0], y: ext.scale[1] ?? null }) && (
+        <p className="fs-g-hint fs-g-warnhint" data-testid="ellipse-axis-note">
+          Part of this ellipse lies beyond the axis limit: events off the scale there are not
+          included. Draw a rectangle or polygon to the axis to include them.
+        </p>
+      )}
       <label className="fs-g-check">
         <input
           type="checkbox"
@@ -484,7 +631,7 @@ function GateProps() {
           type="button"
           className="fs-g-textbtn fs-g-danger"
           onClick={async () => {
-            if (!(await confirmDelete(`gate "${gate.name}"`))) return
+            if (!(await confirmGateDelete(group.gates, gate.id))) return
             const gone = new Set([gate.id, ...descendants(group.gates, gate.id)])
             dispatch({ type: 'removeGate', groupId: group.id, gateId: gate.id })
             const n = gone.size - 1

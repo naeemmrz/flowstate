@@ -364,3 +364,28 @@ describe('removeGate and tables', () => {
     expect(d.groups[g]?.gates.live).toBeDefined()
   })
 })
+
+describe('group options', () => {
+  it('marks controls and sets / clears a rule, undoably', () => {
+    let d = newWorkspace()
+    const h: History = { past: [], future: [] }
+    const run = (c: Parameters<typeof reduce>[1]) => {
+      const r = apply(d, c)
+      d = r.doc
+      h.past.push(r.entry)
+    }
+    run({ type: 'addGroup', id: 'g', name: 'Comp' })
+    run({ type: 'setGroupOptions', id: 'g', controls: true })
+    run({
+      type: 'setGroupOptions',
+      id: 'g',
+      rule: { field: 'name', op: 'contains', value: 'Comp' },
+    })
+    expect(d.groups.g).toMatchObject({ controls: true, rule: { value: 'Comp' } })
+    run({ type: 'setGroupOptions', id: 'g', controls: false, rule: null })
+    expect(d.groups.g?.controls).toBeUndefined()
+    expect(d.groups.g?.rule).toBeUndefined()
+    d = undo(d, h).doc
+    expect(d.groups.g).toMatchObject({ controls: true, rule: { op: 'contains' } })
+  })
+})

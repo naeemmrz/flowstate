@@ -15,6 +15,8 @@ export interface ExportState {
   done: number
   total: number
   error: string | null
+  /** Pages drawn with a note because the sample's group lacks a population (one line each). */
+  problems?: string[]
 }
 export const exportStateAtom = atom<ExportState>({
   busy: false,

@@ -65,7 +65,7 @@ export function StatusBar() {
       )}
       {savePrompt && (
         <span className="fs-status-prompt" data-testid="save-prompt">
-          Keep this project in a file:
+          <span className="fs-status-hint">Keep this project in a file:</span>
           <button type="button" className="fs-status-btn" onClick={() => void saveProject(true)}>
             Save project…
           </button>

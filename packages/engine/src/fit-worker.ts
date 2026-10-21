@@ -25,11 +25,28 @@ export type FitMessage =
 const post = (m: FitMessage, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer)
 
-self.onmessage = async (e: MessageEvent<{ id: number; json: string; bin: Uint8Array }>) => {
+self.onmessage = async (
+  e: MessageEvent<{ id: number; json: string; bin: Uint8Array; boot?: boolean }>,
+) => {
   const { id, json, bin } = e.data
+  if (e.data.boot) {
+    // preload: load the wasm now, while the network is there
+    ready ??= boot().catch((err) => {
+      ready = null
+      throw err
+    })
+    await ready.catch(() => undefined)
+    return
+  }
   try {
     ready ??= boot()
-    await ready
+    try {
+      await ready
+    } catch (err) {
+      throw new Error(
+        `Could not load the analysis engine (offline?). Check the connection and run again. (${err instanceof Error ? err.message : String(err)})`,
+      )
+    }
     const out = analysis_fit(json, bin, (p: number) => post({ id, type: 'progress', p }))
     const r = { json: out.json, bin: out.bin }
     out.free()

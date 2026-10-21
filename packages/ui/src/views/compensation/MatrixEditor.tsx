@@ -4,8 +4,11 @@ import { type KeyboardEvent, useMemo, useState } from 'react'
 import { type ChannelFilter, visibleDetectors } from './groups'
 import {
   diffMatrices,
+  fmtCell,
   fmtPercent,
+  fullPercent,
   heatBackground,
+  isNoise,
   isUnusual,
   moveCell,
   parseCellInput,
@@ -36,8 +39,9 @@ function Cell(props: {
       aria-invalid={bad || undefined}
       data-cell={props.cell}
       inputMode="decimal"
+      title={fullPercent(props.value)}
       disabled={props.disabled}
-      value={draft ?? fmtPercent(props.value)}
+      value={draft ?? fmtCell(props.value)}
       onFocus={(e) => {
         e.currentTarget.select()
         props.onFocus()
@@ -169,7 +173,7 @@ export function MatrixEditor({
         {unusual > 0 && (
           <span
             className="fsx-chip fsx-chip-warn"
-            title="Spillover below 0 % or above 100 % is possible but usually a typo"
+            title="Spillover below -0.1 % or above 100 % is possible but usually a typo"
           >
             {unusual} unusual value{unusual === 1 ? '' : 's'}
           </span>
@@ -196,7 +200,9 @@ export function MatrixEditor({
             )}
           </>
         )}
-        <span className="fsx-muted">values in % · rows = fluorochrome, columns = detector</span>
+        <span className="fsx-muted">
+          values in % · rows = fluorochrome, columns = detector · |value| &lt; 0.1 % faded
+        </span>
       </div>
       {message && (
         <p className="fsx-error fsx-comp-note" role="alert" data-testid="cell-error">
@@ -235,7 +241,8 @@ export function MatrixEditor({
                       <td
                         key={colName}
                         style={{ background: heatBackground(value, diag) }}
-                        data-heat={!diag && value !== 0}
+                        data-heat={!diag && value !== 0 && !isNoise(value)}
+                        data-noise={!diag && isNoise(value)}
                         data-diff={showDiff && diffSet.has(key)}
                         data-active={active?.row === r && active?.col === c}
                         data-unusual={!diag && isUnusual(value)}

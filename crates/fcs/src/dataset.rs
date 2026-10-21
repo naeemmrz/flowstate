@@ -423,6 +423,20 @@ impl Decoder {
                 "subsampled: every {step}th event kept ({n_kept} of {n_events})"
             ));
         }
+        // NaN and ±Inf cannot be plotted or gated: say which channels have them.
+        for (p, col) in params.iter().zip(&cols) {
+            let bad = col.iter().filter(|v| !v.is_finite()).count();
+            if bad > 0 && bad == col.len() {
+                warnings.push(format!("{}: all values are NaN or infinite", p.name));
+            } else if bad > 0 {
+                warnings.push(format!(
+                    "{}: {} event{} NaN or infinite values (not shown in plots)",
+                    p.name,
+                    crate::group(bad),
+                    if bad == 1 { " has" } else { "s have" }
+                ));
+            }
+        }
         let kw = &meta.keywords;
         let mut frame = EventFrame::new(n_kept);
         for (p, col) in params.iter().zip(cols) {
@@ -470,7 +484,10 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
     if n_params == 0 || n_params > MAX_PARAMS {
         return Err(FcsError::BadKeyword {
             key: "$PAR".into(),
-            value: n_params.to_string(),
+            value: format!(
+                "{} (not a plausible parameter count)",
+                crate::group(n_params)
+            ),
         });
     }
     let datatype = kw.required("$DATATYPE")?.trim().to_ascii_uppercase();
@@ -494,7 +511,7 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
                 k += 1;
             }
             warnings.push(format!(
-                "duplicate $PnN {name:?} at parameter {n}; renamed {name}_{k}"
+                "two parameters are named {name:?}: parameter {n} was renamed {name}_{k} (gates and templates that use the name refer to the first)"
             ));
             name = format!("{name}_{k}");
         }
@@ -506,14 +523,18 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
         let bits_kw = kw.get(&format!("$P{n}B")).and_then(parse_usize_lenient);
         let (codec, width) = match datatype.as_str() {
             "F" => {
-                if bits_kw.is_some_and(|b| b != 32) {
-                    warnings.push(format!("$P{n}B disagrees with $DATATYPE=F; using 32"));
+                if let Some(b) = bits_kw.filter(|b| *b != 32) {
+                    warnings.push(format!(
+                        "{name}: $P{n}B={b} disagrees with 32-bit float data ($DATATYPE=F); read as 32-bit"
+                    ));
                 }
                 (Codec::F32, 4)
             }
             "D" => {
-                if bits_kw.is_some_and(|b| b != 64) {
-                    warnings.push(format!("$P{n}B disagrees with $DATATYPE=D; using 64"));
+                if let Some(b) = bits_kw.filter(|b| *b != 64) {
+                    warnings.push(format!(
+                        "{name}: $P{n}B={b} disagrees with 64-bit float data ($DATATYPE=D); read as 64-bit"
+                    ));
                 }
                 (Codec::F64, 8)
             }
@@ -612,7 +633,15 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
             if end < begin {
                 return Err(FcsError::MissingKeyword("$TOT"));
             }
-            (end - begin + 1) / stride
+            let n = (end - begin + 1) / stride;
+            if let Some(raw) = kw.get("$TOT") {
+                warnings.push(format!(
+                    "$TOT is unreadable ({:?}); counted {} events from the data segment",
+                    raw.trim(),
+                    crate::group(n)
+                ));
+            }
+            n
         }
     };
     let total = n_events
@@ -622,14 +651,48 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
             needed: usize::MAX,
             file_len,
         })?;
-    begin
-        .checked_add(total)
-        .filter(|e| *e <= file_len)
-        .ok_or(FcsError::DataOutOfRange {
+    if begin.checked_add(total).is_none_or(|e| e > file_len) {
+        let hdr = meta.header.data_begin;
+        let txt = kw.get("$BEGINDATA").and_then(parse_usize_lenient);
+        if let Some(t) = txt.filter(|t| hdr > 0 && *t != hdr) {
+            return Err(FcsError::DataStartMismatch {
+                header: hdr,
+                text: t,
+            });
+        }
+        return Err(FcsError::DataOutOfRange {
             begin,
             needed: total,
             file_len,
-        })?;
+        });
+    }
+    // The DATA segment's declared length must match $TOT × the event width, or every event after
+    // the first would be read shifted across channels.
+    if tot_kw.is_some() && n_events > 0 {
+        let hdr_end = (meta.header.data_begin == begin && meta.header.data_end > 0)
+            .then_some(meta.header.data_end);
+        let end = hdr_end.or_else(|| kw.get("$ENDDATA").and_then(parse_usize_lenient));
+        if let Some(end) = end.filter(|e| *e >= begin) {
+            let data_len = end - begin + 1;
+            // an inclusive/exclusive slip of a byte or two is common and harmless
+            if data_len > total && data_len - total >= n_events.max(8) {
+                return Err(FcsError::ParamMismatch {
+                    n_params,
+                    stride,
+                    n_events,
+                    data_len,
+                });
+            }
+            if total > data_len + 1 {
+                warnings.push(format!(
+                    "$ENDDATA says the data has {} bytes but $TOT × parameters need {}; read {} bytes",
+                    crate::group(data_len),
+                    crate::group(total),
+                    crate::group(total)
+                ));
+            }
+        }
+    }
     for ch in &mut channels {
         ch.le = (0..ch.width).all(|k| ch.perm[k] == k);
         ch.be = (0..ch.width).all(|k| ch.perm[k] == ch.width - 1 - k);

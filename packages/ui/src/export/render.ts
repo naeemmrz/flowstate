@@ -25,7 +25,7 @@ import {
   gatesOnPlot,
   paramLabel,
 } from '../views/gating/lib'
-import { popFittedRange } from '../views/gating/popFit'
+import { fitSamplesOf, popFittedRange } from '../views/gating/popFit'
 import { formatStat } from '../views/tables/compute'
 import { colorMapLut, dotColor } from './colormaps'
 import {
@@ -43,6 +43,7 @@ import {
   rememberFragment,
   sampleCtx,
 } from './data'
+import { MISSING_ATTR, MISSING_POP, missingIn, resolveItem } from './resolve'
 import { esc, n2 } from './svgText'
 import {
   labelSvg,
@@ -95,7 +96,8 @@ export function expandTokens(
   s: string,
 ): string {
   const sample = env.doc.samples[sampleId]
-  const group = env.doc.groups[layout.groupId]
+  // The drawn sample's group (a layout may cover several groups).
+  const group = env.doc.groups[sample?.groupId ?? ''] ?? env.doc.groups[layout.groupId]
   return s
     .replaceAll('{sample}', sample?.name ?? '')
     .replaceAll('{group}', group?.name ?? '')
@@ -180,14 +182,25 @@ async function renderPlot(
   }
   const chain = chainGates(c.gates, it.population)
   // A gated population opens fitted to its own events, as in Gating (limits and set ranges win).
+  // Fitted over every loaded sample of the sample's group, as in Gating, so pages match.
+  const group = env.doc.groups[sample.groupId]
+  const fitSamples = group
+    ? fitSamplesOf(
+        env.doc,
+        group,
+        it.population,
+        Object.fromEntries(env.doc.sampleOrder.map((sid) => [sid, env.engineIdOf(sid)])),
+        Object.fromEntries(env.doc.sampleOrder.map((sid) => [sid, env.compVersionOf(sid)])),
+      )
+    : []
   const fitted = async (d: LayoutPlotItem['x_dim']) =>
     it.population === null
       ? fittedRange(sample, d)
       : ((await popFittedRange({
           engine: env.engine,
-          engineId: c.engineId,
-          compVersion: c.compVersion,
-          chain,
+          ...(fitSamples.length > 0
+            ? { samples: fitSamples }
+            : { engineId: c.engineId, compVersion: c.compVersion, chain }),
           pop: it.population,
           dim: d,
           paramRange: rangeOf(d.param),
@@ -509,16 +522,20 @@ async function renderTable(
     sample.params.find((p) => p.kind === 'fluor' || p.kind === 'mass') ?? sample.params[0]
   const paramName = it.param ?? fluor?.name ?? ''
   let stats: Awaited<ReturnType<typeof loadStats>> = {}
+  const absent = (p: string | null) => !!p?.startsWith(MISSING_POP)
   if (needStats.length > 0 && paramName) {
     stats = await loadStats(
       env,
       c,
-      it.populations,
+      it.populations.filter((p) => !absent(p)),
       { param: paramName, transform: { type: 'linear' } },
       needStats,
     )
   }
   const rows = it.populations.map((pop) => {
+    // A population the sample's group lacks: the reason, no numbers.
+    if (absent(pop))
+      return { name: (pop as string).slice(MISSING_POP.length), cells: it.stats.map(() => '—') }
     const id = pop
     const n = id ? (counts[id] ?? 0) : total
     const parent = id ? (gateById.get(id)?.parent ?? null) : null
@@ -577,12 +594,42 @@ async function renderLabel(
   })
 }
 
+/** A placeholder naming what the drawn sample's group lacks, marked for the export summary. */
+function missingSvg(w: number, h: number, msgs: string[], style: LayoutStyle): string {
+  const msg = msgs[0] ?? ''
+  const cut = msg.indexOf(' in group ')
+  const lines = cut > 0 ? [msg.slice(0, cut), msg.slice(cut + 1)] : [msg]
+  const fs = 8
+  const body = lines
+    .map(
+      (l, i) =>
+        `<text x="${n2(w / 2)}" y="${n2(h / 2 + (i - (lines.length - 1) / 2) * fs * 1.3)}" font-size="${fs}" text-anchor="middle" fill="#666">${esc(l)}</text>`,
+    )
+    .join('')
+  return `<g ${MISSING_ATTR}="${esc(msgs.join('; '))}" font-family="${esc(style.fontFamily)}"><rect x="0.5" y="0.5" width="${n2(w - 1)}" height="${n2(h - 1)}" fill="none" stroke="#999" stroke-dasharray="3 2"/>${body}</g>`
+}
+
+/** Mark a drawn fragment that leaves out populations the sample's group lacks. */
+const markMissing = (svg: string, msgs: string[]) =>
+  msgs.length ? `<g ${MISSING_ATTR}="${esc(msgs.join('; '))}">${svg}</g>` : svg
+
 async function renderItemRaw(
   env: RenderEnv,
   layout: LayoutSheet,
-  it: LayoutItem,
+  raw: LayoutItem,
   iter: string,
 ): Promise<string> {
+  // Population ids are the layout's home group's; other groups' samples resolve them by path.
+  const { item: it, missing } = resolveItem(env.doc, layout, raw, iter)
+  const style = layout.style
+  if (missing.length > 0) {
+    if (it.kind === 'plot' || it.kind === 'label') return missingSvg(it.w, it.h, missing, style)
+    if (it.kind === 'overlay' && it.series.length === 0)
+      return missingSvg(it.w, it.h, missing, style)
+    if (it.kind === 'overlay')
+      return markMissing(await renderOverlay(env, layout, it, iter), missing)
+    if (it.kind === 'table') return markMissing(await renderTable(env, layout, it, iter), missing)
+  }
   switch (it.kind) {
     case 'plot':
       return await renderPlot(env, layout, it, iter)
@@ -658,13 +705,20 @@ export function itemRenderKey(
       s?.params,
     ]
   })
+  // Plots fit their axes over the loaded samples of the drawn sample's group.
+  const gid = env.doc.samples[iter]?.groupId
+  const loaded = env.doc.sampleOrder
+    .filter((sid) => env.doc.samples[sid]?.groupId === gid)
+    .map((sid) => [env.engineIdOf(sid), env.compVersionOf(sid)])
   return JSON.stringify([
     rest,
+    loaded,
     layout.style,
     layout.name,
     parts,
     env.scale,
     env.doc.groups[layout.groupId]?.name,
+    env.doc.groups[layout.groupId]?.gates,
     env.doc.transformDefaults,
   ])
 }
@@ -673,6 +727,8 @@ export interface RenderedPage {
   svg: string
   width: number
   height: number
+  /** Populations the drawn sample's group lacks (items drawn as a note instead). */
+  missing?: string[]
 }
 
 export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): RenderedPage {
@@ -685,7 +741,8 @@ export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): 
     ? `<text x="12" y="${n2(height - 8)}" font-size="6.5" fill="#666666">${esc(TAILORED_NOTE)}</text>`
     : ''
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${n2(width)}" height="${n2(height)}" viewBox="0 0 ${n2(width)} ${n2(height)}" font-family="${esc(layout.style.fontFamily)}"><rect width="${n2(width)}" height="${n2(height)}" fill="#ffffff"/>${body}${note}</svg>`
-  return { svg, width, height }
+  const missing = [...new Set(fragments.flatMap(missingIn))]
+  return missing.length ? { svg, width, height, missing } : { svg, width, height }
 }
 
 /**

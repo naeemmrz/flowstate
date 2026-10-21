@@ -193,14 +193,13 @@
 }
 .fs-toast {
   position: fixed;
-  left: 50%;
+  left: 64px;
   bottom: 36px;
-  transform: translateX(-50%);
   z-index: 900;
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: min(560px, calc(100vw - 32px));
+  max-width: min(460px, calc(100vw - 80px));
   padding: 8px 8px 8px 14px;
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
@@ -789,10 +788,14 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
 }
 
-/* keyboard shortcut sheet */
+/* keyboard shortcut sheet: the columns grow downwards and the body scrolls (a height cap on the
+   multi-column box itself would spill extra columns sideways, out of view) */
 .fs-keys {
-  max-height: 60vh;
+  max-height: calc(100vh - 180px);
   overflow: auto;
+  overscroll-behavior: contain;
+}
+.fs-keys-cols {
   columns: 2 280px;
   column-gap: 24px;
 }
@@ -853,4 +856,98 @@
 }
 .fs-newgate .fs-hint {
   margin: 0;
+}
+
+/* narrow window (small screen or browser zoom): side panels open over the stage on demand */
+.fs-stage-toggles {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.fs-stage-toggle {
+  font: inherit;
+  font-size: 12px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fs-stage-toggle:hover {
+  background: var(--fs-bg-sunken);
+}
+.fs-stage-toggle[aria-expanded="true"] {
+  background: var(--fs-accent-soft);
+  border-color: var(--fs-accent);
+  color: var(--fs-accent);
+}
+.fs-narrow {
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-areas: "rail stage" "status status";
+}
+.fs-status {
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+.fs-status > :not(.fs-status-spacer) {
+  flex: none;
+}
+.fs-narrow .fs-status-hint {
+  display: none;
+}
+.fs-narrow .fs-rail-btn {
+  width: 32px;
+  height: 32px;
+}
+.fs-narrow .fs-stage-head {
+  padding: 0 8px 0 12px;
+  gap: 8px;
+}
+.fs-narrow .fs-stage-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fs-narrow .fs-inspector.fs-overlay-panel {
+  /* placed against the whole shell, not a grid area */
+  grid-area: auto;
+  position: absolute;
+  /* below the stage header, so its toggles stay in reach */
+  top: 37px;
+  right: 0;
+  bottom: 26px;
+  z-index: 40;
+  width: min(var(--fs-inspector-w, 280px), calc(100% - 64px));
+  box-shadow: var(--fs-shadow);
+}
+.fs-narrow .fs-inspector .fs-resizer {
+  display: none;
+}
+/* the view's own left column, drawn over the rest of the view */
+.fs-narrow
+  .fs-has-left
+  > :is(.fsq, .fsx-comp, .fsx-tbl, .fs-lay, .fsx-ws, .fs-g-root)
+  > :first-child {
+  visibility: hidden;
+}
+.fs-narrow
+  .fs-left-open
+  > :is(.fsq, .fsx-comp, .fsx-tbl, .fs-lay, .fsx-ws, .fs-g-root)
+  > :first-child {
+  visibility: visible;
+  position: relative;
+  z-index: 40;
+  justify-self: start;
+  width: min(var(--fs-left-overlay-w, 260px), calc(100vw - 72px));
+  max-width: none;
+  box-shadow: var(--fs-shadow);
+  background: var(--fs-bg);
 }

@@ -3,6 +3,7 @@ import { ellipseFromDrag, rangeFromDrag, rectFromDrag } from '@flowstate/plot-en
 import type { Dim, Shape } from '@flowstate/schemas'
 import { useState } from 'react'
 import { Modal } from '../../design-system/components'
+import { parseNumber } from './lib'
 
 type Kind = 'rect' | 'ellipse' | 'range'
 
@@ -27,7 +28,7 @@ export function NewGateDialog({
   const needY = kind !== 'range'
 
   const submit = async () => {
-    const n = (s: string) => (s.trim() === '' ? Number.NaN : Number(s))
+    const n = (s: string) => parseNumber(s) ?? Number.NaN
     const raw = [n(v.x0), n(v.x1), n(v.y0), n(v.y1)]
     if (!raw.slice(0, needY ? 4 : 2).every(Number.isFinite))
       return setErr('Enter a number in every field.')

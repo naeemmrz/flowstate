@@ -9,6 +9,7 @@ import {
   newLayout,
   pageDims,
   type SampleDoc,
+  scopeGroups,
   useWorkspace,
 } from '@flowstate/state'
 import { getDefaultStore } from 'jotai'
@@ -20,6 +21,8 @@ import {
   exportPng,
   exportPngZip,
   exportSvg,
+  type PageProblem,
+  problemText,
   type RenderEnv,
   safeName,
 } from '../../export'
@@ -405,7 +408,8 @@ export function addStrategyPage(
   }
   let layoutId: string
   let pageId: string
-  if (!layout || layout.groupId !== sample.groupId) {
+  // A layout covering the sample's group takes the page (other groups resolve its gates by path).
+  if (!layout || !scopeGroups(doc, layout.groupId, layout.scope).includes(sample.groupId)) {
     // Named after the group, so it does not read as a copy of the "Gating strategy" button.
     const l = newLayout(newId(), `${group.name} strategy`, sample.groupId)
     const first = l.pages[0] as LayoutPageDoc
@@ -488,7 +492,9 @@ export async function runExport(
   const dpi = prefs.get(pngDpiAtom)
   // Density and dot layers inside PDF/SVG are drawn at no less than 300 ppi at the printed size.
   const rasterDpi = Math.max(300, dpi)
-  const group = env.doc.groups[full.groupId]?.name ?? ''
+  const group = scopeGroups(env.doc, full.groupId, full.scope)
+    .map((g) => env.doc.groups[g]?.name ?? '')
+    .join(', ')
   const meta = (ids: string[]) => ({
     title: full.name,
     author: (useWorkspace.getState().doc.pdfAuthor ?? prefs.get(pdfAuthorAtom)).trim(),
@@ -505,6 +511,8 @@ export async function runExport(
     `${base}_${sampleName(id)}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
   const set = (p: Partial<ExportState>) =>
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
+  // Pages that draw a note instead of a population (the sample's group lacks it).
+  const problems: PageProblem[] = []
   try {
     set({ label: 'Rendering page' })
     const onProgress = (p: { done: number; total: number; label: string }) =>
@@ -529,6 +537,7 @@ export async function runExport(
             onProgress,
             meta: meta([iter]),
             dpi: rasterDpi,
+            problems,
           },
         ),
       )
@@ -540,6 +549,7 @@ export async function runExport(
           onProgress,
           meta: meta(sampleIds),
           dpi: rasterDpi,
+          problems,
         }),
       )
     else
@@ -549,6 +559,7 @@ export async function runExport(
           signal: controller.signal,
           onProgress,
           dpi,
+          problems,
         }),
       )
     setState({
@@ -557,6 +568,7 @@ export async function runExport(
       done: 1,
       total: 1,
       error: null,
+      ...(problems.length ? { problems: problems.map(problemText) } : {}),
     })
   } catch (e) {
     setState({

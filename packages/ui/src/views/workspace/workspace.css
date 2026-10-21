@@ -35,6 +35,11 @@
   background: var(--fs-accent-soft);
   color: var(--fs-accent);
 }
+.fsx-ws-group-every {
+  border-bottom: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius) var(--fs-radius) 0 0;
+  margin-bottom: 2px;
+}
 .fsx-ws-group[data-drop="true"] {
   outline: 2px dashed var(--fs-accent);
   outline-offset: -2px;
@@ -437,4 +442,81 @@
 .fsx-ws-main[data-review="true"] > .fsx-ws-table-wrap {
   flex: 0 1 auto;
   min-height: calc(var(--fs-row) * 3.5);
+}
+
+/* Group markers: compensation controls, rule-filled group. */
+.fsx-ws-group-chip {
+  font-size: 10px;
+  padding: 0 4px;
+}
+.fsx-ws-group-rule {
+  display: inline-flex;
+  color: var(--fs-fg-faint);
+}
+
+/* Move to group dialog. */
+.fsx-move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.fsx-move-item {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.fsx-move-item[aria-current="true"] {
+  opacity: 0.6;
+}
+.fsx-move-key {
+  width: 16px;
+  color: var(--fs-fg-faint);
+  font-family: inherit;
+  font-size: 11px;
+}
+.fsx-move-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Group from a rule dialog. */
+.fsx-rule-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.fsx-rule-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fsx-rule-form .fsx-input {
+  min-width: 160px;
+}
+.fsx-rule-preview {
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-sunken);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  max-height: 260px;
+  overflow: auto;
+}
+.fsx-rule-moves {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+fieldset.fsx-move-list {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }

@@ -1,6 +1,6 @@
 import type { Engine } from '@flowstate/engine'
 import { createEngine } from '@flowstate/engine'
-import { AppShell, EngineProvider } from '@flowstate/ui'
+import { AppShell, CrashBoundary, EngineProvider } from '@flowstate/ui'
 import { useEffect, useState } from 'react'
 
 export function App() {
@@ -15,7 +15,9 @@ export function App() {
   }, [])
   return (
     <EngineProvider engine={engine}>
-      <AppShell />
+      <CrashBoundary>
+        <AppShell />
+      </CrashBoundary>
     </EngineProvider>
   )
 }

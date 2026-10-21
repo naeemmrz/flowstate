@@ -250,6 +250,36 @@ export function useAxis(
   return state && state.key === key ? state.axis : null
 }
 
+/**
+ * The scale's full extent of one axis (scale units): the transform's default range, or for a
+ * derived parameter (embedding, PC) the range its values span. `null` until known.
+ */
+export function useFullRange(
+  engine: Engine | null,
+  dim: Dim | null,
+  paramRange: number,
+  derived: [number, number] | null,
+): [number, number] | null {
+  const [state, setState] = useState<{ key: string; range: [number, number] } | null>(null)
+  const key = dim ? JSON.stringify([dim.transform, paramRange, derived]) : ''
+  const latest = useRef({ dim, paramRange })
+  latest.current = { dim, paramRange }
+  useEffect(() => {
+    const { dim: d, paramRange: pr } = latest.current
+    if (!engine || !d || key === '' || derived) return
+    let live = true
+    void engine
+      .axisInfo(d.transform, pr)
+      .then((i) => live && setState({ key, range: i.default_range }))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [engine, key, derived])
+  if (derived) return derived
+  return state && state.key === key ? state.range : null
+}
+
 /** Percent-of-max axis for histograms (no engine call needed). */
 export const HIST_AXIS: AxisState = {
   range: [0, 1],

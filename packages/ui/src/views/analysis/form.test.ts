@@ -80,6 +80,14 @@ describe('option validation', () => {
     expect(validateForm(form({ name: 'FSC-A' }), { paramNames: ['FSC-A'] })[0]).toMatch(
       /name of a parameter/,
     )
+    // a run's cluster column carries the run's name: the run clash is the one reported
+    expect(
+      validateForm(form({ name: 'SOM' }), {
+        runNames: ['SOM'],
+        paramNames: ['SOM'],
+        takenNames: ['SOM'],
+      }),
+    ).toContain('The name “SOM” is already used by a run; choose another.')
   })
 })
 

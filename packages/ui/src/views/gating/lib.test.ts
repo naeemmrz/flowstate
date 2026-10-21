@@ -1,3 +1,4 @@
+import { pointInPolygon } from '@flowstate/plot-engine'
 import type { ParamInfo, Shape } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
@@ -19,6 +20,9 @@ import {
   closeSides,
   copyGates,
   defaultView,
+  ellipseCrossesAxis,
+  extendPolygon,
+  FAR,
   fitToSpread,
   fittedRange,
   fmtNum,
@@ -26,8 +30,11 @@ import {
   gatesOnPlot,
   gridPops,
   intoViewOffset,
+  mergeSpreads,
   nextGateName,
+  numberProblem,
   openAtEdges,
+  opensAt,
   outsideView,
   parseNumber,
   pasteInto,
@@ -227,6 +234,19 @@ describe('drilling in', () => {
 })
 
 describe('names', () => {
+  it('keeps "/" out of names and leaves "All events" to the root', () => {
+    expect(cleanName('CD4/CD8')).toBe('CD4∕CD8')
+    expect(cleanName(' all events ')).toBe('All events (2)')
+    const gates = { a: g('a', null, { kind: 'rect', x: [0, 1], y: [0, 1] }) }
+    expect(checkName(gates, 'a', 'a/b')).toEqual({
+      name: 'a∕b',
+      message: '“/” separates populations in paths; used “a∕b”',
+    })
+    expect(checkName(gates, 'a', 'All events')).toEqual({
+      name: 'All events (2)',
+      message: '“All events” is the name of the whole sample; used “All events (2)”',
+    })
+  })
   it('cleans, caps, rejects empty and flags duplicates', () => {
     expect(cleanName('  a\tb\nc  ')).toBe('a b c')
     expect(cleanName(' \t ')).toBeNull()
@@ -239,8 +259,18 @@ describe('names', () => {
       name: null,
       message: 'A population needs a name; kept “a”',
     })
-    expect(checkName(gates, 'a', 'b').message).toMatch(/already called “b”/)
+    // A sibling's name is refused (two populations would share one path): nothing is renamed.
+    expect(checkName(gates, 'a', 'b')).toEqual({
+      name: null,
+      message: 'Another population here is already called “b”; kept “a”',
+    })
     expect(checkName(gates, 'a', 'T cells')).toEqual({ name: 'T cells', message: null })
+    // The same name under another parent is allowed, with a note.
+    const tree = { ...gates, c: g('c', 'b', { kind: 'rect', x: [0, 1], y: [0, 1] }) }
+    expect(checkName(tree, 'c', 'a')).toEqual({
+      name: 'a',
+      message: 'Another population is also called “a”',
+    })
     expect(sig4(0.4600000029)).toBe('0.46')
     expect(sig4(123456)).toBe('123500')
     expect(sig4(-12.3456)).toBe('-12.35')
@@ -259,7 +289,8 @@ describe('copy / paste and boolean parents', () => {
     let k = 0
     const out = pasteInto(gates, 'c', () => `new${k++}`)
     if (!out) throw new Error('nothing pasted')
-    expect(out.map((x) => x.name)).toEqual(['a', 'b', 'n'])
+    // The top gate's name is unique in the whole tree; its children keep theirs (new path).
+    expect(out.map((x) => x.name)).toEqual(['a (2)', 'b', 'n'])
     expect(out[0]?.parent).toBe('c')
     expect(out[1]?.parent).toBe(out[0]?.id)
     const not = out[2]?.shape
@@ -268,6 +299,19 @@ describe('copy / paste and boolean parents', () => {
     expect(pasteInto(gates, null, () => `z${k++}`)?.[0]?.name).toBe('a (2)')
     // Pasted inside a population of the same name, the copy is renamed too.
     expect(pasteInto(gates, 'a', () => `y${k++}`)?.[0]?.name).toBe('a (2)')
+    // Pasted under another parent, the copy is still renamed (b already exists under a).
+    copyGates(gates, 'b')
+    expect(pasteInto(gates, 'c', () => `x${k++}`)?.[0]?.name).toBe('b (2)')
+    expect(
+      pasteInto(
+        {
+          ...gates,
+          b2: { ...g('b2', 'c', { kind: 'rect', x: [0, 1], y: [0, 1] }), name: 'b (2)' },
+        },
+        'c',
+        () => `w${k++}`,
+      )?.[0]?.name,
+    ).toBe('b (3)')
     expect(booleanParent(gates, 'not', ['b'])).toBe('a')
     expect(booleanParent(gates, 'and', ['b', 'n'])).toBe('a')
     expect(booleanParent(gates, 'or', ['b', 'c'])).toBeNull()
@@ -412,6 +456,32 @@ describe('numbers', () => {
     expect(parseNumber('  ')).toBeNull()
     expect(parseNumber('abc')).toBeNaN()
   })
+  it('never joins a typed number onto a grouped one (b4-regress-F1)', () => {
+    const en = (t: string) => parseNumber(t, ',', '.')
+    expect(en('221,500')).toBe(221500)
+    expect(en('221,500200000')).toBeNaN()
+    expect(en('221500200000')).toBe(221500200000)
+    expect(en('1,234.5')).toBe(1234.5)
+    expect(en('-2,000')).toBe(-2000)
+    expect(en('12,34')).toBeNaN()
+    expect(en('1e5')).toBe(100000)
+    expect(en('2.215e+11')).toBe(2.215e11)
+    expect(en('1.2.3')).toBeNaN()
+    expect(en('0x10')).toBeNaN()
+    expect(en('Infinity')).toBeNaN()
+    // German style: "." groups, "," is the decimal point.
+    expect(parseNumber('1234,5', '.', ',')).toBe(1234.5)
+  })
+  it('range-checks typed geometry against the parameter range', () => {
+    const r: [number, number] = [0, 262144]
+    expect(numberProblem('200000', r, true)).toBeNull()
+    expect(numberProblem('', r, true)).toBeNull()
+    expect(numberProblem('', r, false)).toBe('Enter a number')
+    expect(numberProblem('221500200000', r, true)).toMatch(/^Outside the parameter's range/)
+    expect(numberProblem('-5', r, true)).toMatch(/^Outside/)
+    expect(numberProblem('221,500200000', r, true)).toMatch(/^Not a number/)
+    expect(numberProblem('1e9', null, true)).toBeNull()
+  })
   it('stats use one plain format, no exponent for ordinary values', () => {
     expect(fmtNum(97952.4)).toBe((97952).toLocaleString())
     expect(fmtNum(101840)).toBe((101840).toLocaleString())
@@ -436,10 +506,36 @@ describe('fitting to a population', () => {
     expect(fitToSpread({ min: 1, p5: 1, p99: 1, max: 1 }, [0, 10])).toBeNull()
     expect(fitToSpread({ min: null, p5: 1, p99: 2, max: 3 }, [0, 10])).toBeNull()
   })
+  it('keeps negatives on a linear axis (never clamps at 0)', () => {
+    const r = fitToSpread({ min: -3000, p5: -500, p99: 9000, max: 20000 }, [0, 262144])
+    expect(r).not.toBeNull()
+    expect((r as [number, number])[0]).toBeLessThan(-500)
+    expect((r as [number, number])[0]).toBeGreaterThanOrEqual(-3000 - 1000)
+  })
+  it('fits over every sample of the group: the widest spread (b4-power-13)', () => {
+    expect(
+      mergeSpreads([
+        { min: 10, p5: 20, p99: 80, max: 90 },
+        null,
+        { min: 5, p5: 30, p99: 95, max: 99 },
+      ]),
+    ).toEqual({ min: 5, p5: 20, p99: 95, max: 99 })
+    expect(mergeSpreads([null, { min: null, p5: 1, p99: 2, max: 3 }])).toBeNull()
+  })
+  it('fits a derived axis to all its events, negatives included (b4-regress-A2)', () => {
+    // A gate on U_1 spanning -9.53..4.71, on an embedding whose values run -10..16.
+    const r = fitToSpread({ min: -9.53, p5: -9.1, p99: 4.5, max: 4.71 }, [-11.3, 17.3], true)
+    expect(r).not.toBeNull()
+    const [lo, hi] = r as [number, number]
+    expect(lo).toBeLessThan(-9.53)
+    expect(hi).toBeGreaterThan(4.71)
+    expect(lo).toBeGreaterThanOrEqual(-11)
+    expect(hi).toBeLessThanOrEqual(6)
+  })
 })
 
 describe('open-ended gates', () => {
-  // 0..100 on both axes over a 200 px box at (50, 10)
+  // 0..100 visible on both axes over a 200 px box at (50, 10): 0.5 units per px, snap zone 4 units
   const m = {
     box: { x: 50, y: 10, w: 200, h: 200 },
     xr: [0, 100] as [number, number],
@@ -447,22 +543,70 @@ describe('open-ended gates', () => {
     px: (v: number) => 50 + v * 2,
     py: (v: number) => 210 - v * 2,
   }
-  it('a side drawn to (or past) the frame becomes infinite', () => {
-    const all = ['w', 'e', 's', 'n'] as const
-    expect(openAtEdges({ kind: 'rect', x: [0.5, 40], y: [-3, 99.2] }, m, all)).toEqual({
+  const full = { x: [0, 100] as [number, number], y: [0, 100] as [number, number] }
+  const all = ['w', 'e', 's', 'n'] as const
+  it('a side in the snap zone at the full extent, or past it, becomes infinite', () => {
+    expect(openAtEdges({ kind: 'rect', x: [0.5, 40], y: [-3, 99.2] }, m, full, all)).toEqual({
       kind: 'rect',
       x: [null, 40],
       y: [null, null],
     })
-    expect(openAtEdges({ kind: 'rect', x: [5, 40], y: [5, 60] }, m, all)).toEqual({
+    expect(openAtEdges({ kind: 'rect', x: [5, 40], y: [5, 60] }, m, full, all)).toEqual({
       kind: 'rect',
       x: [5, 40],
       y: [5, 60],
     })
-    expect(openAtEdges({ kind: 'range', x: [-10, 120] }, m, all)).toEqual({
+    expect(openAtEdges({ kind: 'range', x: [-10, 120] }, m, full, all)).toEqual({
       kind: 'range',
       x: [null, null],
     })
+  })
+  it('8 px inside the frame at the full extent opens, 9 px does not (b3-flow-1)', () => {
+    expect(opensAt('w', 4, m, full)).toBe(true)
+    expect(opensAt('w', 4.5, m, full)).toBe(false)
+    expect(opensAt('s', 4, m, full)).toBe(true)
+    expect(opensAt('n', 96, m, full)).toBe(true)
+    expect(opensAt('n', 95.5, m, full)).toBe(false)
+    // released in the axis margin (20 px outside the frame)
+    expect(opensAt('w', -10, m, full)).toBe(true)
+  })
+  it('the edge of a zoomed view is not the scale limit (b4-regress-N2 ZoomEdge)', () => {
+    // FSC-A / SSC-A zoomed in: 50K..150K shown of a 0..262,144 scale.
+    const zm = {
+      box: m.box,
+      xr: [50000, 150000] as [number, number],
+      yr: [50000, 150000] as [number, number],
+      px: (v: number) => 50 + ((v - 50000) / 100000) * 200,
+      py: (v: number) => 210 - ((v - 50000) / 100000) * 200,
+    }
+    const scale = { x: [0, 262144] as [number, number], y: [0, 262144] as [number, number] }
+    // Dragged from the centre to 2 px inside the top-right corner: the gate ends there.
+    const corner = 150000 - 2 * 500
+    const drawn = {
+      kind: 'rect' as const,
+      x: [100000, corner] as [number, number],
+      y: [100000, corner] as [number, number],
+    }
+    expect(openAtEdges(drawn, zm, scale, all)).toEqual(drawn)
+    // Dragged past the zoomed frame: the side follows the pointer, still finite.
+    const past = {
+      kind: 'rect' as const,
+      x: [100000, 165000] as [number, number],
+      y: [100000, 160000] as [number, number],
+    }
+    expect(openAtEdges(past, zm, scale, all)).toEqual(past)
+    // Past the scale's own limit: open.
+    expect(
+      openAtEdges({ kind: 'rect', x: [100000, 300000], y: [100000, 120000] }, zm, scale, all),
+    ).toEqual({ kind: 'rect', x: [100000, null], y: [100000, 120000] })
+    // A fitted root view (0..190K of 262K): its right edge is not the limit either.
+    const fit = {
+      ...zm,
+      xr: [0, 190000] as [number, number],
+      px: (v: number) => 50 + (v / 190000) * 200,
+    }
+    expect(opensAt('e', 189000, fit, scale)).toBe(false)
+    expect(opensAt('w', 500, fit, scale)).toBe(true)
   })
   it('only the dragged sides open, and an open side dragged in gets a value again', () => {
     const r = {
@@ -470,8 +614,8 @@ describe('open-ended gates', () => {
       x: [-50, 40] as [number, number],
       y: [5, 60] as [number, number],
     }
-    // the east side was dragged: the west side, off-view after a zoom, stays finite
-    expect(openAtEdges(r, m, sidesOfHit({ part: 'side', which: 'e' }))).toEqual(r)
+    // the east side was dragged: the west side, past the limit, is left as it is
+    expect(openAtEdges(r, m, full, sidesOfHit({ part: 'side', which: 'e' }))).toEqual(r)
     expect(sidesOfHit({ part: 'corner', which: 'll' })).toEqual(['w', 's'])
     expect(sidesOfHit({ part: 'bound', which: 'hi' })).toEqual(['e'])
     const open = {
@@ -481,5 +625,54 @@ describe('open-ended gates', () => {
     }
     expect(closeSides(open, m, ['w'])).toEqual({ kind: 'rect', x: [0, 40], y: [5, 60] })
     expect(closeSides(open, m, ['e'])).toEqual(open)
+  })
+  it('a polygon reaching the limit runs on beyond it, keeping its shape on the plot', () => {
+    const tri: [number, number][] = [
+      [20, 20],
+      [99, 50],
+      [20, 80],
+    ]
+    const ext = extendPolygon(tri, m, full)
+    expect(ext.some((p) => p[0] === FAR)).toBe(true)
+    // events piled beyond the right edge, between the two edges, are now inside
+    expect(pointInPolygon([1e6, 50], ext)).toBe(true)
+    expect(pointInPolygon([1e6, 90], ext)).toBe(false)
+    // the part on the plot is unchanged
+    for (const p of [
+      [50, 50],
+      [30, 25],
+      [60, 30],
+      [80, 70],
+    ] as [number, number][])
+      expect(pointInPolygon(p, ext)).toBe(pointInPolygon(p, tri))
+    // already extended: same shape again
+    const again = extendPolygon(ext, m, full)
+    expect(again.length).toBe(ext.length)
+    // inside the plot: untouched
+    const inner: [number, number][] = [
+      [20, 20],
+      [60, 50],
+      [20, 80],
+    ]
+    expect(extendPolygon(inner, m, full)).toEqual(inner)
+    // a corner vertex (bottom-left) opens both ways
+    const corner = extendPolygon(
+      [
+        [1, 1],
+        [50, 10],
+        [10, 50],
+      ],
+      m,
+      full,
+    )
+    expect(pointInPolygon([-1e6, -1e6], corner)).toBe(true)
+    expect(pointInPolygon([-1e6, 3], corner)).toBe(true)
+    expect(pointInPolygon([30, 20], corner)).toBe(true)
+    expect(pointInPolygon([60, 60], corner)).toBe(false)
+  })
+  it('notes an ellipse that crosses the axis limit', () => {
+    const e = { kind: 'ellipse' as const, cx: 95, cy: 50, a: 10, b: 5, angle: 0 }
+    expect(ellipseCrossesAxis(e, full)).toBe(true)
+    expect(ellipseCrossesAxis({ ...e, cx: 50 }, full)).toBe(false)
   })
 })

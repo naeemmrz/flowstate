@@ -89,13 +89,29 @@ import { MultiPlots } from './MultiPlots'
 import { NewGateDialog } from './NewGateDialog'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
-import { type PopFitRequest, popFittedRange, rememberPopFit, usePopFit } from './popFit'
+import {
+  fitSamplesOf,
+  fitsAxis,
+  type PopFitRequest,
+  popFittedRange,
+  rememberPopFit,
+  useFitSamples,
+  usePopFit,
+} from './popFit'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
-import { axesKeyOf, HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
+import {
+  axesKeyOf,
+  HIST_AXIS,
+  type PlotKindLite,
+  useAxis,
+  useFullRange,
+  usePlotData,
+} from './usePlotData'
 import './gating.css'
-import { confirmDelete, useSettings } from '../../shell/settings'
+import { useSettings } from '../../shell/settings'
 import { modalOpen } from '../../shell/useShortcuts'
+import { confirmGateDelete } from './confirmGate'
 
 /** Zoom factor of one zoom step (buttons and keyboard). */
 const ZOOM_STEP = 1.25
@@ -226,17 +242,18 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const paramRange = (name: string) => sample.params.find((p) => p.name === name)?.range ?? 262144
   /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
   const fitted = (d: Dim) => fittedRange(sample, d)
-  // A gated population's plot opens fitted to its own events (see popFit).
+  // A gated population's plot opens fitted to its events in every sample of the group, on linear
+  // axes only (see popFit).
+  const fitSamples = useFitSamples(doc, group, pop)
   const fitReq = (d: Dim, set: [number, number] | null): PopFitRequest | null =>
-    pop && engineId && !set
+    pop && engineId && !set && fitsAxis(d) && fitSamples.length > 0
       ? {
           engine,
-          engineId,
-          compVersion,
-          chain: chainGates(engineGates, pop),
+          samples: fitSamples,
           pop,
           dim: d,
           paramRange: paramRange(d.param),
+          derived: derivedRange(sample, d),
         }
       : null
   const popFit = usePopFit([fitReq(view.x, xRange), isHist ? null : fitReq(yDim, yRange)])
@@ -253,6 +270,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     yRange ?? popFit?.[1] ?? (pop ? derivedRange(sample, yDim) : fitted(yDim)),
   )
   const yAxis = isHist ? HIST_AXIS : yAxisReal
+  // The scale's full extent: sides of gates drawn to it are open-ended (a zoomed edge is not).
+  const fullX = useFullRange(engine, view.x, paramRange(view.x.param), derivedRange(sample, view.x))
+  const fullY = useFullRange(
+    engine,
+    isHist ? null : yDim,
+    paramRange(yDim.param),
+    isHist ? null : derivedRange(sample, yDim),
+  )
+  const full = fullX && (isHist || fullY) ? { x: fullX, y: isHist ? null : fullY } : undefined
 
   const [box, setBox] = useState({ w: 480, h: 360 })
   const onBox = useCallback(
@@ -405,7 +431,10 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     setRenaming(gates[0]?.id ?? null)
   }
   const editGates = (updates: { id: string; shape: Shape }[], key: string) => {
+    const now = useWorkspace.getState().doc.groups[group.id]?.gates ?? {}
     for (const u of updates) {
+      // the gate went while it was being dragged (deleted, undone): nothing to edit
+      if (!now[u.id]) continue
       if (editSample) {
         dispatch(
           {
@@ -447,7 +476,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }
   const deleteGate = async (id: string) => {
     const g = S.current.group.gates[id]
-    if (!g || !(await confirmDelete(`gate "${g.name}"`))) return
+    if (!g || !(await confirmGateDelete(S.current.group.gates, id))) return
     const grp = S.current.group
     if (!grp.gates[id]) return
     const gone = new Set([id, ...descendants(grp.gates, id)])
@@ -825,19 +854,22 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       const eid = useRuntime.getState().engineIds[s.sample.id]
       // A gated population: fit to its own events (and remember it for when the plot reopens).
       if (s.pop && eid) {
+        const rt = useRuntime.getState()
         const req: PopFitRequest = {
           engine,
-          engineId: eid,
-          compVersion: useRuntime.getState().compVersion[s.sample.id] ?? 0,
-          chain: chainGates(toEngineGates(gatesForSample(s.doc, s.sample.id)), s.pop),
+          samples: fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion),
           pop: s.pop,
           dim: d,
           paramRange: s.sample.params.find((p) => p.name === d.param)?.range ?? 262144,
+          derived: derivedRange(s.sample, d),
         }
         const r = await popFittedRange(req).catch(() => null)
         rememberPopFit(req, r)
         if (r) return r
       }
+      // Derived axes (embeddings, PCs): every event, negatives included.
+      const der = derivedRange(s.sample, d)
+      if (der) return der
       const info = s.sample.params.find((p) => p.name === d.param) as ParamInfo | undefined
       if (!info) return null
       const [lo, hi] = await engine.convert(d.transform, [info.p01, info.p99], false)
@@ -1312,6 +1344,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     onCancelTool={() => setTool('select')}
                     onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
                     magnetic={magnetic}
+                    {...(full ? { full } : {})}
                     label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
                     onShowRange={(xr, yr) =>
                       setZooms((z) => ({ ...z, [zk]: { xRange: xr, yRange: yr ?? yRange } }))

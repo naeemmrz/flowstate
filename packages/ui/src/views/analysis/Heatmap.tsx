@@ -1,5 +1,7 @@
+import { useSetAtom } from 'jotai'
 import { Copy } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { toastAtom } from '../../shell/atoms'
 import {
   type ClusterSummaryView,
   categoricalColor,
@@ -50,6 +52,7 @@ export function Heatmap({
   const [values, setValues] = useState(false)
   const [labelMin, setLabelMin] = useState(1)
   const [copied, setCopied] = useState(false)
+  const setToast = useSetAtom(toastAtom)
   const scroller = useRef<HTMLDivElement>(null)
   const [avail, setAvail] = useState(800)
   useLayoutEffect(() => {
@@ -122,10 +125,12 @@ export function Heatmap({
     : []
   const copyLabels = () => {
     const text = memRows.map((r) => `${unit} ${r.id}\t${r.text}`).join('\n')
-    void navigator.clipboard?.writeText(text).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    )
+    const failed = () => {
+      setCopied(false)
+      setToast({ id: Date.now(), text: "Couldn't copy: the browser blocked clipboard access." })
+    }
+    if (!navigator.clipboard) return failed()
+    void navigator.clipboard.writeText(text).then(() => setCopied(true), failed)
   }
   const colSegs = dendro && colH ? dendrogramSegments(colH) : []
 

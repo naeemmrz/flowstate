@@ -39,6 +39,17 @@ export interface GroupDoc {
   views: Record<string, PlotView>
   /** Per-sample geometry that overrides the group gate ("tailored" gates). */
   tailored: Record<string, Record<string, Shape>>
+  /** Compensation controls (single stains, unstained): left out of analysis runs and all-sample exports by default. */
+  controls?: boolean
+  /** Rule that fills the group from sample metadata; re-applied to newly imported samples. */
+  rule?: GroupRule
+}
+
+/** Samples whose `field` (`name`, `kw:<keyword>` or `tag:<tag>`) matches `value`. */
+export interface GroupRule {
+  field: string
+  op: 'contains' | 'equals' | 'regex'
+  value: string
 }
 
 export interface SampleDoc {
@@ -84,20 +95,53 @@ export interface CompDoc {
   groupId?: string
 }
 
+/**
+ * Which groups' samples a table or layout covers: the listed groups, or every group ('all').
+ * Unset means the home group only.
+ */
+export type GroupScope = 'all' | string[]
+
+export type TableStat =
+  | StatName
+  | 'percent_parent'
+  | 'percent_total'
+  | 'percent_grandparent'
+  /** % of the ancestor `ancestor` (null: all events). */
+  | 'percent_ancestor'
+  /** Arithmetic on other columns (`formula`, letters A, B… are `refs`). */
+  | 'formula'
+
 export interface TableColumn {
   id: string
-  /** Gate id, or null for all events. */
+  /** Gate id in the table's home group, or null for all events. */
   population: string | null
-  stat: StatName | 'percent_parent' | 'percent_total'
+  stat: TableStat
   param: string | null
   label: string
   /** Path of the population when its gate was deleted; the column stays with empty cells. */
   missing?: string
+  /** Gate names from the root to `population`: other groups resolve the column by this path. */
+  path?: string[]
+  /** `percent_ancestor`: gate id of the reference population (null: all events), and its path. */
+  ancestor?: string | null
+  ancestorPath?: string[]
+  /** `formula`: expression over A, B, C… (`A/B`, `A*100/B`); `refs` are the column ids they stand for. */
+  formula?: string
+  refs?: string[]
+}
+/** Columns saved under a name, applied to any table; populations resolve by path. */
+export interface TableTemplate {
+  id: string
+  name: string
+  columns: TableColumn[]
 }
 export interface TableDoc {
   id: string
   name: string
+  /** Home group: column population ids are its gate ids. */
   groupId: string
+  /** Groups whose samples are rows (unset: the home group). */
+  scope?: GroupScope
   columns: TableColumn[]
   /** Fixed decimals (0-6) for non-count values in the grid and exports; absent = 4 significant digits. */
   decimals?: number
@@ -105,6 +149,8 @@ export interface TableDoc {
   headerPaths?: boolean
   /** Export text is ASCII only ("·" becomes "-"), for Prism and older tools. */
   asciiHeaders?: boolean
+  /** Prism data sets: by `group`, `kw:<keyword>` or `tag:<tag>`; unset = one column per sample. */
+  prismGroupBy?: string
 }
 
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
@@ -182,6 +228,8 @@ export interface LayoutPlotItem extends LayoutItemBase, LayoutAxisToggles {
   yLim?: AxisLimits | null
   /** Histogram y scale: % of max (default), counts, or % of total events. */
   histNorm?: HistNorm | null
+  /** Gate names from the root to `population`: samples of other groups resolve it by this path. */
+  path?: string[]
 }
 
 export interface OverlaySeries {
@@ -189,6 +237,8 @@ export interface OverlaySeries {
   population: string | null
   color: string
   label: string | null
+  /** Gate names from the root to `population` (see `LayoutPlotItem.path`). */
+  path?: string[]
 }
 export interface LayoutOverlayItem extends LayoutItemBase, LayoutAxisToggles {
   kind: 'overlay'
@@ -225,6 +275,8 @@ export interface LayoutTableItem extends LayoutItemBase {
   fontSize: number
   /** Fixed decimals (0-6) for non-count values, as in Tables; unset = 4 significant digits. */
   decimals?: number | null
+  /** Per population: gate names from the root (null for all events). */
+  paths?: (string[] | null)[]
 }
 
 /** Population name with its count and % of parent. */
@@ -233,6 +285,7 @@ export interface LayoutLabelItem extends LayoutItemBase {
   sample: string | null
   population: string | null
   fontSize: number
+  path?: string[]
 }
 
 export type LayoutItem =
@@ -253,11 +306,16 @@ export interface LayoutPageDoc {
   sample?: string | null
 }
 
-/** A multi-page figure. Every page shares the page geometry and style. Population ids are the group's gate ids. */
+/**
+ * A multi-page figure. Every page shares the page geometry and style. Population ids are the home
+ * group's gate ids; samples of other groups in `scope` resolve them by path.
+ */
 export interface LayoutDoc {
   id: string
   name: string
   groupId: string
+  /** Groups whose samples the layout iterates over (unset: the home group). */
+  scope?: GroupScope
   page: LayoutPage
   style: LayoutStyle
   pages: LayoutPageDoc[]
@@ -360,6 +418,8 @@ export interface WorkspaceDoc {
   transformDefaults: Record<string, TransformSpec>
   tables: Record<string, TableDoc>
   tableOrder: string[]
+  /** Saved table column sets (unset in older documents). */
+  tableTemplates?: Record<string, TableTemplate>
   layouts: Record<string, LayoutDoc>
   layoutOrder: string[]
   steps: Record<string, StepDoc>

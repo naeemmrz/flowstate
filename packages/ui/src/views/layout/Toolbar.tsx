@@ -469,6 +469,19 @@ export function LayoutToolbar({
           ) : (
             <span>{exp.label}</span>
           )}
+          {!exp.busy && exp.problems && exp.problems.length > 0 && (
+            <details className="fs-lay-problems" data-testid="layout-export-problems">
+              <summary className="fs-lay-error">
+                {exp.problems.length} page{exp.problems.length === 1 ? '' : 's'} without a
+                population
+              </summary>
+              <ul>
+                {exp.problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           {!exp.busy && (
             <button
               type="button"

@@ -137,25 +137,27 @@ export function ShortcutsDialog() {
   return (
     <Modal title="Keyboard shortcuts" onClose={() => setOpen(false)} wide>
       <div className="fs-keys" data-testid="shortcuts-sheet">
-        {groups.map(([group, rows]) => (
-          <section key={group} aria-label={group}>
-            <h3>{group}</h3>
-            <dl>
-              {rows.map((r) => (
-                <div key={r.title}>
-                  <dt>{r.title}</dt>
-                  <dd>
-                    {r.keys.map((k) => (
-                      <kbd key={k} className="fs-kbd">
-                        {k}
-                      </kbd>
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ))}
+        <div className="fs-keys-cols">
+          {groups.map(([group, rows]) => (
+            <section key={group} aria-label={group}>
+              <h3>{group}</h3>
+              <dl>
+                {rows.map((r) => (
+                  <div key={r.title}>
+                    <dt>{r.title}</dt>
+                    <dd>
+                      {r.keys.map((k) => (
+                        <kbd key={k} className="fs-kbd">
+                          {k}
+                        </kbd>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </div>
       <p className="fs-set-hint fs-keys-note">
         Some shortcuts work only in their view (for example gate tools in Gating). Every action is

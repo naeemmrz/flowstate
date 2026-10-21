@@ -11,6 +11,8 @@ import {
   type PageSizeName,
   type PlotKind,
   pageDims,
+  scopeGroups,
+  scopeSamples,
   transformFor,
   useWorkspace,
 } from '@flowstate/state'
@@ -18,11 +20,12 @@ import { useAtom, useAtomValue } from 'jotai'
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
 import { COLOR_MAP_LABELS } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
+import { shortName } from '../tables/compute'
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { bounds } from './geometry'
 import { formatLimit, limitError, parseLimit } from './limits'
-import { OKABE } from './palette'
+import { MAX_SERIES, SERIES_COLORS } from './palette'
 import { useActive } from './useActive'
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -233,7 +236,7 @@ function PopSelect({
       <option value="">All events</option>
       {rows.map(({ gate, depth }) => (
         <option key={gate.id} value={gate.id}>
-          {`${'· '.repeat(depth)}${gate.name}`}
+          {`${'· '.repeat(depth)}${group ? shortName(group.gates, gate.id) : gate.name}`}
         </option>
       ))}
     </select>
@@ -371,6 +374,7 @@ function SampleSelect({
   onChange: (v: string | null) => void
 }) {
   const doc = useWorkspace((s) => s.doc)
+  // Samples of every group: populations resolve by path in the sample's own group.
   return (
     <select
       value={value ?? ''}
@@ -378,11 +382,18 @@ function SampleSelect({
       aria-label="Sample"
     >
       <option value="">Page’s sample</option>
-      {doc.sampleOrder.map((id) => (
-        <option key={id} value={id}>
-          {doc.samples[id]?.name ?? id}
-        </option>
-      ))}
+      {doc.groupOrder.map((g) => {
+        const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
+        return ids.length === 0 ? null : (
+          <optgroup key={g} label={doc.groups[g]?.name ?? g}>
+            {ids.map((id) => (
+              <option key={id} value={id}>
+                {doc.samples[id]?.name ?? id}
+              </option>
+            ))}
+          </optgroup>
+        )
+      })}
     </select>
   )
 }
@@ -468,7 +479,7 @@ function OverlayEditor({
           />
           <SampleSelect value={s.sample} onChange={(v) => setSeries(i, { sample: v })} />
           <fieldset className="fs-lay-swatches" aria-label="Series colour">
-            {OKABE.map((c) => (
+            {SERIES_COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
@@ -500,7 +511,8 @@ function OverlayEditor({
       <button
         type="button"
         className="fs-lay-btn"
-        disabled={item.series.length >= 8}
+        disabled={item.series.length >= MAX_SERIES}
+        title={item.series.length >= MAX_SERIES ? `At most ${MAX_SERIES} series` : undefined}
         onClick={() =>
           patch({
             series: [
@@ -508,7 +520,7 @@ function OverlayEditor({
               {
                 sample: null,
                 population: null,
-                color: OKABE[item.series.length % OKABE.length] as string,
+                color: SERIES_COLORS[item.series.length % SERIES_COLORS.length] as string,
                 label: null,
               },
             ],
@@ -516,6 +528,29 @@ function OverlayEditor({
         }
       >
         Add series
+      </button>
+      <button
+        type="button"
+        className="fs-lay-btn"
+        data-testid="overlay-per-sample"
+        title="One series per sample of the layout's groups, all showing the first series' population (found by path in each sample's group)"
+        onClick={() => {
+          const d = useWorkspace.getState().doc
+          const pop = item.series[0]?.population ?? null
+          const path = item.series[0]?.path
+          const ids = scopeSamples(d, layout.groupId, layout.scope).slice(0, MAX_SERIES)
+          patch({
+            series: ids.map((sid, i) => ({
+              sample: sid,
+              population: pop,
+              ...(path ? { path } : {}),
+              color: SERIES_COLORS[i % SERIES_COLORS.length] as string,
+              label: null,
+            })),
+          })
+        }}
+      >
+        One series per sample
       </button>
     </>
   )
@@ -1081,6 +1116,49 @@ function AuthorField() {
   )
 }
 
+/**
+ * The groups whose samples the layout iterates over (pages per sample, all-samples exports). Plots
+ * name populations of the home group; other groups draw the population with the same path.
+ */
+function ScopeField({ layout }: { layout: LayoutSheet }) {
+  const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const inScope = scopeGroups(doc, layout.groupId, layout.scope)
+  const set = (scope: string[] | 'all') =>
+    dispatch({ type: 'updateLayout', id: layout.id, patch: { scope } })
+  return (
+    <Field label="Samples from">
+      <fieldset className="fs-lay-scope" aria-label="Layout groups">
+        <label className="fs-lay-check">
+          <input
+            type="checkbox"
+            checked={layout.scope === 'all'}
+            onChange={(e) => set(e.target.checked ? 'all' : [layout.groupId])}
+          />{' '}
+          All groups
+          {doc.groupOrder.some((g) => doc.groups[g]?.controls) && (
+            <span className="fsx-faint"> except compensation controls</span>
+          )}
+        </label>
+        {doc.groupOrder.map((g) => (
+          <label key={g} className="fs-lay-check">
+            <input
+              type="checkbox"
+              checked={inScope.includes(g)}
+              disabled={g === layout.groupId || layout.scope === 'all'}
+              onChange={(e) =>
+                set(e.target.checked ? [...inScope, g] : inScope.filter((x) => x !== g))
+              }
+            />{' '}
+            {doc.groups[g]?.name ?? g}
+            {g === layout.groupId && <span className="fs-hint"> (populations)</span>}
+          </label>
+        ))}
+      </fieldset>
+    </Field>
+  )
+}
+
 function PageSettings({ layout }: { layout: LayoutSheet }) {
   const dispatch = useWorkspace((s) => s.dispatch)
   const setStyle = (p: Partial<LayoutSheet['style']>) =>
@@ -1119,6 +1197,7 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
           }
         />
       </Field>
+      <ScopeField layout={layout} />
       <Field label="Page">
         <select
           value={layout.page.size}

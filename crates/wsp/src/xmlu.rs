@@ -112,7 +112,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 pub fn parse_doc(xml: &str) -> Result<roxmltree::Document<'_>, crate::WspError> {
     if max_depth(xml) > MAX_DEPTH {
         return Err(crate::WspError::Invalid(format!(
-            "XML nesting is deeper than {MAX_DEPTH} levels"
+            "the file's XML is nested deeper than {MAX_DEPTH} levels, which no FlowJo workspace needs: it is damaged or not a workspace"
         )));
     }
     roxmltree::Document::parse(xml).map_err(|e| crate::WspError::Xml(e.to_string()))

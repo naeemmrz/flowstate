@@ -22,7 +22,7 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await page.getByLabel('New group name').fill('Treated')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('option', { name: /Treated/ })).toBeVisible()
-  await page.getByRole('option', { name: /Every sample/ }).click()
+  await page.getByRole('option', { name: /^All groups/ }).click()
 
   // tag column + value
   await page.getByRole('button', { name: /Tag column/ }).click()
@@ -109,22 +109,26 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   // headers carry the marker/fluorophore as well as the detector
   await expect(matrix.locator('.fsx-stain').first()).toBeVisible()
 
-  // Edit matrix makes a dated copy; the data keep the acquisition matrix until override is on
+  // Edit matrix opens the cells; the first change makes a dated copy, and the data keep the
+  // acquisition matrix until override is on
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toHaveCount(0)
+  const cell = matrix.getByRole('textbox').nth(1)
+  await cell.fill('7.5')
+  await expect(cell).toHaveValue('7.5')
   await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
   await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toBeVisible()
   const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
   await expect(override).not.toBeChecked()
-  const cell = matrix.getByRole('textbox').nth(1)
-  await cell.fill('7.5')
-  await expect(cell).toHaveValue('7.5')
   await expect(page.getByText('1 changed', { exact: true })).toBeVisible()
   await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
   await override.check()
   await expect(override).toBeChecked()
   await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_edited/)
   await expect(tree.getByRole('button', { name: /\d{8}_edited.*in use/ })).toBeVisible()
-  await override.uncheck()
+  // switching it off asks first
+  await override.click()
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Stop using it' }).click()
   await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
 
   // all pairs in matrix order; clicking one selects its cell
@@ -196,7 +200,7 @@ test('selection follows the group filter; batch remove is one undo step; checkbo
     'true',
   )
   await expect(page.getByRole('button', { name: /^Remove \d/ })).toHaveCount(0)
-  await page.getByRole('option', { name: /Every sample/ }).click()
+  await page.getByRole('option', { name: /^All groups/ }).click()
   await expect(rows).toHaveCount(2)
   await expect(page.getByLabel('Select all')).not.toBeChecked()
 
@@ -207,11 +211,13 @@ test('selection follows the group filter; batch remove is one undo step; checkbo
   await expect(page.getByRole('option', { name: /treated 2/ })).toBeVisible()
   await page.keyboard.press('Control+z')
 
-  // ws-6: undoing "New group" while it is the filter falls back to Every sample
+  // ws-6: undoing "New group" while it is the filter falls back to every sample (with one group
+  // left, the default group row stands for them)
   await page.getByRole('option', { name: /^Treated/ }).click()
   await page.keyboard.press('Control+z')
   await expect(page.getByRole('option', { name: /Treated/ })).toHaveCount(0)
-  await expect(page.getByRole('option', { name: /Every sample/ })).toHaveAttribute(
+  await expect(page.getByRole('option', { name: /All groups/ })).toHaveCount(0)
+  await expect(page.getByRole('option', { name: /^All samples/ })).toHaveAttribute(
     'aria-selected',
     'true',
   )
@@ -228,7 +234,7 @@ test('files dropped on a group row are imported into that group', async ({ page 
   await page.getByRole('button', { name: 'New group' }).click()
   await page.getByLabel('New group name').fill('Dropped')
   await page.keyboard.press('Enter')
-  await page.getByRole('option', { name: /Every sample/ }).click()
+  await page.getByRole('option', { name: /^All groups/ }).click()
 
   const b64 = fs.readFileSync(demo).toString('base64')
   const dt = await page.evaluateHandle((data) => {
@@ -683,4 +689,112 @@ test('the status bar counts one event in the singular', async ({ page }) => {
   await expect(page.getByRole('row', { name: /^Select tiny_0/ })).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('footer.fs-status')).toContainText('1 sample · 1 event')
   await expect(page.locator('footer.fs-status')).not.toContainText('1 events')
+})
+
+const small = (n: string) => path.resolve(import.meta.dirname, `../../../fixtures/fcs/small/${n}`)
+
+test('move samples to another group from the row menu, the M key and the inspector', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([small('test_comp_example.fcs'), small('fortessa_fcs30.fcs')])
+  await expect(page.getByTestId('import-report')).toContainText('Imported 2 files', {
+    timeout: 30_000,
+  })
+  await page.getByRole('button', { name: 'New group', exact: true }).click()
+  await page.getByLabel('New group name').fill('Stim')
+  await page.keyboard.press('Enter')
+  await page.getByRole('option', { name: /^All groups/ }).click()
+  const groupOf = (n: RegExp) => page.getByRole('row', { name: n }).locator('.fsx-ws-groupcell')
+
+  // right-click menu
+  await page.getByRole('row', { name: /^Select test_comp_example/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to Stim' }).click()
+  await expect(groupOf(/^Select test_comp_example/)).toHaveText('Stim')
+
+  // keyboard: M, then the group's number
+  await page.getByRole('row', { name: /^Select fortessa/ }).click()
+  await page.keyboard.press('m')
+  const dlg = page.getByTestId('move-dialog')
+  await expect(dlg).toBeVisible()
+  await page.keyboard.press('2')
+  await expect(dlg).toHaveCount(0)
+  await expect(groupOf(/^Select fortessa/)).toHaveText('Stim')
+  await expect(page.getByRole('option', { name: /^Stim/ })).toContainText('2')
+
+  // both rows selected, M, then a new group typed in the dialog
+  await page.getByRole('region', { name: 'Samples', exact: true }).focus()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('m')
+  await dlg.getByLabel('Name of a new group').fill('Later')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option', { name: /^Later/ })).toContainText('2')
+  // one undo puts them back and removes the new group
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Control+z')
+  await expect(page.getByRole('option', { name: /^Later/ })).toHaveCount(0)
+  await expect(groupOf(/^Select fortessa/)).toHaveText('Stim')
+
+  // inspector: the sample's group, with a Move button
+  await page.getByRole('row', { name: /^Select fortessa/ }).click()
+  await expect(page.getByTestId('sample-group')).toContainText('Stim')
+  await page.getByLabel('Inspector').getByRole('button', { name: 'Move to group…' }).click()
+  await dlg.getByRole('button', { name: /All samples/ }).click()
+  await expect(groupOf(/^Select fortessa/)).toHaveText('All samples')
+  expect(errors).toEqual([])
+})
+
+test('a keyword rule makes a group, previews who moves, and sorts later imports', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([small('test_comp_example.fcs'), small('fortessa_fcs30.fcs')])
+  await expect(page.getByTestId('import-report')).toContainText('Imported 2 files', {
+    timeout: 30_000,
+  })
+  await page.getByRole('button', { name: 'Create group from a keyword rule' }).click()
+  const dlg = page.getByTestId('rule-dialog')
+  await dlg.getByLabel('Rule field').selectOption('name')
+  await dlg.getByLabel('Rule test').selectOption('contains')
+  await dlg.getByLabel('Rule value').fill('FORTESSA')
+  await expect(dlg.getByTestId('rule-preview')).toContainText('1 sample matches')
+  await expect(dlg.getByRole('list', { name: 'Samples that move' })).toContainText(
+    'fortessa_fcs30 from All samples',
+  )
+  await dlg.getByLabel('Group name').fill('Fortessa')
+  // an invalid regular expression is refused with a reason
+  await dlg.getByLabel('Rule test').selectOption('regex')
+  await dlg.getByLabel('Rule value').fill('(')
+  await expect(dlg.getByTestId('rule-preview')).toContainText('Not a valid regular expression')
+  await dlg.getByLabel('Rule value').fill('^fortessa')
+  if (process.env.FS_SHOTS)
+    await page.screenshot({ path: path.join(process.env.FS_SHOTS, 'ws-rule-dialog.png') })
+  await dlg.getByRole('button', { name: 'Create group and move 1 sample' }).click()
+  await expect(page.getByRole('option', { name: /^Fortessa/ })).toContainText('1')
+
+  // a matching file imported later joins the rule group by itself
+  await page.getByRole('option', { name: /^All samples/ }).click()
+  await page.getByTestId('fcs-input').setInputFiles(small('fortessa_fcs30.fcs'))
+  await page.getByRole('button', { name: 'Keep both' }).click()
+  await expect(page.getByTestId('import-regrouped')).toContainText('1 to Fortessa', {
+    timeout: 30_000,
+  })
+  await expect(page.getByRole('option', { name: /^Fortessa/ })).toContainText('2')
+
+  // the group inspector shows the rule and the controls switch
+  await page.getByRole('option', { name: /^Fortessa/ }).click()
+  await expect(page.getByTestId('group-rule')).toContainText('Sample name matches /^fortessa/')
+  await page.getByLabel('Inspector').getByLabel('Compensation controls').check()
+  await expect(page.getByRole('option', { name: /^Fortessa/ })).toContainText('controls')
+  expect(errors).toEqual([])
 })

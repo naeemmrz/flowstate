@@ -6,6 +6,7 @@ export interface ConfirmOptions {
   message?: string
   /** Label of the confirming button (default "OK"). */
   confirmLabel?: string
+  /** Destructive: the button is red and Cancel has the focus, so a stray Enter keeps the data. */
   danger?: boolean
 }
 
@@ -14,8 +15,8 @@ type Request = ConfirmOptions & { resolve: (ok: boolean) => void }
 let show: ((r: Request) => void) | null = null
 
 /**
- * Ask a yes/no question in the app's own modal (themed, keyboard accessible: Enter confirms,
- * Escape cancels). Resolves true without asking when no ConfirmHost is mounted (tests).
+ * Ask a yes/no question in the app's own modal (themed, keyboard accessible: Escape cancels; Enter
+ * confirms, except in a destructive question, where Cancel has the focus). Resolves true without asking when no ConfirmHost is mounted (tests).
  */
 export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
   const host = show
@@ -49,16 +50,20 @@ export function ConfirmHost() {
       {ask.message && <p className="fs-modal-body">{ask.message}</p>}
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />
-        <button type="button" className="fsx-btn" onClick={() => answer(false)}>
+        <button
+          type="button"
+          className="fsx-btn"
+          data-testid="confirm-cancel"
+          {...(ask.danger ? { 'data-autofocus': true } : {})}
+          onClick={() => answer(false)}
+        >
           Cancel
         </button>
         <button
           type="button"
           className={ask.danger ? 'fsx-btn fsx-btn-danger' : 'fsx-btn fsx-btn-primary'}
           data-testid="confirm-ok"
-          data-autofocus
-          // biome-ignore lint/a11y/noAutofocus: the answer of a modal question
-          autoFocus
+          {...(ask.danger ? {} : { 'data-autofocus': true })}
           onClick={() => answer(true)}
         >
           {ask.confirmLabel ?? 'OK'}

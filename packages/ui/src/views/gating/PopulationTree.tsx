@@ -327,16 +327,19 @@ export function PopulationTree(p: Props) {
                 }}
               />
             ) : (
-              <span className="fs-g-rowname" title={g.name}>
+              <span className="fs-g-rowname" data-tip={g.name.length > 24 ? g.name : undefined}>
                 {g.name}
-                {p.tailored.has(g.id) && (
-                  <span
-                    className="fs-g-tailored"
-                    role="img"
-                    title="Edited for this sample only"
-                    aria-label="tailored"
-                  />
-                )}
+              </span>
+            )}
+            {p.tailored.has(g.id) && (
+              <span
+                className="fs-g-tailbadge"
+                role="img"
+                data-testid="tailored-badge"
+                data-tip="Edited for this sample: its own version of the gate (the group's other samples use the group gate)"
+                aria-label="edited for this sample"
+              >
+                †
               </span>
             )}
             <span className="fs-g-rowcount fs-num">{fmtCount(p.counts?.[g.id])}</span>

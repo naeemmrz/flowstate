@@ -1,5 +1,13 @@
 import type { Dim } from '@flowstate/schemas'
-import { newId, transformFor, useWorkspace } from '@flowstate/state'
+import {
+  findByPath,
+  type GroupDoc,
+  gatePath,
+  newId,
+  pathText,
+  transformFor,
+  useWorkspace,
+} from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -43,7 +51,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const setSelSample = useSetAtom(selectedSampleAtom)
   const setSelPop = useSetAtom(selectedPopAtom)
   const setSelGate = useSetAtom(selectedGateAtom)
-  const [parent, setParent] = useState<string | null>(null)
+  /** Parent of new cluster gates in the first sample's group; undefined: the run's population. */
+  const [parent, setParent] = useState<string | null | undefined>(undefined)
   const [madeIds, setMadeIds] = useState<string[]>([])
   const [made, setMade] = useState<{ added: number; kept: number; skipped: number } | null>(null)
   const [showEmpty, setShowEmpty] = useState(false)
@@ -54,6 +63,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   useEffect(() => {
     setMadeIds([])
     setMade(null)
+    setParent(undefined)
     setMergeSel([])
     setMergeError(null)
   }, [run.step.id])
@@ -77,12 +87,14 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     const spec = specFromStep(run.step)
     const sorted = [...ids].sort((a, b) => a - b)
     const next = { ...spec, options: { ...spec.options, merge: addMerge(merges, sorted) } }
+    const name = run.step.name
     try {
       const id = await rerunAnalysis(
         run.step.id,
         next,
         (sid) => setRunSelected(sid),
-        `Merge ${unitWord}s ${sorted.join(', ')} of ${run.step.name}`,
+        `Merge ${unitWord}s ${sorted.join(', ')} of ${name}`,
+        { dropClusters: sorted.slice(1), keepTime: true },
       )
       setRunSelected(id)
       setClusterSel(sorted[0] ?? null)
@@ -91,7 +103,15 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
         text: `${Unit}s ${sorted.join(', ')} merged into ${Unit.toLowerCase()} ${sorted[0]}.`,
       })
     } catch (e) {
-      setMergeError(engineMessage(e instanceof Error ? e.message : String(e)))
+      const msg = engineMessage(e instanceof Error ? e.message : String(e))
+      // this view may already show the stopped run: say it where it stays visible
+      if (useWorkspace.getState().doc.steps[run.step.id]) {
+        setRunSelected(run.step.id)
+        setToast({
+          id: Date.now(),
+          text: `Merge of ${name} stopped: ${msg} The previous run was kept.`,
+        })
+      } else setMergeError(msg)
     }
   }
   const clusterColumn = run.columns?.cluster ?? null
@@ -117,6 +137,18 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const refId = sampleIds[0] ?? ''
   const group = doc.groups[doc.samples[refId]?.groupId ?? '']
   const popOpts = populationOptions(group)
+  // groups the run covers, the first sample's group first
+  const runGroups = [
+    ...new Set(sampleIds.map((id) => doc.samples[id]?.groupId ?? '').filter((g) => doc.groups[g])),
+  ].flatMap((g) => (doc.groups[g] ? [doc.groups[g] as GroupDoc] : []))
+  // the population the run was computed on, by path in the first sample's group
+  const inputs = (run.step.request as { inputs?: { sample: string; population: string | null }[] })
+    .inputs
+  const runPop = inputs?.find((i) => i.sample === refId)?.population ?? null
+  const runPath = runPop && group ? gatePath(group.gates, runPop) : []
+  const runParent =
+    group && runPath.length ? findByPath(group.gates, runPath, group.gateOrder) : null
+  const parentId = parent === undefined ? runParent : parent
   const gating = (gateId: string | undefined) => {
     setSelSample(refId)
     if (gateId) {
@@ -146,69 +178,97 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
 
   const makeGates = (only?: number[]) => {
     if (!summary || !clusterColumn || !group) return
-    const plan = clusterGates({
-      column: clusterColumn,
-      runName: run.step.name,
-      n: summary.n,
-      parent,
-      existing: Object.values(group.gates),
-      makeId: newId,
-      unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
-      stepId: run.step.id,
-      ...(only ? { only } : { skip: [...tiny, ...mergedAway] }),
-    })
-    // one undo step for the whole batch
+    // the chosen parent, found by path in every group the run covers
+    const path = parentId ? gatePath(group.gates, parentId) : []
     const key = `cluster-gates-${newId()}`
     const label = only ? `Gate ${unitWord} ${only.join(', ')}` : 'Make gates from clusters'
-    if (plan.add.length)
-      dispatch({ type: 'addGates', groupId: group.id, gates: plan.add }, key, { label })
-    for (const g of plan.update) {
-      dispatch(
-        {
-          type: 'updateGate',
-          groupId: group.id,
-          gateId: g.id,
-          patch: { name: g.name, shape: g.shape, ...(g.color ? { color: g.color } : {}) },
-        },
-        key,
-        { label },
-      )
-    }
-    // a cluster gate opens on its two most distinctive markers, not on the cluster-id parameter
-    for (const g of plan.add) {
-      const c = clusterIdOf(g)
-      const axes = c !== null ? topMarkers(c - 1) : []
-      const [x, y] = axes
-      if (!x || !y || group.views[g.id]) continue
-      dispatch(
-        {
-          type: 'setView',
-          groupId: group.id,
-          popKey: g.id,
-          view: {
-            x: { param: x, transform: transformFor(doc, refId, x) },
-            y: { param: y, transform: transformFor(doc, refId, y) },
-            kind: 'density',
-            xRange: null,
-            yRange: null,
+    const missing: string[] = []
+    const done: string[] = []
+    let ids: string[] = []
+    let nAdd = 0
+    let nUpdate = 0
+    for (const g of runGroups) {
+      const pid = path.length ? findByPath(g.gates, path, g.gateOrder) : null
+      if (path.length && !pid) {
+        missing.push(g.name)
+        continue
+      }
+      const plan = clusterGates({
+        column: clusterColumn,
+        runName: run.step.name,
+        n: summary.n,
+        parent: pid,
+        existing: Object.values(g.gates),
+        makeId: newId,
+        unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
+        stepId: run.step.id,
+        ...(only ? { only } : { skip: [...tiny, ...mergedAway] }),
+      })
+      // one undo step for the whole batch
+      if (plan.add.length)
+        dispatch({ type: 'addGates', groupId: g.id, gates: plan.add }, key, { label })
+      for (const u of plan.update) {
+        dispatch(
+          {
+            type: 'updateGate',
+            groupId: g.id,
+            gateId: u.id,
+            patch: { name: u.name, shape: u.shape, ...(u.color ? { color: u.color } : {}) },
           },
-        },
-        key,
-        { label },
-      )
+          key,
+          { label },
+        )
+      }
+      // a cluster gate opens on its two most distinctive markers, not on the cluster-id parameter
+      const ref = sampleIds.find((id) => doc.samples[id]?.groupId === g.id) ?? refId
+      for (const a of plan.add) {
+        const c = clusterIdOf(a)
+        const axes = c !== null ? topMarkers(c - 1) : []
+        const [x, y] = axes
+        if (!x || !y || g.views[a.id]) continue
+        dispatch(
+          {
+            type: 'setView',
+            groupId: g.id,
+            popKey: a.id,
+            view: {
+              x: { param: x, transform: transformFor(doc, ref, x) },
+              y: { param: y, transform: transformFor(doc, ref, y) },
+              kind: 'density',
+              xRange: null,
+              yRange: null,
+            },
+          },
+          key,
+          { label },
+        )
+      }
+      if (g.id === group.id) ids = plan.ids
+      nAdd += plan.add.length
+      nUpdate += plan.update.length
+      done.push(g.name)
     }
-    setMadeIds(plan.ids)
-    const nAdd = plan.add.length
-    const nOld = plan.ids.length - nAdd
+    setMadeIds(ids)
+    const total = done.length ? (only?.length ?? summary.n - tiny.length - mergedAway.size) : 0
+    const nOld = Math.max(0, total * done.length - nAdd)
     const plural = (k: number) => (k === 1 ? '' : 's')
     const skipped = only ? 0 : tiny.length
     setMade({ added: nAdd, kept: nOld, skipped })
+    const where = path.length ? ` inside ${pathText(path)}` : ''
+    const groups = done.length
+      ? ` in ${done.length === 1 ? 'group' : 'groups'} ${done.join(', ')}${where}`
+      : ''
+    const miss = missing.length
+      ? ` Not made in ${missing.join(', ')}: ${pathText(path)} does not exist there.`
+      : ''
     setToast({
       id: Date.now(),
       text:
-        nAdd > 0
-          ? `${nAdd} cluster gate${plural(nAdd)} created${nOld ? `, ${nOld} already existed` : ''}. Find them in the Gating view.`
-          : `The ${nOld} cluster gate${plural(nOld)} already exist${nOld === 1 ? 's' : ''}; ${plan.update.length ? 'names updated' : 'nothing to change'}.`,
+        (nAdd > 0
+          ? `${nAdd} cluster gate${plural(nAdd)} created${groups}${nOld ? `, ${nOld} already existed` : ''}. Find them in the Gating view.`
+          : done.length
+            ? `The ${nOld} cluster gate${plural(nOld)}${groups} already exist${nOld === 1 ? 's' : ''}; ${nUpdate ? 'names updated' : 'nothing to change'}.`
+            : 'No cluster gates were made.') + miss,
     })
   }
 
@@ -268,7 +328,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                   <select
                     className="fs-an-select"
                     aria-label="Parent population for cluster gates"
-                    value={parent ?? ''}
+                    value={parentId ?? ''}
                     onChange={(e) => setParent(e.target.value || null)}
                   >
                     {popOpts.map((o) => (
@@ -351,7 +411,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                   <legend className="fs-sr">{`${Unit}s to merge`}</legend>
                   {summary.counts.map((c, i) => {
                     const id = i + 1
-                    if (c === 0) return null
+                    if (c === 0 || hidden.includes(id)) return null
                     return (
                       <label key={id} className="fs-an-check">
                         <input
@@ -387,8 +447,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                   </p>
                 )}
                 <p className="fs-hint">
-                  Merged {unitWord}s take the lowest id; their gates are kept and one undo restores
-                  the split.
+                  Merged {unitWord}s take the lowest id, whose gate is kept; gates of the others are
+                  removed. One undo restores the split.
                   {kind === 'phenograph' &&
                     ' PhenoGraph can split one large uniform population in two; a lower resolution (e.g. 0.5) or a larger k gives fewer clusters.'}
                   {merges.length > 0 &&

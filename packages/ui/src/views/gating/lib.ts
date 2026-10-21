@@ -119,17 +119,23 @@ export const zoomKey = (groupId: string, pop: string | null, x: Dim, y: Dim | nu
 
 export const NAME_MAX = 64
 
+/** Name of the root population: no gate may take it. */
+export const ROOT_NAME = 'All events'
+
 /**
  * Clean a typed population name: tabs and newlines become spaces, runs of spaces collapse, the
- * result is trimmed and capped at NAME_MAX characters. `null` when nothing is left.
+ * result is trimmed and capped at NAME_MAX characters. "/" (the path separator) becomes "∕" and
+ * the root's name "All events" becomes "All events (2)". `null` when nothing is left.
  */
 export function cleanName(raw: string): string | null {
   const s = raw
     .replace(/[\t\r\n\v\f]+/g, ' ')
     .replace(/ {2,}/g, ' ')
+    .replaceAll('/', '∕')
     .trim()
     .slice(0, NAME_MAX)
     .trim()
+  if (s.toLowerCase() === ROOT_NAME.toLowerCase()) return `${ROOT_NAME} (2)`
   return s === '' ? null : s
 }
 
@@ -153,14 +159,45 @@ export function sig4Grouped(v: number): string {
   return Number(s).toLocaleString(undefined, { maximumFractionDigits: 20 })
 }
 
-/** A typed number, with or without thousands separators. `null` for empty, NaN when not a number. */
-export function parseNumber(text: string): number | null {
-  let s = text.trim().replace(/[\s  ]/g, '')
+/**
+ * A typed number, with or without thousands separators. `null` for empty, NaN when not a number.
+ * Separators must group whole thousands ("221,500"): "221,500200000" is NaN, never 221500200000.
+ */
+export function parseNumber(text: string, group = GROUP_SEP, decimal = DECIMAL_SEP): number | null {
+  let s = text.trim().replace(/[\s\u00a0\u202f]/g, '')
   if (s === '') return null
-  // A "." group separator is ambiguous with a typed decimal point: only "," style groups are stripped.
-  if (GROUP_SEP !== '.') s = s.split(GROUP_SEP).join('')
-  if (DECIMAL_SEP !== '.') s = s.replace(DECIMAL_SEP, '.')
-  return s === '' ? Number.NaN : Number(s)
+  s = s.replace(/^\u2212/, '-')
+  // A "." group separator is ambiguous with a typed decimal point: only "," style groups are read.
+  if (group !== '.' && s.includes(group)) {
+    const parts = s.split(decimal)
+    const int = parts[0] ?? ''
+    const grouped = new RegExp(`^[-+]?\\d{1,3}(${escapeRe(group)}\\d{3})+$`)
+    if (parts.length > 2 || !grouped.test(int)) return Number.NaN
+    s = int.split(group).join('') + (parts.length === 2 ? `.${parts[1]}` : '')
+  } else if (decimal !== '.') s = s.replace(decimal, '.')
+  return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? Number(s) : Number.NaN
+}
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Problem with a typed number, or null when it is fine. `range` is the parameter's full extent
+ * in data values; empty is fine where `canBeEmpty` (an open bound).
+ */
+export function numberProblem(
+  text: string,
+  range: [number, number] | null | undefined,
+  canBeEmpty: boolean,
+): string | null {
+  const n = parseNumber(text)
+  if (n === null) return canBeEmpty ? null : 'Enter a number'
+  if (!Number.isFinite(n)) return 'Not a number: type e.g. 12500, 12,500 or 1.25e4'
+  if (range) {
+    const [lo, hi] = range[0] <= range[1] ? range : [range[1], range[0]]
+    const tol = (hi - lo) * 1e-6
+    if (n < lo - tol || n > hi + tol)
+      return `Outside the parameter's range (${sig4Grouped(lo)} to ${sig4Grouped(hi)})${canBeEmpty ? '; leave it empty for no limit' : ''}`
+  }
+  return null
 }
 
 /** Percentiles of a population on one axis (scale units). */
@@ -171,24 +208,45 @@ export interface AxisSpread {
   max: number | null
 }
 
+/** Spread over several samples: the widest of each (null when no sample has one). */
+export function mergeSpreads(list: readonly (AxisSpread | null)[]): AxisSpread | null {
+  const ok = list.filter(
+    (s): s is { min: number; p5: number; p99: number; max: number } =>
+      !!s && [s.min, s.p5, s.p99, s.max].every((v) => v !== null && Number.isFinite(v)),
+  )
+  if (ok.length === 0) return null
+  return {
+    min: Math.min(...ok.map((s) => s.min)),
+    p5: Math.min(...ok.map((s) => s.p5)),
+    p99: Math.max(...ok.map((s) => s.p99)),
+    max: Math.max(...ok.map((s) => s.max)),
+  }
+}
+
 /**
  * Axis range (scale units) fitted to a population: its 5th–99th percentiles widened by a margin
  * (more below, where the 5th percentile cuts deeper), no wider than its min..max plus the margin or
  * the axis default, rounded outwards. Null when there is too little spread or the data fill most
  * of the default range anyway.
  */
-export function fitToSpread(s: AxisSpread, def: [number, number]): [number, number] | null {
+export function fitToSpread(
+  s: AxisSpread,
+  def: [number, number],
+  derived = false,
+): [number, number] | null {
   const { min, p5, p99, max } = s
   if (min === null || p5 === null || p99 === null || max === null) return null
   if (![min, p5, p99, max].every(Number.isFinite)) return null
-  const span = p99 - p5
+  // Derived axes (embeddings, PCs) have no scale of their own: every event of the population shows.
+  const span = derived ? max - min : p99 - p5
   if (!(span > 0)) return null
-  const pad = span * 0.06
-  let lo = Math.max(min, p5 - span * 0.3) - pad
-  let hi = Math.min(max, p99 + span * 0.15) + pad
+  const pad = span * (derived ? 0.05 : 0.06)
+  let lo = derived ? min - pad : Math.max(min, p5 - span * 0.3) - pad
+  let hi = derived ? max + pad : Math.min(max, p99 + span * 0.15) + pad
   const step = 10 ** (Math.floor(Math.log10(hi - lo)) - 1)
-  lo = Math.max(def[0], Math.floor(lo / step) * step)
-  hi = Math.min(def[1], Math.ceil(hi / step) * step)
+  // Never cut events below the axis default (negatives on a linear axis), nor clip at its end.
+  lo = Math.max(Math.min(def[0], min - pad), Math.floor(lo / step) * step)
+  hi = Math.min(Math.max(def[1], max + pad), Math.ceil(hi / step) * step)
   if (!(hi > lo) || hi - lo > 0.85 * (def[1] - def[0])) return null
   return [lo, hi]
 }
@@ -377,9 +435,27 @@ export function checkName(
   const old = gates[id]?.name ?? ''
   const name = cleanName(raw)
   if (name === null) return { name: null, message: `A population needs a name; kept “${old}”` }
-  const dup = Object.values(gates).some((g) => g.id !== id && g.name === name)
+  const parent = gates[id]?.parent ?? null
+  const others = Object.values(gates).filter((g) => g.id !== id && g.name === name)
   const capped = raw.trim().length > NAME_MAX ? ` (shortened to ${NAME_MAX} characters)` : ''
-  if (dup) return { name, message: `Another population is already called “${name}”${capped}` }
+  const fixed =
+    name === `${ROOT_NAME} (2)` && raw.trim().toLowerCase() === ROOT_NAME.toLowerCase()
+      ? `“${ROOT_NAME}” is the name of the whole sample; used “${name}”`
+      : raw.includes('/')
+        ? `“/” separates populations in paths; used “${name}”`
+        : null
+  // Two siblings with one name would share a path: refused. Elsewhere in the tree it is allowed.
+  if (others.some((g) => g.parent === parent))
+    return {
+      name: null,
+      message: `Another population here is already called “${name}”; kept “${old}”`,
+    }
+  if (others.length > 0)
+    return {
+      name,
+      message: `${fixed ? `${fixed}. ` : ''}Another population is also called “${name}”${capped}`,
+    }
+  if (fixed) return { name, message: `${fixed}${capped}` }
   return { name, message: capped ? `Name${capped}` : null }
 }
 
@@ -418,14 +494,8 @@ export function pasteInto(
   if (clipboard.length === 0) return null
   const ids = new Map(clipboard.map((g) => [g.id, makeId()]))
   const quads = new Map<string, string>()
-  // Names the copy must not repeat: its new siblings' and the population it goes into.
-  const siblings = new Set(
-    Object.values(gates)
-      .filter((g) => g.parent === parent)
-      .map((g) => g.name),
-  )
-  const into = parent ? gates[parent]?.name : undefined
-  if (into) siblings.add(into)
+  // The pasted top gate gets a name no other gate in the tree has ("Treg (2)").
+  const siblings = new Set(Object.values(gates).map((g) => g.name))
   return clipboard.map((g, i) => {
     const shape: Shape =
       g.shape.kind === 'boolean'
@@ -505,8 +575,10 @@ export function shapeBounds(s: Shape): Bounds | null {
     case 'range':
       return { x: [s.x[0] ?? -inf, s.x[1] ?? inf], y: [-inf, inf] }
     case 'polygon': {
-      const xs = s.points.map((p) => p[0])
-      const ys = s.points.map((p) => p[1])
+      // Vertices pushed beyond the axis count as open (infinite) in that direction.
+      const v = (c: number) => (Math.abs(c) >= FAR / 2 ? Math.sign(c) * inf : c)
+      const xs = s.points.map((p) => v(p[0]))
+      const ys = s.points.map((p) => v(p[1]))
       return { x: [Math.min(...xs), Math.max(...xs)], y: [Math.min(...ys), Math.max(...ys)] }
     }
     case 'ellipse': {
@@ -657,8 +729,15 @@ export function capEdgePiles(
 
 /** A side of a rectangle or range gate: low / high x (w / e), low / high y (s / n). */
 export type GateSide = 'w' | 'e' | 's' | 'n'
-/** A side dropped within this many pixels of the plot frame (or past it) becomes open-ended. */
-export const OPEN_EDGE_PX = 3
+/**
+ * Snap zone (px) inside the scale's full extent: a side dropped in it, or beyond the full extent,
+ * becomes open-ended. The edge of a zoomed or fitted view is not the full extent.
+ */
+export const OPEN_SNAP_PX = 8
+/** Polygon vertices past the full extent move this far out (scale units): events beyond the axis stay in. */
+export const FAR = 1e9
+/** Scale values at least this far out are "beyond the axis" (polygon vertices placed at ±FAR). */
+export const isFar = (v: number): boolean => Math.abs(v) >= FAR / 2
 
 interface EdgeMapper {
   px: (v: number) => number
@@ -666,6 +745,12 @@ interface EdgeMapper {
   xr: Span
   yr: Span
   box: { x: number; y: number; w: number; h: number }
+}
+
+/** The scale's full extent per axis (the axis default range), in scale units; y null on histograms. */
+export interface FullExtent {
+  x: Span
+  y: Span | null
 }
 
 /** Sides a handle moves (a corner moves two). */
@@ -679,39 +764,44 @@ export function sidesOfHit(hit: { part: string; which?: string }): GateSide[] {
   return []
 }
 
+/** The line (scale value) a side opens at: the full extent moved OPEN_SNAP_PX inwards. */
+export function snapLine(side: GateSide, m: EdgeMapper, full: FullExtent): number | null {
+  const horiz = side === 'w' || side === 'e'
+  const ext = horiz ? full.x : full.y
+  if (!ext) return null
+  const [lo, hi] = ordered(ext)
+  const r = horiz ? m.xr : m.yr
+  const tol = (OPEN_SNAP_PX * Math.abs(r[1] - r[0])) / Math.max(1, horiz ? m.box.w : m.box.h)
+  return side === 'w' || side === 's' ? lo + tol : hi - tol
+}
+
+/** Whether a side at scale value `v` is open-ended: in the snap zone of the full extent or past it. */
+export function opensAt(side: GateSide, v: number, m: EdgeMapper, full: FullExtent): boolean {
+  const line = snapLine(side, m, full)
+  if (line === null) return false
+  return side === 'w' || side === 's' ? v <= line : v >= line
+}
+
 /**
- * Sides of a rectangle or range gate that sit on (or beyond) the plot frame become open (-Inf /
- * +Inf), as in FlowJo: events piled at or below the axis minimum stay in the gate.
+ * Sides of a rectangle or range gate that reach the scale's full extent (within the snap zone, or
+ * past it) become open (-Inf / +Inf), as in FlowJo: events piled at or beyond the axis limit stay
+ * in the gate. A side at the edge of a zoomed or fitted view keeps the value it was dragged to.
  */
-export function openAtEdges(shape: Shape, m: EdgeMapper, sides: readonly GateSide[]): Shape {
-  const { box } = m
-  const atLeft = (v: number | null) => v !== null && m.px(v) <= box.x + OPEN_EDGE_PX
-  const atRight = (v: number | null) => v !== null && m.px(v) >= box.x + box.w - OPEN_EDGE_PX
-  const atBottom = (v: number | null) => v !== null && m.py(v) >= box.y + box.h - OPEN_EDGE_PX
-  const atTop = (v: number | null) => v !== null && m.py(v) <= box.y + OPEN_EDGE_PX
-  if (shape.kind === 'range') {
-    const [lo, hi] = shape.x
-    return {
-      kind: 'range',
-      x: [
-        sides.includes('w') && atLeft(lo) ? null : lo,
-        sides.includes('e') && atRight(hi) ? null : hi,
-      ],
-    }
-  }
+export function openAtEdges(
+  shape: Shape,
+  m: EdgeMapper,
+  full: FullExtent,
+  sides: readonly GateSide[],
+): Shape {
+  const open = (s: GateSide, v: number | null) =>
+    v !== null && sides.includes(s) && opensAt(s, v, m, full) ? null : v
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [open('w', shape.x[0]), open('e', shape.x[1])] }
   if (shape.kind !== 'rect') return shape
-  const [x0, x1] = shape.x
-  const [y0, y1] = shape.y
   return {
     kind: 'rect',
-    x: [
-      sides.includes('w') && atLeft(x0) ? null : x0,
-      sides.includes('e') && atRight(x1) ? null : x1,
-    ],
-    y: [
-      sides.includes('s') && atBottom(y0) ? null : y0,
-      sides.includes('n') && atTop(y1) ? null : y1,
-    ],
+    x: [open('w', shape.x[0]), open('e', shape.x[1])],
+    y: [open('s', shape.y[0]), open('n', shape.y[1])],
   }
 }
 
@@ -729,4 +819,87 @@ export function closeSides(shape: Shape, m: EdgeMapper, sides: readonly GateSide
     x: [on('w', shape.x[0], xl), on('e', shape.x[1], xh)],
     y: [on('s', shape.y[0], yl), on('n', shape.y[1], yh)],
   }
+}
+
+/** Open sides of a rect or range gate. */
+export function openSides(shape: Shape): GateSide[] {
+  if (shape.kind === 'range')
+    return [
+      ...(shape.x[0] === null ? ['w' as const] : []),
+      ...(shape.x[1] === null ? ['e' as const] : []),
+    ]
+  if (shape.kind !== 'rect') return []
+  const out: GateSide[] = []
+  if (shape.x[0] === null) out.push('w')
+  if (shape.x[1] === null) out.push('e')
+  if (shape.y[0] === null) out.push('s')
+  if (shape.y[1] === null) out.push('n')
+  return out
+}
+
+type P2 = [number, number]
+
+/**
+ * Polygon reaching the scale's full extent: each run of vertices in the snap zone or past it is
+ * cut where the outline crosses the snap line and continued straight out to ±FAR, so the shape
+ * on the plot is kept and every event beyond the axis on that stretch is inside (the polygon
+ * counterpart of an open side). Already-extended polygons come back unchanged in shape.
+ */
+export function extendPolygon(points: readonly P2[], m: EdgeMapper, full: FullExtent): P2[] {
+  let pts = points.map((p): P2 => [p[0], p[1]])
+  for (const side of ['w', 'e', 's', 'n'] as const) {
+    const line = snapLine(side, m, full)
+    if (line === null) continue
+    const ax = side === 'w' || side === 'e' ? 0 : 1
+    const low = side === 'w' || side === 's'
+    const out = (p: P2) => (low ? p[ax] <= line : p[ax] >= line)
+    const n = pts.length
+    const first = pts.findIndex((p) => !out(p))
+    if (first < 0 || !pts.some(out)) continue
+    const far = low ? -FAR : FAR
+    const cross = (a: P2, b: P2): P2 => {
+      const t = (line - a[ax]) / (b[ax] - a[ax] || 1)
+      const c: P2 = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
+      c[ax] = line
+      return c
+    }
+    const farOf = (p: P2): P2 => (ax === 0 ? [far, p[1]] : [p[0], far])
+    const next: P2[] = []
+    for (let k = 0; k < n; k++) {
+      const i = (first + k) % n
+      const p = pts[i] as P2
+      if (!out(p)) {
+        next.push(p)
+        continue
+      }
+      // A run of outside vertices: from the crossing on the way out to the one on the way back.
+      let j = k
+      while (j + 1 < n && out(pts[(first + j + 1) % n] as P2)) j++
+      const prev = pts[(first + k - 1 + n) % n] as P2
+      const last = pts[(first + j) % n] as P2
+      const after = pts[(first + j + 1) % n] as P2
+      const a = cross(prev, p)
+      const b = cross(after, last)
+      next.push(a, farOf(a), farOf(b), b)
+      k = j
+    }
+    pts = next
+  }
+  return pts
+}
+
+/** Whether a polygon edge from `a` to `b` runs out to a FAR vertex (an open stretch). */
+export const farEdge = (a: P2, b: P2): boolean =>
+  isFar(a[0]) || isFar(a[1]) || isFar(b[0]) || isFar(b[1])
+
+/** Whether an ellipse reaches past the full extent (its events beyond the axis are not included). */
+export function ellipseCrossesAxis(s: Shape, full: FullExtent): boolean {
+  if (s.kind !== 'ellipse') return false
+  const b = shapeBounds(s)
+  if (!b) return false
+  const [xl, xh] = ordered(full.x)
+  if (b.x[0] < xl || b.x[1] > xh) return true
+  if (!full.y) return false
+  const [yl, yh] = ordered(full.y)
+  return b.y[0] < yl || b.y[1] > yh
 }

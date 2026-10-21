@@ -322,6 +322,7 @@ export function diffMatrices(current: CompSpec, reference: CompSpec): CellDiff[]
 export function heatBackground(value: number, isDiagonal: boolean): string {
   if (isDiagonal) return 'var(--fs-bg-sunken)'
   // Capped so the cell text keeps 4.5:1 contrast on the bright dark/high-contrast accents.
+  if (Math.abs(value) < NOISE) return 'transparent'
   const pct = Math.round(Math.min(1, Math.abs(value) / 0.3) * 35)
   if (pct === 0) return 'transparent'
   const base = value >= 0 ? 'var(--fs-accent)' : 'var(--fs-danger)'
@@ -329,6 +330,17 @@ export function heatBackground(value: number, isDiagonal: boolean): string {
 }
 
 export const fmtPercent = (v: number) => (Math.round(v * 1e4) / 100).toString()
+
+/** Spillover below 0.1 % either way: measurement noise, shown faded and never flagged. */
+export const NOISE = 1e-3
+export const isNoise = (fraction: number) => fraction !== 0 && Math.abs(fraction) < NOISE
+/** A cell as shown: percent rounded to 3 decimals (no "-0"). */
+export const fmtCell = (v: number) => {
+  const r = Math.round(v * 1e5) / 1000
+  return (r === 0 ? 0 : r).toString()
+}
+/** The stored value in full, for the cell's tooltip. */
+export const fullPercent = (v: number) => `${Number((v * 100).toPrecision(10))} %`
 
 export interface ControlMatch {
   sampleId: string
@@ -405,7 +417,7 @@ export function parseCellInput(
 }
 
 /** Spillover outside 0–100 % is possible (negative after unmixing, >100 for dim primaries) but usually a typo. */
-export const isUnusual = (fraction: number) => fraction < 0 || fraction > 1
+export const isUnusual = (fraction: number) => fraction < -NOISE || fraction > 1
 
 /**
  * The editable cell reached from (row, col) by an arrow key, over the shown detectors,
@@ -452,4 +464,24 @@ export function uncoveredDetectors(spec: CompSpec, params: ParamInfo[]): string[
   const kind = (d: string) => /-(A|H|W)$/.exec(d)?.[1] ?? ''
   const kinds = new Set(spec.detectors.map(kind))
   return detectorNames(params).filter((d) => !have.has(d) && kinds.has(kind(d)))
+}
+
+/** A computed matrix with its detectors in the samples' acquisition (parameter) order. */
+export function inParamOrder(spec: CompSpec, order: string[]): CompSpec {
+  const rank = (d: string) => {
+    const i = order.indexOf(d)
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
+  const n = spec.detectors.length
+  const perm = spec.detectors
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const da = spec.detectors[a] as string
+      const db = spec.detectors[b] as string
+      return rank(da) - rank(db) || a - b
+    })
+  return {
+    detectors: perm.map((i) => spec.detectors[i] as string),
+    values: perm.flatMap((r) => perm.map((c) => spec.values[r * n + c] ?? 0)),
+  }
 }

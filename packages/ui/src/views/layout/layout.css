@@ -654,3 +654,14 @@ fieldset.fs-lay-swatches {
   border-color: var(--fs-danger, #e5484d);
   outline-color: var(--fs-danger, #e5484d);
 }
+
+/* Export summary: pages drawn without a population the sample's group lacks. */
+.fs-lay-problems summary {
+  cursor: pointer;
+}
+.fs-lay-problems ul {
+  max-height: 160px;
+  margin: 4px 0 0;
+  padding-left: 16px;
+  overflow: auto;
+}

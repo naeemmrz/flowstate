@@ -26,8 +26,8 @@ import {
   zoomKey,
 } from './lib'
 import { PlotSurface } from './PlotSurface'
-import { type PopFitRequest, usePopFit } from './popFit'
-import { HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
+import { fitsAxis, type PopFitRequest, useFitSamples, usePopFit } from './popFit'
+import { HIST_AXIS, type PlotKindLite, useAxis, useFullRange, usePlotData } from './usePlotData'
 
 const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) * 32))
 
@@ -97,16 +97,16 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   // A population's plot opens fitted to its own events unless a range was set or zoomed to.
   const xSet = zoomed ? zoomed.xRange : view.xRange
   const ySet = zoomed ? zoomed.yRange : view.yRange
+  const fitSamples = useFitSamples(doc, s.group, pop)
   const fitReq = (d: Dim, set: [number, number] | null): PopFitRequest | null =>
-    pop && !set
+    pop && !set && fitsAxis(d) && fitSamples.length > 0
       ? {
           engine: s.engine,
-          engineId: s.engineId,
-          compVersion: s.compVersion,
-          chain,
+          samples: fitSamples,
           pop,
           dim: d,
           paramRange: paramRange(d.param),
+          derived: derivedRange(s.sample, d),
         }
       : null
   const fit = usePopFit([fitReq(view.x, xSet), isHist ? null : fitReq(yDim, ySet)])
@@ -123,6 +123,19 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
     ySet ?? fit?.[1] ?? (pop ? derivedRange(s.sample, yDim) : fittedRange(s.sample, yDim)),
   )
   const yAxis = isHist ? HIST_AXIS : yReal
+  const fullX = useFullRange(
+    s.engine,
+    view.x,
+    paramRange(view.x.param),
+    derivedRange(s.sample, view.x),
+  )
+  const fullY = useFullRange(
+    s.engine,
+    isHist ? null : yDim,
+    paramRange(yDim.param),
+    isHist ? null : derivedRange(s.sample, yDim),
+  )
+  const full = fullX && (isHist || fullY) ? { x: fullX, y: isHist ? null : fullY } : undefined
   const [box, setBox] = useState({ w: 360, h: 280 })
   const onBox = useCallback(
     (b: { w: number; h: number }) =>
@@ -238,6 +251,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             onCancelTool={h.onCancelTool}
             onContextMenu={h.onContextMenu}
             magnetic={active ? h.magnetic : () => null}
+            {...(full ? { full } : {})}
             label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
             onShowRange={(xr, yr) =>
               setZooms((z) => ({

@@ -8,10 +8,13 @@ import {
   Download,
   FilePlus2,
   FileUp,
+  Share2,
   Sigma,
   Trash2,
 } from 'lucide-react'
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { formatShortcut } from '../../commands/registry'
+import { askConfirm } from '../../design-system/confirm'
 import { downloadBytes, pickFiles, safeFileName } from '../../project'
 import '../../project/ui.css'
 import { EmptyState, PanelHeader, TabStrip } from '../../design-system/components'
@@ -19,6 +22,7 @@ import { syncCompensation } from '../../runtime'
 import { selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
 import { ContextMenu } from '../gating/ContextMenu'
 import '../gating/gating.css'
+import { ApplyGroupsPanel } from './ApplyGroups'
 import { deleteMatrix } from './actions'
 import './compensation.css'
 import { groupLabel } from '../workspace/samples'
@@ -37,6 +41,7 @@ import {
   groupMode,
   groupSamples,
   groupUsage,
+  matrixUse,
   specKey,
   visibleDetectors,
 } from './groups'
@@ -158,6 +163,10 @@ export function CompensationView() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Groups whose acquisition matrix is open for editing (the first change makes the copy). */
+  const [editing, setEditing] = useState<Record<string, boolean>>({})
+  /** "Apply to groups…" panel; `source` is the group the controls came from. */
+  const [applyOpen, setApplyOpen] = useState<{ source?: string | undefined } | null>(null)
   const [plotRef, plotBox] = useSize()
   const wide = useWide()
 
@@ -205,14 +214,17 @@ export function CompensationView() {
   const applied = groupMode(doc, samples)
   const usage = useMemo(() => groupUsage(doc, samples, entries), [doc, samples, entries])
   const mixed = usage.length > 1
+  const editingAcq = !!gid && !!editing[gid] && entry?.kind === 'acq'
   /** Which button is lit: an edited matrix is open or applied, or the group is uncompensated / on acquisition. */
   const mode: CompMode =
-    entry?.kind === 'doc' || applied === 'edit'
+    entry?.kind === 'doc' || applied === 'edit' || editingAcq
       ? 'edit'
       : applied === 'none'
         ? 'none'
         : 'acquisition'
   const overriding = !!entry && entry.kind === 'doc' && entry.inUse
+  /** Tri-state of the override: none, some or all of the group's samples use the open matrix. */
+  const use = entryDoc ? matrixUse(samples, entryDoc) : null
 
   // Only samples that have every detector of the matrix can preview it.
   const compatible = useMemo(
@@ -223,9 +235,10 @@ export function CompensationView() {
     compatible.find((s) => s.id === previewPick) ??
     compatible.find((s) => s.id === selectedSample) ??
     compatible[0]
-  // Edited matrices are diffed against the acquisition matrix they were copied from.
+  // Edited copies are diffed against the acquisition matrix they were copied from (computed and
+  // imported matrices are not copies, so every cell would differ).
   const reference =
-    entry?.kind === 'doc'
+    entry?.kind === 'doc' && entryDoc?.origin === 'manual'
       ? (samples.find((s) => s.id === previewSample?.id && s.spillover)?.spillover ??
         samples.find((s) => s.spillover)?.spillover ??
         null)
@@ -268,11 +281,13 @@ export function CompensationView() {
   const pickEntry = (groupId: string, key: string) => {
     setGroupPick(groupId)
     setEntryPick((m) => ({ ...m, [groupId]: key }))
+    setEditing((m) => (m[groupId] ? { ...m, [groupId]: false } : m))
+    setApplyOpen(null)
     setNotice(null)
   }
 
-  /** Apply a matrix to samples, creating it in the same undo step when it is new. */
-  const assign = (ids: string[], compId: string | null, add?: CompDoc) => {
+  /** Apply a matrix to samples, creating (or replacing) it in the same undo step when given. */
+  const assign = (ids: string[], compId: string | null, add?: CompDoc, key?: string) => {
     const spec = add?.spec ?? (compId ? doc.compensations[compId]?.spec : undefined)
     const ok = ids.filter((id) => {
       const s = doc.samples[id]
@@ -282,6 +297,7 @@ export function CompensationView() {
       add
         ? { type: 'assignCompensation', sampleIds: ok, compensationId: compId, add }
         : { type: 'assignCompensation', sampleIds: ok, compensationId: compId },
+      key,
     )
     return ok
   }
@@ -290,9 +306,13 @@ export function CompensationView() {
    * Apply a matrix and wait for the engine; if it refuses, put every sample back on what it used
    * before so the data and the document never disagree.
    */
-  const applyChecked = async (ids: string[], compId: string): Promise<number | null> => {
+  const applyChecked = async (
+    ids: string[],
+    compId: string,
+    add?: CompDoc,
+  ): Promise<number | null> => {
     const before = new Map(ids.map((id) => [id, doc.samples[id]?.compensationId ?? null]))
-    const ok = assign(ids, compId)
+    const ok = assign(ids, compId, add)
     setBusy(true)
     try {
       const res = await Promise.allSettled(ok.map((id) => syncCompensation(id)))
@@ -316,18 +336,25 @@ export function CompensationView() {
     }
   }
 
-  const applyAcquisition = (select = true) => {
+  /** Put samples (default: the whole group) back on their acquisition matrices, as one undo step. */
+  const applyAcquisition = (select = true, only?: string[]) => {
     let n = 0
+    const key = `acq:${Date.now()}`
     for (const [i, v] of variants.entries()) {
+      const ids = only ? v.sampleIds.filter((id) => only.includes(id)) : v.sampleIds
+      if (ids.length === 0) continue
       const existing = findAcquisitionDoc(doc, v.spec)
-      if (existing) n += assign(v.sampleIds, existing.id).length
+      if (existing) n += assign(ids, existing.id, undefined, key).length
       else {
         const id = newId()
         const name = `Acquisition - ${groupName}${variants.length > 1 ? ` (${i + 1})` : ''}`
-        n += assign(v.sampleIds, id, { id, name, spec: v.spec, origin: 'acquisition' }).length
+        n += assign(ids, id, { id, name, spec: v.spec, origin: 'acquisition' }, key).length
       }
     }
+    const bare = only?.filter((id) => !doc.samples[id]?.spillover) ?? []
+    if (bare.length) assign(bare, null, undefined, key)
     if (select && gid && variants[0]) pickEntry(gid, `acq:${specKey(variants[0].spec)}`)
+    if (only) return
     const skipped = samples.length - n
     setNotice({
       kind: skipped ? 'bad' : 'ok',
@@ -361,7 +388,9 @@ export function CompensationView() {
     const base = entry?.spec ?? variants[0]?.spec
     const spec = base ?? (samples[0] ? identity(detectorNames(samples[0].params)) : null)
     if (!spec) return
-    addToGroup(editedName(allNames()), spec, 'manual')
+    // With an acquisition matrix nothing is created yet: the first change makes the copy.
+    if (entry?.kind === 'acq') setEditing((m) => ({ ...m, [gid]: true }))
+    else addToGroup(editedName(allNames()), spec, 'manual')
     // Samples with different acquisition matrices: say whose was copied, since an override
     // applies the copy to every sample in the group.
     const from = base ? variants.find((v) => v.key === specKey(base)) : undefined
@@ -379,9 +408,26 @@ export function CompensationView() {
             }
           : {
               kind: 'ok',
-              text: 'Editable copy created; the data still use the acquisition matrix until you override it',
+              text: 'Type in the matrix: the first change makes an editable copy; the data keep using the acquisition matrix until you apply it',
             },
     )
+  }
+
+  /** Copy-on-write: the first change to an open acquisition matrix creates the edited copy. */
+  const editAcquisition = (spec: CompSpec, key: string) => {
+    if (!gid) return
+    const id = newId()
+    const name = editedName(allNames())
+    dispatch(
+      { type: 'addCompensation', comp: { id, name, spec, origin: 'manual', groupId: gid } },
+      `comp:${id}:${key}`,
+      { label: 'Edit matrix' },
+    )
+    pickEntry(gid, `doc:${id}`)
+    setNotice({
+      kind: 'ok',
+      text: `Editable copy “${name}” created; the data still use the acquisition matrix until you apply it`,
+    })
   }
 
   const setOverride = async (on: boolean) => {
@@ -398,14 +444,44 @@ export function CompensationView() {
         kind: skipped ? 'bad' : 'ok',
         text: `${entry.label} applied to ${plural(n, 'sample')}${skipped ? `; ${skipped} skipped (no matching detectors)` : ''}`,
       })
-    } else if (variants.length > 0) applyAcquisition(false)
-    else {
-      assign(
-        samples.map((s) => s.id),
-        null,
-      )
-      setNotice({ kind: 'ok', text: 'Override off: this group is uncompensated' })
+    } else {
+      // Only the samples on this matrix go back; samples on other matrices keep theirs.
+      const users = samples.filter((s) => s.compensationId === entry.docId).map((s) => s.id)
+      applyAcquisition(false, users)
+      setNotice({
+        kind: 'ok',
+        text: `“${entry.label}” removed from ${plural(users.length, 'sample')}; ${variants.length ? 'they use their acquisition matrix again' : 'they are uncompensated'}`,
+      })
     }
+  }
+
+  /** Checkbox click: apply to every sample (from none or some), or ask before removing (from all). */
+  const toggleOverride = async () => {
+    if (!use || !entryDoc) return
+    if (use.state !== 'all') return setOverride(true)
+    const ok = await askConfirm({
+      title: `Stop using “${entryDoc.name}” in ${groupName}?`,
+      message: `${plural(use.using, 'sample')} go back to ${variants.length ? 'the acquisition matrix' : 'no compensation'}. You can undo this with ${formatShortcut('mod+z')}.`,
+      confirmLabel: 'Stop using it',
+    })
+    if (ok) await setOverride(false)
+  }
+
+  /** "Apply to groups…": one assignment over every picked sample, so one undo step. */
+  const applyToGroups = async (ids: string[], names: string[]) => {
+    if (!entryDoc) return
+    if (blocked) return setNotice({ kind: 'bad', text: blocked })
+    // A group's own copy becomes shared, so every group it is applied to keeps listing it.
+    const shared: CompDoc | undefined =
+      entryDoc.groupId !== undefined && entryDoc.origin !== 'controls'
+        ? { id: entryDoc.id, name: entryDoc.name, spec: entryDoc.spec, origin: entryDoc.origin }
+        : undefined
+    const n = await applyChecked(ids, entryDoc.id, shared)
+    if (n === null) return
+    setApplyOpen(null)
+    const text = `“${entryDoc.name}” applied to ${plural(n, 'sample')} in ${names.join(', ')}`
+    setNotice({ kind: 'ok', text })
+    setToast({ id: Date.now(), text: `${text} · ${formatShortcut('mod+z')} to undo` })
   }
 
   const removeMatrix = (id: string) => {
@@ -416,6 +492,7 @@ export function CompensationView() {
   const onEdit = (spec: CompSpec, key: string) => {
     if (entry?.docId)
       dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
+    else if (entry?.kind === 'acq') editAcquisition(spec, key)
   }
 
   const fluorDetectors = useMemo(
@@ -423,14 +500,28 @@ export function CompensationView() {
     [samples],
   )
 
-  const addParsed = (spec: CompSpec, name: string) => {
-    addToGroup(name, spec, 'import')
+  const addParsed = (spec: CompSpec, name: string, units?: string) => {
+    const taken = allNames()
+    let free = name
+    for (let i = 2; taken.includes(free); i++) free = `${name} (${i})`
+    addToGroup(free, spec, 'import')
     const missing = samples[0] ? uncoveredDetectors(spec, samples[0].params).length : 0
     setNotice({
       kind: missing ? 'bad' : 'ok',
-      text: `Added ${spec.detectors.length}×${spec.detectors.length} matrix${missing ? `; ${plural(missing, 'detector')} of the samples are not in it and stay uncompensated` : ''}. Switch on the override to apply it.`,
+      text: `Added “${free}” (${spec.detectors.length}×${spec.detectors.length}${units ? `, read as ${units}` : ''})${missing ? `; ${plural(missing, 'detector')} of the samples are not in it and stay uncompensated` : ''}. Tick “Override” to use it for ${groupName}, or “Apply to groups…”.`,
     })
     setInput(null)
+  }
+
+  /** Import adds the matrix at once; only text that needs a decision (no detector names, unreadable) opens the review panel. */
+  const importMatrix = async () => {
+    const f = (await pickFiles('.csv,.tsv,.txt,.mtx,.xml', false))[0]
+    if (!f) return
+    const text = await f.text()
+    const name = f.name.replace(/\.[^.]+$/, '')
+    const r = parseMatrixText(text, { detectors: fluorDetectors })
+    if (r.ok && !r.headerless) addParsed(r.spec, name, r.units)
+    else setInput({ text, name })
   }
 
   const usageLabel =
@@ -443,7 +534,11 @@ export function CompensationView() {
       return `Samples in ${groupName} use different matrices. Choose a mode above to give every sample the same one.`
     if (applied === 'none') return MODE_HELP.none
     if (applied === 'acquisition')
-      return entry?.kind === 'doc' ? MODE_HELP.edit : MODE_HELP.acquisition
+      return entry?.kind !== 'doc'
+        ? MODE_HELP.acquisition
+        : entryDoc?.origin === 'manual'
+          ? MODE_HELP.edit
+          : `${entryDoc?.origin === 'controls' ? 'Computed from single-stain controls' : 'Imported'}. The data keep using the acquisition matrix until you tick “Override acquisition matrix” or use “Apply to groups…”.`
     return `The data use “${usageLabel}”, which overrides the acquisition matrix. Switch the override off to go back.`
   })()
 
@@ -708,25 +803,42 @@ export function CompensationView() {
               )}
             </section>
 
-            {entry?.kind === 'doc' && entryDoc && (
-              <label className="fsx-override" data-on={overriding} data-blocked={!!blocked}>
+            {entry?.kind === 'doc' && entryDoc && use && (
+              <label
+                className="fsx-override"
+                data-on={use.state !== 'none'}
+                data-state={use.state}
+                data-blocked={!!blocked}
+              >
                 <input
                   type="checkbox"
                   aria-label="Override acquisition matrix"
-                  checked={overriding}
-                  disabled={busy || (!!blocked && !overriding)}
-                  onChange={(e) => void setOverride(e.target.checked)}
+                  checked={use.state === 'all'}
+                  aria-checked={use.state === 'some' ? 'mixed' : use.state === 'all'}
+                  ref={(el) => {
+                    if (el) el.indeterminate = use.state === 'some'
+                  }}
+                  title={input ? 'Add or cancel the pasted matrix first' : undefined}
+                  disabled={busy || !!input || (!!blocked && use.state === 'none')}
+                  onChange={() => void toggleOverride()}
                 />
-                <span className="fsx-override-title">Override acquisition matrix</span>
+                <span className="fsx-override-title">
+                  Override acquisition matrix{' '}
+                  <span className="fsx-chip fsx-override-usage" data-testid="override-usage">
+                    Used by {use.using} of {plural(samples.length, 'sample')}
+                  </span>
+                </span>
                 <span className="fsx-override-help">
-                  {blocked && !overriding ? (
+                  {blocked && use.state === 'none' ? (
                     <span className="fsx-error" role="alert">
                       Cannot apply “{entryDoc.name}”: {blocked}
                     </span>
-                  ) : overriding ? (
-                    `On: “${entryDoc.name}” is applied to ${mixed ? 'some samples' : 'every sample'} in ${groupName}.`
+                  ) : use.state === 'all' ? (
+                    `On: every sample in ${groupName}${use.eligible < samples.length ? ' that has its detectors' : ''} uses “${entryDoc.name}”. Untick to go back.`
+                  ) : use.state === 'some' ? (
+                    `Partly on: ${use.using} of ${plural(samples.length, 'sample')} in ${groupName} use “${entryDoc.name}”. Tick to apply it to all of them.`
                   ) : (
-                    `Off: the data still use ${variants.length ? `the acquisition ${variants.length > 1 ? 'matrices' : 'matrix'}` : 'no compensation'}. Switch on to apply “${entryDoc.name}”${variants.length > 1 ? ` to all ${samples.length} samples, replacing ${variants.length} different acquisition matrices` : ''}.`
+                    `Off: the data still use ${variants.length ? `the acquisition ${variants.length > 1 ? 'matrices' : 'matrix'}` : 'no compensation'}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')}${variants.length > 1 ? `, replacing ${variants.length} different acquisition matrices` : ''}.`
                   )}
                 </span>
               </label>
@@ -784,6 +896,17 @@ export function CompensationView() {
                 </div>
               )}
               <span className="fsx-spacer" />
+              {entryDoc && (
+                <button
+                  type="button"
+                  className="fsx-btn"
+                  title="Apply this matrix to the samples of one or more groups"
+                  aria-expanded={!!applyOpen}
+                  onClick={() => setApplyOpen((o) => (o ? null : {}))}
+                >
+                  <Share2 size={14} /> Apply to groups…
+                </button>
+              )}
               {mode === 'edit' && (
                 <>
                   {entryDoc && (
@@ -814,37 +937,33 @@ export function CompensationView() {
                   >
                     <FilePlus2 size={14} /> Blank
                   </button>
-                  <button
-                    type="button"
-                    className="fsx-btn"
-                    aria-label="Import matrix from CSV"
-                    title="Import a matrix from a CSV/TSV/.mtx file"
-                    onClick={async () => {
-                      const f = (await pickFiles('.csv,.tsv,.txt,.mtx,.xml', false))[0]
-                      if (f)
-                        setInput({ text: await f.text(), name: f.name.replace(/\.[^.]+$/, '') })
-                    }}
-                  >
-                    <FileUp size={14} /> Import
-                  </button>
-                  <button
-                    type="button"
-                    className="fsx-btn"
-                    title="Paste matrix text"
-                    onClick={() => setInput((o) => (o ? null : { text: '', name: null }))}
-                  >
-                    Paste…
-                  </button>
-                  <button
-                    type="button"
-                    className="fsx-btn"
-                    title="Compute a matrix from single-stain controls"
-                    onClick={() => setShowControls(true)}
-                  >
-                    From controls…
-                  </button>
                 </>
               )}
+              <button
+                type="button"
+                className="fsx-btn"
+                aria-label="Import matrix from CSV"
+                title="Import a matrix from a CSV/TSV/.mtx file; it is added and opened at once"
+                onClick={() => void importMatrix()}
+              >
+                <FileUp size={14} /> Import
+              </button>
+              <button
+                type="button"
+                className="fsx-btn"
+                title="Paste matrix text"
+                onClick={() => setInput((o) => (o ? null : { text: '', name: null }))}
+              >
+                Paste…
+              </button>
+              <button
+                type="button"
+                className="fsx-btn"
+                title="Compute a matrix from single-stain controls"
+                onClick={() => setShowControls(true)}
+              >
+                From controls…
+              </button>
               {entry && (
                 <button
                   type="button"
@@ -875,7 +994,7 @@ export function CompensationView() {
               )}
             </div>
 
-            {input && mode === 'edit' && (
+            {input && (
               <MatrixInput
                 key={input.name ?? 'paste'}
                 initial={input.text}
@@ -886,13 +1005,32 @@ export function CompensationView() {
             )}
             {showControls && (
               <ControlsPanel
-                samples={samples}
                 groupId={group.id}
                 onClose={() => setShowControls(false)}
-                onDone={(id) => {
+                onDone={(id, source) => {
                   pickEntry(group.id, `doc:${id}`)
                   setShowControls(false)
+                  // Next step: choose the groups to compensate with it.
+                  setApplyOpen({ source })
+                  setNotice({
+                    kind: 'ok',
+                    text: 'Matrix computed. Choose the groups to apply it to.',
+                  })
                 }}
+              />
+            )}
+            {applyOpen && entryDoc && (
+              <ApplyGroupsPanel
+                key={entryDoc.id}
+                doc={doc}
+                comp={entryDoc}
+                source={
+                  applyOpen.source ??
+                  (entryDoc.origin === 'controls' ? entryDoc.groupId : undefined)
+                }
+                busy={busy}
+                onClose={() => setApplyOpen(null)}
+                onApply={(ids, names) => void applyToGroups(ids, names)}
               />
             )}
 
@@ -918,8 +1056,9 @@ export function CompensationView() {
                 <div className="fsx-comp-matrix">
                   {entry.kind === 'acq' && (
                     <p className="fsx-faint fsx-comp-help" style={{ marginTop: 0 }}>
-                      The acquisition matrix is shown as recorded; click a cell to plot that pair.
-                      Choose “Edit matrix” to make an editable copy.
+                      {editingAcq
+                        ? 'Editing: your first change makes an editable copy of the acquisition matrix; the data keep using the recorded matrix until you apply the copy.'
+                        : 'The acquisition matrix is shown as recorded; click a cell to plot that pair. Choose “Edit matrix” to change values (the first change makes an editable copy).'}
                     </p>
                   )}
                   <MatrixEditor
@@ -927,7 +1066,7 @@ export function CompensationView() {
                     reference={reference}
                     filter={channels}
                     labels={labels}
-                    readOnly={entry.kind === 'acq'}
+                    readOnly={entry.kind === 'acq' && !editingAcq}
                     applied={overriding}
                     onChange={onEdit}
                   />

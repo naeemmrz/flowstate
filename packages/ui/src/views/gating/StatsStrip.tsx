@@ -74,7 +74,9 @@ export function StatsStrip(p: Props) {
     `${fmtPct(p.count, p.total)} of total`,
     ...rows.map((r) => `${r.param}: median ${num(r.median)} · mean ${num(r.mean)}`),
   ]
-  // One line: what does not fit is cut with an ellipsis; the whole text is in the tooltip.
+  // One line, by priority: the name (cut last), count, % of parent, the medians, % of total, then
+  // the means. Whole items that do not fit drop out (the strip wraps into a hidden second line);
+  // the whole text is always in the tooltip.
   return (
     <div
       className="fs-g-stats"
@@ -92,18 +94,27 @@ export function StatsStrip(p: Props) {
       <span className="fs-g-stat">
         <b className="fs-num">{fmtPct(p.count, p.parentCount)}</b> of parent
       </span>
+      {rows.map((r) => (
+        <span
+          className="fs-g-stat fs-g-stat-param"
+          key={`m-${r.param}`}
+          data-testid="stat-param"
+          aria-busy={!fresh}
+        >
+          {r.param}: median <b className="fs-num">{num(r.median)}</b>
+        </span>
+      ))}
       <span className="fs-g-stat">
         <b className="fs-num">{fmtPct(p.count, p.total)}</b> of total
       </span>
       {rows.map((r) => (
         <span
           className="fs-g-stat fs-g-stat-param"
-          key={r.param}
-          data-testid="stat-param"
+          key={`a-${r.param}`}
+          data-testid="stat-mean"
           aria-busy={!fresh}
         >
-          {r.param}: median <b className="fs-num">{num(r.median)}</b> · mean{' '}
-          <b className="fs-num">{num(r.mean)}</b>
+          {r.param}: mean <b className="fs-num">{num(r.mean)}</b>
         </span>
       ))}
     </div>

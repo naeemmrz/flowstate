@@ -1,4 +1,5 @@
 import { type Command, undo, useWorkspace } from '@flowstate/state'
+import { busyOperation } from '../runtime/steps'
 
 const LABELS: Partial<Record<Command['type'], string>> = {
   renameWorkspace: 'Rename project',
@@ -48,6 +49,12 @@ export function commandLabel(cmd: Command): string {
   return LABELS[cmd.type] ?? 'Last change'
 }
 
+/** Message when undo / redo must wait for a computing analysis action, else null. */
+export function waitMessage(): string | null {
+  const op = busyOperation()
+  return op ? `Wait for “${op}” to finish (or cancel it) before undoing or redoing` : null
+}
+
 /** Samples the next undo would remove (an import being undone). */
 export function samplesRemovedByUndo(): string[] {
   const { doc, history } = useWorkspace.getState()
@@ -63,6 +70,8 @@ export function samplesRemovedByUndo(): string[] {
 export async function undoWithFeedback(
   ask: (msg: string) => boolean | Promise<boolean>,
 ): Promise<string | null> {
+  const wait = waitMessage()
+  if (wait) return wait
   const entry = useWorkspace.getState().history.past.at(-1)
   if (!entry) return 'Nothing to undo'
   const removed = samplesRemovedByUndo()
@@ -73,12 +82,14 @@ export async function undoWithFeedback(
   }
   const ws = useWorkspace.getState()
   // The history moved on while the question was open: nothing is undone behind the user's back.
-  if (ws.history.past.at(-1) !== entry) return null
+  if (ws.history.past.at(-1) !== entry || busyOperation()) return null
   ws.undo()
   return `Undid: ${entry.label ?? commandLabel(entry.command)}`
 }
 
 export function redoWithFeedback(): string {
+  const wait = waitMessage()
+  if (wait) return wait
   const ws = useWorkspace.getState()
   const entry = ws.history.future[0]
   if (!entry) return 'Nothing to redo'

@@ -17,9 +17,16 @@ export interface ImportReport {
   opened: string[]
   /** FlowJo workspaces / Gating-ML files among the files, opened in the workspace import review. */
   workspaces?: string[]
+  /** Imported samples moved into groups by the groups' rules. */
+  regrouped?: { group: string; count: number }[]
   /** Files an import cut short by a reload never added. */
   interrupted?: string[]
 }
 export const importReportAtom = atom<ImportReport | null>(null)
 /** What the inspector shows: the last clicked sample, or the last clicked group. */
 export const wsInspectAtom = atom<'sample' | 'group'>('sample')
+/** Open workspace dialog: move samples to a group, or create / edit a group rule. */
+export type WsDialog =
+  | { kind: 'move'; sampleIds: string[] }
+  | { kind: 'rule'; groupId: string | null }
+export const wsDialogAtom = atom<WsDialog | null>(null)

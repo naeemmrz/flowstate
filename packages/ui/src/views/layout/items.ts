@@ -17,6 +17,8 @@ import {
   type PlotView,
   pageDims,
   type SampleDoc,
+  scopeGroups,
+  scopeSamples,
   sheetSample,
   transformFor,
   type WorkspaceDoc,
@@ -207,7 +209,7 @@ export function samplesWithoutPage(
  * A copy of a page (new ids) pinned to sample `to`. Items bound to the sample the page showed
  * (`from`) are re-bound to `to`; items following the page's sample keep following it. Overlays that
  * compare samples keep their series as they are; only an overlay whose series all show `from` (one
- * sample's populations) moves to `to`. Population ids are the group's gate ids, so they carry over.
+ * sample's populations) moves to `to`. Population ids are the home group's; other groups resolve them by path.
  */
 export function pageForSample(page: LayoutPageDoc, from: string, to: string): LayoutPageDoc {
   const rebind = (s: string | null) => (s === from ? to : s)
@@ -277,18 +279,23 @@ export const gateName = (gates: Record<string, GateDoc> | undefined, id: string 
 export function fitTextItems(
   items: LayoutItem[],
   doc: WorkspaceDoc,
-  layout: Pick<LayoutSheet, 'groupId' | 'name'>,
+  layout: Pick<LayoutSheet, 'groupId' | 'name' | 'scope'>,
 ): LayoutItem[] {
   if (!items.some((i) => i.kind === 'text')) return items
   let longest = ''
-  for (const id of doc.sampleOrder) {
+  for (const id of scopeSamples(doc, layout.groupId, layout.scope)) {
     const s = doc.samples[id]
-    if (s?.groupId === layout.groupId && s.name.length > longest.length) longest = s.name
+    if (s && s.name.length > longest.length) longest = s.name
+  }
+  let group = ''
+  for (const g of scopeGroups(doc, layout.groupId, layout.scope)) {
+    const n = doc.groups[g]?.name ?? ''
+    if (n.length > group.length) group = n
   }
   const expand = (t: string) =>
     t
       .replaceAll('{sample}', longest)
-      .replaceAll('{group}', doc.groups[layout.groupId]?.name ?? '')
+      .replaceAll('{group}', group)
       .replaceAll('{layout}', layout.name)
       .replaceAll('{date}', '0000-00-00')
   let grew = false

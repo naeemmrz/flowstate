@@ -271,6 +271,8 @@ struct SampleInfo {
     keywords: HashMap<String, String>,
     spillover: Option<CompSpec>,
     version: String,
+    /// Reader notes worth showing (NaN/Inf channels, renamed duplicates, keyword disagreements).
+    warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -551,6 +553,7 @@ impl Session {
                 .as_ref()
                 .map(|s| CompSpec::new(s.detectors.clone(), s.values.clone())),
             version: data.version.clone(),
+            warnings: data.warnings.clone(),
         };
         self.samples.insert(
             id,

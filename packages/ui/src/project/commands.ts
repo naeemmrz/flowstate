@@ -4,15 +4,19 @@ import {
   BUNDLE_EXT,
   docsOpenElsewhere,
   exportBundle,
+  exportRawBundle,
   gatesForSample,
   getStored,
-  importBundle,
   newId,
   newWorkspace,
+  pauseAutosave,
   publishRefs,
+  quarantineAutosave,
   readAutosave,
+  readBundle,
   saveAutosave,
   setFcsRefSource,
+  storeBundle,
   sweepFcs,
   toEngineGates,
   useWorkspace,
@@ -37,7 +41,13 @@ import { autosaveRestored } from '../shell/useAutosave'
 import { freeStorage } from '../views/workspace/freeStorage'
 import { runImport } from '../views/workspace/importFlow'
 import { importReportAtom } from '../views/workspace/state'
-import { askUnsaved, heldProjectAtom, recentOpenAtom, savePromptAtom } from './dialogs'
+import {
+  askUnsaved,
+  heldProjectAtom,
+  projectNotesAtom,
+  recentOpenAtom,
+  savePromptAtom,
+} from './dialogs'
 import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
 import {
   baseName,
@@ -113,9 +123,14 @@ export async function newProject() {
   await afterReplace()
 }
 
-/** Open a project (asks which when `src` is omitted), after offering to save the current one. */
+/**
+ * Open a project (asks which when `src` is omitted, after offering to save unsaved changes). The
+ * file is read and checked before anything is replaced: one that cannot be opened is refused and
+ * the open project stays. A given file (drop, recent) is checked before the save question.
+ */
 export async function openProject(src?: OpenSource): Promise<boolean> {
-  if (!(await confirmReplace())) return false
+  // asking which file: offer to save first, as any Open does
+  if (!src && !(await confirmReplace())) return false
   let picked: OpenSource | null = src ?? null
   try {
     picked ??= await chooseOpenSource()
@@ -124,21 +139,43 @@ export async function openProject(src?: OpenSource): Promise<boolean> {
     return false
   }
   if (!picked) return false
+  const name = picked.file.name
+  let bundle: ReturnType<typeof readBundle>
   try {
-    const doc = await importBundle(await readSource(picked))
+    bundle = readBundle(await readSource(picked))
+  } catch (e) {
+    const m = message(e)
+    toast(
+      `Could not open ${name}. ${/[.!?]$/.test(m) ? m : `${m}.`} Your current project is unchanged.`,
+    )
+    return false
+  }
+  if (src && !(await confirmReplace())) return false
+  try {
+    await storeBundle(bundle)
     await flushAutosave()
     await unloadAll()
-    useWorkspace.getState().reset(doc)
+    useWorkspace.getState().reset(bundle.doc)
     startProject(useWorkspace.getState().doc, picked.file)
     clearProjectUi()
     void rememberRecent(picked.file)
-    toast(`Opened ${picked.file.name}`)
+    if (bundle.notes.length > 0) {
+      toast(`Opened ${name}, with repairs`)
+      store.set(projectNotesAtom, { name, notes: bundle.notes })
+    } else toast(`Opened ${name}`)
     void afterReplace()
     return true
   } catch (e) {
-    toast(`Could not open ${picked.file.name}: ${message(e)}`)
+    toast(`Could not open ${name}: ${storageMessage(message(e))}`)
     return false
   }
+}
+
+/** Storage failures in words (the raw text follows in brackets). */
+export function storageMessage(msg: string): string {
+  if (/quota|AbortError|transaction was aborted|UnknownError/i.test(msg))
+    return `The browser has no room left to store this data: free disk space or remove samples (${msg})`
+  return msg
 }
 
 /** Reopen a recent project; a vanished file is flagged in the list. */
@@ -157,7 +194,14 @@ export async function openRecent(file: ProjectFile): Promise<boolean> {
  * an autosave slot. Its stored FCS files are shared; a sweep keeps them while any slot uses them.
  */
 export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<boolean> {
-  const src = await readAutosave(entry.docId).catch(() => undefined)
+  let src: Awaited<ReturnType<typeof readAutosave>>
+  try {
+    src = await readAutosave(entry.docId)
+  } catch (e) {
+    // set aside: Open recent lists it under damaged sessions
+    toast(`That session cannot be opened. ${message(e)} It is listed under damaged sessions.`)
+    return false
+  }
   if (!src) {
     toast('That session is no longer stored')
     return false
@@ -185,6 +229,32 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   return true
 }
 
+/**
+ * After the app failed to show the open project: set it aside as damaged (its slot too), and
+ * start a new project. Autosave resumes for the new one.
+ */
+export async function recoverWithNewProject(reason: string): Promise<void> {
+  const doc = useWorkspace.getState().doc
+  await quarantineAutosave(doc.id, doc, reason).catch(() => undefined)
+  await unloadAll().catch(() => undefined)
+  useWorkspace.getState().reset(newWorkspace())
+  startProject(useWorkspace.getState().doc, null)
+  clearProjectUi()
+  store.set(projectNotesAtom, null)
+  pauseAutosave(false)
+  await afterReplace()
+}
+
+/** Download a document as it is (it may be damaged), with the FCS data it names. */
+export async function downloadRaw(raw: unknown, name: string): Promise<void> {
+  const bytes = await exportRawBundle(raw)
+  downloadBytes(
+    `${safeFileName(name || 'Untitled')} (damaged)${BUNDLE_EXT}`,
+    bytes,
+    'application/zip',
+  )
+}
+
 /** Open a `.flowstate` file given by path (double-click, second launch). */
 export const openPath = (path: string) => openProject({ file: { name: baseName(path), path } })
 
@@ -205,11 +275,17 @@ export async function saveProject(as = false): Promise<boolean> {
       if (chosen === null) return false
       target = chosen
     }
-    const bytes = await exportBundle(doc)
+    // files still importing would be left out: save once the import has finished
+    if (useRuntime.getState().importing > 0) {
+      toast('Saving after import…')
+      await importsDone()
+    }
+    const saved = useWorkspace.getState().doc
+    const bytes = await exportBundle(saved)
     if (target) await writeTarget(target, bytes)
     else downloadBytes(suggested, bytes, 'application/zip')
     const file = target ?? { name: suggested }
-    markSaved(doc, file)
+    markSaved(saved, file)
     store.set(savePromptAtom, false)
     void rememberRecent(file)
     toast(`Saved ${file.name}`)
@@ -218,6 +294,21 @@ export async function saveProject(as = false): Promise<boolean> {
     toast(`Save failed: ${message(e)}`)
     return false
   }
+}
+
+/** Resolves when no import is running. */
+function importsDone(): Promise<void> {
+  return new Promise((resolve) => {
+    const off = useRuntime.subscribe((s) => {
+      if (s.importing > 0) return
+      off()
+      resolve()
+    })
+    if (useRuntime.getState().importing === 0) {
+      off()
+      resolve()
+    }
+  })
 }
 
 /** Data just arrived in a project that has never been saved: ask where to keep it (once). */

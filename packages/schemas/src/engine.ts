@@ -83,6 +83,8 @@ export const SampleInfo = z.object({
   keywords: z.record(z.string(), z.string()),
   spillover: CompSpec.nullable(),
   version: z.string(),
+  /** Reader notes (NaN/Inf channels, renamed duplicates, keyword disagreements). */
+  warnings: z.array(z.string()).optional(),
 })
 export type SampleInfo = z.infer<typeof SampleInfo>
 

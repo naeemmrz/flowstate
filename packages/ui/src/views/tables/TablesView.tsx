@@ -1,7 +1,14 @@
-import { newId, type SampleDoc, type TableColumn, useWorkspace } from '@flowstate/state'
+import {
+  type GateDoc,
+  newId,
+  type SampleDoc,
+  scopeSamples,
+  type TableColumn,
+  useWorkspace,
+} from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { Copy, Download, PanelLeftClose, PanelLeftOpen, Plus, Table2 } from 'lucide-react'
+import { Copy, Download, ListPlus, PanelLeftClose, PanelLeftOpen, Plus, Table2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
 import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
@@ -12,8 +19,10 @@ import {
   leftWidthsAtom,
   selectedGroupAtom,
   selectedSampleAtom,
+  toastAtom,
   viewAtom,
 } from '../../shell/atoms'
+import { ColumnPicker } from './ColumnPicker'
 import {
   buildRows,
   COLUMN_STATS,
@@ -21,8 +30,10 @@ import {
   columnIdentity,
   columnPath,
   columnTitle,
+  compileFormula,
   DECIMALS,
   formatCell,
+  groupViews,
   isMetaColumn,
   isMissingColumn,
   metaColumn,
@@ -30,10 +41,12 @@ import {
   paramLabelsOf,
   pickTableGroup,
   plainFileName,
+  prismGroupKey,
   rankKeywords,
   serializeLong,
   serializePrism,
   serializeTable,
+  shortName,
   sortRows,
   subsampleText,
   templateCountsAndParent,
@@ -64,6 +77,7 @@ export function TablesView() {
     dir: 'asc',
   })
   const [copied, setCopied] = useState(false)
+  const setToast = useSetAtom(toastAtom)
   const setView = useSetAtom(viewAtom)
   /** A table was just created: move focus to it once it is on screen. */
   const focusNew = useRef(false)
@@ -90,30 +104,39 @@ export function TablesView() {
     if (next && next !== selected) setSelected(next)
   }, [selected, doc.id, doc.tables, doc.tableOrder, setSelected])
 
+  // Rows: the samples of every group in the table's scope, group by group.
   const samples = useMemo(
     () =>
       table
-        ? doc.sampleOrder.flatMap((id) =>
-            doc.samples[id]?.groupId === table.groupId ? [doc.samples[id] as SampleDoc] : [],
+        ? scopeSamples(doc, table.groupId, table.scope).flatMap((id) =>
+            doc.samples[id] ? [doc.samples[id] as SampleDoc] : [],
           )
         : [],
-    [doc.sampleOrder, doc.samples, table],
+    [doc, table],
   )
   const sampleIds = useMemo(() => samples.map((s) => s.id), [samples])
-  const stats = useTableStats(table, sampleIds)
+  // Each group sees the columns re-bound to its own gates by population path.
+  const { groups, groupOrder } = doc
+  const views = useMemo(
+    () => (table ? groupViews({ groups, groupOrder }, table) : undefined),
+    [groups, groupOrder, table],
+  )
+  const stats = useTableStats(table, sampleIds, views)
   const gates = group?.gates ?? {}
   const pl = useMemo(() => paramLabelsOf(samples), [samples])
+  const multi = new Set(samples.map((s) => s.groupId)).size > 1
   const rows = useMemo(
     () =>
       table
         ? sortRows(
-            buildRows(table, samples, stats.data, gates, group?.tailored),
+            buildRows(table, samples, stats.data, gates, group?.tailored, views),
             sort.col,
             sort.dir,
           )
         : [],
-    [table, samples, stats.data, gates, group?.tailored, sort],
+    [table, samples, stats.data, gates, group?.tailored, sort, views],
   )
+  const [picking, setPicking] = useState(false)
 
   const wsGroup = useAtomValue(selectedGroupAtom)
   const wsSample = useAtomValue(selectedSampleAtom)
@@ -164,13 +187,25 @@ export function TablesView() {
         table: { ...table, columns: [...table.columns, { ...c, id: newId() }] },
       })
   }
+  const addColumns = (cols: TableColumn[]) => {
+    if (table && cols.length)
+      dispatch({ type: 'updateTable', table: { ...table, columns: [...table.columns, ...cols] } })
+  }
 
   const exportCsv = (format: ExportFormat) => {
     if (!table) return
     const base = table.name.trim() || 'table'
     if (format === 'prism') {
       // One grouped table per statistic (Prism imports one table per file); several are zipped.
-      const parts = serializePrism(table, rows, gates, pl)
+      const by = table.prismGroupBy
+      const parts = serializePrism(
+        table,
+        rows,
+        gates,
+        pl,
+        undefined,
+        by ? prismGroupKey(by, (s) => doc.groups[s.groupId]?.name ?? '') : undefined,
+      )
       const stem = `${plainFileName(base)}_prism`
       if (parts.length === 0) return
       if (parts.length === 1) {
@@ -200,7 +235,23 @@ export function TablesView() {
   }
   const copyTsv = async () => {
     if (!table) return
-    await navigator.clipboard.writeText(serializeTable(table, rows, gates, '\t', pl))
+    const tsv = serializeTable(table, rows, gates, '\t', pl)
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard')
+      await navigator.clipboard.writeText(tsv)
+    } catch {
+      // permission denied or no clipboard API: offer the same text as a file
+      const name = `${safeFileName(table.name || 'table')}.tsv`
+      setToast({
+        id: Date.now(),
+        text: "Couldn't copy: the browser blocked clipboard access.",
+        action: {
+          label: 'Download .tsv',
+          run: () => downloadBytes(name, withBom(tsv), 'text/tab-separated-values;charset=utf-8'),
+        },
+      })
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -329,12 +380,26 @@ export function TablesView() {
             <AddColumnBar
               gates={gates}
               gateOrder={group?.gateOrder ?? []}
-              paramNames={samples[0]?.params.map((p) => p.name) ?? []}
+              paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
               paramLabels={pl}
               keywords={rankKeywords(samples)}
               tags={[...new Set(samples.flatMap((s) => Object.keys(s.tags)))].sort()}
+              columns={table.columns}
               onAdd={addColumn}
+              onMany={() => setPicking(true)}
             />
+            {picking && (
+              <ColumnPicker
+                gates={gates}
+                gateOrder={group?.gateOrder ?? []}
+                paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
+                paramLabels={pl}
+                existing={table.columns}
+                newId={newId}
+                onAdd={addColumns}
+                onClose={() => setPicking(false)}
+              />
+            )}
             <div className="fsx-toolbar">
               {collapsed && (
                 <IconButton icon={PanelLeftOpen} label="Show tables list" onClick={toggleLeft} />
@@ -451,6 +516,26 @@ export function TablesView() {
                       >
                         Sample
                       </th>
+                      {multi && (
+                        <th
+                          onClick={() =>
+                            setSort((s) => ({
+                              col: -2,
+                              dir: s.col === -2 && s.dir === 'asc' ? 'desc' : 'asc',
+                            }))
+                          }
+                          aria-sort={
+                            sort.col === -2
+                              ? sort.dir === 'asc'
+                                ? 'ascending'
+                                : 'descending'
+                              : 'none'
+                          }
+                          title="Sort rows by group"
+                        >
+                          Group{sort.col === -2 ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                        </th>
+                      )}
                       {table.columns.map((c, i) => {
                         const missing = isMissingColumn(c, gates)
                         return (
@@ -505,9 +590,17 @@ export function TablesView() {
                             </sup>
                           )}
                         </td>
+                        {multi && <td data-meta>{r.group}</td>}
                         {table.columns.map((c, i) => {
                           const v = r.cells[i] ?? null
-                          if (isMissingColumn(c, gates))
+                          const absent = r.absent?.[i]
+                          if (absent)
+                            return (
+                              <td key={c.id} data-absent title={absent} aria-label={absent}>
+                                —
+                              </td>
+                            )
+                          if (isMissingColumn(c, gates) && !r.group)
                             return <td key={c.id} data-missing aria-label="missing population" />
                           const mine = r.tailored?.[i] ?? []
                           return (
@@ -545,35 +638,68 @@ export function TablesView() {
   )
 }
 
+const LETTERS = 'ABCD'
+
 function AddColumnBar(props: {
-  gates: Record<string, { name: string }>
+  gates: Record<string, GateDoc>
   gateOrder: string[]
   paramNames: string[]
   paramLabels: ParamLabels
   keywords: ReturnType<typeof rankKeywords>
   tags: string[]
+  columns: TableColumn[]
   onAdd: (c: Omit<TableColumn, 'id'>) => void
+  onMany: () => void
 }) {
   const [pop, setPop] = useState<string>('')
   const [stat, setStat] = useState<TableColumn['stat']>('count')
   const [param, setParam] = useState<string>(props.paramNames[0] ?? '')
+  const [ancestor, setAncestor] = useState<string>('')
+  const [formula, setFormula] = useState('A/B')
+  const [refs, setRefs] = useState<string[]>([])
   const needsParam = COLUMN_STATS.find((s) => s.id === stat)?.needsParam ?? false
-  const popValid = !(stat === 'percent_parent' && pop === '')
+  const popValid = !(
+    (stat === 'percent_parent' || stat === 'percent_grandparent' || stat === 'percent_ancestor') &&
+    pop === ''
+  )
+  // Ancestors of the chosen population (nearest first), for "% of ancestor".
+  const ancestors: string[] = []
+  for (let g = props.gates[pop]?.parent ?? null, k = 0; g && k < 64; k++) {
+    ancestors.push(g)
+    g = props.gates[g]?.parent ?? null
+  }
+  const label = (id: string) => (props.gates[id] ? shortName(props.gates, id) : id)
+  const refCols = props.columns.filter((c) => !isMetaColumn(c))
+  const compiled = compileFormula(formula)
+  const used = compiled?.vars ?? []
+  const refAt = (k: number) => refs[k] ?? refCols[k]?.id ?? ''
+  const formulaOk =
+    !!compiled && used.length > 0 && used.every((k) => k < LETTERS.length && refAt(k) !== '')
+  const isFormula = stat === 'formula'
+  const colName = (id: string) => {
+    const c = props.columns.find((x) => x.id === id)
+    return c ? c.label || columnIdentity(c, props.gates, props.paramLabels) : '?'
+  }
   return (
-    <div className="fsx-toolbar" role="toolbar" aria-label="Add column">
-      <select
-        className="fsx-select"
-        aria-label="Population"
-        value={pop}
-        onChange={(e) => setPop(e.target.value)}
-      >
-        <option value="">All events</option>
-        {props.gateOrder.map((id) => (
-          <option key={id} value={id}>
-            {props.gates[id]?.name ?? id}
-          </option>
-        ))}
-      </select>
+    <div className="fsx-toolbar fsx-tbl-add" role="toolbar" aria-label="Add column">
+      {!isFormula && (
+        <select
+          className="fsx-select"
+          aria-label="Population"
+          value={pop}
+          onChange={(e) => {
+            setPop(e.target.value)
+            setAncestor('')
+          }}
+        >
+          <option value="">All events</option>
+          {props.gateOrder.map((id) => (
+            <option key={id} value={id} title={props.gates[id]?.name}>
+              {label(id)}
+            </option>
+          ))}
+        </select>
+      )}
       <select
         className="fsx-select"
         aria-label="Statistic"
@@ -585,7 +711,23 @@ function AddColumnBar(props: {
             {s.label}
           </option>
         ))}
+        <option value="formula">Ratio / formula of columns…</option>
       </select>
+      {stat === 'percent_ancestor' && (
+        <select
+          className="fsx-select"
+          aria-label="Ancestor"
+          value={ancestor}
+          onChange={(e) => setAncestor(e.target.value)}
+        >
+          <option value="">All events</option>
+          {ancestors.map((id) => (
+            <option key={id} value={id}>
+              {label(id)}
+            </option>
+          ))}
+        </select>
+      )}
       {needsParam && (
         <select
           className="fsx-select"
@@ -600,21 +742,92 @@ function AddColumnBar(props: {
           ))}
         </select>
       )}
+      {isFormula && (
+        <>
+          <input
+            className="fsx-input"
+            aria-label="Formula"
+            style={{ width: 90 }}
+            value={formula}
+            aria-invalid={!compiled}
+            title="Use A, B, C, D for the columns picked next to it, numbers and + - * / ( ), e.g. A/B, A-B, A*100/B"
+            onChange={(e) => setFormula(e.target.value)}
+          />
+          {used
+            .filter((k) => k < LETTERS.length)
+            .map((k) => (
+              <select
+                key={k}
+                className="fsx-select"
+                aria-label={`Column ${LETTERS[k]}`}
+                value={refAt(k)}
+                onChange={(e) =>
+                  setRefs((r) => {
+                    const n = [...r]
+                    n[k] = e.target.value
+                    return n
+                  })
+                }
+              >
+                {refCols.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {LETTERS[k]} = {c.label || columnIdentity(c, props.gates, props.paramLabels)}
+                  </option>
+                ))}
+              </select>
+            ))}
+        </>
+      )}
       <button
         type="button"
         className="fsx-btn fsx-btn-primary"
-        disabled={!popValid || (needsParam && !param)}
-        title={popValid ? undefined : '% of parent needs a gated population'}
-        onClick={() =>
+        disabled={isFormula ? !formulaOk : !popValid || (needsParam && !param)}
+        title={
+          isFormula
+            ? formulaOk
+              ? undefined
+              : 'Type a formula over A, B… and pick the columns'
+            : popValid
+              ? undefined
+              : 'This statistic needs a gated population'
+        }
+        onClick={() => {
+          if (isFormula) {
+            const text = formula.replace(/\s+/g, '').toUpperCase()
+            const name = [...text]
+              .map((ch) => {
+                const k = LETTERS.indexOf(ch)
+                return k >= 0 && used.includes(k) ? `[${colName(refAt(k))}]` : ch
+              })
+              .join('')
+            props.onAdd({
+              population: null,
+              stat: 'formula',
+              param: null,
+              label: name,
+              formula: formula.trim().toUpperCase(),
+              refs: Array.from({ length: Math.max(...used) + 1 }, (_, k) => refAt(k)),
+            })
+            return
+          }
           props.onAdd({
             population: pop || null,
             stat,
             param: needsParam ? param : null,
             label: '',
+            ...(stat === 'percent_ancestor' ? { ancestor: ancestor || null } : {}),
           })
-        }
+        }}
       >
         <Plus size={14} /> Add column
+      </button>
+      <button
+        type="button"
+        className="fsx-btn"
+        onClick={props.onMany}
+        title="Pick several populations, statistics and parameters; adds every combination"
+      >
+        <ListPlus size={14} /> Add several…
       </button>
       <span className="fsx-faint">|</span>
       <KeywordPicker

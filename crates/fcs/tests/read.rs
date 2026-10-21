@@ -638,3 +638,108 @@ fn streamed_decode_can_keep_every_kth_event() {
         assert_eq!(x.data, want);
     }
 }
+
+/// `n_params` float channels named P1..Pn, `events` rows, values `row * 10 + col`.
+fn float_file(par_kw: usize, cols: usize, events: usize) -> Vec<u8> {
+    let mut data = Vec::new();
+    for r in 0..events {
+        for c in 0..cols {
+            data.extend_from_slice(&((r * 10 + c) as f32).to_le_bytes());
+        }
+    }
+    let names: Vec<(String, String)> = (1..=cols)
+        .flat_map(|i| {
+            [
+                (format!("$P{i}N"), format!("P{i}")),
+                (format!("$P{i}B"), "32".into()),
+            ]
+        })
+        .collect();
+    let (par, tot) = (par_kw.to_string(), events.to_string());
+    let mut kws: Vec<(&str, &str)> = vec![
+        ("$PAR", &par),
+        ("$TOT", &tot),
+        ("$DATATYPE", "F"),
+        ("$BYTEORD", "1,2,3,4"),
+    ];
+    kws.extend(names.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    build("FCS3.1", &kws, &data, true)
+}
+
+#[test]
+fn par_disagreeing_with_the_data_segment_is_refused() {
+    let ok = read(&float_file(8, 8, 50)).unwrap();
+    assert_eq!(ok.frame.n_columns(), 8);
+    let err = read(&float_file(6, 8, 50)).unwrap_err();
+    assert!(matches!(err, FcsError::ParamMismatch { n_params: 6, .. }));
+    let msg = err.to_string();
+    assert!(msg.contains("header says 6 parameters"), "{msg}");
+    assert!(msg.contains("that is 8 parameters"), "{msg}");
+}
+
+#[test]
+fn truncated_data_says_how_much_is_present() {
+    let f = float_file(8, 8, 50);
+    let cut = &f[..f.len() - 400];
+    let msg = read(cut).unwrap_err().to_string();
+    assert!(
+        msg.contains("the file is truncated (expected 1,600 bytes of data, found 1,200"),
+        "{msg}"
+    );
+    let msg = read(&f[..58]).unwrap_err().to_string();
+    assert!(msg.contains("truncated"), "{msg}");
+}
+
+#[test]
+fn non_finite_values_are_reported_per_channel() {
+    let mut data = Vec::new();
+    for r in 0..4 {
+        let a = if r == 1 { f32::INFINITY } else { r as f32 };
+        data.extend_from_slice(&a.to_le_bytes());
+        data.extend_from_slice(&f32::NAN.to_le_bytes());
+    }
+    let kws = [
+        ("$PAR", "2"),
+        ("$TOT", "4"),
+        ("$DATATYPE", "F"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$P1N", "CD4"),
+        ("$P1B", "32"),
+        ("$P2N", "CD19"),
+        ("$P2B", "7"),
+    ];
+    let ds = read(&build("FCS3.1", &kws, &data, true)).unwrap();
+    let w = ds.warnings.join("\n");
+    assert!(w.contains("CD4: 1 event has NaN or infinite values"), "{w}");
+    assert!(w.contains("CD19: all values are NaN or infinite"), "{w}");
+    assert!(
+        w.contains("CD19: $P2B=7 disagrees with 32-bit float"),
+        "{w}"
+    );
+}
+
+#[test]
+fn group_separates_thousands() {
+    assert_eq!(flowstate_fcs::group(0), "0");
+    assert_eq!(flowstate_fcs::group(999), "999");
+    assert_eq!(flowstate_fcs::group(1000), "1,000");
+    assert_eq!(flowstate_fcs::group(2_000_000_000), "2,000,000,000");
+}
+
+#[test]
+fn begindata_disagreeing_with_the_header_is_named() {
+    let mut f = float_file(2, 2, 10);
+    // move $BEGINDATA (and the header's data offsets) past the end of the file
+    let s = String::from_utf8_lossy(&f).to_string();
+    let b: usize = s[26..34].trim().parse().unwrap();
+    let off = s.find(&format!("$BEGINDATA/{b}/")).unwrap() + "$BEGINDATA/".len();
+    let shifted = format!("{:0>w$}", b + 3, w = b.to_string().len());
+    f[off..off + shifted.len()].copy_from_slice(shifted.as_bytes());
+    let h = format!("{:>8}", b + 3);
+    f[26..34].copy_from_slice(h.as_bytes());
+    // header now agrees with TEXT: plain truncation
+    assert!(matches!(read(&f), Err(FcsError::DataOutOfRange { .. })));
+    f[26..34].copy_from_slice(format!("{:>8}", b + 200).as_bytes());
+    let msg = read(&f).unwrap_err().to_string();
+    assert!(msg.contains("$BEGINDATA says"), "{msg}");
+}

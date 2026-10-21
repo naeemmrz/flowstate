@@ -35,13 +35,11 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   await page.setViewportSize({ width: 1440, height: 1000 })
   await openCompensation(page)
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
-  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
-  // the override stays off: the preview still shows the matrix being edited
-  await expect(
-    page.getByRole('checkbox', { name: 'Override acquisition matrix' }),
-  ).not.toBeChecked()
+  // nothing is created until a value changes
+  await expect(page.getByLabel('Matrix name')).toHaveCount(0)
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
   const cell = matrix.getByRole('textbox').nth(1)
+  await expect(cell).toBeEnabled()
 
   const single = page.locator('.fsx-pair canvas')
   await expect(single).toHaveAttribute('data-version', /[1-9]/, { timeout: 20_000 })
@@ -57,6 +55,11 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   const before = await pixels(single)
   await cell.fill('60')
   await expect.poll(() => pixels(single), { timeout: 20_000 }).not.toBe(before)
+  // the first change made the editable copy; the override stays off
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
+  await expect(
+    page.getByRole('checkbox', { name: 'Override acquisition matrix' }),
+  ).not.toBeChecked()
   await shoot(page, 'comp-single-after', single)
 
   await page.getByRole('button', { name: 'All plots', exact: true }).click()
@@ -111,6 +114,10 @@ test('edited matrices can be deleted and restored; the acquisition matrix cannot
   await expect(page.getByRole('menuitem', { name: 'Delete matrix' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  await page
+    .getByRole('table', { name: 'Spillover matrix' })
+    .locator('input[data-cell="0-1"]')
+    .fill('1')
   const edited = tree.getByRole('button', { name: /^\d{8}_edited/ })
   await expect(edited).toBeVisible()
   const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
@@ -269,6 +276,7 @@ test('read-only acquisition cells pick the plotted pair; the tree moves with arr
   await expect(page.locator('.fsx-comp-plot h3')).toContainText(`${dets[2]}`)
 
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  await matrix.locator('input[data-cell="0-1"]').fill('3')
   const tree = page.getByRole('list', { name: 'Compensation by group' })
   const acq = tree.getByRole('button', { name: /^Acquisition matrix/ })
   await acq.focus()
@@ -316,3 +324,184 @@ for (const [w, h] of [
     }
   })
 }
+
+const b4 = path.resolve(import.meta.dirname, '../../../demo/beta/b4-power')
+test('a matrix computed from controls is applied to the experiment groups in one step', async ({
+  page,
+}) => {
+  const fs = await import('node:fs')
+  test.skip(!fs.existsSync(path.join(b4, 'comp')), 'b4-power controls not present')
+  test.setTimeout(240_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  const controls = fs.readdirSync(path.join(b4, 'comp')).map((f) => path.join(b4, 'comp', f))
+  const exp = ['Unstim_D1', 'Unstim_D2', 'Stim_D1', 'Stim_D2'].map((n) =>
+    path.join(b4, 'data', `${n}.fcs`),
+  )
+  await page.getByTestId('fcs-input').setInputFiles([...controls, ...exp])
+  await expect(page.getByTestId('import-report')).toContainText(
+    `Imported ${controls.length + 4} files`,
+    { timeout: 120_000 },
+  )
+
+  // two groups from rules on the sample name
+  for (const [re, name] of [
+    ['^Unstim_', 'Unstim'],
+    ['^Stim_', 'Stim'],
+  ]) {
+    await page.getByRole('button', { name: 'Create group from a keyword rule' }).click()
+    const dlg = page.getByTestId('rule-dialog')
+    await dlg.getByLabel('Rule field').selectOption('name')
+    await dlg.getByLabel('Rule test').selectOption('regex')
+    await dlg.getByLabel('Rule value').fill(re as string)
+    await dlg.getByLabel('Group name').fill(name as string)
+    await expect(dlg.getByTestId('rule-preview')).toContainText('2 samples match')
+    await dlg.getByRole('button', { name: 'Create group and move 2 samples' }).click()
+  }
+
+  // compute from the controls left in All samples, then apply to both experiment groups
+  await page.keyboard.press('3')
+  const tree = page.getByRole('list', { name: 'Compensation by group' })
+  await tree.getByRole('button', { name: /^All samples/ }).click()
+  await page.getByRole('button', { name: 'From controls…' }).click()
+  await page.getByRole('button', { name: /^Compute from \d+ controls/ }).click()
+  const panel = page.getByRole('region', { name: 'Apply matrix to groups' })
+  await expect(panel).toBeVisible({ timeout: 60_000 })
+  await expect(panel.getByLabel('Apply to Unstim')).toBeChecked()
+  await expect(panel.getByLabel('Apply to Stim')).toBeChecked()
+  await expect(panel.getByLabel('Apply to All samples')).not.toBeChecked()
+  await shoot(page, 'comp-apply-groups')
+  await panel.getByRole('button', { name: 'Apply to 4 samples in 2 groups' }).click()
+  await expect(panel).toHaveCount(0)
+
+  for (const g of ['Unstim', 'Stim']) {
+    await tree.getByRole('button', { name: new RegExp(`^${g}`) }).click()
+    await expect(page.getByTestId('comp-applied')).toContainText('From controls')
+  }
+  // one named matrix, no edited copies
+  await expect(tree).not.toContainText('_edited')
+  await expect(page.getByTestId('override-usage')).toContainText('Used by 2 of 2 samples')
+
+  // one undo takes both groups back
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Control+z')
+  for (const g of ['Unstim', 'Stim']) {
+    await tree.getByRole('button', { name: new RegExp(`^${g}`) }).click()
+    await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  }
+  // the controls group was marked as controls; it survives a reload with the rules
+  await page.keyboard.press('1')
+  await expect(page.getByRole('option', { name: /^All samples/ })).toContainText('controls')
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await expect(page.getByRole('option', { name: /^All samples/ })).toContainText('controls', {
+    timeout: 30_000,
+  })
+  await page.getByRole('option', { name: /^Stim/ }).click()
+  await expect(page.getByTestId('group-rule')).toContainText('Sample name matches /^Stim_/')
+  expect(errors).toEqual([])
+})
+
+/** Two copies of the example file in one group, so a matrix can be used by some of them. */
+async function twoSamples(page: Page) {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles(compFile)
+  await expect(page.getByRole('row', { name: /^Select test_comp_example/ })).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.getByTestId('fcs-input').setInputFiles(compFile)
+  await page.getByRole('button', { name: 'Keep both' }).click()
+  await expect(page.getByRole('row', { name: /^Select test_comp_example/ })).toHaveCount(2, {
+    timeout: 30_000,
+  })
+}
+
+test('the override is tri-state and says how many samples use the matrix', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await twoSamples(page)
+  await page.keyboard.press('3')
+  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  await page
+    .getByRole('table', { name: 'Spillover matrix' })
+    .locator('input[data-cell="0-1"]')
+    .fill('2')
+  const name = await page.getByLabel('Matrix name').inputValue()
+
+  // one of the two samples uses it (set from the Workspace inspector)
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+  await page
+    .getByRole('row', { name: /^Select test_comp_example/ })
+    .first()
+    .click()
+  await page.getByLabel('Inspector').getByLabel('Compensation', { exact: true }).selectOption({
+    label: name,
+  })
+  await page.keyboard.press('3')
+  await page
+    .getByRole('list', { name: 'Compensation by group' })
+    .getByRole('button', { name: new RegExp(`^${name}`) })
+    .click()
+  const box = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  await expect(page.getByTestId('override-usage')).toContainText('Used by 1 of 2 samples')
+  expect(await box.evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true)
+  await shoot(page, 'comp-override-some')
+  await expect(box).not.toBeChecked()
+
+  // from "some" a click applies it to all
+  await box.click()
+  await expect(page.getByTestId('override-usage')).toContainText('Used by 2 of 2 samples')
+  await expect(box).toBeChecked()
+
+  // from "all" it asks first; cancel keeps it, confirm removes it
+  await box.click()
+  await page.getByTestId('confirm-cancel').click()
+  await expect(box).toBeChecked()
+  await box.click()
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Stop using it' }).click()
+  await expect(page.getByTestId('override-usage')).toContainText('Used by 0 of 2 samples')
+  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  // the matrix is still listed, so it can be applied again
+  await expect(
+    page
+      .getByRole('list', { name: 'Compensation by group' })
+      .getByRole('button', { name: new RegExp(`^${name}`) }),
+  ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('Import adds the matrix at once and the override applies that matrix', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await openCompensation(page)
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Export matrix as CSV' }).click(),
+  ])
+  const fs = await import('node:fs')
+  const csv = fs.readFileSync((await dl.path()) as string, 'utf8')
+  const file = test.info().outputPath('lab matrix.csv')
+  fs.writeFileSync(file, csv)
+
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Import matrix from CSV' }).click(),
+  ])
+  await chooser.setFiles(file)
+  // no staging step: it is listed, opened and named after the file
+  await expect(page.getByLabel('Matrix name')).toHaveValue('lab matrix')
+  await expect(page.getByRole('button', { name: 'Add matrix' })).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('list', { name: 'Compensation by group' })
+      .getByRole('button', { name: /^lab matrix/ }),
+  ).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Override acquisition matrix' }).check()
+  await expect(page.getByTestId('comp-applied')).toContainText('lab matrix')
+  await expect(page.getByRole('table', { name: 'Spillover matrix' })).not.toContainText('_edited')
+  expect(errors).toEqual([])
+})

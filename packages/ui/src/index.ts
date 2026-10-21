@@ -7,6 +7,7 @@ export {
   type ThemeId,
   usePlotTheme,
 } from './design-system/themes'
+export { CrashBoundary } from './project/CrashBoundary'
 export * from './runtime'
 export { AppShell } from './shell/AppShell'
 export * from './shell/atoms'

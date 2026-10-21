@@ -87,7 +87,14 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
  */
 export const WASM_DATA_LIMIT = 1600e6
 const MB = 1e6
-const fmtMB = (n: number) => `${Math.round(n / MB).toLocaleString()} MB`
+const fmtMB = (n: number) =>
+  n < MB && n > 0
+    ? `${Math.max(1, Math.round(n / 1e3)).toLocaleString()} KB`
+    : `${Math.round(n / MB).toLocaleString()} MB`
+/** Largest parameter count the engine reads (a guard against a corrupt $PAR). */
+const MAX_PARAMS = 4096
+/** A header whose parameter count is believable (the event count is checked by the reader). */
+const plausible = (s: { tot: number; par: number }) => s.par <= MAX_PARAMS
 const sampleBytes = (s: { nEvents: number; params: unknown[] }) => s.nEvents * s.params.length * 4
 
 /** A number from localStorage (hidden override for tests and small machines), else `dflt`. */
@@ -513,7 +520,7 @@ interface BatchPlan {
 }
 
 const dims = (s: { tot: number; par: number }) =>
-  `${s.tot.toLocaleString()} event${s.tot === 1 ? '' : 's'} × ${s.par} parameter${s.par === 1 ? '' : 's'}`
+  `${s.tot.toLocaleString()} event${s.tot === 1 ? '' : 's'} × ${s.par.toLocaleString()} parameter${s.par === 1 ? '' : 's'}`
 
 /**
  * One decision per import, before anything loads: files already in the project (skip / replace /
@@ -534,7 +541,8 @@ async function planBatch(engine: Engine, list: File[]): Promise<BatchPlan> {
       plan.heads.set(i, head)
       if (ZIP.every((b, k) => head[k] === b)) continue
       const size = await readFcsSize(file, head)
-      if (size) plan.sizes.set(i, size)
+      // a corrupt header is reported when its turn comes, not planned for
+      if (size && plausible(size)) plan.sizes.set(i, size)
     } catch {
       // unreadable: reported when its turn comes
     }
@@ -570,12 +578,9 @@ async function planBatch(engine: Engine, list: File[]): Promise<BatchPlan> {
   // nothing to choose (not even a subsample fits): those files are refused when their turn comes
   if (check && (check.canLoadAll || check.every !== null || check.fitFirst > 0)) {
     const choice: MemoryChoice = memoryPrompt ? await memoryPrompt(check) : 'load'
-    todo.forEach(([i, sz], k) => {
+    todo.forEach(([i], k) => {
       if (choice === 'skip')
-        plan.skip.set(
-          i,
-          `Not imported: skipped at your choice (${dims(sz)} would not fit in the browser engine's memory)`,
-        )
+        plan.skip.set(i, 'Not imported: skipped at your choice (import cancelled)')
       else if (choice === 'first' && k >= check.fitFirst)
         plan.skip.set(
           i,
@@ -616,15 +621,26 @@ async function importOne(
       return
     }
     const size = plan.sizes.get(i) ?? (await readFcsSize(file, head))
-    if (!size) throw new Error('Not an FCS file')
+    // a header the quick look cannot read: the engine's reader names what is wrong
+    if (!size && !String.fromCharCode(...head.subarray(0, 3)).startsWith('FCS'))
+      throw new Error(
+        file.size === 0 ? 'The file is empty' : 'Not an FCS file (it does not start with “FCS”)',
+      )
+    if (size && size.par > MAX_PARAMS)
+      throw new Error(
+        `Corrupt header: $PAR=${size.par.toLocaleString()} is not a plausible parameter count; the file is damaged`,
+      )
     const every = plan.every.get(i) ?? 1
-    const problem = capacityProblem(
-      engine,
-      Math.ceil(size.tot / every) * size.par * 4,
-      // the sample being replaced is unloaded first
-      target,
-    )
-    if (problem) throw new Error(`${fmtMB(file.size)} (${dims(size)}); ${problem}`)
+    const problem =
+      size && plausible(size)
+        ? capacityProblem(
+            engine,
+            Math.ceil(size.tot / every) * size.par * 4,
+            // the sample being replaced is unloaded first
+            target,
+          )
+        : null
+    if (size && problem) throw new Error(`${fmtMB(file.size)} (${dims(size)}); ${problem}`)
     const info = await serial(() =>
       engine.loadFcsFrom
         ? engine.loadFcsFrom(file.name, fileSource(file), { every })
@@ -633,6 +649,8 @@ async function importOne(
     eid = info.id
     pendingFcsKeys.add(id)
     await saveFcs(id, file)
+    for (const w of info.warnings ?? [])
+      if (shownReaderNote(w)) warnings.push({ name: file.name, message: w })
     const names = new Set(info.params.map((p) => p.name))
     const unknown = info.spillover?.detectors.find((d) => !names.has(d))
     const spillover = unknown === undefined ? info.spillover : null
@@ -721,13 +739,18 @@ async function importOne(
   }
 }
 
-/** Storage and engine failures in words. */
-function importMessage(name: string, msg: string): string {
-  if (/QuotaExceeded|quota/i.test(msg))
-    return `Not enough browser storage for ${name}; remove samples or free disk space`
-  if (/AbortError|UnknownError/.test(msg))
-    return `The browser could not store ${name} (${msg}); free disk space and try again`
-  return friendly(msg, 'The spillover matrix')
+/** Reader notes worth a user's attention (not routine keyword quirks of instruments). */
+const shownReaderNote = (w: string) =>
+  !/^subsampled|time channel ignored|^DATA start differs|ignored \(float data|on float data ignored/.test(
+    w,
+  )
+
+/** Storage and engine failures in words (the browser's own text follows in brackets). */
+export function importMessage(name: string, msg: string): string {
+  if (/QuotaExceeded|quota|AbortError|transaction was aborted|UnknownError/i.test(msg))
+    return `The browser has no room left to store ${name}: free disk space or remove samples, then import it again. (Browser error: ${msg})`
+  const m = friendly(msg, 'The spillover matrix')
+  return m.charAt(0).toUpperCase() + m.slice(1)
 }
 
 /** Make sure a document sample exists in the engine (after a reload its bytes come from the project store). */

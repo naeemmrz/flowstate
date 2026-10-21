@@ -27,8 +27,11 @@ describe('migrate', () => {
     expect(l?.pages).toEqual([{ id: 'l1-p1', items: [item] }])
     expect(l && 'items' in l).toBe(false)
   })
-  it('unknown documents start fresh', () => {
-    expect(migrate({ schemaVersion: 1 }).layoutOrder).toEqual([])
+  it('refuses documents it cannot read instead of starting fresh', () => {
+    expect(() => migrate({ schemaVersion: 1 })).toThrow(/schema 1/)
+    expect(() => migrate({ schemaVersion: 3 })).toThrow(/newer FlowState \(schema 3\)/)
+    expect(() => migrate({ id: 'x' })).toThrow(/no schema version/)
+    expect(() => migrate(null)).toThrow(/damaged/)
   })
 })
 

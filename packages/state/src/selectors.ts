@@ -70,7 +70,8 @@ export function populationPath(gates: Record<string, GateDoc>, id: string | null
   const seen = new Set<string>()
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id)
-    parts.unshift(cur.name)
+    // a "/" inside an (older) name would read as another level (see `pathPart`)
+    parts.unshift(cur.name.replaceAll('/', '∕'))
     cur = cur.parent ? gates[cur.parent] : undefined
   }
   return `/${parts.join('/')}`

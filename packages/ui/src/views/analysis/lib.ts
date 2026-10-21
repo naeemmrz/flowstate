@@ -1,7 +1,7 @@
 import type { AnalysisKind, AnalysisResult } from '@flowstate/engine'
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
-import type { GateDoc, GroupDoc, StepDoc } from '@flowstate/state'
-import { populationPath } from '@flowstate/state'
+import type { GateDoc, GroupDoc, StepDoc, WorkspaceDoc } from '@flowstate/state'
+import { findByPath, gatePath, pathText, populationPath } from '@flowstate/state'
 import type { AnalysisSpec } from '../../runtime/steps'
 
 /* ------------------------------------------------------------------ analysis kinds */
@@ -588,17 +588,26 @@ export function engineMessage(message: string): string {
 
 /**
  * Problems that block Run. `ctx.n` (events to fit) enables the size-dependent option limits;
- * `ctx.takenNames` are names of existing runs and parameters the run's columns would collide with.
+ * `ctx.runNames` are names of existing runs; `ctx.takenNames` names of existing runs and parameters
+ * the run's columns would collide with.
  */
 export function validateForm(
   f: FormState,
-  ctx: { n?: number; takenNames?: Iterable<string>; paramNames?: Iterable<string> } = {},
+  ctx: {
+    n?: number
+    takenNames?: Iterable<string>
+    paramNames?: Iterable<string>
+    runNames?: Iterable<string>
+  } = {},
 ): string[] {
   const errors: string[] = []
   if (f.inputs.length === 0) errors.push('Choose at least one sample.')
   if (f.params.length === 0) errors.push('Choose at least one parameter.')
   if (f.kind !== 'pca' && f.params.length < 2) errors.push('Choose at least two parameters.')
   if (!f.name.trim()) errors.push('Give the run a name.')
+  // a run's name is also the name of its cluster column: name the run clash first
+  else if (ctx.runNames && new Set(ctx.runNames).has(f.name.trim()))
+    errors.push(`The name “${f.name.trim()}” is already used by a run; choose another.`)
   else if (ctx.paramNames && new Set(ctx.paramNames).has(f.name.trim()))
     errors.push(
       `"${f.name.trim()}" is the name of a parameter of these samples; the run's results need a different name.`,
@@ -726,6 +735,63 @@ export function populationOptions(group: GroupDoc | undefined): PopulationOption
     if (g) out.push({ id, label: populationPath(group.gates, id) })
   }
   return out
+}
+
+type SampleGroups = Pick<WorkspaceDoc, 'groups' | 'groupOrder' | 'samples' | 'sampleOrder'>
+
+/**
+ * Samples a new run starts with: the current group's, unless it is a group of compensation
+ * controls or empty; then the first group that is neither, else every sample outside control groups.
+ */
+export function defaultRunSamples(doc: SampleGroups, groupId: string | null | undefined): string[] {
+  const of = (g: string) => doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
+  const usable = (g: string | null | undefined): g is string =>
+    !!g && !!doc.groups[g] && !doc.groups[g]?.controls && of(g).length > 0
+  if (usable(groupId)) return of(groupId)
+  const first = doc.groupOrder.find(usable)
+  if (first) return of(first)
+  return doc.sampleOrder.filter((id) => !doc.groups[doc.samples[id]?.groupId ?? '']?.controls)
+}
+
+export interface SharedPopulation {
+  /** `JSON.stringify(path)`; '' for all events. */
+  key: string
+  path: string[]
+  label: string
+  /** Names of the samples' groups without a population at this path. */
+  missing: string[]
+}
+
+/** Populations of the given samples' groups, matched by name path across the groups. */
+export function sharedPopulations(doc: SampleGroups, sampleIds: string[]): SharedPopulation[] {
+  const groups = [...new Set(sampleIds.map((id) => doc.samples[id]?.groupId ?? ''))].flatMap((g) =>
+    doc.groups[g] ? [doc.groups[g] as GroupDoc] : [],
+  )
+  const out: SharedPopulation[] = [{ key: '', path: [], label: 'All events', missing: [] }]
+  const seen = new Set([''])
+  for (const g of groups)
+    for (const id of g.gateOrder) {
+      const path = gatePath(g.gates, id)
+      const key = JSON.stringify(path)
+      if (!path.length || seen.has(key)) continue
+      seen.add(key)
+      const missing = groups
+        .filter((o) => !findByPath(o.gates, path, o.gateOrder))
+        .map((o) => o.name)
+      out.push({ key, path, label: pathText(path), missing })
+    }
+  return out
+}
+
+/** The gate at `path` in a sample's group: null for all events, undefined when it has none. */
+export function populationAt(
+  doc: Pick<WorkspaceDoc, 'groups' | 'samples'>,
+  sampleId: string,
+  path: readonly string[],
+): string | null | undefined {
+  if (!path.length) return null
+  const g = doc.groups[doc.samples[sampleId]?.groupId ?? '']
+  return (g && findByPath(g.gates, path, g.gateOrder)) ?? undefined
 }
 
 /* ------------------------------------------------------------------ colours */

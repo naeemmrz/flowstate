@@ -3,6 +3,7 @@ import { getDefaultStore } from 'jotai'
 import { importFiles, useRuntime } from '../../runtime'
 import { viewAtom } from '../../shell/atoms'
 import type { DroppedGroup } from './dnd'
+import { ruleMoves } from './groupRules'
 import { findDuplicates, isFcsName, isWorkspaceName } from './samples'
 import type { ImportReport } from './state'
 import { openWorkspaceFile } from './WspImport'
@@ -68,6 +69,7 @@ export async function runImport(
   const { added, failed, warnings, opened } = result
   for (const name of routed.extra)
     failed.push({ name, message: 'one workspace file at a time: import it on its own' })
+  const regrouped = applyRules(added)
   const doc = useWorkspace.getState().doc
   const dups = findDuplicates(
     doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : [])),
@@ -81,7 +83,23 @@ export async function runImport(
     warnings,
     opened,
     workspaces: routed.workspaces,
+    ...(regrouped.length ? { regrouped } : {}),
   }
+}
+
+/** Move newly imported samples into the groups whose rules they match (one undo step). */
+function applyRules(ids: string[]): { group: string; count: number }[] {
+  const ws = useWorkspace.getState()
+  const moves = ruleMoves(ws.doc, ids)
+  const key = `rules:${Date.now()}`
+  const out: { group: string; count: number }[] = []
+  for (const [groupId, sampleIds] of moves) {
+    ws.dispatch({ type: 'moveSamples', sampleIds, groupId }, key, {
+      label: 'Sort imported samples by group rules',
+    })
+    out.push({ group: ws.doc.groups[groupId]?.name ?? groupId, count: sampleIds.length })
+  }
+  return out
 }
 
 /** Id of the group called `name`, creating it when the workspace has none by that name. */
@@ -115,6 +133,7 @@ export async function runGroupedImport(
     report.duplicates.push(...r.duplicates)
     report.warnings.push(...r.warnings)
     report.opened.push(...r.opened)
+    if (r.regrouped) report.regrouped = [...(report.regrouped ?? []), ...r.regrouped]
   }
   let groupId: string | null = null
   for (const g of dropped.groups) {
@@ -145,6 +164,7 @@ export function mergeReports(
     warnings: [...prev.warnings, ...next.warnings],
     opened: [...prev.opened, ...next.opened],
     workspaces: [...(prev.workspaces ?? []), ...(next.workspaces ?? [])],
+    regrouped: [...(prev.regrouped ?? []), ...(next.regrouped ?? [])],
   }
 }
 

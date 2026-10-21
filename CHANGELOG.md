@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.2
+
+Correctness
+- Gates open to infinity only at the axis's true limit (or when released beyond it), never at the edge of a zoomed or fitted view; open sides are drawn dashed with an arrow and a hint while dragging. Polygons can be open-ended too.
+- Gate coordinate fields show the plain number when editing, parse safely and refuse values outside the axis or a minimum above the maximum.
+- Child plots are fitted only on linear axes (including negatives for embeddings) and over all samples of the group, so samples stay comparable.
+- Undo is paused while an analysis is computing; deleting a gate with children asks first; destructive confirmations default to Cancel.
+
+Comparing groups
+- Tables, layouts and overlays find populations by their path in each sample's group, so Unstim and Stim can be compared in one table, Prism file, overlay or figure. Tables and layouts can cover several or all groups; changing a table's group keeps its columns.
+- Tables: add many columns at once, table templates, % of grandparent, % of any ancestor, ratio and formula columns, unique short names for same-named gates, Prism export grouped by condition.
+- Layout opens on the sample being gated; the gating strategy dialog has a sample picker; overlays take up to 24 series.
+
+Compensation and workspace
+- "Apply to groups…" for a matrix computed from controls, in one step without extra copies; Override shows how many samples use the matrix; Import adds the matrix at once.
+- Groups from keyword rules (also applied to later imports), "Move to group…" from menus and the M key, and groups marked as compensation controls (left out of analyses and all-sample exports).
+
+Analysis
+- Analysis results are saved in the project file: reopening shows them at once and cluster gates have their counts immediately.
+- Cluster gates are created under the run's population in every group it covered; the run form defaults to the current group, has a population for all samples and "same samples as last run".
+
+Robustness
+- Project files are checked when opened: damage is repaired and reported or the file is refused, and the current project is never lost. Damaged autosaves are set aside, and a recovery screen replaces a blank page.
+- Projects from a newer FlowState are refused with a clear message.
+- Analyses work offline once the app has loaded, or fail at once with a clear message.
+- FCS files whose header does not match their data are refused; truncated files, NaN/Inf values and odd headers get clear messages.
+- Narrow windows and browser zoom: side panels collapse to overlays so gating works at 800x600.
+
 ## 0.6.1
 
 Safety

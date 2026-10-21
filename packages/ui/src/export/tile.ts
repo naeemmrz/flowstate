@@ -390,6 +390,42 @@ export function gateLabelSvg(l: PlacedLabel): string {
   )
 }
 
+/** Gate outlines are clipped this far (points) outside the plotting box. */
+export const CLIP_MARGIN = 2000
+
+/** A closed polygon clipped to an axis-aligned rectangle (Sutherland-Hodgman). */
+export function clipPolygon(
+  pts: [number, number][],
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): [number, number][] {
+  const edges: [
+    (p: [number, number]) => boolean,
+    (a: [number, number], b: [number, number]) => [number, number],
+  ][] = [
+    [(p) => p[0] >= x0, (a, b) => [x0, a[1] + ((b[1] - a[1]) * (x0 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[0] <= x1, (a, b) => [x1, a[1] + ((b[1] - a[1]) * (x1 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[1] >= y0, (a, b) => [a[0] + ((b[0] - a[0]) * (y0 - a[1])) / (b[1] - a[1]), y0]],
+    [(p) => p[1] <= y1, (a, b) => [a[0] + ((b[0] - a[0]) * (y1 - a[1])) / (b[1] - a[1]), y1]],
+  ]
+  let out = pts.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
+  for (const [inside, cut] of edges) {
+    const src = out
+    out = []
+    for (let i = 0; i < src.length; i++) {
+      const a = src[i] as [number, number]
+      const b = src[(i + 1) % src.length] as [number, number]
+      if (inside(a)) {
+        out.push(a)
+        if (!inside(b)) out.push(cut(a, b))
+      } else if (inside(b)) out.push(cut(a, b))
+    }
+  }
+  return out
+}
+
 /** Gate outlines and labels for gates drawn on exactly this plot's axes. */
 export function gatesSvg(
   m: Mapper,
@@ -422,21 +458,36 @@ export function gatesSvg(
       }
     } else if (s.kind === 'rect') {
       const r = resolveRect(s, m)
-      const x0 = m.px(r.x0)
-      const x1 = m.px(r.x1)
-      const y0 = m.py(r.y1)
-      const y1 = m.py(r.y0)
+      const { x, y, w, h } = m.box
+      const cx = (v: number) => Math.min(x + w + CLIP_MARGIN, Math.max(x - CLIP_MARGIN, v))
+      const cy = (v: number) => Math.min(y + h + CLIP_MARGIN, Math.max(y - CLIP_MARGIN, v))
+      const x0 = cx(m.px(r.x0))
+      const x1 = cx(m.px(r.x1))
+      const y0 = cy(m.py(r.y1))
+      const y1 = cy(m.py(r.y0))
       out.push(
         `<rect x="${n2(Math.min(x0, x1))}" y="${n2(Math.min(y0, y1))}" width="${n2(Math.abs(x1 - x0))}" height="${n2(Math.abs(y1 - y0))}" ${stroke}/>`,
       )
     } else if (s.kind === 'range') {
-      const a = m.px(s.x[0] ?? m.xr[0])
-      const b = m.px(s.x[1] ?? m.xr[1])
-      const { y, h } = m.box
+      const { x, w, y, h } = m.box
+      const cx = (v: number) => Math.min(x + w + CLIP_MARGIN, Math.max(x - CLIP_MARGIN, v))
+      const a = cx(m.px(s.x[0] ?? m.xr[0]))
+      const b = cx(m.px(s.x[1] ?? m.xr[1]))
       out.push(`<path d="M${n2(a)} ${n2(y + h)}V${n2(y + 4)}H${n2(b)}V${n2(y + h)}" ${stroke}/>`)
     } else if (s.kind === 'polygon' || s.kind === 'ellipse') {
-      const pts = (s.kind === 'polygon' ? s.points : ellipsePolygon(s, 64)).map((p) => m.toPx(p))
-      out.push(`<path d="M${pts.map((p) => `${n2(p[0])} ${n2(p[1])}`).join('L')}Z" ${stroke}/>`)
+      const raw = (s.kind === 'polygon' ? s.points : ellipsePolygon(s, 64)).map((p) => m.toPx(p))
+      // Open gates reach far outside the plot: clipped to the box plus a margin, so files hold
+      // small coordinates while the part inside the frame is drawn exactly.
+      const { x, y, w, h } = m.box
+      const pts = clipPolygon(
+        raw,
+        x - CLIP_MARGIN,
+        y - CLIP_MARGIN,
+        x + w + CLIP_MARGIN,
+        y + h + CLIP_MARGIN,
+      )
+      if (pts.length >= 2)
+        out.push(`<path d="M${pts.map((p) => `${n2(p[0])} ${n2(p[1])}`).join('L')}Z" ${stroke}/>`)
     }
   }
   out.push('</g>')
@@ -636,14 +687,29 @@ export interface OverlayTileSpec {
   histNorm?: HistNorm
 }
 
-/** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
-/** Width reserved right of the plot for an outside legend. */
-export function legendReserve(p: Pick<OverlayTileSpec, 'w' | 'style' | 'series'>): number {
+/** Legend geometry: rows per column (it wraps into more columns when the box is short), column width. */
+function legendGrid(
+  p: Pick<OverlayTileSpec, 'w' | 'style' | 'series'>,
+  boxH: number,
+): { perCol: number; cols: number; colW: number; lead: number } {
   const fs = p.style.tickFont
+  const lead = fs * 1.35
+  const perCol = Math.max(1, Math.floor((boxH - 6) / lead))
+  const cols = Math.max(1, Math.ceil(p.series.length / perCol))
   const longest = Math.max(0, ...p.series.map((s) => s.label.length))
-  return Math.min(p.w * 0.45, longest * fs * 0.52 + 30)
+  const colW = Math.min((p.w * 0.45) / cols, longest * fs * 0.52 + 26)
+  return { perCol, cols, colW, lead }
 }
 
+/** Width reserved right of the plot for an outside legend. */
+export function legendReserve(
+  p: Pick<OverlayTileSpec, 'w' | 'h' | 'style' | 'series' | 'title'>,
+): number {
+  const g = legendGrid(p, plotBoxOf(p.w, p.h, p.style, !!p.title).h)
+  return Math.min(p.w * 0.45, g.cols * g.colW + 4)
+}
+
+/** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
 export function overlayTileSvg(p: OverlayTileSpec): string {
   const outside = p.legend === 'outside' && p.series.length >= 2
   const reserve = outside ? legendReserve(p) : 0
@@ -667,10 +733,13 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   out.push(axesSvg(m, p.x, yAxis, p.style))
   if (p.series.length >= 2) {
     const fs = p.style.tickFont
-    let y = box.y + 6 + fs
-    // Inside: right-aligned in the box. Outside: left-aligned just right of the box, top aligned.
-    const x = outside ? box.x + box.w + 8 : box.x + box.w - 6
-    for (const s of p.series) {
+    // Many series wrap into further columns instead of running off the box.
+    const g = legendGrid(p, box.h)
+    for (const [i, s] of p.series.entries()) {
+      const col = Math.floor(i / g.perCol)
+      const y = box.y + 6 + fs + (i % g.perCol) * g.lead
+      // Inside: right-aligned in the box, columns leftwards. Outside: right of the box, rightwards.
+      const x = outside ? box.x + box.w + 8 + col * g.colW : box.x + box.w - 6 - col * g.colW
       out.push(
         outside
           ? `<line x1="${n2(x)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x + 12)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`
@@ -679,7 +748,6 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
           ? text(x + 16, y, s.label, fs, { anchor: 'start' })
           : text(x - 20, y, s.label, fs, { anchor: 'end' }),
       )
-      y += fs * 1.35
     }
   }
   out.push('</g>')

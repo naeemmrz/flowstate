@@ -59,8 +59,8 @@ const isAcqDoc = (c: CompDoc | undefined): boolean => c?.origin === 'acquisition
 
 /**
  * The matrices of a group, acquisition first: one entry per unique acquisition matrix, then the
- * group's edited/imported matrices, then shared matrices (no group) and any other matrix a sample of
- * the group uses.
+ * group's edited/imported matrices, then shared matrices (no group, or computed from controls) and
+ * any other matrix a sample of the group uses.
  */
 export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
   const samples = groupSamples(doc, groupId)
@@ -85,7 +85,14 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
   const docs = doc.compensationOrder
     .map((id) => doc.compensations[id])
     .filter((c): c is CompDoc => !!c && !isAcqDoc(c))
-    .filter((c) => c.groupId === groupId || c.groupId === undefined || usedIds.has(c.id))
+    .filter(
+      (c) =>
+        c.groupId === groupId ||
+        c.groupId === undefined ||
+        // Computed from controls: made to be applied to the other groups.
+        c.origin === 'controls' ||
+        usedIds.has(c.id),
+    )
   const own = docs.map<GroupEntry>((c) => {
     const users = samples.filter((s) => s.compensationId === c.id).map((s) => s.id)
     return {
@@ -207,3 +214,17 @@ export function visibleDetectors(detectors: string[], f: ChannelFilter): number[
 }
 
 export { canApply }
+
+/** How many of a group's samples use a matrix: none, some, or all that can (have its detectors). */
+export function matrixUse(
+  samples: SampleDoc[],
+  comp: { id: string; spec: CompSpec },
+): { using: number; eligible: number; state: 'none' | 'some' | 'all' } {
+  const eligible = samples.filter((s) => canApply(comp.spec, s.params)).length
+  const using = samples.filter((s) => s.compensationId === comp.id).length
+  return {
+    using,
+    eligible,
+    state: using === 0 ? 'none' : using >= eligible ? 'all' : 'some',
+  }
+}

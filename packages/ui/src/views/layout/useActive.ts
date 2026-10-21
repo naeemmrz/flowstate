@@ -3,6 +3,7 @@ import {
   type LayoutSheet,
   layoutSheet,
   type SampleDoc,
+  scopeSamples,
   useWorkspace,
 } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
@@ -36,10 +37,14 @@ export function useActive(): Active {
   const pageId = useAtomValue(activePageAtom)
   const iterAtom = useAtomValue(iterSampleAtom)
   const selSample = useAtomValue(selectedSampleAtom)
-  const full = useMemo(
-    () => (activeId && doc.layouts[activeId]) || doc.layouts[doc.layoutOrder[0] ?? ''] || null,
-    [activeId, doc.layouts, doc.layoutOrder],
-  )
+  // With no layout chosen yet, the first one covering the sample selected in Gating.
+  const full = useMemo(() => {
+    if (activeId && doc.layouts[activeId]) return doc.layouts[activeId]
+    const all = doc.layoutOrder.flatMap((id) => (doc.layouts[id] ? [doc.layouts[id]] : []))
+    const covers = (l: LayoutDoc) =>
+      !!selSample && scopeSamples(doc, l.groupId, l.scope).includes(selSample)
+    return all.find(covers) ?? all[0] ?? null
+  }, [activeId, doc, selSample])
   const layout = useMemo(() => (full ? layoutSheet(full, pageId) : null), [full, pageId])
   const pageIndex =
     full && layout
@@ -48,9 +53,10 @@ export function useActive(): Active {
           full.pages.findIndex((p) => p.id === layout.pageId),
         )
       : 0
+  // Every sample of the groups the layout covers, group by group.
   const sampleIds = useMemo(
-    () => (full ? doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === full.groupId) : []),
-    [full, doc.sampleOrder, doc.samples],
+    () => (full ? scopeSamples(doc, full.groupId, full.scope) : []),
+    [full, doc],
   )
   const pinned = layout?.sample && doc.samples[layout.sample] ? layout.sample : null
   const repeat =

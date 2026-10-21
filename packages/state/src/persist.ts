@@ -1,12 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { type IDBPDatabase, openDB } from 'idb'
-import {
-  DEFAULT_LAYOUT_STYLE,
-  type LayoutDoc,
-  type LayoutItem,
-  newWorkspace,
-  type WorkspaceDoc,
-} from './document'
+import type { WorkspaceDoc } from './document'
+import { migratePaths } from './popref'
+import { type CheckedDoc, checkDoc, ProjectError } from './validate'
 
 const DB = 'flowstate'
 let dbp: Promise<IDBPDatabase> | null = null
@@ -432,6 +428,7 @@ export function autosaveOverflow(
  * tab has open is never written from here; returns false then.
  */
 export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promise<boolean> {
+  if (autosavePaused) return false
   const elsewhere = await docsOpenElsewhere()
   if (elsewhere.has(doc.id)) return false
   setTabDoc(doc.id)
@@ -502,6 +499,7 @@ const dropStash = (k: string) => {
  * project has its own copy, so two tabs closing together don't overwrite each other's.
  */
 export function stashPendingAutosave(doc: WorkspaceDoc): void {
+  if (autosavePaused) return
   try {
     globalThis.localStorage?.setItem(pendingKey(doc.id), JSON.stringify({ docId: doc.id, doc }))
   } catch {
@@ -522,14 +520,16 @@ export function clearPendingAutosave(docId: string): void {
 async function restorePendingAutosave(): Promise<void> {
   const elsewhere = await docsOpenElsewhere()
   for (const [k, raw] of pendingStashes()) {
+    let doc: unknown
     try {
-      const { doc } = JSON.parse(raw) as { docId: string; doc: unknown }
+      doc = (JSON.parse(raw) as { doc?: unknown }).doc
       const restored = migrate(doc)
       // that tab is alive and saves its own project
       if (elsewhere.has(restored.id)) continue
       await writeSlot(restored, undefined, elsewhere)
-    } catch {
-      // unreadable: dropped below
+    } catch (e) {
+      // a copy that fails the checks is kept aside; unparseable text is dropped
+      if (e instanceof ProjectError) await putDamaged(doc, e.message).catch(() => undefined)
     }
     dropStash(k)
   }
@@ -540,7 +540,15 @@ async function migrateLegacyAutosave(): Promise<void> {
   const d = await db()
   const legacy = await d.get('project', LEGACY)
   if (!legacy) return
-  const doc = migrate(legacy)
+  let doc: WorkspaceDoc
+  try {
+    doc = migrate(legacy)
+  } catch (e) {
+    await putDamaged(legacy, e instanceof Error ? e.message : String(e))
+    await d.delete('project', LEGACY)
+    await d.delete('project', LEGACY_FILE)
+    return
+  }
   const file = await d.get('project', LEGACY_FILE)
   if (file) await d.put('project', file, autosaveFileKey(doc.id))
   await saveAutosave(doc)
@@ -565,10 +573,10 @@ export async function loadAutosave(): Promise<AutosaveRestore | undefined> {
   await restorePendingAutosave()
   const index: AutosaveEntry[] = (await d.get('project', INDEX)) ?? []
   if (mine) {
-    const doc = await d.get('project', slotKey(mine))
-    if (doc) {
-      if (ownClaimed) return { doc: migrate(doc), own: true }
-      const m = migrate(doc)
+    const raw = await d.get('project', slotKey(mine))
+    const m = raw && (await checkSlot(mine, raw))
+    if (m) {
+      if (ownClaimed) return { doc: m, own: true }
       const entry = index.find((e) => e.docId === mine) ?? {
         docId: mine,
         name: m.name,
@@ -577,18 +585,42 @@ export async function loadAutosave(): Promise<AutosaveRestore | undefined> {
       }
       return { held: entry }
     }
+    // this tab's project failed its checks: it is quarantined, the tab starts empty
+    if (raw) return undefined
   }
-  const newest = index.filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)[0]
-  const doc = newest && (await d.get('project', slotKey(newest.docId)))
-  if (!newest || !doc) return undefined
-  if (!(await claimDoc(newest.docId))) return { held: newest }
-  return { doc: migrate(doc), own: false }
+  const newest = index.filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)
+  for (const e of newest) {
+    const raw = await d.get('project', slotKey(e.docId))
+    if (!raw) return undefined
+    if (await docsOpenElsewhere().then((o) => o.has(e.docId))) return { held: e }
+    const doc = await checkSlot(e.docId, raw)
+    if (!doc) continue
+    if (!(await claimDoc(e.docId))) return { held: e }
+    return { doc, own: false }
+  }
+  return undefined
+}
+
+/** A slot's document, checked; one that fails is moved to the damaged list (undefined then). */
+async function checkSlot(docId: string, raw: unknown): Promise<WorkspaceDoc | undefined> {
+  try {
+    return migrate(raw)
+  } catch (e) {
+    await quarantineAutosave(docId, raw, e instanceof Error ? e.message : String(e))
+    return undefined
+  }
 }
 
 /** A slot's document (a copy for another tab, or "Open recent"). */
 export async function readAutosave(docId: string): Promise<WorkspaceDoc | undefined> {
-  const doc = await (await db()).get('project', slotKey(docId))
-  return doc ? migrate(doc) : undefined
+  const raw = await (await db()).get('project', slotKey(docId))
+  if (!raw) return undefined
+  try {
+    return migrate(raw)
+  } catch (e) {
+    await quarantineAutosave(docId, raw, e instanceof Error ? e.message : String(e))
+    throw e
+  }
 }
 
 /** The autosave slots, newest first. */
@@ -611,10 +643,11 @@ export async function clearAutosave(docId: string): Promise<void> {
 /** FCS keys used by any retained autosave slot (or the legacy autosave), except `except`'s. */
 async function autosavedKeys(except?: string): Promise<Set<string>> {
   const d = await db()
-  const docs = [...(await d.getAll('project', slotRange())), await d.get('project', LEGACY)] as (
-    | Partial<WorkspaceDoc>
-    | undefined
-  )[]
+  const docs = [
+    ...(await d.getAll('project', slotRange())),
+    ...(await d.getAll('project', damagedRange())),
+    await d.get('project', LEGACY),
+  ] as (Partial<WorkspaceDoc> | undefined)[]
   // copies not yet written to their slots (a tab that went away mid-save)
   for (const [, raw] of pendingStashes()) {
     try {
@@ -625,9 +658,95 @@ async function autosavedKeys(except?: string): Promise<Set<string>> {
   }
   const out = new Set<string>()
   for (const doc of docs)
-    if (!except || doc?.id !== except)
-      for (const s of Object.values(doc?.samples ?? {})) if (s?.fcsKey) out.add(s.fcsKey)
+    if (!except || doc?.id !== except) for (const k of docFcsKeys(doc)) out.add(k)
   return out
+}
+
+/*
+ * Damaged documents (an autosave that fails its checks, a project the app could not show) are
+ * kept aside at `damaged/<doc id>` with an index, never loaded; Open recent offers to download or
+ * discard them. Their FCS data stays stored until they are discarded.
+ */
+const DAMAGED = 'damaged/'
+const DAMAGED_INDEX = 'damaged-index'
+const damagedKey = (id: string) => `${DAMAGED}${id}`
+const damagedRange = () => IDBKeyRange.bound(DAMAGED, `${DAMAGED}\uffff`)
+
+export interface DamagedEntry {
+  docId: string
+  name: string
+  savedAt: number
+  /** Why it was set aside. */
+  reason: string
+}
+
+let autosavePaused = false
+/** Stop (or resume) autosaving: a document that failed to render must not overwrite its slot. */
+export function pauseAutosave(on: boolean): void {
+  autosavePaused = on
+}
+export const autosaveIsPaused = () => autosavePaused
+
+let quarantined: DamagedEntry[] = []
+/** Documents set aside since the last call (to tell the user once). */
+export function takeQuarantined(): DamagedEntry[] {
+  const out = quarantined
+  quarantined = []
+  return out
+}
+
+/** Keep a damaged document aside (under its id when it has one). */
+async function putDamaged(raw: unknown, reason: string): Promise<DamagedEntry> {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { id?: unknown; name?: unknown }
+  const entry: DamagedEntry = {
+    docId: typeof r.id === 'string' && r.id ? r.id : `damaged-${Date.now().toString(36)}`,
+    name: typeof r.name === 'string' ? r.name : 'Untitled',
+    savedAt: Date.now(),
+    reason,
+  }
+  const tx = (await db()).transaction('project', 'readwrite')
+  const index: DamagedEntry[] = (await tx.store.get(DAMAGED_INDEX)) ?? []
+  await Promise.all([
+    tx.store.put(raw ?? null, damagedKey(entry.docId)),
+    tx.store.put([entry, ...index.filter((e) => e.docId !== entry.docId)], DAMAGED_INDEX),
+  ])
+  await tx.done
+  quarantined.push(entry)
+  return entry
+}
+
+/** Move a project's autosave (or `raw`, a newer copy of it) to the damaged list. */
+export async function quarantineAutosave(
+  docId: string,
+  raw: unknown,
+  reason: string,
+): Promise<DamagedEntry> {
+  const entry = await putDamaged(raw, reason)
+  await clearAutosave(docId)
+  return entry
+}
+
+export async function listDamaged(): Promise<DamagedEntry[]> {
+  return ((await (await db()).get('project', DAMAGED_INDEX)) ?? []) as DamagedEntry[]
+}
+
+/** A damaged document as stored. */
+export async function readDamaged(docId: string): Promise<unknown> {
+  return (await db()).get('project', damagedKey(docId))
+}
+
+/** Forget a damaged document (its FCS data goes with the next sweep). */
+export async function discardDamaged(docId: string): Promise<void> {
+  const tx = (await db()).transaction('project', 'readwrite')
+  const index: DamagedEntry[] = (await tx.store.get(DAMAGED_INDEX)) ?? []
+  await Promise.all([
+    tx.store.delete(damagedKey(docId)),
+    tx.store.put(
+      index.filter((e) => e.docId !== docId),
+      DAMAGED_INDEX,
+    ),
+  ])
+  await tx.done
 }
 
 /** Small structured-clone values kept next to the autosave (file associations, recent handles). */
@@ -641,36 +760,26 @@ export async function deleteStored(key: string): Promise<void> {
   await (await db()).delete('project', key)
 }
 
-/** Single-page layouts (top-level `items`) become one-page layouts; style gains new defaults. */
-function migrateLayout(raw: LayoutDoc): LayoutDoc {
-  const { items, ...l } = raw as LayoutDoc & { items?: LayoutItem[] }
-  const pages =
-    Array.isArray(l.pages) && l.pages.length > 0
-      ? l.pages
-      : [{ id: `${l.id}-p1`, items: items ?? [] }]
-  return { ...l, pages, style: { ...DEFAULT_LAYOUT_STYLE, ...l.style } }
-}
-
-/** Older documents are upgraded here; anything unknown starts a fresh workspace. */
+/** Older documents are upgraded and damage repaired (see `checkDoc`); a newer or unreadable one throws a `ProjectError`. */
 export function migrate(raw: unknown): WorkspaceDoc {
-  const d = raw as Partial<WorkspaceDoc> | undefined
-  if (d?.schemaVersion === 2) {
-    // Fields added after the first v2 documents were saved get defaults here.
-    return {
-      ...newWorkspace(),
-      ...d,
-      layouts: Object.fromEntries(
-        Object.entries(d.layouts ?? {}).map(([k, l]) => [k, migrateLayout(l)]),
-      ),
-      layoutOrder: d.layoutOrder ?? [],
-      steps: d.steps ?? {},
-      stepOrder: d.stepOrder ?? [],
-    } as WorkspaceDoc
-  }
-  return newWorkspace()
+  return migratePaths(checkDoc(raw).doc)
 }
 
 export const BUNDLE_EXT = '.flowstate'
+
+/**
+ * Optional bundle content kept by other modules under `<prefix>` (e.g. analysis results under
+ * `runs/`). Best effort: a part that fails to write or store is left out.
+ */
+export interface BundlePart {
+  prefix: string
+  write(doc: WorkspaceDoc): Promise<Record<string, Uint8Array>>
+  store(files: Record<string, Uint8Array>, doc: WorkspaceDoc): Promise<void>
+}
+const bundleParts = new Map<string, BundlePart>()
+export function registerBundlePart(p: BundlePart): void {
+  bundleParts.set(p.prefix, p)
+}
 
 /** A bundle is a zip: `project.json` plus every referenced FCS under `fcs/<key>`. */
 export async function exportBundle(doc: WorkspaceDoc, includeFcs = true): Promise<Uint8Array> {
@@ -681,16 +790,95 @@ export async function exportBundle(doc: WorkspaceDoc, includeFcs = true): Promis
       if (bytes) files[`fcs/${s.fcsKey}`] = bytes
     }
   }
+  for (const p of bundleParts.values()) {
+    const out = await p.write(doc).catch(() => ({}))
+    for (const [k, v] of Object.entries(out)) files[`${p.prefix}${k}`] = v
+  }
   return zipSync(files, { level: 1 })
 }
 
-export async function importBundle(bytes: Uint8Array): Promise<WorkspaceDoc> {
-  const files = unzipSync(bytes)
+/** A project file read and checked, its FCS files not stored yet (see `storeBundle`). */
+export interface Bundle extends CheckedDoc {
+  fcs: Record<string, Uint8Array>
+  /** Files of registered bundle parts, by full path. */
+  extra?: Record<string, Uint8Array>
+}
+
+/**
+ * Read and check a project file without storing anything: a file that cannot be opened throws
+ * (a `ProjectError` for a newer or damaged project) before the open project is touched.
+ */
+export function readBundle(bytes: Uint8Array): Bundle {
+  let files: Record<string, Uint8Array>
+  try {
+    files = unzipSync(bytes)
+  } catch {
+    throw new ProjectError(
+      'This is not a FlowState project, or the file is incomplete (it is not a readable zip).',
+      'damaged',
+    )
+  }
   const json = files['project.json']
   if (!json) throw new Error('Not a FlowState project: project.json is missing')
-  const doc = migrate(JSON.parse(strFromU8(json)))
-  for (const [path, data] of Object.entries(files)) {
-    if (path.startsWith('fcs/')) await saveFcs(path.slice(4), data)
+  let raw: unknown
+  try {
+    raw = JSON.parse(strFromU8(json))
+  } catch {
+    throw new ProjectError('This project is damaged: project.json is not valid JSON.', 'damaged')
   }
-  return doc
+  const checked = checkDoc(raw)
+  checked.doc = migratePaths(checked.doc)
+  // only the data its samples use
+  const keys = new Set(Object.values(checked.doc.samples).map((s) => s.fcsKey))
+  const fcs: Record<string, Uint8Array> = {}
+  const extra: Record<string, Uint8Array> = {}
+  for (const [path, data] of Object.entries(files)) {
+    if (path.startsWith('fcs/') && keys.has(path.slice(4))) fcs[path.slice(4)] = data
+    else if ([...bundleParts.keys()].some((p) => path.startsWith(p))) extra[path] = data
+  }
+  return { ...checked, fcs, extra }
+}
+
+/** Store a checked bundle's FCS files (then its registered parts). */
+export async function storeBundle(b: Bundle): Promise<void> {
+  for (const [key, data] of Object.entries(b.fcs)) await saveFcs(key, data)
+  for (const p of bundleParts.values()) {
+    const mine: Record<string, Uint8Array> = {}
+    for (const [path, data] of Object.entries(b.extra ?? {}))
+      if (path.startsWith(p.prefix)) mine[path.slice(p.prefix.length)] = data
+    if (Object.keys(mine).length) await p.store(mine, b.doc).catch(() => {})
+  }
+}
+
+export async function importBundle(bytes: Uint8Array): Promise<WorkspaceDoc> {
+  const b = readBundle(bytes)
+  await storeBundle(b)
+  return b.doc
+}
+
+/**
+ * A project file of a document that may be damaged (a quarantined autosave, a project the app
+ * could not show), exactly as stored, with whatever FCS data it names.
+ */
+export async function exportRawBundle(raw: unknown): Promise<Uint8Array> {
+  const files: Record<string, Uint8Array> = {
+    'project.json': strToU8(JSON.stringify(raw ?? null)),
+  }
+  for (const key of docFcsKeys(raw)) {
+    const bytes = await loadFcs(key).catch(() => undefined)
+    if (bytes) files[`fcs/${key}`] = bytes
+  }
+  return zipSync(files, { level: 1 })
+}
+
+/** `fcsKey`s of a stored document, read defensively (it may be damaged). */
+function docFcsKeys(raw: unknown): string[] {
+  const samples = (raw as { samples?: unknown } | null)?.samples
+  if (typeof samples !== 'object' || samples === null) return []
+  const out: string[] = []
+  for (const s of Object.values(samples)) {
+    const k = (s as { fcsKey?: unknown } | null)?.fcsKey
+    if (typeof k === 'string' && k && !k.includes('/')) out.push(k)
+  }
+  return out
 }

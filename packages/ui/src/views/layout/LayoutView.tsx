@@ -1,4 +1,4 @@
-import { pageDims, useWorkspace } from '@flowstate/state'
+import { type LayoutDoc, pageDims, scopeSamples, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { FilePlus2, LayoutTemplate } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
@@ -117,6 +117,22 @@ export function LayoutView() {
       el?.removeEventListener('wheel', onWheel)
     }
   }, [layoutId, setZoom, fitToWidth])
+
+  // Opening the editor shows the sample selected in Gating, in a layout that covers its group.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the view opens
+  useEffect(() => {
+    if (!selSample || !doc.samples[selSample]) return
+    const covers = (l: LayoutDoc | undefined) =>
+      !!l && scopeSamples(doc, l.groupId, l.scope).includes(selSample)
+    if (full && !covers(full)) {
+      const other = doc.layoutOrder.map((id) => doc.layouts[id]).find(covers)
+      if (other) {
+        setActiveId(other.id)
+        setPageId(null)
+      }
+    }
+    setIter(selSample)
+  }, [])
 
   // Selection never outlives the items it points at.
   useEffect(() => {

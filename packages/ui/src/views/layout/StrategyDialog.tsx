@@ -1,7 +1,8 @@
-import { type GroupDoc, useWorkspace } from '@flowstate/state'
-import { useAtom, useSetAtom } from 'jotai'
+import { type GroupDoc, scopeGroups, useWorkspace } from '@flowstate/state'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useMemo, useState } from 'react'
 import { Modal } from '../../design-system/components'
+import { selectedSampleAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
 import { addStrategyPage } from './actions'
 import {
@@ -42,7 +43,16 @@ export function StrategyDialog() {
   const setSelection = useSetAtom(layoutSelectionAtom)
   const [opts, setOpts] = useState<StrategyOptions>(DEFAULT_STRATEGY)
   const [every, setEvery] = useState(false)
-  const sample = doc.samples[iter ?? ''] ?? doc.samples[doc.sampleOrder[0] ?? '']
+  const selSample = useAtomValue(selectedSampleAtom)
+  const [picked, setPicked] = useState<string | null>(null)
+  // The sample chosen here, else the one drawn in the layout, else the one selected in Gating,
+  // else the first sample of a group that has gates.
+  const gated = doc.sampleOrder.find(
+    (id) => (doc.groups[doc.samples[id]?.groupId ?? '']?.gateOrder.length ?? 0) > 0,
+  )
+  const sampleId =
+    [picked, iter, selSample, gated, doc.sampleOrder[0]].find((id) => !!id && doc.samples[id]) ?? ''
+  const sample = doc.samples[sampleId]
   const group = sample ? doc.groups[sample.groupId] : undefined
   // The sample's group, known before any layout exists (first use offers per-sample pages too).
   const inGroup = sample
@@ -69,14 +79,16 @@ export function StrategyDialog() {
     }))
 
   const create = () => {
+    const covers = full && scopeGroups(doc, full.groupId, full.scope).includes(sample.groupId)
     const made = addStrategyPage(
       sample,
       opts,
-      full && full.groupId === sample.groupId ? full : null,
+      covers ? full : null,
       layout?.pageId ?? null,
       every ? inGroup : undefined,
     )
     setOpen(false)
+    setPicked(null)
     if (!made) return
     setActive(made.layoutId)
     setPage(made.pageId)
@@ -87,11 +99,38 @@ export function StrategyDialog() {
   return (
     <Modal
       title="Gating strategy"
-      onClose={() => setOpen(false)}
+      onClose={() => {
+        setOpen(false)
+        setPicked(null)
+      }}
       testId="strategy-dialog"
       className="fs-lay-strategy"
     >
-      <p className="fs-lay-muted fs-lay-strategy-sample">{sample.name}</p>
+      <label className="fs-lay-menu-opt">
+        Sample
+        <select
+          value={sample.id}
+          aria-label="Strategy sample"
+          data-no-tip
+          onChange={(e) => {
+            setPicked(e.target.value)
+            setOpts(DEFAULT_STRATEGY)
+          }}
+        >
+          {doc.groupOrder.map((g) => {
+            const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
+            return ids.length === 0 ? null : (
+              <optgroup key={g} label={doc.groups[g]?.name ?? g}>
+                {ids.map((id) => (
+                  <option key={id} value={id}>
+                    {doc.samples[id]?.name ?? id}
+                  </option>
+                ))}
+              </optgroup>
+            )
+          })}
+        </select>
+      </label>
       <p className="fs-hint">
         One plot per gate: its parent population on the gate's axes, in hierarchy order. Gates on
         the same axes share a plot.
@@ -132,7 +171,14 @@ export function StrategyDialog() {
               {gate.name}
             </label>
           ))}
-        {shown.size === 0 && <span className="fs-hint">No gates below this population.</span>}
+        {shown.size === 0 && group.gateOrder.length > 0 && (
+          <span className="fs-hint">No gates below this population.</span>
+        )}
+        {group.gateOrder.length === 0 && (
+          <span className="fs-hint" data-testid="strategy-no-gates">
+            The group “{group.name}” has no gates. Pick a sample from a gated group above.
+          </span>
+        )}
       </fieldset>
       <label className="fs-lay-menu-opt">
         Plots per row
@@ -171,18 +217,26 @@ export function StrategyDialog() {
       )}
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />
-        <button type="button" className="fsx-btn" onClick={() => setOpen(false)}>
-          Cancel
-        </button>
         <button
           type="button"
-          className="fsx-btn fsx-btn-primary"
-          data-testid="strategy-create"
-          disabled={count === 0}
-          onClick={create}
+          className="fsx-btn"
+          onClick={() => {
+            setOpen(false)
+            setPicked(null)
+          }}
         >
-          Add page ({count} {count === 1 ? 'plot' : 'plots'})
+          Cancel
         </button>
+        {count > 0 && (
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-primary"
+            data-testid="strategy-create"
+            onClick={create}
+          >
+            Add page ({count} {count === 1 ? 'plot' : 'plots'})
+          </button>
+        )}
       </div>
     </Modal>
   )

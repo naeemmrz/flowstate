@@ -898,6 +898,24 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
     }
 }
 
+/// Every coordinate of a shape is a finite number (open rectangle ends are `None`, not infinite).
+fn shape_finite(s: &Shape) -> bool {
+    let ok = |v: &f64| v.is_finite();
+    match s {
+        Shape::Rect { x, y } => x.iter().chain(y).flatten().all(ok),
+        Shape::Range { x } => x.iter().flatten().all(ok),
+        Shape::Polygon { points } => points.iter().flatten().all(ok),
+        Shape::Ellipse {
+            cx,
+            cy,
+            a,
+            b,
+            angle,
+        } => [cx, cy, a, b, angle].into_iter().all(ok),
+        Shape::Boolean { .. } => true,
+    }
+}
+
 /// Import a FlowJo v10 workspace (`.wsp` XML text).
 pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
     let doc = parse_doc(xml)?;
@@ -993,6 +1011,23 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
             })
         })
         .collect();
+
+    if raw_samples.is_empty() {
+        w.warn("this workspace contains no samples: there is nothing to import");
+    }
+    for s in &samples {
+        for g in &s.gates {
+            if !shape_finite(&g.gate.shape) {
+                w.once(
+                    format!("inf:{}", g.path),
+                    format!(
+                        "gate {} has infinite or missing coordinates in the workspace; check it after the import",
+                        g.path
+                    ),
+                );
+            }
+        }
+    }
 
     let workspace_name = attr(root, "nonAutoSaveFileName")
         .and_then(|p| p.rsplit(['/', '\\']).next())

@@ -69,6 +69,29 @@ export const leftWidthsAtom = atom(
     }
   },
 )
+/** Below this CSS width the side panels stop being columns and open as overlays. */
+export const NARROW_PX = 1100
+const narrowQuery = `(max-width: ${NARROW_PX - 0.02}px)`
+const isNarrow = () => {
+  try {
+    return globalThis.matchMedia?.(narrowQuery).matches ?? false
+  } catch {
+    return false
+  }
+}
+/** Narrow window (small screen or browser zoom): side panels are overlays, closed by default. */
+export const narrowAtom = atom(isNarrow())
+narrowAtom.onMount = (set) => {
+  const mq = globalThis.matchMedia?.(narrowQuery)
+  if (!mq) return
+  const on = () => set(mq.matches)
+  on()
+  mq.addEventListener('change', on)
+  return () => mq.removeEventListener('change', on)
+}
+/** Which side panel is open as an overlay in a narrow window. */
+export const overlayAtom = atom<'left' | 'inspector' | null>(null)
+
 /** A short message for the user, optionally with one action (e.g. Undo). */
 export interface Toast {
   id: number

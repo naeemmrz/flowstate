@@ -1,31 +1,51 @@
-import { newId, type SampleDoc, useWorkspace } from '@flowstate/state'
+import { newId, useWorkspace, type WorkspaceDoc } from '@flowstate/state'
 import { useMemo, useState } from 'react'
 import { useRuntime } from '../../runtime'
-import { controlsName } from './groups'
-import { matchControls } from './spillover'
+import { looksLikeControls } from '../workspace/groupRules'
+import { groupLabel } from '../workspace/samples'
+import { controlsName, groupSamples } from './groups'
+import { inParamOrder, matchControls } from './spillover'
+
+/** The group holding the controls: the current one when it looks like controls, else one marked or named so. */
+export function controlsGroup(doc: WorkspaceDoc, current: string): string {
+  const withSamples = doc.groupOrder.filter((g) => groupSamples(doc, g).length > 0)
+  const looks = (g: string) =>
+    !!doc.groups[g]?.controls || looksLikeControls(doc.groups[g]?.name ?? '', groupSamples(doc, g))
+  if (looks(current)) return current
+  return withSamples.find((g) => doc.groups[g]?.controls) ?? withSamples.find(looks) ?? current
+}
 
 /** Inline panel: pick the unstained and single-stain controls, then compute a spillover matrix. */
 export function ControlsPanel({
-  samples,
   groupId,
   onDone,
   onClose,
 }: {
-  samples: SampleDoc[]
-  /** Group the computed matrix is listed under. */
-  groupId?: string
-  onDone: (compId: string) => void
+  /** Group shown in the compensation view; the controls group is preselected from it. */
+  groupId: string
+  /** Called with the new matrix and the group its controls came from. */
+  onDone: (compId: string, source: string) => void
   onClose: () => void
 }) {
   const engine = useRuntime((s) => s.engine)
   const engineIds = useRuntime((s) => s.engineIds)
   const dispatch = useWorkspace((s) => s.dispatch)
-  const names = useWorkspace((s) => s.doc.compensations)
+  const doc = useWorkspace((s) => s.doc)
+  const names = doc.compensations
+  const [source, setSource] = useState(() => controlsGroup(doc, groupId))
+  const samples = useMemo(() => groupSamples(doc, source), [doc, source])
   const guess = useMemo(() => matchControls(samples), [samples])
   const [unstained, setUnstained] = useState<string | null>(guess.unstained)
   const [picked, setPicked] = useState<Record<string, string | null>>(() =>
     Object.fromEntries(guess.controls.map((c) => [c.sampleId, c.detector])),
   )
+  // Another controls group: start again from its guesses.
+  const [seen, setSeen] = useState(source)
+  if (seen !== source) {
+    setSeen(source)
+    setUnstained(guess.unstained)
+    setPicked(Object.fromEntries(guess.controls.map((c) => [c.sampleId, c.detector])))
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -58,22 +78,33 @@ export function ControlsPanel({
       }))
       if (controls.some((c) => !c.sample))
         throw new Error('A selected control is not loaded in the engine yet')
-      const spec = await engine.autoComp({
+      const raw = await engine.autoComp({
         controls,
         unstained: unstained ? (engineIds[unstained] ?? null) : null,
       })
+      // Rows and columns in acquisition order, not in the order of the control files.
+      const spec = inParamOrder(raw, samples[0]?.params.map((p) => p.name) ?? [])
       const id = newId()
-      dispatch({
-        type: 'addCompensation',
-        comp: {
-          id,
-          name: controlsName(Object.values(names).map((c) => c.name)),
-          spec,
-          origin: 'controls',
-          ...(groupId ? { groupId } : {}),
+      const key = `controls:${id}`
+      dispatch(
+        {
+          type: 'addCompensation',
+          comp: {
+            id,
+            name: controlsName(Object.values(names).map((c) => c.name)),
+            spec,
+            origin: 'controls',
+            groupId: source,
+          },
         },
-      })
-      onDone(id)
+        key,
+        { label: 'Compute matrix from controls' },
+      )
+      // Most of the group used as controls: mark it, so runs and exports leave it out.
+      const usedCount = used.length + (unstained ? 1 : 0)
+      if (!doc.groups[source]?.controls && usedCount * 2 >= samples.length)
+        dispatch({ type: 'setGroupOptions', id: source, controls: true }, key)
+      onDone(id, source)
     } catch (e) {
       setError(friendly(e instanceof Error ? e.message : String(e)))
     } finally {
@@ -83,9 +114,28 @@ export function ControlsPanel({
 
   return (
     <section aria-label="Compute from controls" style={{ width: '100%' }}>
-      <h3 className="fsx-h" style={{ marginTop: 0 }}>
-        Compute from single-stain controls
-      </h3>
+      <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>
+        <h3 className="fsx-h" style={{ margin: 0 }}>
+          Compute from single-stain controls
+        </h3>
+        <label className="fsx-muted">
+          Controls in{' '}
+          <select
+            className="fsx-select"
+            aria-label="Group with the controls"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+          >
+            {doc.groupOrder
+              .filter((g) => groupSamples(doc, g).length > 0)
+              .map((g) => (
+                <option key={g} value={g}>
+                  {groupLabel(doc.groups[g]?.name ?? g)}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
       {samples.length < 2 ? (
         <p className="fsx-muted">
           Import an unstained control and one single-stain sample per detector first.

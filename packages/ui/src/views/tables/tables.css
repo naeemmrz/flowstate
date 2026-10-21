@@ -214,3 +214,54 @@
   color: var(--fs-warning);
   cursor: help;
 }
+
+/* A population the sample's group does not have (resolved by path). */
+.fsx-tbl-grid td[data-absent] {
+  color: var(--fs-text-faint, var(--fs-text-muted));
+  text-align: center;
+  cursor: help;
+}
+.fsx-tbl-add {
+  flex-wrap: wrap;
+}
+.fsx-tscope {
+  border: 0;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.fsx-ttpls {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+/* "Add columns" picker: three checklists side by side. */
+.fsx-cpick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.fsx-cpick-list {
+  border: 1px solid var(--fs-border);
+  border-radius: 6px;
+  margin: 0;
+  padding: 6px 8px;
+  min-width: 0;
+}
+.fsx-cpick-list:disabled {
+  opacity: 0.5;
+}
+.fsx-cpick-tools {
+  display: flex;
+  gap: 4px;
+}
+.fsx-cpick-items {
+  max-height: 340px;
+  overflow: auto;
+  user-select: none;
+}
+@media (max-width: 720px) {
+  .fsx-cpick {
+    grid-template-columns: 1fr;
+  }
+}

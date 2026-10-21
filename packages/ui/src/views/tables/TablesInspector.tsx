@@ -1,9 +1,26 @@
-import { DEFAULT_GROUP_ID, type SampleDoc, useWorkspace } from '@flowstate/state'
+import {
+  DEFAULT_GROUP_ID,
+  newId,
+  rebindColumns,
+  type SampleDoc,
+  scopeGroups,
+  scopeSamples,
+  useWorkspace,
+} from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import '../../project/ui.css'
-import { columnIdentity, columnPath, isMissingColumn, paramLabelsOf } from './compute'
+import {
+  columnIdentity,
+  columnPath,
+  columnsFromTemplate,
+  isMissingColumn,
+  paramLabelsOf,
+  rankKeywords,
+  templateColumns,
+  uniqueTableName,
+} from './compute'
 import { selectedTableAtom } from './state'
 import './tables.css'
 import { groupLabel } from '../workspace/samples'
@@ -37,16 +54,17 @@ export function TablesInspector() {
   const dispatch = useWorkspace((s) => s.dispatch)
   const [selected, setSelected] = useAtom(selectedTableAtom)
   const table = selected ? doc.tables[selected] : undefined
-  const groupId = table?.groupId
-  const pl = useMemo(
+  const samples = useMemo(
     () =>
-      paramLabelsOf(
-        doc.sampleOrder.flatMap((id) =>
-          doc.samples[id]?.groupId === groupId ? [doc.samples[id] as SampleDoc] : [],
-        ),
-      ),
-    [doc.sampleOrder, doc.samples, groupId],
+      table
+        ? scopeSamples(doc, table.groupId, table.scope).flatMap((id) =>
+            doc.samples[id] ? [doc.samples[id] as SampleDoc] : [],
+          )
+        : [],
+    [doc, table],
   )
+  const pl = useMemo(() => paramLabelsOf(samples), [samples])
+  const [tplName, setTplName] = useState('')
   if (!table) return <p className="fsx-faint">Select a table to edit its columns.</p>
   const gates = doc.groups[table.groupId]?.gates ?? {}
   const update = (t: typeof table) => dispatch({ type: 'updateTable', table: t })
@@ -75,13 +93,20 @@ export function TablesInspector() {
         className="fsx-select"
         style={{ width: '100%' }}
         value={table.groupId}
-        onChange={(e) =>
+        onChange={(e) => {
+          const to = e.target.value
+          // Columns follow by population path; a multi-group table keeps its groups and adds the
+          // new home group.
+          const scope = Array.isArray(table.scope)
+            ? [...new Set([to, ...table.scope])]
+            : table.scope
           update({
             ...table,
-            groupId: e.target.value,
-            columns: table.columns.filter((c) => c.population === null),
+            groupId: to,
+            ...(scope ? { scope } : {}),
+            columns: rebindColumns(doc, table.groupId, to, table.columns),
           })
-        }
+        }}
       >
         {doc.groupOrder.map((g) => (
           <option key={g} value={g}>
@@ -91,8 +116,45 @@ export function TablesInspector() {
         {!doc.groups[table.groupId] && <option value={DEFAULT_GROUP_ID}>All samples</option>}
       </select>
       <p className="fsx-faint" style={{ margin: '4px 0 0' }}>
-        Changing the group drops columns that refer to the old group's populations.
+        Columns refer to this group's populations. Other groups find the population with the same
+        path (Cells/CD3+/CD4); a group without it shows —.
       </p>
+      <fieldset className="fsx-tscope" aria-label="Groups in table">
+        <legend className="fsx-muted">Rows from groups</legend>
+        <label className="fsx-tcheck">
+          <input
+            type="checkbox"
+            checked={table.scope === 'all'}
+            onChange={(e) => {
+              const { scope: _, ...rest } = table
+              update(e.target.checked ? { ...rest, scope: 'all' } : rest)
+            }}
+          />
+          All groups
+          {doc.groupOrder.some((g) => doc.groups[g]?.controls) && (
+            <span className="fsx-faint"> except compensation controls</span>
+          )}
+        </label>
+        {doc.groupOrder.map((g) => {
+          const inScope = scopeGroups(doc, table.groupId, table.scope).includes(g)
+          return (
+            <label key={g} className="fsx-tcheck">
+              <input
+                type="checkbox"
+                checked={inScope}
+                disabled={g === table.groupId || table.scope === 'all'}
+                onChange={(e) => {
+                  const cur = scopeGroups(doc, table.groupId, table.scope)
+                  const next = e.target.checked ? [...cur, g] : cur.filter((x) => x !== g)
+                  const { scope: _, ...rest } = table
+                  update(next.length > 1 ? { ...rest, scope: next } : rest)
+                }}
+              />
+              {groupLabel(doc.groups[g]?.name ?? g)}
+            </label>
+          )
+        })}
+      </fieldset>
       <h3 className="fsx-h">Export</h3>
       <label className="fsx-tcheck">
         <input
@@ -110,11 +172,100 @@ export function TablesInspector() {
         />
         ASCII-only text (for Prism)
       </label>
+      <label
+        className="fsx-muted"
+        htmlFor="tbl-prism"
+        style={{ display: 'block', margin: '8px 0 2px' }}
+      >
+        Prism: group columns by
+      </label>
+      <select
+        id="tbl-prism"
+        className="fsx-select"
+        style={{ width: '100%' }}
+        value={table.prismGroupBy ?? ''}
+        onChange={(e) => {
+          const { prismGroupBy: _, ...rest } = table
+          update(e.target.value ? { ...rest, prismGroupBy: e.target.value } : rest)
+        }}
+      >
+        <option value="">Nothing (one column per sample)</option>
+        <option value="group">Group</option>
+        {[...rankKeywords(samples).common].map((k) => (
+          <option key={k} value={`kw:${k}`}>
+            Keyword {k}
+          </option>
+        ))}
+        {[...new Set(samples.flatMap((s) => Object.keys(s.tags)))].sort().map((k) => (
+          <option key={k} value={`tag:${k}`}>
+            Tag {k}
+          </option>
+        ))}
+      </select>
       <p className="fsx-faint" style={{ margin: '4px 0 0' }}>
         Headers use the names shown in the table. Prism export writes one grouped table per
-        statistic (populations as rows, samples as columns), zipped when there are several; import
-        each CSV into a Prism grouped table.
+        statistic (populations as rows), zipped when there are several. Grouped by group or keyword,
+        each group (Unstim, Stim) becomes a Prism data set with its samples as replicate
+        sub-columns: make a Prism grouped table with that many replicates and paste or import the
+        CSV. Otherwise every sample is its own column.
       </p>
+      <h3 className="fsx-h">Templates</h3>
+      <div className="fsx-tcol-row">
+        <input
+          className="fsx-input"
+          aria-label="Template name"
+          placeholder="Template name"
+          value={tplName}
+          onChange={(e) => setTplName(e.target.value)}
+        />
+        <button
+          type="button"
+          className="fsx-btn"
+          disabled={!tplName.trim() || table.columns.length === 0}
+          title="Save this table's columns under a name, to apply to any table or group"
+          onClick={() => {
+            const name = tplName.trim()
+            const same = Object.values(doc.tableTemplates ?? {}).find((t) => t.name === name)
+            dispatch({
+              type: 'saveTableTemplate',
+              template: { id: same?.id ?? newId(), name, columns: templateColumns(doc, table) },
+            })
+            setTplName('')
+          }}
+        >
+          Save
+        </button>
+      </div>
+      <ul className="fsx-ttpls" aria-label="Table templates">
+        {Object.values(doc.tableTemplates ?? {}).map((t) => (
+          <li key={t.id} className="fsx-tcol-row">
+            <span style={{ flex: 1 }} title={`${t.columns.length} columns`}>
+              {t.name} <span className="fsx-faint">({t.columns.length})</span>
+            </span>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-ghost"
+              title="Replace this table's columns with the template's"
+              onClick={() =>
+                update({
+                  ...table,
+                  columns: columnsFromTemplate(doc, table.groupId, t.columns, newId),
+                })
+              }
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-ghost"
+              aria-label={`Delete template ${t.name}`}
+              onClick={() => dispatch({ type: 'removeTableTemplate', id: t.id })}
+            >
+              <Trash2 size={12} />
+            </button>
+          </li>
+        ))}
+      </ul>
       <h3 className="fsx-h">Columns</h3>
       {table.columns.length === 0 && <p className="fsx-faint">No columns yet.</p>}
       <ol className="fsx-tcols" aria-label="Table columns">
@@ -177,6 +328,30 @@ export function TablesInspector() {
           )
         })}
       </ol>
+      <button
+        type="button"
+        className="fsx-btn"
+        style={{ marginTop: 12, marginRight: 8 }}
+        onClick={() => {
+          const id = newId()
+          const ids = Object.fromEntries(table.columns.map((c) => [c.id, newId()]))
+          dispatch({
+            type: 'addTable',
+            table: {
+              ...table,
+              id,
+              name: uniqueTableName(
+                doc.tableOrder.flatMap((t) => (doc.tables[t] ? [doc.tables[t]] : [])),
+                `${table.name} copy`,
+              ),
+              columns: rebindColumns(doc, table.groupId, table.groupId, table.columns, ids),
+            },
+          })
+          setSelected(id)
+        }}
+      >
+        <Copy size={14} /> Duplicate table
+      </button>
       <button
         type="button"
         className="fsx-btn fsx-btn-danger"

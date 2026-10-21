@@ -1,9 +1,16 @@
 import type { StatName } from '@flowstate/schemas'
 import {
+  columnsWithPaths,
   DEFAULT_GROUP_ID,
   type GateDoc,
+  gatePath,
+  missingText,
+  pathText,
   populationPath,
+  rebindColumns,
+  resolveIn,
   type SampleDoc,
+  scopeGroups,
   type TableColumn,
   type TableDoc,
   type WorkspaceDoc,
@@ -39,6 +46,8 @@ export const COLUMN_STATS: { id: TableColumn['stat']; label: string; needsParam:
   { id: 'count', label: 'Count', needsParam: false },
   { id: 'percent_parent', label: '% of parent', needsParam: false },
   { id: 'percent_total', label: '% of total', needsParam: false },
+  { id: 'percent_grandparent', label: '% of grandparent', needsParam: false },
+  { id: 'percent_ancestor', label: '% of ancestor…', needsParam: false },
   ...VALUE_STATS.map((s) => ({ id: s, label: STAT_LABELS(s), needsParam: true })),
 ]
 function STAT_LABELS(s: StatName): string {
@@ -56,7 +65,11 @@ function STAT_LABELS(s: StatName): string {
   return map[s] ?? s.replace('p', 'P')
 }
 export const statLabel = (id: TableColumn['stat']) =>
-  COLUMN_STATS.find((s) => s.id === id)?.label ?? id
+  id === 'formula'
+    ? 'Formula'
+    : id === 'percent_ancestor'
+      ? '% of ancestor'
+      : (COLUMN_STATS.find((s) => s.id === id)?.label ?? id)
 
 /** Keyword/tag columns reuse TableColumn: param is `kw:KEY` or `tag:KEY` and stat is `count` (ignored). */
 export const isMetaColumn = (c: TableColumn) => c.param !== null && /^(kw|tag):/.test(c.param)
@@ -81,9 +94,43 @@ export function paramLabelsOf(samples: Pick<SampleDoc, 'params'>[]): ParamLabels
   return out
 }
 
-/** A column whose population was deleted: it stays in the table, with empty cells. */
+/**
+ * A column whose population was deleted: it stays in the table, with empty cells. A column re-bound
+ * from another group (it has a path, no deletion mark) is not missing: other groups resolve it.
+ */
 export const isMissingColumn = (c: TableColumn, gates: Record<string, GateDoc>) =>
-  !isMetaColumn(c) && c.population !== null && !gates[c.population]
+  !isMetaColumn(c) &&
+  c.population !== null &&
+  !gates[c.population] &&
+  (c.missing !== undefined || !c.path)
+
+const shortCache = new WeakMap<Record<string, GateDoc>, Record<string, string>>()
+
+/**
+ * Shortest unique path suffix of every gate: its name, or `CD4/Act` and `CD8/Act` when two gates
+ * share a name (one more parent level until the names differ).
+ */
+export function shortNames(gates: Record<string, GateDoc>): Record<string, string> {
+  const hit = shortCache.get(gates)
+  if (hit) return hit
+  const paths = Object.fromEntries(Object.keys(gates).map((id) => [id, gatePath(gates, id)]))
+  const out: Record<string, string> = {}
+  for (const [id, p] of Object.entries(paths)) {
+    let k = 1
+    const clash = (n: number) => {
+      const tail = p.slice(-n).join('/')
+      return Object.entries(paths).some(([o, q]) => o !== id && q.slice(-n).join('/') === tail)
+    }
+    while (k < p.length && clash(k)) k++
+    out[id] = p.slice(-k).join('/')
+  }
+  shortCache.set(gates, out)
+  return out
+}
+
+/** Gate name, with as many parent names as it takes to tell it from other gates of the same name. */
+export const shortName = (gates: Record<string, GateDoc>, id: string): string =>
+  shortNames(gates)[id] ?? gates[id]?.name ?? id
 
 const paramText = (c: TableColumn, pl: ParamLabels) =>
   c.param ? ` (${pl[c.param] ?? c.param})` : ''
@@ -99,10 +146,28 @@ export function populationText(
   fullPath = false,
 ): string {
   if (c.population === null) return 'All events'
-  if (!gates[c.population]) return fullPath && c.missing ? `${c.missing} (deleted)` : deletedName(c)
-  return fullPath
-    ? populationPath(gates, c.population)
-    : (gates[c.population]?.name ?? c.population)
+  if (!gates[c.population]) {
+    // Re-bound from another group: named by its path, resolved per sample group.
+    if (c.missing === undefined && c.path?.length)
+      return fullPath ? pathText(c.path) : (c.path[c.path.length - 1] as string)
+    return fullPath && c.missing ? `${c.missing} (deleted)` : deletedName(c)
+  }
+  return fullPath ? populationPath(gates, c.population) : shortName(gates, c.population)
+}
+
+/** Name of a `% of ancestor` column's reference population. */
+function ancestorText(c: TableColumn, gates: Record<string, GateDoc>, fullPath = false): string {
+  const a = c.ancestor ?? null
+  if (a === null) return 'All events'
+  if (gates[a]) return fullPath ? populationPath(gates, a) : shortName(gates, a)
+  const p = c.ancestorPath ?? []
+  return fullPath ? pathText(p) : (p[p.length - 1] ?? 'Population')
+}
+
+/** Statistic part of a column name; `% of ancestor` names its ancestor. */
+function statText(c: TableColumn, gates: Record<string, GateDoc>, fullPath = false): string {
+  if (c.stat === 'percent_ancestor') return `% of ${ancestorText(c, gates, fullPath)}`
+  return statLabel(c.stat)
 }
 
 const metaName = (c: TableColumn) =>
@@ -115,7 +180,8 @@ export function columnIdentity(
   pl: ParamLabels = {},
 ): string {
   if (isMetaColumn(c)) return metaName(c)
-  return `${populationText(c, gates)} · ${statLabel(c.stat)}${paramText(c, pl)}`
+  if (c.stat === 'formula') return `Formula ${c.formula ?? ''}`.trim()
+  return `${populationText(c, gates)} · ${statText(c, gates)}${paramText(c, pl)}`
 }
 
 /** Full automatic name with the population path, for tooltips and file headers. */
@@ -125,7 +191,8 @@ export function columnPath(
   pl: ParamLabels = {},
 ): string {
   if (isMetaColumn(c)) return metaName(c)
-  return `${populationText(c, gates, true)} · ${statLabel(c.stat)}${paramText(c, pl)}`
+  if (c.stat === 'formula') return `Formula ${c.formula ?? ''}`.trim()
+  return `${populationText(c, gates, true)} · ${statText(c, gates, true)}${paramText(c, pl)}`
 }
 
 /** Header text: the user's label, else the short automatic name. */
@@ -190,9 +257,19 @@ export function neededStats(columns: TableColumn[], gates: Record<string, GateDo
   const params = new Set<string>()
   const stats = new Set<StatName>(['count'])
   for (const c of columns) {
-    if (isMetaColumn(c) || isMissingColumn(c, gates)) continue
+    if (isMetaColumn(c) || isMissingColumn(c, gates) || c.stat === 'formula') continue
+    if (c.population !== null && !gates[c.population]) continue
     pops.add(c.population)
-    if (c.stat === 'percent_parent' && c.population) pops.add(gates[c.population]?.parent ?? null)
+    const parent = c.population ? (gates[c.population]?.parent ?? null) : null
+    if (c.stat === 'percent_parent' && c.population) pops.add(parent)
+    if (c.stat === 'percent_grandparent' && c.population) {
+      pops.add(parent)
+      pops.add(parent ? (gates[parent]?.parent ?? null) : null)
+    }
+    if (c.stat === 'percent_ancestor') {
+      const a = c.ancestor ?? null
+      if (a === null || gates[a]) pops.add(a)
+    }
     if (VALUE_STATS.includes(c.stat as StatName) && c.param) {
       params.add(c.param)
       stats.add(c.stat as StatName)
@@ -225,6 +302,22 @@ export function cellValue(
       const p = countOf(r, parent)
       return n === null || !p ? null : (n / p) * 100
     }
+    case 'percent_grandparent': {
+      const n = countOf(r, c.population)
+      const parent = c.population ? (gates[c.population]?.parent ?? null) : null
+      const gp = parent ? (gates[parent]?.parent ?? null) : null
+      const p = countOf(r, gp)
+      return n === null || !p ? null : (n / p) * 100
+    }
+    case 'percent_ancestor': {
+      const a = c.ancestor ?? null
+      if (a !== null && !gates[a]) return null
+      const n = countOf(r, c.population)
+      const p = countOf(r, a)
+      return n === null || !p ? null : (n / p) * 100
+    }
+    case 'formula':
+      return null
     default:
       return c.param ? (r.results[popKey(c.population)]?.params[c.param]?.[c.stat] ?? null) : null
   }
@@ -234,7 +327,12 @@ export function cellValue(
 export const DECIMALS = [0, 1, 2, 3, 4, 5, 6] as const
 
 const isPercent = (stat: TableColumn['stat']) =>
-  stat === 'percent_parent' || stat === 'percent_total' || stat === 'cv' || stat === 'rcv'
+  stat === 'percent_parent' ||
+  stat === 'percent_total' ||
+  stat === 'percent_grandparent' ||
+  stat === 'percent_ancestor' ||
+  stat === 'cv' ||
+  stat === 'rcv'
 
 /**
  * A statistic as text, shared by the grid, the file exports and layout tables. Counts are whole
@@ -276,6 +374,183 @@ export interface TableRow {
   cells: (number | string | null)[]
   /** Per cell: names of the gates on its population's path tailored for this sample. */
   tailored?: string[][]
+  /** Name of the sample's group (tables covering several groups). */
+  group?: string
+  /** Per cell: why the sample's group has no value (its tree lacks the population), else null. */
+  absent?: (string | null)[]
+}
+
+/**
+ * A table's columns as one group sees them: populations (and ancestors) re-bound to that group's
+ * gates by path. `absent[i]` says why column i has no population there (null when it has).
+ */
+export interface GroupView {
+  groupId: string
+  name: string
+  gates: Record<string, GateDoc>
+  columns: TableColumn[]
+  absent: (string | null)[]
+  tailored: TailoredGates
+}
+
+export function groupView(
+  doc: Pick<WorkspaceDoc, 'groups'>,
+  table: Pick<TableDoc, 'groupId' | 'columns'>,
+  groupId: string,
+): GroupView {
+  const g = doc.groups[groupId]
+  const gates = g?.gates ?? {}
+  const absent: (string | null)[] = []
+  const columns = table.columns.map((c) => {
+    if (isMetaColumn(c) || c.stat === 'formula' || groupId === table.groupId) {
+      absent.push(null)
+      return c
+    }
+    const r = resolveIn(doc, table.groupId, c.population, c.path, groupId)
+    let out: TableColumn = c
+    if (r.ok) {
+      const { missing: _, ...rest } = c
+      out = { ...rest, population: r.id }
+      absent.push(null)
+    } else absent.push(missingText(r))
+    if (c.stat === 'percent_ancestor' && c.ancestor) {
+      const a = resolveIn(doc, table.groupId, c.ancestor, c.ancestorPath, groupId)
+      if (a.ok) out = { ...out, ancestor: a.id }
+      else if (r.ok) {
+        absent[absent.length - 1] = missingText(a)
+        out = { ...out, ancestor: `${c.ancestor}#absent` }
+      }
+    }
+    return out
+  })
+  return { groupId, name: g?.name ?? groupId, gates, columns, absent, tailored: g?.tailored ?? {} }
+}
+
+/** One view per group the table covers (its home group and its scope). */
+export function groupViews(
+  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder'>,
+  table: Pick<TableDoc, 'groupId' | 'columns' | 'scope'>,
+): Record<string, GroupView> {
+  const ids = new Set([table.groupId, ...scopeGroups(doc, table.groupId, table.scope)])
+  return Object.fromEntries([...ids].map((g) => [g, groupView(doc, table, g)]))
+}
+
+type Token = { k: 'n'; v: number } | { k: 'v'; i: number } | { k: 'o'; v: string }
+
+/** Letters of a formula (A = 0, B = 1 …), or null when it does not parse. */
+export function formulaVars(src: string): number[] | null {
+  const f = compileFormula(src)
+  return f ? f.vars : null
+}
+
+/**
+ * A formula over column values: numbers, letters A-Z (the referenced columns), + - * / and
+ * parentheses. Null when it does not parse. Division by zero and missing values give null.
+ */
+export function compileFormula(
+  src: string,
+): { vars: number[]; eval: (v: (i: number) => number | null) => number | null } | null {
+  const toks: Token[] = []
+  const re = /\s*(?:(\d+(?:\.\d+)?|\.\d+)|([A-Za-z])|([-+*/()]))/y
+  let pos = 0
+  const text = src.trim()
+  while (pos < text.length) {
+    re.lastIndex = pos
+    const m = re.exec(text)
+    if (!m) return null
+    pos = re.lastIndex
+    if (m[1] !== undefined) toks.push({ k: 'n', v: Number(m[1]) })
+    else if (m[2] !== undefined) toks.push({ k: 'v', i: m[2].toUpperCase().charCodeAt(0) - 65 })
+    else toks.push({ k: 'o', v: m[3] as string })
+  }
+  if (toks.length === 0) return null
+  type Node = (v: (i: number) => number | null) => number | null
+  let i = 0
+  const vars = new Set<number>()
+  const peek = () => toks[i]
+  const isOp = (t: Token | undefined, o: string) => t?.k === 'o' && t.v === o
+  const bin =
+    (a: Node, b: Node, f: (x: number, y: number) => number | null): Node =>
+    (v) => {
+      const x = a(v)
+      const y = b(v)
+      return x === null || y === null ? null : f(x, y)
+    }
+  const atom = (): Node | null => {
+    const t = toks[i++]
+    if (!t) return null
+    if (t.k === 'n') return () => t.v
+    if (t.k === 'v') {
+      vars.add(t.i)
+      return (v) => v(t.i)
+    }
+    if (t.v === '-') {
+      const a = atom()
+      return a ? (v) => ((x) => (x === null ? null : -x))(a(v)) : null
+    }
+    if (t.v === '(') {
+      const e = expr()
+      if (!e || !isOp(toks[i++], ')')) return null
+      return e
+    }
+    return null
+  }
+  const term = (): Node | null => {
+    let a = atom()
+    while (a && (isOp(peek(), '*') || isOp(peek(), '/'))) {
+      const op = (toks[i++] as { v: string }).v
+      const b = atom()
+      if (!b) return null
+      a = bin(a, b, op === '*' ? (x, y) => x * y : (x, y) => (y === 0 ? null : x / y))
+    }
+    return a
+  }
+  const expr = (): Node | null => {
+    let a = term()
+    while (a && (isOp(peek(), '+') || isOp(peek(), '-'))) {
+      const op = (toks[i++] as { v: string }).v
+      const b = term()
+      if (!b) return null
+      a = bin(a, b, op === '+' ? (x, y) => x + y : (x, y) => x - y)
+    }
+    return a
+  }
+  const root = expr()
+  if (!root || i !== toks.length) return null
+  return {
+    vars: [...vars].sort((a, b) => a - b),
+    eval: (v) => {
+      const r = root(v)
+      return r === null || !Number.isFinite(r) ? null : r
+    },
+  }
+}
+
+/** Formula columns computed from the row's other cells (formulas may use earlier formulas). */
+function applyFormulas(columns: TableColumn[], cells: (number | string | null)[]): void {
+  const index = new Map(columns.map((c, i) => [c.id, i]))
+  const done = new Set<number>()
+  const value = (i: number, depth: number): number | null => {
+    const c = columns[i]
+    if (!c) return null
+    if (c.stat !== 'formula' || done.has(i)) {
+      const v = cells[i]
+      return typeof v === 'number' ? v : null
+    }
+    done.add(i)
+    if (depth > 16) return null
+    const f = compileFormula(c.formula ?? '')
+    const out = f
+      ? f.eval((k) => {
+          const ref = c.refs?.[k]
+          const j = ref === undefined ? undefined : index.get(ref)
+          return j === undefined || j === i ? null : value(j, depth + 1)
+        })
+      : null
+    cells[i] = out
+    return out
+  }
+  for (const [i, c] of columns.entries()) if (c.stat === 'formula') value(i, 0)
 }
 
 /** Per sample: the gates it has its own (tailored) version of (`GroupDoc.tailored`). */
@@ -301,21 +576,41 @@ export function tailoredOnPath(
   return out
 }
 
+/**
+ * One row per sample. `views` (by group id) give each sample's group its own gates and re-bound
+ * columns; without them every sample uses `gates` and the table's columns.
+ */
 export function buildRows(
   table: TableDoc,
   samples: SampleDoc[],
   stats: Record<string, SampleStats | undefined>,
   gates: Record<string, GateDoc>,
   tailored: TailoredGates = {},
+  views?: Record<string, GroupView>,
 ): TableRow[] {
-  return samples.map((s) => ({
-    sample: s,
-    cells: table.columns.map((c) =>
-      isMetaColumn(c) ? metaValue(c, s) : cellValue(c, stats[s.id], gates),
-    ),
-    tailored: table.columns.map((c) => tailoredOnPath(c, gates, tailored[s.id])),
-  }))
+  const groups = new Set(samples.map((s) => s.groupId))
+  return samples.map((s) => {
+    const v = views?.[s.groupId]
+    const cols = v?.columns ?? table.columns
+    const g = v?.gates ?? gates
+    const mine = (v?.tailored ?? tailored)[s.id]
+    const cells = cols.map((c) =>
+      isMetaColumn(c) ? metaValue(c, s) : cellValue(c, stats[s.id], g),
+    )
+    applyFormulas(cols, cells)
+    const row: TableRow = {
+      sample: s,
+      cells,
+      tailored: cols.map((c) => tailoredOnPath(c, g, mine)),
+    }
+    if (views && groups.size > 1) row.group = v?.name ?? s.groupId
+    if (v?.absent.some((a) => a !== null)) row.absent = v.absent
+    return row
+  })
 }
+
+/** Rows of several groups: a Group column goes into every export. */
+const multiGroup = (rows: TableRow[]) => rows.some((r) => r.group !== undefined)
 
 /**
  * Footnote lines naming each sample's tailored gates used by the given columns (none when no
@@ -359,9 +654,16 @@ export function subsampleNotes(rows: TableRow[], o: ExportOptions = {}): string[
   )
 }
 
+/** Sort column `col` (-1: sample name, -2: group, in the table's group order), else as given. */
 export function sortRows(rows: TableRow[], col: number | null, dir: 'asc' | 'desc'): TableRow[] {
   if (col === null) return rows
   const m = dir === 'asc' ? 1 : -1
+  if (col === -2) {
+    const rank = new Map<string, number>()
+    for (const r of rows) if (!rank.has(r.group ?? '')) rank.set(r.group ?? '', rank.size)
+    const at = (r: TableRow) => rank.get(r.group ?? '') ?? 0
+    return [...rows].sort((a, b) => (at(a) - at(b)) * m)
+  }
   return [...rows].sort((a, b) => {
     const x = col < 0 ? a.sample.name : a.cells[col]
     const y = col < 0 ? b.sample.name : b.cells[col]
@@ -403,9 +705,15 @@ export function serializeTable(
   pl: ParamLabels = {},
   o: ExportOptions = exportOptions(table),
 ): string {
-  const header = ['Sample', ...table.columns.map((c) => columnLabel(c, gates, pl, o))]
+  const grouped = multiGroup(rows)
+  const header = [
+    'Sample',
+    ...(grouped ? ['Group'] : []),
+    ...table.columns.map((c) => columnLabel(c, gates, pl, o)),
+  ]
   const body = rows.map((r) => [
     textOf(r.sample.name, o),
+    ...(grouped ? [textOf(r.group ?? '', o)] : []),
     ...table.columns.map((c, i) => {
       const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
       return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
@@ -426,9 +734,11 @@ export function serializeLong(
   pl: ParamLabels = {},
   o: ExportOptions = exportOptions(table),
 ): string {
+  const grouped = multiGroup(rows)
   const out: (string | number | null)[][] = [
     [
       'sample',
+      ...(grouped ? ['group'] : []),
       'population',
       'population_name',
       'statistic',
@@ -445,9 +755,11 @@ export function serializeLong(
     for (const [i, c] of table.columns.entries()) {
       const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
       const p = c.param ?? ''
+      const g = grouped ? [r.group ?? ''] : []
       const row = isMetaColumn(c)
         ? [
             r.sample.name,
+            ...g,
             '',
             '',
             p.startsWith('tag:') ? 'tag' : 'keyword',
@@ -458,9 +770,10 @@ export function serializeLong(
           ]
         : [
             r.sample.name,
+            ...g,
             populationText(c, gates, true),
             populationText(c, gates),
-            statLabel(c.stat),
+            c.stat === 'percent_ancestor' ? statText(c, gates, true) : statLabel(c.stat),
             c.param ? (pl[c.param] ?? c.param) : '',
             c.label,
             v,
@@ -481,6 +794,11 @@ export interface PrismTable {
 /**
  * Prism grouped tables: one per statistic (statistic and parameter), populations as rows and
  * samples as columns. Keyword and tag columns are left out (Prism tables hold numbers).
+ *
+ * With `groupBy` (a sample's group name, keyword or tag value), samples become Prism data sets:
+ * the first header row names each data set over its replicate sub-columns (padded to the largest
+ * set), the second names the samples. Pasted into a Prism grouped table with that many replicates,
+ * each data set is one condition (Unstim, Stim) and each row a population.
  */
 export function serializePrism(
   table: TableDoc,
@@ -488,17 +806,35 @@ export function serializePrism(
   gates: Record<string, GateDoc>,
   pl: ParamLabels = {},
   o: ExportOptions = exportOptions(table),
+  groupBy?: (r: TableRow) => string,
 ): PrismTable[] {
   const groups = new Map<string, number[]>()
   for (const [i, c] of table.columns.entries()) {
     if (isMetaColumn(c)) continue
-    const key = `${statLabel(c.stat)}${paramText(c, pl)}`
+    const key = `${statText(c, gates)}${paramText(c, pl)}`
     groups.set(key, [...(groups.get(key) ?? []), i])
   }
+  // Data sets in first-seen order, each with its rows; sub-columns padded to the largest set.
+  const sets = new Map<string, TableRow[]>()
+  if (groupBy) for (const r of rows) sets.set(groupBy(r), [...(sets.get(groupBy(r)) ?? []), r])
+  const width = Math.max(0, ...[...sets.values()].map((l) => l.length))
+  const pad = <T>(l: T[], fill: T) => [...l, ...Array<T>(width - l.length).fill(fill)]
   return [...groups].map(([statistic, cols]) => {
-    const out: (string | number | null)[][] = [
-      ['Population', ...rows.map((r) => textOf(r.sample.name, o))],
-    ]
+    const head: (string | number | null)[][] = groupBy
+      ? [
+          ['Population', ...[...sets.keys()].flatMap((k) => pad([textOf(k, o)], ''))],
+          [
+            '',
+            ...[...sets.values()].flatMap((l) =>
+              pad(
+                l.map((r) => textOf(r.sample.name, o)),
+                '',
+              ),
+            ),
+          ],
+        ]
+      : [['Population', ...rows.map((r) => textOf(r.sample.name, o))]]
+    const out = [...head]
     for (const i of cols) {
       const c = table.columns[i] as TableColumn
       const missing = isMissingColumn(c, gates)
@@ -506,13 +842,33 @@ export function serializePrism(
         ? missing
           ? `${c.label} (deleted)`
           : c.label
-        : populationText(c, gates, !!o.headerPaths)
-      out.push([textOf(name, o), ...rows.map((r) => fileNumber(c, r.cells[i] ?? null, o.decimals))])
+        : c.stat === 'formula'
+          ? columnIdentity(c, gates, pl)
+          : populationText(c, gates, !!o.headerPaths)
+      const value = (r: TableRow) => fileNumber(c, r.cells[i] ?? null, o.decimals)
+      out.push([
+        textOf(name, o),
+        ...(groupBy ? [...sets.values()].flatMap((l) => pad(l.map(value), null)) : rows.map(value)),
+      ])
     }
     const notes = [...tailoredNotes(rows, cols, o), ...subsampleNotes(rows, o)]
     if (notes.length) out.push([], ...notes.map((n) => [n]))
     return { statistic: textOf(statistic, o), csv: lines(out, ',') }
   })
+}
+
+/**
+ * How Prism data sets are formed: `group` (the sample's group), `kw:<keyword>` or `tag:<tag>`.
+ * Samples without a value form the data set "(none)".
+ */
+export function prismGroupKey(
+  by: string,
+  groupName: (s: SampleDoc) => string,
+): (r: TableRow) => string {
+  if (by === 'group') return (r) => r.group ?? groupName(r.sample)
+  const key = by.slice(by.indexOf(':') + 1)
+  const fromKw = by.startsWith('kw:')
+  return (r) => (fromKw ? r.sample.keywords[key] : r.sample.tags[key]) || '(none)'
 }
 
 /** File name part without `%`, spaces or other characters that trouble Prism and shells. */
@@ -571,6 +927,55 @@ export function templateCountsAndParent(
     cols.push({ id: newId(), population: id, stat: 'percent_parent', param: null, label: '' })
   }
   return cols
+}
+
+/**
+ * Every combination of populations × statistics × parameters (statistics without a parameter once
+ * per population), skipping combinations the table already has and `% of parent` of all events.
+ */
+export function combinationColumns(
+  existing: TableColumn[],
+  pops: (string | null)[],
+  stats: TableColumn['stat'][],
+  params: string[],
+  newId: () => string,
+): TableColumn[] {
+  const key = (c: Pick<TableColumn, 'population' | 'stat' | 'param'>) =>
+    `${c.population}|${c.stat}|${c.param}`
+  const seen = new Set(existing.filter((c) => !isMetaColumn(c)).map(key))
+  const out: TableColumn[] = []
+  for (const population of pops)
+    for (const stat of stats) {
+      const needs = COLUMN_STATS.find((s) => s.id === stat)?.needsParam ?? false
+      if (population === null && (stat === 'percent_parent' || stat === 'percent_grandparent'))
+        continue
+      for (const param of needs ? params : [null]) {
+        const c = { population, stat, param }
+        if (seen.has(key(c))) continue
+        seen.add(key(c))
+        out.push({ id: newId(), ...c, label: '' })
+      }
+    }
+  return out
+}
+
+/**
+ * A template's columns for a table of home group `home`: new ids, populations re-bound by path
+ * (formula references follow the new ids).
+ */
+export function columnsFromTemplate(
+  doc: Pick<WorkspaceDoc, 'groups'>,
+  home: string,
+  columns: TableColumn[],
+  newId: () => string,
+): TableColumn[] {
+  const ids = Object.fromEntries(columns.map((c) => [c.id, newId()]))
+  return rebindColumns(doc, home, home, columns, ids)
+}
+
+/** A table's columns as a template (paths kept, deletion marks dropped). */
+export function templateColumns(doc: Pick<WorkspaceDoc, 'groups'>, table: TableDoc): TableColumn[] {
+  return columnsWithPaths(doc, table.groupId, table.columns).map(({ missing: _, ...c }) => c)
 }
 
 const COMMON_KEYWORDS = [

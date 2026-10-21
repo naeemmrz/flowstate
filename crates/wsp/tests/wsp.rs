@@ -739,3 +739,33 @@ fn a_flowjo_count_of_zero_is_a_count_and_minus_one_is_unknown() {
     assert_eq!(u.gates[0].expected_count, None);
     assert!(u.counts.is_empty());
 }
+
+#[test]
+fn malformed_workspaces_get_human_messages() {
+    use flowstate_wsp::{decode_xml, import_wsp};
+    let m = import_wsp("<Workspace><SampleList>")
+        .unwrap_err()
+        .to_string();
+    assert!(m.contains("truncated") || m.contains("broken XML"), "{m}");
+    let m = import_wsp("not xml at all").unwrap_err().to_string();
+    assert!(m.contains("re-save it from FlowJo"), "{m}");
+    let w = import_wsp("<Workspace><SampleList/></Workspace>")
+        .unwrap()
+        .warnings;
+    assert!(w.iter().any(|m| m.contains("contains no samples")), "{w:?}");
+    let m = import_wsp("<Other/>").unwrap_err().to_string();
+    assert!(m.contains("not a FlowJo workspace file"), "{m}");
+    // UTF-16 with a BOM, and without one
+    let text = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Workspace/>";
+    let mut le = vec![0xFF, 0xFE];
+    le.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    assert_eq!(decode_xml(&le).unwrap(), text);
+    let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    assert_eq!(decode_xml(&be).unwrap(), text);
+    assert!(
+        decode_xml(&[0x89, 0x50, 0xff, 0x00, 0x13])
+            .unwrap_err()
+            .to_string()
+            .contains("not text")
+    );
+}

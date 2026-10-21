@@ -4,6 +4,7 @@ import {
   type CompDoc,
   DEFAULT_GROUP_ID,
   type GateDoc,
+  type GroupRule,
   type LayoutDoc,
   type LayoutItem,
   type LayoutPageDoc,
@@ -12,8 +13,10 @@ import {
   type SampleDoc,
   type StepDoc,
   type TableDoc,
+  type TableTemplate,
   type WorkspaceDoc,
 } from './document'
+import { layoutWithPaths, syncAllPaths, tableWithPaths } from './popref'
 import { descendants, populationPath } from './selectors'
 
 enablePatches()
@@ -51,6 +54,8 @@ export type Command =
   | { type: 'addGroup'; id: string; name: string }
   | { type: 'renameGroup'; id: string; name: string }
   | { type: 'removeGroup'; id: string }
+  /** Mark a group as compensation controls, or set / clear (null) its rule. */
+  | { type: 'setGroupOptions'; id: string; controls?: boolean; rule?: GroupRule | null }
   | { type: 'moveSamples'; sampleIds: string[]; groupId: string }
   | { type: 'addGate'; groupId: string; gate: GateDoc; view?: { popKey: string; view: PlotView } }
   | { type: 'addGates'; groupId: string; gates: GateDoc[] }
@@ -103,6 +108,9 @@ export type Command =
   | { type: 'addTable'; table: TableDoc }
   | { type: 'updateTable'; table: TableDoc }
   | { type: 'removeTable'; id: string }
+  /** Save (or replace, same id) a named set of table columns. */
+  | { type: 'saveTableTemplate'; template: TableTemplate }
+  | { type: 'removeTableTemplate'; id: string }
   | { type: 'addLayout'; layout: LayoutDoc }
   | { type: 'updateLayout'; id: string; patch: Partial<Omit<LayoutDoc, 'id'>> }
   | { type: 'removeLayout'; id: string }
@@ -178,6 +186,17 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         if (s.groupId === cmd.id) s.groupId = DEFAULT_GROUP_ID
       delete doc.groups[cmd.id]
       doc.groupOrder = doc.groupOrder.filter((g) => g !== cmd.id)
+      break
+    }
+    case 'setGroupOptions': {
+      const g = doc.groups[cmd.id]
+      if (!g) break
+      if (cmd.controls !== undefined) {
+        if (cmd.controls) g.controls = true
+        else delete g.controls
+      }
+      if (cmd.rule === null) delete g.rule
+      else if (cmd.rule) g.rule = cmd.rule
       break
     }
     case 'moveSamples':
@@ -365,6 +384,13 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       delete doc.tables[cmd.id]
       doc.tableOrder = doc.tableOrder.filter((t) => t !== cmd.id)
       break
+    case 'saveTableTemplate':
+      doc.tableTemplates ??= {}
+      doc.tableTemplates[cmd.template.id] = cmd.template
+      break
+    case 'removeTableTemplate':
+      if (doc.tableTemplates) delete doc.tableTemplates[cmd.id]
+      break
     case 'addLayout':
       doc.layouts[cmd.layout.id] = cmd.layout
       doc.layoutOrder.push(cmd.layout.id)
@@ -427,7 +453,42 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       break
     }
   }
+  syncPaths(doc, cmd)
   doc.rev += 1
+}
+
+/**
+ * Population references keep their gate's name path up to date, so samples of other groups (and
+ * the reference itself, once the gate is deleted) resolve by path (see popref.ts).
+ */
+function syncPaths(doc: WorkspaceDoc, cmd: Command): void {
+  const layout = (id: string) => {
+    const l = doc.layouts[id]
+    if (l) doc.layouts[id] = layoutWithPaths(doc, l)
+  }
+  switch (cmd.type) {
+    case 'addTable':
+    case 'updateTable': {
+      const t = doc.tables[cmd.table.id]
+      if (t) doc.tables[cmd.table.id] = tableWithPaths(doc, t)
+      break
+    }
+    case 'addLayout':
+      layout(cmd.layout.id)
+      break
+    case 'updateLayout':
+    case 'setLayoutItems':
+    case 'addLayoutPage':
+    case 'applyLayoutPageToSamples':
+      layout(cmd.id)
+      break
+    case 'updateGate':
+      if (cmd.patch.name !== undefined) syncAllPaths(doc)
+      break
+    case 'reparentGate':
+      syncAllPaths(doc)
+      break
+  }
 }
 
 export interface HistoryEntry {

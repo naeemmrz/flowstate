@@ -1034,3 +1034,27 @@
 .fs-an-fieldwarn {
   color: var(--fs-warning);
 }
+
+/* run form: samples under their groups; rows never shrink into each other inside the scroll box */
+.fs-an-list > li {
+  flex-shrink: 0;
+}
+.fs-an-popall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+  margin-bottom: 6px;
+}
+.fs-an-popall .fs-an-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.fs-an-samplegroup > .fs-an-list {
+  padding-left: 18px;
+}
+.fs-an-grouprow {
+  display: flex;
+  min-height: var(--fs-row);
+  font-weight: 500;
+}

@@ -154,7 +154,7 @@ test.describe('analysis beta round 2', () => {
     const before = await est()
     await ts.getByLabel('Perplexity').fill('1000')
     await expect.poll(est).not.toBe(before)
-    await ts.getByLabel('All').check()
+    await ts.getByLabel('All', { exact: true }).check()
     await ts.getByLabel('Iterations').fill('5000')
     await expect(ts.getByRole('alert').filter({ hasText: /is estimated at/ })).toBeVisible()
   })

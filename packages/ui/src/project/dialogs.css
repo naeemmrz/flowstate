@@ -99,3 +99,56 @@
   border-radius: var(--fs-radius-lg);
   box-shadow: var(--fs-shadow);
 }
+.fs-modal-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--fs-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Shown in place of the app when it fails to render. */
+.fs-crash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--fs-bg);
+  color: var(--fs-fg);
+  font-family: var(--fs-font);
+  font-size: var(--fs-font-size);
+  overflow: auto;
+}
+.fs-crash-card {
+  width: min(560px, 100%);
+  padding: 20px;
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+}
+.fs-crash h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.fs-crash p {
+  margin: 0 0 14px;
+  color: var(--fs-fg-muted);
+}
+.fs-crash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.fs-crash pre {
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--fs-mono);
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+}

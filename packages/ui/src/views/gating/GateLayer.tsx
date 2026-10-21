@@ -38,16 +38,39 @@ import {
   clampBodyDrag,
   clampToView,
   closeSides,
+  extendPolygon,
+  type FullExtent,
+  farEdge,
   fmtPct,
+  type GateSide,
   intoViewOffset,
+  isFar,
   NAME_MAX,
+  OPEN_SNAP_PX,
   openAtEdges,
+  openSides,
   outsideView,
   sidesOfHit,
+  snapLine,
   viewIncluding,
 } from './lib'
 
 const MIN_DRAG_PX = 5
+/** Band (px) outside the frame where a drawing drag may start or end (the axis margin). */
+const MARGIN_HIT_PX = 22
+
+const ALL_SIDES: GateSide[] = ['w', 'e', 's', 'n']
+/** Wording of the hint shown while a side is in the open-ended snap zone. */
+const SIDE_WORDS: Record<GateSide, string> = {
+  w: 'everything to the left',
+  e: 'everything to the right',
+  s: 'everything below',
+  n: 'everything above',
+}
+export const openHint = (sides: readonly GateSide[]): string | null =>
+  sides.length === 0
+    ? null
+    : `Open-ended: includes ${sides.map((s) => SIDE_WORDS[s]).join(' and ')}`
 /** Pick radius (px) of a handle pinned to the plot border. */
 const PIN_TOL = 9
 
@@ -119,11 +142,60 @@ export interface GateLayerProps {
   onShowRange?: (x: [number, number], y: [number, number] | null) => void
   /** Test id of the hit area (only the active plot of a grid uses the default). */
   testId?: string
+  /** The scale's full extent per axis: sides reaching it become open-ended (unknown: none do). */
+  full?: FullExtent
   /** Accessible name of the focusable plot surface, e.g. "Plot: FSC-A vs SSC-A". */
   label?: string
 }
 
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
+
+/** Full extent not known (yet): no side opens. */
+const NO_EXTENT: FullExtent = {
+  x: [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY],
+  y: [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY],
+}
+
+/** The shape a drawing drag from p0 to p1 makes. */
+const drawnShape = (tool: 'rect' | 'ellipse' | 'range', p0: Pt, p1: Pt): Shape =>
+  tool === 'rect'
+    ? rectFromDrag(p0, p1)
+    : tool === 'ellipse'
+      ? ellipseFromDrag(p0, p1)
+      : rangeFromDrag(p0, p1)
+
+/** Pixel position kept within reach of the plot, so far-out polygon vertices draw cleanly. */
+const near = (p: Pt, m: Mapper): Pt => {
+  const { x, y, w, h } = m.box
+  const c = (v: number, lo: number, hi: number) => Math.min(hi + 2000, Math.max(lo - 2000, v))
+  return [c(p[0], x, x + w), c(p[1], y, y + h)]
+}
+
+/** Small outward chevron just inside the frame, marking an open side. */
+function chevron(side: GateSide, along: number, m: Mapper, color: string, key: string) {
+  const { x, y, w, h } = m.box
+  // Clear of the 4 px off-scale markers that run along the frame.
+  const d = 5
+  const [i, o] = [16, 10]
+  const path =
+    side === 'w'
+      ? `M${x + i},${along - d}L${x + o},${along}L${x + i},${along + d}`
+      : side === 'e'
+        ? `M${x + w - i},${along - d}L${x + w - o},${along}L${x + w - i},${along + d}`
+        : side === 's'
+          ? `M${along - d},${y + h - i}L${along},${y + h - o}L${along + d},${y + h - i}`
+          : `M${along - d},${y + i}L${along},${y + o}L${along + d},${y + i}`
+  return (
+    <path
+      key={key}
+      d={path}
+      className="fs-g-openmark"
+      stroke={color}
+      data-testid="open-side"
+      data-side={side}
+    />
+  )
+}
 
 export function GateLayer(props: GateLayerProps) {
   const { m, gates, tool, selectedId, host } = props
@@ -140,6 +212,8 @@ export function GateLayer(props: GateLayerProps) {
   const [offsets, setOffsets] = useAtom(labelOffsetsAtom)
   const [hoverCursor, setHoverCursor] = useState('default')
   const [magnet, setMagnet] = useState<Extract<Shape, { kind: 'polygon' }> | null>(null)
+  /** Sides in the open-ended snap zone during a drag (drives the hint and the zone highlight). */
+  const [snapping, setSnapping] = useState<GateSide[] | null>(null)
   const magnetRaf = useRef(0)
   const clipId = `fs-gclip-${useId().replace(/[^\w-]/g, '')}`
 
@@ -162,6 +236,19 @@ export function GateLayer(props: GateLayerProps) {
     [],
   )
 
+  // Delete while a gate is being dragged is ignored: finish or cancel (Esc) the drag first.
+  useEffect(() => {
+    const guard = (e: KeyboardEvent) => {
+      const k = gesture.current?.kind
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (k === 'move' || k === 'quad')) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+    }
+    window.addEventListener('keydown', guard, true)
+    return () => window.removeEventListener('keydown', guard, true)
+  }, [])
+
   // Leaving the polygon tool (or pressing Esc) discards a half-drawn polygon.
   useEffect(() => {
     if (tool !== 'polygon') setPoly({ pts: [], hover: null })
@@ -169,7 +256,12 @@ export function GateLayer(props: GateLayerProps) {
   }, [tool])
 
   const closePoly = useCallback((pts: Pt[], sticky: boolean) => {
-    if (pts.length >= 3) P.current.onCreate({ kind: 'polygon', points: pts }, sticky)
+    const { m: mm, full: f } = P.current
+    if (pts.length >= 3)
+      P.current.onCreate(
+        { kind: 'polygon', points: extendPolygon(pts, mm, f ?? NO_EXTENT) },
+        sticky,
+      )
     setPoly({ pts: [], hover: null })
   }, [])
 
@@ -242,6 +334,7 @@ export function GateLayer(props: GateLayerProps) {
 
   // ---------- handles outside the plot ----------
   const { box } = m
+  const full = props.full ?? NO_EXTENT
   /** Pixel position clamped to the plot border (huge values are kept finite first). */
   const pin = (p: Pt): Pt => {
     const f = (v: number, lo: number, hi: number) =>
@@ -303,13 +396,20 @@ export function GateLayer(props: GateLayerProps) {
         })
       }
       case 'polygon':
-        return s.points.map((p, i) => ({
-          key: `v${i}`,
-          hit: { part: 'vertex', index: i },
-          at: m.toPx(p),
-          val: p,
-          round: true,
-        }))
+        // Vertices pushed beyond the axis (open stretches) have no handle.
+        return s.points.flatMap((p, i) =>
+          isFar(p[0]) || isFar(p[1])
+            ? []
+            : [
+                {
+                  key: `v${i}`,
+                  hit: { part: 'vertex', index: i } as Hit,
+                  at: m.toPx(p),
+                  val: p,
+                  round: true,
+                },
+              ],
+        )
       case 'ellipse': {
         const hd = ellipseHandles(s, m)
         return [
@@ -484,18 +584,25 @@ export function GateLayer(props: GateLayerProps) {
       return
     }
     if (g.kind === 'move') {
-      // Handles stop a little past the plot edge and a dragged body keeps a part inside, so a gate
-      // can't be lost off the plot by dragging.
+      // A dragged body keeps a part inside and ellipse handles stop a little past the plot edge, so
+      // a gate can't be lost off the plot. Sides and vertices follow the pointer past a zoomed edge.
       let to = val
+      const free = g.hit.part !== 'body' && g.hit.part !== 'handle'
       if (g.hit.part === 'body') to = clampBodyDrag(g.start, g.from, val, m.xr, m.yr)
-      else if (g.anchor) {
+      else if (g.anchor && !free) {
         const off: Pt = [g.anchor[0] - g.from[0], g.anchor[1] - g.from[1]]
         const c = clampToView([val[0] + off[0], val[1] + off[1]], m.xr, m.yr)
         to = [c[0] - off[0], c[1] - off[1]]
       }
-      // A side dragged onto the frame opens; dragged back in it gets a value again.
+      // A side dragged to the scale's full extent opens; dragged back in it gets a value again.
       const moved = dragShape(g.start, g.hit, g.from, to)
-      schedule([{ id: g.gateId, shape: openAtEdges(moved, m, sidesOfHit(g.hit)) }], g.key)
+      const sides = sidesOfHit(g.hit)
+      let shape = openAtEdges(moved, m, full, sides)
+      if (shape.kind === 'polygon' && g.hit.part === 'vertex')
+        shape = { kind: 'polygon', points: extendPolygon(shape.points, m, full) }
+      const now = openSides(shape).filter((s) => sides.includes(s))
+      setSnapping(g.hit.part === 'body' ? null : now)
+      schedule([{ id: g.gateId, shape }], g.key)
     } else if (g.kind === 'quad') {
       const c = clampToView(
         [g.start.x + val[0] - g.from[0], g.start.y + val[1] - g.from[1]],
@@ -507,6 +614,8 @@ export function GateLayer(props: GateLayerProps) {
       schedule(quadUpdates(g.ids, xs, ys), g.key)
     } else if (g.kind === 'draw') {
       setDraw({ tool: g.tool, p0: g.p0, p1: val })
+      const d = drawnShape(g.tool, g.p0, val)
+      setSnapping(d.kind === 'ellipse' ? [] : openSides(openAtEdges(d, m, full, ALL_SIDES)))
     } else if (g.kind === 'label') {
       setOffsets((o) => ({
         ...o,
@@ -518,6 +627,7 @@ export function GateLayer(props: GateLayerProps) {
   const onPointerUp = (e: RP) => {
     const g = gesture.current
     gesture.current = null
+    setSnapping(null)
     if (!g) return
     if (raf.current) {
       cancelAnimationFrame(raf.current)
@@ -530,7 +640,11 @@ export function GateLayer(props: GateLayerProps) {
       }
       const shape = props.magnetic(g.at)
       setMagnet(null)
-      if (shape) props.onCreate(shape, e.shiftKey)
+      if (shape)
+        props.onCreate(
+          { kind: 'polygon', points: extendPolygon(shape.points, m, full) },
+          e.shiftKey,
+        )
       return
     }
     if (g.kind === 'draw') {
@@ -541,14 +655,9 @@ export function GateLayer(props: GateLayerProps) {
       setDraw(null)
       const big = g.tool === 'range' ? dx >= MIN_DRAG_PX : dx >= MIN_DRAG_PX && dy >= MIN_DRAG_PX
       if (!big) return
-      const shape =
-        g.tool === 'rect'
-          ? rectFromDrag(g.p0, p1)
-          : g.tool === 'ellipse'
-            ? ellipseFromDrag(g.p0, p1)
-            : rangeFromDrag(g.p0, p1)
-      // Drawn to (or past) the frame: that side is open-ended.
-      props.onCreate(openAtEdges(shape, m, ['w', 'e', 's', 'n']), e.shiftKey)
+      // Drawn to the scale's full extent (or past it): that side is open-ended. Past the edge of a
+      // zoomed view the side keeps the value under the pointer.
+      props.onCreate(openAtEdges(drawnShape(g.tool, g.p0, p1), m, full, ALL_SIDES), e.shiftKey)
     }
   }
 
@@ -632,7 +741,10 @@ export function GateLayer(props: GateLayerProps) {
   const label = (g: GateDoc, anchor: Pt | null) => {
     if (!anchor) return null
     const off = offsets[g.id] ?? [0, nudge[g.id] ?? 0]
-    const x = anchor[0] + off[0]
+    // The whole label stays inside the frame (clear of the edge markers along it).
+    const half = (labelOf(g).length * 6.6) / 2 + 6
+    const { x: bx, w: bw } = m.box
+    const x = Math.min(bx + bw - half, Math.max(bx + half, anchor[0] + off[0]))
     const y = anchor[1] + off[1]
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven label nudge on a canvas overlay; keyboard rename is F2
@@ -643,7 +755,8 @@ export function GateLayer(props: GateLayerProps) {
         textAnchor="middle"
         className="fs-g-gatelabel"
         data-gate-label={g.id}
-        style={{ cursor: tool === 'select' ? 'grab' : 'default', pointerEvents: 'auto' }}
+        // Drawing tools go through labels to the plot.
+        style={{ cursor: 'grab', pointerEvents: tool === 'select' ? 'auto' : 'none' }}
         onPointerDown={(e) => {
           if (tool !== 'select' || e.button !== 0) return
           e.stopPropagation()
@@ -701,11 +814,61 @@ export function GateLayer(props: GateLayerProps) {
     )
   }
 
+  /** Open sides: a dashed line on the frame and an outward chevron (events beyond are included). */
+  const openRectSides = (g: GateDoc, s: Shape, L: number, R: number, T: number, B: number) => {
+    const os = openSides(s)
+    if (os.length === 0) return null
+    const [x0, x1, y0, y1] = [Math.min(L, R), Math.max(L, R), Math.min(T, B), Math.max(T, B)]
+    const line: Record<GateSide, [number, number, number, number]> = {
+      w: [x0, y0, x0, y1],
+      e: [x1, y0, x1, y1],
+      n: [x0, y0, x1, y0],
+      s: [x0, y1, x1, y1],
+    }
+    const midX = (Math.max(x0, m.box.x) + Math.min(x1, m.box.x + m.box.w)) / 2
+    const midY = (Math.max(y0, m.box.y) + Math.min(y1, m.box.y + m.box.h)) / 2
+    return (
+      <g>
+        <g clipPath={clip}>
+          {os.map((side) => {
+            const [ax, ay, bx, by] = line[side]
+            return (
+              <line
+                key={side}
+                x1={ax}
+                y1={ay}
+                x2={bx}
+                y2={by}
+                className="fs-g-openside"
+                stroke={stroke(g)}
+                strokeWidth={selected(g) ? 2.4 : 1.6}
+              />
+            )
+          })}
+        </g>
+        {os.map((side) =>
+          chevron(side, side === 'w' || side === 'e' ? midY : midX, m, stroke(g), `c-${side}`),
+        )}
+      </g>
+    )
+  }
+
   const drawGate = (g: GateDoc) => {
     const s = g.shape
     const sel = selected(g)
     const hs = sel ? handlesOf(g).map((h) => handle(h.key, h.at, h.round)) : null
-    const lbl = offView.has(g.id) ? null : label(g, labelAnchor(s, m))
+    // Far-out vertices (open stretches of a polygon) do not pull the label off the plot.
+    // An open rect is labelled like a closed one (not in a corner, as quadrants are).
+    const anchorShape: Shape =
+      s.kind === 'polygon'
+        ? { kind: 'polygon', points: s.points.filter((p) => !isFar(p[0]) && !isFar(p[1])) }
+        : s.kind === 'rect'
+          ? closeSides(s, m, ALL_SIDES)
+          : s
+    const lbl =
+      offView.has(g.id) || (anchorShape.kind === 'polygon' && anchorShape.points.length === 0)
+        ? null
+        : label(g, labelAnchor(anchorShape, m))
     switch (s.kind) {
       case 'rect': {
         const r = resolveRect(s, m)
@@ -714,7 +877,7 @@ export function GateLayer(props: GateLayerProps) {
         const T = m.py(r.y1)
         const B = m.py(r.y0)
         return (
-          <g key={g.id}>
+          <g key={g.id} data-open={openSides(s).join('') || undefined}>
             <rect
               x={Math.min(L, R)}
               y={Math.min(T, B)}
@@ -723,6 +886,7 @@ export function GateLayer(props: GateLayerProps) {
               clipPath={clip}
               {...common(g)}
             />
+            {openRectSides(g, s, L, R, T, B)}
             {hs}
             {lbl}
           </g>
@@ -733,7 +897,7 @@ export function GateLayer(props: GateLayerProps) {
         const b = m.px(s.x[1] ?? m.xr[1])
         const { y, h } = m.box
         return (
-          <g key={g.id}>
+          <g key={g.id} data-open={openSides(s).join('') || undefined}>
             <g clipPath={clip}>
               <rect
                 x={Math.min(a, b)}
@@ -750,6 +914,7 @@ export function GateLayer(props: GateLayerProps) {
                 y2={y + h}
                 stroke={stroke(g)}
                 strokeWidth={sel ? 2.4 : 1.6}
+                className={s.x[0] === null ? 'fs-g-openside' : undefined}
               />
               <line
                 x1={b}
@@ -758,22 +923,49 @@ export function GateLayer(props: GateLayerProps) {
                 y2={y + h}
                 stroke={stroke(g)}
                 strokeWidth={sel ? 2.4 : 1.6}
+                className={s.x[1] === null ? 'fs-g-openside' : undefined}
               />
             </g>
+            {s.x[0] === null && chevron('w', y + h / 2, m, stroke(g), 'c-w')}
+            {s.x[1] === null && chevron('e', y + h / 2, m, stroke(g), 'c-e')}
             {hs}
             {lbl}
           </g>
         )
       }
       case 'polygon': {
-        const pts = s.points.map((p) => m.toPx(p))
+        const pts = s.points.map((p) => near(m.toPx(p), m))
+        const open = s.points.some((p, i) => farEdge(p, at(s.points, (i + 1) % s.points.length)))
         return (
-          <g key={g.id}>
+          <g key={g.id} data-open={open ? 'poly' : undefined}>
             <polygon
               points={pts.map((p) => p.join(',')).join(' ')}
               clipPath={clip}
               {...common(g)}
+              {...(open ? { stroke: 'none' } : {})}
             />
+            {open && (
+              <g clipPath={clip}>
+                {pts.map((p, i) => {
+                  const q = at(pts, (i + 1) % pts.length)
+                  const far = farEdge(at(s.points, i), at(s.points, (i + 1) % s.points.length))
+                  return (
+                    <line
+                      // biome-ignore lint/suspicious/noArrayIndexKey: edges are positional
+                      key={i}
+                      x1={p[0]}
+                      y1={p[1]}
+                      x2={q[0]}
+                      y2={q[1]}
+                      stroke={stroke(g)}
+                      strokeWidth={sel ? 2.4 : 1.6}
+                      className={far ? 'fs-g-openside' : undefined}
+                      strokeDasharray={!far && props.tailored.has(g.id) ? '5 3' : undefined}
+                    />
+                  )
+                })}
+              </g>
+            )}
             {hs}
             {lbl}
           </g>
@@ -873,14 +1065,35 @@ export function GateLayer(props: GateLayerProps) {
     if (draw) {
       const a = m.toPx(draw.p0)
       const b = m.toPx(draw.p1)
-      const x = Math.min(a[0], b[0])
-      const y = draw.tool === 'range' ? m.box.y : Math.min(a[1], b[1])
-      const w = Math.abs(b[0] - a[0])
-      const h = draw.tool === 'range' ? m.box.h : Math.abs(b[1] - a[1])
-      return draw.tool === 'ellipse' ? (
-        <ellipse cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} className="fs-g-draft" />
-      ) : (
-        <rect x={x} y={y} width={w} height={h} className="fs-g-draft" />
+      if (draw.tool === 'ellipse') {
+        const x = Math.min(a[0], b[0])
+        const y = Math.min(a[1], b[1])
+        const w = Math.abs(b[0] - a[0])
+        const h = Math.abs(b[1] - a[1])
+        return (
+          <ellipse cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} className="fs-g-draft" />
+        )
+      }
+      // The draft shows what release would make: open sides run to the frame.
+      const d = openAtEdges(drawnShape(draw.tool, draw.p0, draw.p1), m, full, ALL_SIDES)
+      const [lo, hi] = d.kind === 'range' || d.kind === 'rect' ? d.x : [null, null]
+      const L = lo === null ? m.box.x : m.px(lo)
+      const R = hi === null ? m.box.x + m.box.w : m.px(hi)
+      let T = m.box.y
+      let B = m.box.y + m.box.h
+      if (d.kind === 'rect') {
+        if (d.y[1] !== null) T = m.py(d.y[1])
+        if (d.y[0] !== null) B = m.py(d.y[0])
+      }
+      return (
+        <rect
+          x={Math.min(L, R)}
+          y={Math.min(T, B)}
+          width={Math.abs(R - L)}
+          height={Math.abs(B - T)}
+          className="fs-g-draft"
+          data-testid="gate-draft"
+        />
       )
     }
     if (tool === 'magnetic' && magnet) {
@@ -917,6 +1130,39 @@ export function GateLayer(props: GateLayerProps) {
     return null
   }
 
+  /** Snap zones along frame edges that are the scale's full extent, shown while dragging. */
+  const snapZones = () => {
+    if (snapping === null) return null
+    const { x, y, w, h } = box
+    return ALL_SIDES.flatMap((side) => {
+      const line = snapLine(side, m, full)
+      const ext = side === 'w' || side === 'e' ? full.x : full.y
+      if (line === null || !ext) return []
+      const horiz = side === 'w' || side === 'e'
+      const edge = side === 'w' || side === 's' ? Math.min(...ext) : Math.max(...ext)
+      const e = horiz ? m.px(edge) : m.py(edge)
+      const l = horiz ? m.px(line) : m.py(line)
+      // Only where the full extent is on screen: a zoomed edge has no zone.
+      if (horiz ? e < x - 1 || e > x + w + 1 : e < y - 1 || e > y + h + 1) return []
+      const [a, z] = [Math.min(e, l), Math.max(e, l)]
+      return [
+        <rect
+          key={side}
+          x={horiz ? a : x}
+          y={horiz ? y : a}
+          width={horiz ? Math.max(z - a, OPEN_SNAP_PX) : w}
+          height={horiz ? h : Math.max(z - a, OPEN_SNAP_PX)}
+          className="fs-g-snapzone"
+          data-active={snapping.includes(side) ? '' : undefined}
+          data-testid="open-snap-zone"
+        />,
+      ]
+    })
+  }
+  const hint = snapping ? openHint(snapping) : null
+  const drawTool = tool === 'rect' || tool === 'ellipse' || tool === 'range'
+  const marginHit = drawTool && (!props.histogram || tool === 'range')
+
   const renamingGate = props.renamingId ? gates.find((g) => g.id === props.renamingId) : undefined
   const renameAnchor = renamingGate ? labelAnchor(renamingGate.shape, m) : null
 
@@ -927,6 +1173,21 @@ export function GateLayer(props: GateLayerProps) {
           <rect x={m.box.x} y={m.box.y} width={m.box.w} height={m.box.h} />
         </clipPath>
       </defs>
+      {marginHit && (
+        // Drags may start in the axis margin: a side drawn from there is open-ended at the full extent.
+        <rect
+          x={m.box.x - MARGIN_HIT_PX}
+          y={m.box.y - MARGIN_HIT_PX}
+          width={m.box.w + 2 * MARGIN_HIT_PX}
+          height={m.box.h + 2 * MARGIN_HIT_PX}
+          fill="transparent"
+          data-testid="gate-hitmargin"
+          style={{ cursor: 'crosshair', touchAction: 'none' }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+        />
+      )}
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: focusable plot surface with its own keys (Enter makes a gate, arrows move it) */}
       <rect
         ref={rectRef}
@@ -949,11 +1210,13 @@ export function GateLayer(props: GateLayerProps) {
         onPointerCancel={() => {
           gesture.current = null
           setDraw(null)
+          setSnapping(null)
         }}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
       <g style={{ pointerEvents: 'none' }}>
+        {snapZones()}
         {plain.filter((g) => !selected(g)).map(drawGate)}
         {[...quads].map(([qid, list]) => drawQuad(qid, list))}
         {plain.filter(selected).map(drawGate)}
@@ -994,6 +1257,19 @@ export function GateLayer(props: GateLayerProps) {
             {offList.length > 3 && (
               <div className="fs-g-dim">{offList.length - 3} more outside the view</div>
             )}
+          </div>,
+          host,
+        )}
+      {host &&
+        hint &&
+        createPortal(
+          <div
+            className="fs-g-openhint"
+            role="status"
+            data-testid="open-hint"
+            style={{ left: m.box.x + m.box.w / 2, top: m.box.y + m.box.h - 34 }}
+          >
+            {hint}
           </div>,
           host,
         )}

@@ -6,15 +6,76 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum WspError {
-    #[error("not well-formed XML: {0}")]
+    #[error("{}", xml_message(.0))]
     Xml(String),
-    #[error("not a {expected} document (root element is <{found}>)")]
+    #[error(
+        "this is not a {expected} file (it starts with <{found}>); check that you picked the right file"
+    )]
     WrongRoot {
         expected: &'static str,
         found: String,
     },
-    #[error("invalid document: {0}")]
+    #[error("{0}")]
     Invalid(String),
+}
+
+/// What to do about an XML error, with the parser's text in brackets.
+fn xml_message(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("dtd") {
+        format!(
+            "the file declares a DTD (entities), which FlowState does not read for safety; re-save the workspace from FlowJo ({raw})"
+        )
+    } else if lower.contains("unexpected end of stream") || lower.contains("unexpected end") {
+        format!(
+            "the file is truncated (the XML ends early): copy it again, or re-save it from FlowJo ({raw})"
+        )
+    } else {
+        format!(
+            "the file is not a readable workspace (broken XML): it may be damaged or not a .wsp at all; re-save it from FlowJo ({raw})"
+        )
+    }
+}
+
+/// XML text of a workspace file: UTF-8 (with or without a BOM) or UTF-16 (with a BOM, or
+/// detected from the `<?xml` prolog).
+pub fn decode_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, WspError> {
+    use std::borrow::Cow;
+    let utf16 = |b: &[u8], le: bool| -> Result<Cow<'_, str>, WspError> {
+        let units: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16(&units)
+            .map(Cow::Owned)
+            .map_err(|_| WspError::Invalid("the file says it is UTF-16 text but is not readable as such; re-save it from FlowJo".into()))
+    };
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest)
+            .map(Cow::Borrowed)
+            .map_err(|_| not_text()),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        [b'<', 0, ..] => utf16(bytes, true),
+        [0, b'<', ..] => utf16(bytes, false),
+        _ => std::str::from_utf8(bytes)
+            .map(Cow::Borrowed)
+            .map_err(|_| not_text()),
+    }
+}
+
+fn not_text() -> WspError {
+    WspError::Invalid(
+        "the file is not text (it is binary, or in an encoding FlowState cannot read): it is not a workspace, or it is damaged".into(),
+    )
 }
 
 /// A spillover matrix in the engine's `CompSpec` shape: `values` is row-major `n*n`,

@@ -1,6 +1,12 @@
-import { DEFAULT_GROUP_ID, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
+import {
+  DEFAULT_GROUP_ID,
+  type GroupRule,
+  newId,
+  type SampleDoc,
+  useWorkspace,
+} from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { FileUp, FolderPlus, Plus, Trash2, X } from 'lucide-react'
+import { FileUp, FolderInput, FolderPlus, ListFilter, Plus, Trash2, X } from 'lucide-react'
 import {
   type DragEvent,
   Fragment,
@@ -23,6 +29,8 @@ import { FLOWJO_GROUPS_TAG } from '../../wsp/convert'
 import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
+import { moveSamplesTo, WorkspaceDialogs } from './GroupDialogs'
+import { describeRule } from './groupRules'
 import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
 import { nameList } from './MemoryPrompt'
 import {
@@ -38,7 +46,13 @@ import {
   tagNames,
   uniqueName,
 } from './samples'
-import { importReportAtom, wsColumnsAtom, wsInspectAtom, wsSelectionAtom } from './state'
+import {
+  importReportAtom,
+  wsColumnsAtom,
+  wsDialogAtom,
+  wsInspectAtom,
+  wsSelectionAtom,
+} from './state'
 import { openWorkspaceFile, WspImportPanel } from './WspImport'
 import { wspImportAtom } from './wspState'
 import './workspace.css'
@@ -94,6 +108,8 @@ export function WorkspaceView() {
   const setToast = useSetAtom(toastAtom)
   const toast = useCallback((text: string) => setToast({ id: Date.now(), text }), [setToast])
   const [colMenu, setColMenu] = useState<{ x: number; y: number; col: string } | null>(null)
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; ids: string[] } | null>(null)
+  const setDialog = useSetAtom(wsDialogAtom)
   const tableRef = useRef<HTMLTableElement>(null)
   const [sort, setSort] = useState<Sort | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -168,6 +184,35 @@ export function WorkspaceView() {
       fitWhenGatingOpens()
     }
   }, [doImport, setSelected, setSelection])
+
+  // "Move to group" (M) acts on the selected rows, or the current row.
+  const moveIds =
+    visibleSel.length > 0 ? visibleSel : selected && order.includes(selected) ? [selected] : []
+  const live = useRef({ moveIds })
+  live.current = { moveIds }
+  useEffect(
+    () =>
+      commands.registerAll([
+        {
+          id: 'workspace.moveToGroup',
+          title: 'Move selected samples to group…',
+          group: 'Workspace',
+          shortcut: 'm',
+          enabled: () => live.current.moveIds.length > 0,
+          run: () => {
+            const ids = live.current.moveIds
+            if (ids.length) setDialog({ kind: 'move', sampleIds: ids })
+          },
+        },
+        {
+          id: 'workspace.groupFromRule',
+          title: 'New group from a keyword rule…',
+          group: 'Workspace',
+          run: () => setDialog({ kind: 'rule', groupId: null }),
+        },
+      ]),
+    [setDialog],
+  )
 
   const onDropFiles = async (e: DragEvent) => {
     e.preventDefault()
@@ -544,9 +589,17 @@ export function WorkspaceView() {
                     onRenamed={(name) => {
                       if (name && name !== s.name)
                         dispatch({ type: 'renameSample', id: s.id, name })
+                      else if (!name) toast(`A sample needs a name; kept “${s.name}”`)
                       setRenaming(null)
                     }}
                     onClick={(e) => click(e, s.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      const ids = visibleSel.includes(s.id) ? visibleSel : [s.id]
+                      if (!visibleSel.includes(s.id)) setSelection([s.id])
+                      setSelected(s.id)
+                      setRowMenu({ x: e.clientX, y: e.clientY, ids })
+                    }}
                     onToggle={() => toggle(s.id)}
                     onTagKey={tagKey}
                     onTagPaste={tagPaste}
@@ -569,6 +622,42 @@ export function WorkspaceView() {
           <ImportReportPanel onClose={closeReport} onRetry={() => fileInput.current?.click()} />
         )}
       </section>
+      {rowMenu && (
+        <ContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          onClose={() => setRowMenu(null)}
+          items={[
+            {
+              label: `Move ${rowMenu.ids.length === 1 ? '' : `${rowMenu.ids.length} samples `}to group…`,
+              hint: 'M',
+              icon: <FolderInput size={14} />,
+              onSelect: () => setDialog({ kind: 'move', sampleIds: rowMenu.ids }),
+            },
+            ...doc.groupOrder
+              .filter((g) => rowMenu.ids.some((id) => doc.samples[id]?.groupId !== g))
+              .slice(0, 8)
+              .map((g) => ({
+                label: `Move to ${groupLabel(doc.groups[g]?.name ?? '')}`,
+                onSelect: () => toast(moveSamplesTo(rowMenu.ids, g)),
+              })),
+            null,
+            {
+              label: 'Open in Gating',
+              onSelect: () => setView('gating'),
+            },
+            {
+              label: `Remove ${rowMenu.ids.length === 1 ? 'sample' : `${rowMenu.ids.length} samples`}`,
+              icon: <Trash2 size={14} />,
+              danger: true,
+              onSelect: () => {
+                void removeSamples(rowMenu.ids).then((ok) => ok && setSelection([]))
+              },
+            },
+          ]}
+        />
+      )}
+      <WorkspaceDialogs />
       {colMenu && (
         <ContextMenu
           x={colMenu.x}
@@ -606,6 +695,7 @@ function SampleRow(props: {
   renaming: boolean
   onRenamed: (name: string) => void
   onClick: (e: React.MouseEvent) => void
+  onContextMenu: (e: React.MouseEvent) => void
   onToggle: () => void
   onTagKey: (col: string, row: number, e: KeyboardEvent<HTMLInputElement>) => void
   onTagPaste: (col: string, row: number, text: string) => boolean
@@ -620,6 +710,7 @@ function SampleRow(props: {
   const error = useRuntime((x) => x.errors[s.id])
   const comp = s.compensationId ? comps[s.compensationId] : undefined
   const group = groups[s.groupId]
+  const [blank, setBlank] = useState(false)
   const tailored = Object.keys(group?.tailored[s.id] ?? {}).filter((g) => group?.gates[g]).length
   return (
     <tr
@@ -629,6 +720,7 @@ function SampleRow(props: {
       draggable
       onDragStart={props.onDragStart}
       onClick={props.onClick}
+      onContextMenu={props.onContextMenu}
       onDoubleClick={props.onOpen}
     >
       <td className="fsx-ws-check">
@@ -642,19 +734,31 @@ function SampleRow(props: {
       </td>
       <td className="fsx-name fsx-ws-namecol" title={s.name}>
         {props.renaming ? (
-          <input
-            className="fsx-input fsx-ws-cell-input"
-            // biome-ignore lint/a11y/noAutofocus: inline rename opened by the user
-            autoFocus
-            aria-label="Sample name"
-            defaultValue={s.name}
-            onClick={(e) => e.stopPropagation()}
-            onBlur={(e) => props.onRenamed(e.currentTarget.value.trim())}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') props.onRenamed(e.currentTarget.value.trim())
-              if (e.key === 'Escape') props.onRenamed(s.name)
-            }}
-          />
+          <>
+            <input
+              className="fsx-input fsx-ws-cell-input"
+              // biome-ignore lint/a11y/noAutofocus: inline rename opened by the user
+              autoFocus
+              aria-label="Sample name"
+              aria-invalid={blank || undefined}
+              defaultValue={s.name}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setBlank(!e.currentTarget.value.trim())}
+              onBlur={(e) => {
+                setBlank(false)
+                props.onRenamed(e.currentTarget.value.trim())
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') props.onRenamed(e.currentTarget.value.trim())
+                if (e.key === 'Escape') props.onRenamed(s.name)
+              }}
+            />
+            {blank && (
+              <span className="fsx-error" role="alert" style={{ fontSize: 11 }}>
+                A sample needs a name; leaving the field keeps “{s.name}”
+              </span>
+            )}
+          </>
         ) : (
           <>
             {s.name}{' '}
@@ -771,6 +875,8 @@ function GroupsPane(props: {
   const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; gid: string } | null>(null)
+  const setDialog = useSetAtom(wsDialogAtom)
 
   const count = (gid: string | null) =>
     Object.values(doc.samples).filter((s) => gid === null || s.groupId === gid).length
@@ -816,17 +922,26 @@ function GroupsPane(props: {
     )
   }
 
+  // The "every group" filter only exists beside other groups: with the default group alone it
+  // would list the same samples under a second, synonymous name.
+  const single = doc.groupOrder.length <= 1
   const row = (gid: string | null, name: string) => (
     <div
       key={gid ?? 'all'}
-      className="fsx-ws-group"
+      className={gid === null ? 'fsx-ws-group fsx-ws-group-every' : 'fsx-ws-group'}
       role="option"
-      aria-selected={props.groupId === gid}
+      aria-selected={props.groupId === gid || (single && props.groupId === null)}
+      {...(gid === null ? { 'data-tip': 'Show the samples of every group together' } : {})}
       tabIndex={0}
       data-drop={gid !== null && dropTarget === gid}
       onClick={() => props.setGroupId(gid)}
       onKeyDown={(e) => e.key === 'Enter' && props.setGroupId(gid)}
       onDoubleClick={() => gid && gid !== DEFAULT_GROUP_ID && setRenaming(gid)}
+      onContextMenu={(e) => {
+        if (!gid) return
+        e.preventDefault()
+        setMenu({ x: e.clientX, y: e.clientY, gid })
+      }}
       onDragOver={(e) => {
         if (gid !== null) {
           e.preventDefault()
@@ -856,6 +971,24 @@ function GroupsPane(props: {
       ) : (
         <>
           <span className="fsx-ws-group-name">{name}</span>
+          {gid && doc.groups[gid]?.controls && (
+            <span
+              className="fsx-chip fsx-ws-group-chip"
+              data-tip="Compensation controls: left out of analysis runs and all-sample exports"
+            >
+              controls
+            </span>
+          )}
+          {gid && doc.groups[gid]?.rule && (
+            <span
+              className="fsx-ws-group-rule"
+              role="img"
+              aria-label={`Rule: ${describeRule(doc.groups[gid]?.rule as GroupRule)}`}
+              data-tip={`Rule: ${describeRule(doc.groups[gid]?.rule as GroupRule)}; matching files imported later join this group`}
+            >
+              <ListFilter size={11} />
+            </span>
+          )}
           <span className="fsx-ws-group-count">{count(gid)}</span>
           {gid && gid !== DEFAULT_GROUP_ID && (
             <button
@@ -879,10 +1012,54 @@ function GroupsPane(props: {
   return (
     <nav className="fsx-ws-groups" aria-label="Groups">
       <PanelHeader title="Groups">
+        <IconButton
+          icon={ListFilter}
+          label="Create group from a keyword rule"
+          onClick={() => setDialog({ kind: 'rule', groupId: null })}
+        />
         <IconButton icon={FolderPlus} label="New group" onClick={() => setAdding(true)} />
       </PanelHeader>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: doc.groups[menu.gid]?.rule ? 'Edit rule…' : 'Fill from a keyword rule…',
+              icon: <ListFilter size={14} />,
+              onSelect: () => setDialog({ kind: 'rule', groupId: menu.gid }),
+            },
+            {
+              label: doc.groups[menu.gid]?.controls
+                ? 'Not compensation controls'
+                : 'Mark as compensation controls',
+              hint: 'Controls are left out of analysis runs and all-sample exports',
+              onSelect: () =>
+                dispatch({
+                  type: 'setGroupOptions',
+                  id: menu.gid,
+                  controls: !doc.groups[menu.gid]?.controls,
+                }),
+            },
+            ...(menu.gid !== DEFAULT_GROUP_ID
+              ? [
+                  null,
+                  { label: 'Rename', onSelect: () => setRenaming(menu.gid) },
+                  {
+                    label: 'Delete group',
+                    icon: <Trash2 size={14} />,
+                    danger: true,
+                    onSelect: () =>
+                      void deleteGroup(menu.gid, groupLabel(doc.groups[menu.gid]?.name ?? '')),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
       <div role="listbox" aria-label="Groups">
-        {row(null, 'Every sample')}
+        {!single && row(null, 'All groups')}
         {doc.groupOrder.map((gid) => (
           <Fragment key={gid}>
             {row(gid, groupLabel(doc.groups[gid]?.name ?? gid))}
@@ -1000,6 +1177,12 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
             <li key={n}>{n}: opened in the FlowJo / Gating-ML import above</li>
           ))}
         </ul>
+      )}
+      {(report.regrouped?.length ?? 0) > 0 && (
+        <p className="fsx-muted" style={{ margin: '4px 0 0' }} data-testid="import-regrouped">
+          Sorted by group rules:{' '}
+          {report.regrouped?.map((r) => `${r.count} to ${groupLabel(r.group)}`).join(', ')}
+        </p>
       )}
       {report.skipped.length > 0 && (
         <ul className="fsx-muted" aria-label="Skipped files">
