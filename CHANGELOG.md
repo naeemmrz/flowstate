@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.6.0
+
+Gating
+- The gating view opens as a 2x2 grid (population plus its child gates); "1 plot" is remembered.
+- Gates that extend past the plot keep draggable handles on the border; a gate entirely outside the view is listed in a chip that brings it back.
+- Keyboard gating: focus a plot and press Enter to create a gate, arrow keys nudge it; "New gate from coordinates…" in the palette.
+- Combine populations: operands shown as a tree, NOT per operand, live expression.
+- Population counts in the tree are never clipped.
+- Events below the axis minimum are shown as an edge marker with their percentage instead of a pile on the axis; narrow logicle widths no longer waste axis space on negatives.
+- Rectangle, range and quadrant gates use min <= x < max, so quadrants partition events exactly and counts match FlowJo on tied values.
+
+Layout editor
+- Snapping is consistent at every zoom and snaps the whole selection to items, page edges, margins and centre, with equal-spacing guides; Alt disables it.
+- Several selected items resize together; Shift keeps the aspect ratio.
+- Copy, paste, cut and duplicate (Ctrl+C/V/X/D, right-click menu, toolbar, palette).
+- One-click gating strategy page: every gate plotted on its parent in hierarchy order, sibling gates on one plot, optionally one page per sample; also from the population tree's right-click menu.
+- Per-plot axis limits (e.g. 500K) and toggles for axis titles and tick labels.
+- The inspector stays open and edits all selected items together.
+- Gate label size 0 hides gate labels.
+- "All pages as PDF (this sample)" only includes that sample's pages; "Apply to all samples" pages follow the sample order.
+
+Export
+- PDF and SVG embed their fonts (text stays selectable); plot images are at least 300 ppi.
+- Quadrant and gate labels keep their size, avoid the data and have a light halo.
+- No bright bands or contour rings from off-scale events; histogram Y scale options (% of max, count, % of total).
+
+Tables
+- Decimals setting (Auto or 0-6) used by the grid and every export; layout tables use it too.
+- Export headers match the grid; options for full population paths and ASCII-only text.
+- Prism export: one grouped table per statistic; Long CSV keeps the real statistic name.
+- The tables list can be collapsed.
+
+Analysis and QC
+- Deleting or re-running an analysis lists and removes the gates that depend on it, in one undo step.
+- Embedding axes include negative values; MEM is computed on an asinh scale.
+- PhenoGraph, t-SNE and UMAP report progress by stage; run forms validate their fields.
+- QC drift flags name the responsible channel and ignore single-bin noise.
+
+Import, memory and storage
+- FCS files are streamed into the engine: memory use is about a third of before, and reloads are about three times faster.
+- Large files ask first, with an option to load a subsample; the status bar shows which sample is loading after a reload.
+- Workspace import checks each FCS file's event count, name and date against the workspace; a .wsp given to "Import FCS files" opens the workspace review.
+- Free storage reports what it freed; samples with their own gate versions show a badge and can be reverted.
+- Large files (gigabytes), per-tab projects and autosave slots, storage clean-up across tabs.
+
+Interface
+- Contrast meets WCAG AA in every theme; palette commands for all views and a keyboard shortcut sheet (?); "Undid: …" feedback; dialogs are centred.
+- Edits made just before closing or reloading are saved.
+
 ## 0.5.0
 
 - Project files: Ctrl+S saves back to the same `.flowstate` file, Ctrl+Shift+S saves as; unsaved-changes dot in the status bar and window title; Save / Don't save / Cancel before a project is replaced or the window closed; drop a `.flowstate` file to open it; double-click `.flowstate` files on Windows.
