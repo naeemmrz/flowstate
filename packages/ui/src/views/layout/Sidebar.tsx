@@ -1,17 +1,10 @@
-import {
-  type GateDoc,
-  type LayoutDoc,
-  type LayoutSheet,
-  pageDims,
-  useWorkspace,
-} from '@flowstate/state'
+import { type GateDoc, type LayoutDoc, type LayoutSheet, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { BarChart3, ChartLine, Copy, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { treeRows } from '../gating/lib'
-import { addItem, createLayout, duplicateLayout } from './actions'
+import { addItemAuto, createLayout, duplicateLayout } from './actions'
 import { activeLayoutAtom, activePageAtom, layoutSelectionAtom } from './atoms'
-import { findFreeSlot } from './geometry'
 import { labelItemFor, overlayItemFor, plotItemFor, tableItemFor, textItem } from './items'
 import { POP_DRAG_MIME } from './PageCanvas'
 
@@ -47,11 +40,7 @@ export function Sidebar({
 
   const add = (make: () => import('@flowstate/state').LayoutItem) => {
     if (!layout) return
-    const made = make()
-    const pos = findFreeSlot(layout.items, made.w, made.h, pageDims(layout.page))
-    const item = { ...made, ...pos }
-    addItem(layout, item)
-    setSelection([item.id])
+    setSelection([addItemAuto(layout, make())])
   }
 
   return (

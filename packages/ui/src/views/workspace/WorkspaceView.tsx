@@ -1,13 +1,23 @@
 import { DEFAULT_GROUP_ID, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { FileUp, FolderPlus, Plus, Trash2 } from 'lucide-react'
-import { type DragEvent, type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react'
+import { FileUp, FolderPlus, Plus, Trash2, X } from 'lucide-react'
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useProjectCommands } from '../../project'
 import { RecentProjects } from '../../project/ProjectDialogs'
 import { useRecent } from '../../project/recent'
 import '../../project/ui.css'
 import { removeSampleFromEngine, useRuntime } from '../../runtime'
-import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
+import { selectedGroupAtom, selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { ContextMenu } from '../gating/ContextMenu'
+import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
 import { runGroupedImport, runImport } from './importFlow'
 import {
@@ -18,21 +28,30 @@ import {
   type SortKey,
   sortSamples,
   tagNames,
+  uniqueName,
 } from './samples'
-import { importReportAtom, wsColumnsAtom, wsSelectionAtom } from './state'
+import { importReportAtom, wsColumnsAtom, wsInspectAtom, wsSelectionAtom } from './state'
 import { openWorkspaceFile, WspImportPanel } from './WspImport'
 import { wspImportAtom } from './wspState'
 import './workspace.css'
 import { confirmDelete } from '../../shell/settings'
 
+let removeBatch = 0
+/** Remove samples as one undo step. */
 export function removeSamples(ids: string[]) {
+  if (ids.length === 0) return
   if (!confirmDelete(ids.length === 1 ? 'this sample' : `${ids.length} samples`)) return
   const ws = useWorkspace.getState()
+  const key = `remove-samples:${++removeBatch}`
   for (const id of ids) {
-    ws.dispatch({ type: 'removeSample', id })
+    ws.dispatch({ type: 'removeSample', id }, key)
     void removeSampleFromEngine(id)
   }
 }
+
+/** Columns the cells of a pasted block go to: `from` and the tag columns after it. */
+const tagColumnsFrom = (columns: string[], from: string) =>
+  columns.slice(columns.indexOf(from)).filter((c) => c.startsWith('tag:'))
 
 export function WorkspaceView() {
   useProjectCommands()
@@ -45,6 +64,11 @@ export function WorkspaceView() {
   const [columns, setColumns] = useAtom(wsColumnsAtom)
   const [report, setReport] = useAtom(importReportAtom)
   const setView = useSetAtom(viewAtom)
+  const setInspect = useSetAtom(wsInspectAtom)
+  const setToast = useSetAtom(toastAtom)
+  const toast = useCallback((text: string) => setToast({ id: Date.now(), text }), [setToast])
+  const [colMenu, setColMenu] = useState<{ x: number; y: number; col: string } | null>(null)
+  const tableRef = useRef<HTMLTableElement>(null)
   const [sort, setSort] = useState<Sort | null>(null)
   const [dropping, setDropping] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -71,11 +95,28 @@ export function WorkspaceView() {
   )
   const order = useMemo(() => visible.map((s) => s.id), [visible])
   const dups = useMemo(() => findDuplicates(allSamples), [allSamples])
+  // Actions only ever touch rows the user can see.
+  const visibleSel = useMemo(() => {
+    const shown = new Set(order)
+    return selection.filter((id) => shown.has(id))
+  }, [selection, order])
+
+  // A new group filter starts with nothing selected.
+  const prevGroup = useRef(groupId)
+  useEffect(() => {
+    if (prevGroup.current === groupId) return
+    prevGroup.current = groupId
+    setSelection([])
+  }, [groupId, setSelection])
+  // The filtered group was removed (delete, undo of "New group"): show all groups.
+  useEffect(() => {
+    if (groupId && !doc.groups[groupId]) setGroupId(null)
+  }, [groupId, doc.groups, setGroupId])
 
   const doImport = useCallback(
-    async (files: File[], skipped: string[] = []) => {
+    async (files: File[], skipped: string[] = [], target?: string) => {
       if (files.length === 0 && skipped.length === 0) return
-      setReport(await runImport(files, skipped, groupId ?? DEFAULT_GROUP_ID))
+      setReport(await runImport(files, skipped, target ?? groupId ?? DEFAULT_GROUP_ID))
     },
     [groupId, setReport],
   )
@@ -108,6 +149,71 @@ export function WorkspaceView() {
       setSelection(selection.includes(id) ? selection.filter((x) => x !== id) : [...selection, id])
     else setSelection([id])
     setSelected(id)
+    setInspect('sample')
+  }
+
+  const toggle = (id: string) => {
+    if (selection.includes(id)) setSelection(selection.filter((x) => x !== id))
+    else {
+      setSelection([...selection, id])
+      setSelected(id)
+      setInspect('sample')
+    }
+  }
+
+  const focusTag = (col: string, row: number) => {
+    const el = tableRef.current?.querySelector<HTMLInputElement>(
+      `input[data-tag="${CSS.escape(col)}"][data-row="${row}"]`,
+    )
+    el?.focus()
+    el?.select()
+  }
+  /** Enter / Tab move down the tag column (Shift: up), like a spreadsheet. */
+  const tagKey = (col: string, row: number, e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter' && e.key !== 'Tab') return
+    const next = row + (e.shiftKey ? -1 : 1)
+    if (next < 0 || next >= visible.length) {
+      if (e.key === 'Enter') e.currentTarget.blur()
+      return
+    }
+    e.preventDefault()
+    focusTag(col, next)
+  }
+  /** A pasted block (lines × tab-separated cells) fills rows down and tag columns across. */
+  const tagPaste = (col: string, row: number, text: string): boolean => {
+    const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')
+    if (lines.length < 2 && !text.includes('\t')) return false
+    const cols = tagColumnsFrom(columns, col)
+    const key = `paste:${Date.now()}`
+    let filled = 0
+    lines.forEach((line, i) => {
+      const s = visible[row + i]
+      if (!s) return
+      filled++
+      line.split('\t').forEach((cell, j) => {
+        const c = cols[j]
+        if (c)
+          dispatch(
+            { type: 'setSampleTag', id: s.id, key: c.slice(4), value: cell.trim() || null },
+            key,
+          )
+      })
+    })
+    if (filled < lines.length)
+      toast(`Pasted ${filled} rows; ${lines.length - filled} more lines had no sample row`)
+    return true
+  }
+
+  const addTagColumn = (raw: string) => {
+    const shown = columns.filter((c) => c.startsWith('tag:')).map((c) => c.slice(4))
+    const name = uniqueName(raw, shown)
+    if (name !== raw) toast(`There is already a tag column "${raw}"; added "${name}"`)
+    setColumns([...columns, `tag:${name}`])
+  }
+  const closeReport = useCallback(() => setReport(null), [setReport])
+  const removeColumn = (col: string) => {
+    setColumns(columns.filter((c) => c !== col))
+    if (sort?.key === col) setSort(null)
   }
 
   const onKey = (e: KeyboardEvent) => {
@@ -123,9 +229,9 @@ export function WorkspaceView() {
           setSelection(rangeBetween(order, selection[0] ?? selected, next))
         else setSelection([next])
       }
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selection.length > 0) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && visibleSel.length > 0) {
       e.preventDefault()
-      removeSamples(selection)
+      removeSamples(visibleSel)
       setSelection([])
     } else if (e.key === 'F2' && selected) {
       setRenaming(selected)
@@ -150,7 +256,15 @@ export function WorkspaceView() {
 
   return (
     <div className="fsx-ws">
-      <GroupsPane groupId={groupId} setGroupId={setGroupId} onImport={doImport} />
+      <GroupsPane
+        groupId={groupId}
+        setGroupId={(g) => {
+          setGroupId(g)
+          setInspect('group')
+        }}
+        onImport={doImport}
+        toast={toast}
+      />
       <section
         className="fsx-ws-main"
         aria-label="Samples and import"
@@ -206,19 +320,10 @@ export function WorkspaceView() {
               e.target.value = ''
             }}
           />
-          <select
-            className="fsx-select"
-            aria-label="Add keyword column"
-            value=""
-            onChange={(e) => e.target.value && setColumns([...columns, `kw:${e.target.value}`])}
-          >
-            <option value="">+ keyword column</option>
-            {availableKw.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
+          <KeywordColumnPicker
+            names={availableKw}
+            onPick={(k) => setColumns([...columns, `kw:${k}`])}
+          />
           {addingTag ? (
             <input
               className="fsx-input"
@@ -228,7 +333,7 @@ export function WorkspaceView() {
               placeholder="Tag name, Enter to add"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && e.currentTarget.value.trim()) {
-                  setColumns([...columns, `tag:${e.currentTarget.value.trim()}`])
+                  addTagColumn(e.currentTarget.value.trim())
                   setAddingTag(false)
                 } else if (e.key === 'Escape') setAddingTag(false)
               }}
@@ -255,16 +360,16 @@ export function WorkspaceView() {
             </select>
           )}
           <span className="fsx-spacer" />
-          {selection.length > 0 && (
+          {visibleSel.length > 0 && (
             <button
               type="button"
               className="fsx-btn fsx-btn-danger"
               onClick={() => {
-                removeSamples(selection)
+                removeSamples(visibleSel)
                 setSelection([])
               }}
             >
-              <Trash2 size={14} /> Remove {selection.length}
+              <Trash2 size={14} /> Remove {visibleSel.length}
             </button>
           )}
           <span className="fsx-muted fs-num">
@@ -313,18 +418,27 @@ export function WorkspaceView() {
             onKeyDown={onKey}
             aria-label="Samples"
           >
-            <table className="fsx-ws-table">
+            <table className="fsx-ws-table" ref={tableRef}>
               <thead>
                 <tr>
-                  <th style={{ width: 28 }}>
+                  <th className="fsx-ws-check">
                     <input
                       type="checkbox"
                       aria-label="Select all"
-                      checked={visible.length > 0 && selection.length === visible.length}
-                      onChange={(e) => setSelection(e.target.checked ? order : [])}
+                      checked={visible.length > 0 && visibleSel.length === visible.length}
+                      ref={(el) => {
+                        if (el)
+                          el.indeterminate =
+                            visibleSel.length > 0 && visibleSel.length < visible.length
+                      }}
+                      onChange={() =>
+                        setSelection(visibleSel.length === visible.length ? [] : order)
+                      }
                     />
                   </th>
-                  <th onClick={() => headerSort('name')}>Name{arrow('name')}</th>
+                  <th className="fsx-ws-namecol" onClick={() => headerSort('name')}>
+                    Name{arrow('name')}
+                  </th>
                   <th className="fsx-r" onClick={() => headerSort('nEvents')}>
                     Events{arrow('nEvents')}
                   </th>
@@ -336,10 +450,31 @@ export function WorkspaceView() {
                     <th onClick={() => headerSort('group')}>Group{arrow('group')}</th>
                   )}
                   {extra.map((c) => (
-                    <th key={c} onClick={() => headerSort(c as SortKey)}>
+                    <th
+                      key={c}
+                      className="fsx-ws-extra"
+                      title={colLabel(c)}
+                      onClick={() => headerSort(c as SortKey)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setColMenu({ x: e.clientX, y: e.clientY, col: c })
+                      }}
+                    >
                       {c.startsWith('tag:') ? '# ' : ''}
                       {colLabel(c)}
                       {arrow(c as SortKey)}
+                      <button
+                        type="button"
+                        className="fsx-ws-th-x"
+                        aria-label={`Remove column ${colLabel(c)}`}
+                        title="Remove column"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          removeColumn(c)
+                        }}
+                      >
+                        <X size={11} />
+                      </button>
                     </th>
                   ))}
                   <th>Compensation</th>
@@ -347,10 +482,11 @@ export function WorkspaceView() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map((s) => (
+                {visible.map((s, i) => (
                   <SampleRow
                     key={s.id}
                     s={s}
+                    row={i}
                     selected={selection.includes(s.id)}
                     showGroup={groupId === null}
                     columns={extra}
@@ -362,12 +498,15 @@ export function WorkspaceView() {
                       setRenaming(null)
                     }}
                     onClick={(e) => click(e, s.id)}
+                    onToggle={() => toggle(s.id)}
+                    onTagKey={tagKey}
+                    onTagPaste={tagPaste}
                     onOpen={() => {
                       setSelected(s.id)
                       setView('gating')
                     }}
                     onDragStart={(e) => {
-                      const ids = selection.includes(s.id) ? selection : [s.id]
+                      const ids = visibleSel.includes(s.id) ? visibleSel : [s.id]
                       e.dataTransfer.setData(SAMPLE_DRAG_MIME, JSON.stringify(ids))
                       e.dataTransfer.effectAllowed = 'move'
                     }}
@@ -377,14 +516,38 @@ export function WorkspaceView() {
             </table>
           </section>
         )}
-        {report && <ImportReportPanel onClose={() => setReport(null)} />}
+        {report && <ImportReportPanel onClose={closeReport} />}
       </section>
+      {colMenu && (
+        <ContextMenu
+          x={colMenu.x}
+          y={colMenu.y}
+          onClose={() => setColMenu(null)}
+          items={[
+            {
+              label: 'Sort ascending',
+              onSelect: () => setSort({ key: colMenu.col as SortKey, dir: 'asc' }),
+            },
+            {
+              label: 'Sort descending',
+              onSelect: () => setSort({ key: colMenu.col as SortKey, dir: 'desc' }),
+            },
+            null,
+            {
+              label: `Remove column ${colLabel(colMenu.col)}`,
+              danger: true,
+              onSelect: () => removeColumn(colMenu.col),
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }
 
 function SampleRow(props: {
   s: SampleDoc
+  row: number
   selected: boolean
   showGroup: boolean
   columns: string[]
@@ -392,6 +555,9 @@ function SampleRow(props: {
   renaming: boolean
   onRenamed: (name: string) => void
   onClick: (e: React.MouseEvent) => void
+  onToggle: () => void
+  onTagKey: (col: string, row: number, e: KeyboardEvent<HTMLInputElement>) => void
+  onTagPaste: (col: string, row: number, text: string) => boolean
   onOpen: () => void
   onDragStart: (e: DragEvent) => void
 }) {
@@ -410,16 +576,16 @@ function SampleRow(props: {
       onClick={props.onClick}
       onDoubleClick={props.onOpen}
     >
-      <td>
+      <td className="fsx-ws-check">
         <input
           type="checkbox"
           aria-label={`Select ${s.name}`}
           checked={props.selected}
           onClick={(e) => e.stopPropagation()}
-          onChange={() => undefined}
+          onChange={props.onToggle}
         />
       </td>
-      <td className="fsx-name" title={s.name}>
+      <td className="fsx-name fsx-ws-namecol" title={s.name}>
         {props.renaming ? (
           <input
             className="fsx-input fsx-ws-cell-input"
@@ -451,15 +617,26 @@ function SampleRow(props: {
       <td className="fsx-r">{s.nEvents.toLocaleString()}</td>
       <td className="fsx-r">{s.params.length}</td>
       <td>{s.keywords.$CYT ?? ''}</td>
-      {props.showGroup && <td>{groups[s.groupId]?.name ?? ''}</td>}
+      {props.showGroup && (
+        <td className="fsx-ws-groupcell" title={groups[s.groupId]?.name ?? ''}>
+          {groups[s.groupId]?.name ?? ''}
+        </td>
+      )}
       {props.columns.map((c) =>
         c.startsWith('tag:') ? (
           <td key={c}>
             <input
               className="fsx-input fsx-ws-cell-input"
               aria-label={`${c.slice(4)} for ${s.name}`}
+              data-tag={c}
+              data-row={props.row}
               value={s.tags[c.slice(4)] ?? ''}
               onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => props.onTagKey(c, props.row, e)}
+              onPaste={(e) => {
+                if (props.onTagPaste(c, props.row, e.clipboardData.getData('text')))
+                  e.preventDefault()
+              }}
               onChange={(e) =>
                 dispatch(
                   {
@@ -474,7 +651,9 @@ function SampleRow(props: {
             />
           </td>
         ) : (
-          <td key={c}>{s.keywords[c.slice(3)] ?? ''}</td>
+          <td key={c} className="fsx-ws-kwcell" title={s.keywords[c.slice(3)] ?? ''}>
+            {s.keywords[c.slice(3)] ?? ''}
+          </td>
         ),
       )}
       <td>
@@ -510,7 +689,8 @@ function SampleRow(props: {
 function GroupsPane(props: {
   groupId: string | null
   setGroupId: (g: string | null) => void
-  onImport: (files: File[], skipped?: string[]) => Promise<void>
+  onImport: (files: File[], skipped: string[], groupId: string) => Promise<void>
+  toast: (text: string) => void
 }) {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
@@ -532,8 +712,31 @@ function GroupsPane(props: {
     } else {
       const { fcs, skipped } = await collectDroppedFiles(e.dataTransfer)
       props.setGroupId(gid)
-      await props.onImport(fcs, skipped)
+      await props.onImport(fcs, skipped, gid)
     }
+  }
+
+  /** `name`, suffixed when another group already has it. */
+  const freeName = (name: string, except?: string) => {
+    const taken = Object.values(doc.groups)
+      .filter((g) => g.id !== except)
+      .map((g) => g.name)
+    const free = uniqueName(name, taken)
+    if (free !== name) props.toast(`There is already a group "${name}"; named it "${free}"`)
+    return free
+  }
+
+  const deleteGroup = (gid: string, name: string) => {
+    const n = count(gid)
+    const moved = `${n} sample${n === 1 ? '' : 's'}`
+    if (n > 0 && !confirmDelete(`group "${name}" (its ${moved} move to All Samples)`)) return
+    dispatch({ type: 'removeGroup', id: gid })
+    if (props.groupId === gid) props.setGroupId(null)
+    props.toast(
+      n > 0
+        ? `Deleted group ${name}; ${moved} moved to All Samples · Ctrl+Z to undo`
+        : `Deleted group ${name} · Ctrl+Z to undo`,
+    )
   }
 
   const row = (gid: string | null, name: string) => (
@@ -564,8 +767,8 @@ function GroupsPane(props: {
           aria-label="Group name"
           defaultValue={name}
           onBlur={(e) => {
-            if (e.currentTarget.value.trim())
-              dispatch({ type: 'renameGroup', id: gid, name: e.currentTarget.value.trim() })
+            const v = e.currentTarget.value.trim()
+            if (v && v !== name) dispatch({ type: 'renameGroup', id: gid, name: freeName(v, gid) })
             setRenaming(null)
           }}
           onKeyDown={(e) => {
@@ -585,8 +788,7 @@ function GroupsPane(props: {
               aria-label={`Delete group ${name}`}
               onClick={(e) => {
                 e.stopPropagation()
-                dispatch({ type: 'removeGroup', id: gid })
-                if (props.groupId === gid) props.setGroupId(null)
+                deleteGroup(gid, name)
               }}
             >
               <Trash2 size={12} />
@@ -626,7 +828,7 @@ function GroupsPane(props: {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                   const id = newId()
-                  dispatch({ type: 'addGroup', id, name: e.currentTarget.value.trim() })
+                  dispatch({ type: 'addGroup', id, name: freeName(e.currentTarget.value.trim()) })
                   props.setGroupId(id)
                   setAdding(false)
                 } else if (e.key === 'Escape') setAdding(false)
@@ -641,13 +843,24 @@ function GroupsPane(props: {
 
 function ImportReportPanel({ onClose }: { onClose: () => void }) {
   const [report] = useAtom(importReportAtom)
+  const failed = (report?.failed.length ?? 0) + (report?.warnings.length ?? 0)
+  // A clean report goes away by itself; one with failures or warnings stays until dismissed.
+  useEffect(() => {
+    if (!report || failed > 0) return
+    const t = setTimeout(onClose, 8000)
+    return () => clearTimeout(t)
+  }, [report, failed, onClose])
   if (!report) return null
-  const problems = report.failed.length + report.skipped.length + report.duplicates.length
+  const problems =
+    report.failed.length + report.skipped.length + report.duplicates.length + report.warnings.length
+  const onlyOpened = report.added === 0 && report.opened.length > 0
   return (
     <div className="fsx-ws-report" role="status" data-testid="import-report">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <strong>
-          Imported {report.added} file{report.added === 1 ? '' : 's'}
+          {onlyOpened
+            ? `Opened ${report.opened.join(', ')}`
+            : `Imported ${report.added} file${report.added === 1 ? '' : 's'}`}
         </strong>
         {problems > 0 && <span className="fsx-chip fsx-chip-warn">{problems} to review</span>}
         <span className="fsx-spacer" style={{ flex: 1 }} />
@@ -660,6 +873,15 @@ function ImportReportPanel({ onClose }: { onClose: () => void }) {
           {report.failed.map((f) => (
             <li key={`${f.name}-${f.message}`}>
               {f.name || 'Import'}: {f.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      {report.warnings.length > 0 && (
+        <ul style={{ color: 'var(--fs-warning)' }} aria-label="Import warnings">
+          {report.warnings.map((w) => (
+            <li key={`${w.name}-${w.message}`}>
+              {w.name}: {w.message}
             </li>
           ))}
         </ul>

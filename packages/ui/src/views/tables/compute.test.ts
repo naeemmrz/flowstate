@@ -3,10 +3,18 @@ import { describe, expect, it } from 'vitest'
 import {
   buildRows,
   cellValue,
+  columnIdentity,
+  columnPath,
+  columnTitle,
+  fileNumber,
   isMetaColumn,
+  isMissingColumn,
   metaColumn,
   neededStats,
+  rankKeywords,
   type SampleStats,
+  serializeLong,
+  serializePrism,
   serializeTable,
   sortRows,
   templateCountsAndParent,
@@ -105,9 +113,9 @@ describe('serialisation and sorting', () => {
     { id: 's2', name: 'A', tags: {}, keywords: {} },
   ] as never
   const rows = buildRows(table, samples, { s1: stats, s2: undefined }, gates)
-  it('quotes, keeps full precision, and leaves missing cells empty', () => {
+  it('quotes, rounds to 4 significant digits, and leaves missing cells empty', () => {
     const csv = serializeTable(table, rows, gates)
-    expect(csv).toBe('Sample,/Cells | Median (CD3),Dose\r\n"B, ""x""",1234.5678,10\r\nA,,\r\n')
+    expect(csv).toBe('Sample,/Cells | Median (CD3),Dose\r\n"B, ""x""",1235,10\r\nA,,\r\n')
     expect(serializeTable(table, rows, gates, '\t').split('\r\n')[0]).toBe(
       'Sample\t/Cells | Median (CD3)\tDose',
     )
@@ -116,5 +124,86 @@ describe('serialisation and sorting', () => {
     expect(sortRows(rows, 0, 'asc').map((r) => r.sample.id)).toEqual(['s1', 's2'])
     expect(sortRows(rows, 0, 'desc').map((r) => r.sample.id)).toEqual(['s1', 's2'])
     expect(sortRows(rows, -1, 'asc').map((r) => r.sample.id)).toEqual(['s2', 's1'])
+  })
+})
+
+describe('column names', () => {
+  const pl = { CD3: 'BUV395-A · CD3' }
+  it('reads "Gate · Statistic (Parameter)" with the path for tooltips', () => {
+    const c = col({ population: 'b', stat: 'median', param: 'CD3' })
+    expect(columnIdentity(c, gates, pl)).toBe('Live · Median (BUV395-A · CD3)')
+    expect(columnPath(c, gates, pl)).toBe('/Cells/Live | Median (BUV395-A · CD3)')
+    expect(columnTitle({ ...c, label: 'CD3 MFI' }, gates, pl)).toBe('CD3 MFI')
+    // A renamed column still knows what it is.
+    expect(columnIdentity({ ...c, label: 'CD3 MFI' }, gates, pl)).toBe(
+      'Live · Median (BUV395-A · CD3)',
+    )
+  })
+  it('a column whose gate was deleted is missing: no engine request, empty cells', () => {
+    const c = col({ population: 'gone', stat: 'percent_parent', missing: '/Cells/Gone' })
+    expect(isMissingColumn(c, gates)).toBe(true)
+    expect(columnIdentity(c, gates)).toBe('Missing population · % of parent')
+    expect(columnPath(c, gates)).toContain('/Cells/Gone (deleted)')
+    expect(neededStats([c], gates).populations).toEqual([null])
+    expect(cellValue(c, stats, gates)).toBeNull()
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [c] } as TableDoc
+    const r = buildRows(
+      t,
+      [{ id: 's1', name: 'S1', tags: {}, keywords: {} }] as never,
+      { s1: stats },
+      gates,
+    )
+    expect(serializeTable(t, r, gates)).toBe(
+      'Sample,/Cells/Gone (deleted) | % of parent\r\nS1,\r\n',
+    )
+  })
+})
+
+describe('file numbers and shapes', () => {
+  it('counts are exact, other values keep 4 significant digits', () => {
+    expect(fileNumber(col({ stat: 'count' }), 123456)).toBe(123456)
+    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe(75.7)
+    expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe(0.0001235)
+    expect(fileNumber(col({ stat: 'median' }), null)).toBeNull()
+  })
+  const table = {
+    id: 't',
+    name: 'T',
+    groupId: 'g',
+    columns: [
+      col({ id: 'n', population: 'a', stat: 'count' }),
+      col({ id: 'p', population: 'b', stat: 'percent_parent' }),
+      metaColumn('m', 'kw', '$DATE'),
+    ],
+  } as TableDoc
+  const samples = [
+    { id: 's1', name: 'S1', tags: {}, keywords: { $DATE: '01-Jan-2026' } },
+    { id: 's2', name: 'S2', tags: {}, keywords: {} },
+  ] as never
+  const rows = buildRows(table, samples, { s1: stats, s2: stats }, gates)
+  it('long format has one row per sample and column', () => {
+    const lines = serializeLong(table, rows, gates).trim().split('\r\n')
+    expect(lines[0]).toBe('sample,population,statistic,parameter,value')
+    expect(lines).toContain('S1,/Cells,Count,,800')
+    expect(lines).toContain('S1,/Cells/Live,% of parent,,25')
+    expect(lines).toContain('S1,,keyword,$DATE,01-Jan-2026')
+    expect(lines).toHaveLength(1 + 2 * 3)
+  })
+  it('Prism format has populations as rows and samples as columns', () => {
+    const lines = serializePrism(table, rows, gates).trim().split('\r\n')
+    expect(lines[0]).toBe('Column,S1,S2')
+    expect(lines[1]).toBe('/Cells | Count,800,800')
+    expect(lines[2]).toBe('/Cells/Live | % of parent,25,25')
+  })
+})
+
+describe('keyword picker', () => {
+  it('puts well-known and varying keywords first, per-parameter keywords last', () => {
+    const r = rankKeywords([
+      { keywords: { $P1N: 'FSC-A', $DATE: 'a', ZZZ: 'x', TUBE: 't1', $BEGINDATA: '1' } },
+      { keywords: { $P1N: 'FSC-A', $DATE: 'b', ZZZ: 'x', TUBE: 't2', $BEGINDATA: '1' } },
+    ])
+    expect(r.common).toEqual(['$DATE', 'TUBE'])
+    expect(r.other).toEqual(['$BEGINDATA', 'ZZZ', '$P1N'])
   })
 })

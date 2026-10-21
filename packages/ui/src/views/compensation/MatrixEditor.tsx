@@ -1,8 +1,17 @@
 import type { CompSpec } from '@flowstate/schemas'
 import { useAtom } from 'jotai'
-import { useMemo, useState } from 'react'
+import { type KeyboardEvent, useMemo, useState } from 'react'
 import { type ChannelFilter, visibleDetectors } from './groups'
-import { diffMatrices, fmtPercent, heatBackground, setCell, validateSpillover } from './spillover'
+import {
+  diffMatrices,
+  fmtPercent,
+  heatBackground,
+  isUnusual,
+  moveCell,
+  parseCellInput,
+  setCell,
+  validateSpillover,
+} from './spillover'
 import { compCellAtom } from './state'
 
 function Cell(props: {
@@ -10,13 +19,19 @@ function Cell(props: {
   disabled: boolean
   label: string
   cell: string
-  onCommit: (v: number) => void
+  /** Returns an error to show instead of committing, or null when the value was taken. */
+  onCommit: (v: number) => string | null
+  onError: (e: string | null) => void
   onFocus: () => void
+  onBlur: () => void
+  onKey: (e: KeyboardEvent<HTMLInputElement>) => void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  const [bad, setBad] = useState(false)
   return (
     <input
       aria-label={props.label}
+      aria-invalid={bad || undefined}
       data-cell={props.cell}
       inputMode="decimal"
       disabled={props.disabled}
@@ -26,11 +41,20 @@ function Cell(props: {
         props.onFocus()
       }}
       onChange={(e) => {
-        setDraft(e.target.value)
-        const n = Number.parseFloat(e.target.value)
-        if (Number.isFinite(n)) props.onCommit(n / 100)
+        const text = e.target.value
+        setDraft(text)
+        const r = parseCellInput(text)
+        const err = r.ok ? props.onCommit(r.value) : r.error
+        setBad(!!err)
+        props.onError(err)
       }}
-      onBlur={() => setDraft(null)}
+      onBlur={() => {
+        // A rejected entry goes back to the stored value; its message stays until the next edit.
+        setDraft(null)
+        setBad(false)
+        props.onBlur()
+      }}
+      onKeyDown={props.onKey}
     />
   )
 }
@@ -44,10 +68,15 @@ function DetectorHeader({
   stain: string | undefined
   scope: 'row' | 'col'
 }) {
-  return (
-    <th scope={scope} title={stain ? `${name} · ${stain}` : name} className="fsx-det-h">
+  const body = (
+    <>
       <span className="fsx-det">{name}</span>
       {stain && <span className="fsx-stain">{stain}</span>}
+    </>
+  )
+  return (
+    <th scope={scope} title={stain ? `${name} · ${stain}` : name} className="fsx-det-h">
+      {scope === 'col' ? <span className="fsx-det-v">{body}</span> : body}
     </th>
   )
 }
@@ -58,6 +87,7 @@ export function MatrixEditor({
   filter,
   labels,
   readOnly,
+  applied,
   onChange,
 }: {
   spec: CompSpec
@@ -68,30 +98,56 @@ export function MatrixEditor({
   labels: Record<string, string>
   /** Show the values without allowing edits (the acquisition matrix). */
   readOnly?: boolean
+  /** The data use this matrix: edits that would make it singular are refused. */
+  applied?: boolean
   /** Called with the edited matrix and a key that coalesces edits of one cell into one undo step. */
   onChange: (spec: CompSpec, key: string) => void
 }) {
   const [active, setActive] = useAtom(compCellAtom)
+  const [focused, setFocused] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(true)
   const n = spec.detectors.length
   const shown = useMemo(() => visibleDetectors(spec.detectors, filter), [spec.detectors, filter])
   const validation = useMemo(() => validateSpillover(spec), [spec])
   const diffs = useMemo(() => (reference ? diffMatrices(spec, reference) : []), [spec, reference])
   const diffSet = useMemo(() => new Set(diffs.map((d) => `${d.row}-${d.col}`)), [diffs])
+  const unusual = useMemo(
+    () => spec.values.filter((v, k) => k % (n + 1) !== 0 && isUnusual(v)).length,
+    [spec.values, n],
+  )
 
-  const onKey = (e: React.KeyboardEvent, r: number, c: number) => {
-    const dir = { ArrowUp: -1, ArrowDown: 1, Enter: 1 }[e.key as 'ArrowUp']
-    if (!dir) return
+  const onKey = (e: KeyboardEvent<HTMLInputElement>, r: number, c: number) => {
+    const el = e.currentTarget
+    const sideways = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+    // Left/Right move the caret inside a value being typed; at its ends (or all selected) they move cells.
+    if (sideways) {
+      const all = el.selectionStart === 0 && el.selectionEnd === el.value.length
+      const atEdge =
+        e.key === 'ArrowLeft'
+          ? el.selectionStart === 0 && el.selectionEnd === 0
+          : el.selectionStart === el.value.length
+      if (!all && !atEdge) return
+    }
+    const next = moveCell(shown, r, c, e.key)
+    if (!next && !(e.key === 'Enter')) return
     e.preventDefault()
-    const next = shown[shown.indexOf(r) + dir]
-    if (next === undefined) return
-    ;(e.currentTarget.closest('table') as HTMLElement)
-      .querySelector<HTMLInputElement>(`[data-cell="${next}-${c}"]`)
+    if (!next) return el.blur()
+    el.closest('table')
+      ?.querySelector<HTMLInputElement>(`[data-cell="${next.row}-${next.col}"]`)
       ?.focus()
   }
 
+  const commit = (r: number, c: number, v: number): string | null => {
+    const next = setCell(spec, r, c, v)
+    if (applied && validateSpillover(next).ok === false)
+      return `${fmtPercent(v)} % would make the matrix singular. It is applied to the data, so the change was not kept; switch the override off to try it.`
+    onChange(next, `cell:${r}:${c}`)
+    return null
+  }
+
   return (
-    <div>
+    <div className="fsx-matrix-wrap">
       <div className="fsx-toolbar" style={{ padding: '0 0 8px', border: 0 }}>
         {validation.ok ? (
           <span
@@ -102,6 +158,14 @@ export function MatrixEditor({
         ) : (
           <span className="fsx-chip fsx-chip-bad" role="alert">
             {validation.error}
+          </span>
+        )}
+        {unusual > 0 && (
+          <span
+            className="fsx-chip fsx-chip-warn"
+            title="Spillover below 0 % or above 100 % is possible but usually a typo"
+          >
+            {unusual} unusual value{unusual === 1 ? '' : 's'}
           </span>
         )}
         {reference && !readOnly && (
@@ -128,11 +192,16 @@ export function MatrixEditor({
         )}
         <span className="fsx-faint">values in % · rows = fluorochrome, columns = detector</span>
       </div>
-      <div className="fsx-scroll" style={{ maxHeight: 'calc(100vh - 280px)', maxWidth: '100%' }}>
-        <table className="fsx-matrix" aria-label="Spillover matrix">
+      {message && (
+        <p className="fsx-error fsx-comp-note" role="alert" data-testid="cell-error">
+          {message}
+        </p>
+      )}
+      <div className="fsx-scroll fsx-matrix-scroll">
+        <table className="fsx-matrix" aria-label="Spillover matrix" data-readonly={!!readOnly}>
           <thead>
             <tr>
-              <th />
+              <th className="fsx-matrix-corner" />
               {shown.map((c) => (
                 <DetectorHeader
                   key={spec.detectors[c]}
@@ -153,22 +222,41 @@ export function MatrixEditor({
                     const colName = spec.detectors[c] as string
                     const value = spec.values[r * n + c] ?? 0
                     const diag = r === c
+                    const key = `${r}-${c}`
                     return (
                       <td
                         key={colName}
                         style={{ background: heatBackground(value, diag) }}
-                        data-diff={showDiff && diffSet.has(`${r}-${c}`)}
+                        data-diff={showDiff && diffSet.has(key)}
                         data-active={active?.row === r && active?.col === c}
-                        onKeyDown={(e) => onKey(e, r, c)}
+                        data-unusual={!diag && isUnusual(value)}
+                        title={
+                          !diag && isUnusual(value) ? 'Unusual value: outside 0–100 %' : undefined
+                        }
                         onClick={() => setActive({ row: r, col: c })}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && e.key === 'Enter')
+                            setActive({ row: r, col: c })
+                        }}
                       >
+                        {focused === key && (
+                          <span className="fsx-cell-tip" aria-hidden="true">
+                            {rowName} → {colName}
+                          </span>
+                        )}
                         <Cell
                           value={value}
                           disabled={diag || !!readOnly}
                           label={`${rowName} into ${colName}, percent`}
-                          cell={`${r}-${c}`}
-                          onFocus={() => setActive({ row: r, col: c })}
-                          onCommit={(v) => onChange(setCell(spec, r, c, v), `cell:${r}:${c}`)}
+                          cell={key}
+                          onFocus={() => {
+                            setActive({ row: r, col: c })
+                            setFocused(key)
+                          }}
+                          onBlur={() => setFocused((f) => (f === key ? null : f))}
+                          onKey={(e) => onKey(e, r, c)}
+                          onError={(e) => setMessage(e ? `${rowName} into ${colName}: ${e}` : null)}
+                          onCommit={(v) => commit(r, c, v)}
                         />
                       </td>
                     )

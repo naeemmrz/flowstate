@@ -6,6 +6,7 @@ import {
   type TableColumn,
   type TableDoc,
 } from '@flowstate/state'
+import { paramLabel } from '../gating/lib'
 
 export const ALL_KEY = '__all__'
 
@@ -69,10 +70,62 @@ export const metaColumn = (id: string, kind: 'kw' | 'tag', key: string): TableCo
   label: key,
 })
 
-export function columnLabel(c: TableColumn, gates: Record<string, GateDoc>): string {
-  if (c.label) return c.label
-  const pop = c.population ? populationPath(gates, c.population) : 'All events'
-  return `${pop} | ${statLabel(c.stat)}${c.param ? ` (${c.param})` : ''}`
+/** Parameter display names (`BUV496-A · CD4`) by parameter name. */
+export type ParamLabels = Record<string, string>
+
+export function paramLabelsOf(samples: Pick<SampleDoc, 'params'>[]): ParamLabels {
+  const out: ParamLabels = {}
+  for (const s of samples) for (const p of s.params) out[p.name] ??= paramLabel(p)
+  return out
+}
+
+/** A column whose population was deleted: it stays in the table, with empty cells. */
+export const isMissingColumn = (c: TableColumn, gates: Record<string, GateDoc>) =>
+  !isMetaColumn(c) && c.population !== null && !gates[c.population]
+
+const paramText = (c: TableColumn, pl: ParamLabels) =>
+  c.param ? ` (${pl[c.param] ?? c.param})` : ''
+
+/** Short automatic name: `Gate name · Statistic (Parameter)`. Ignores a user label. */
+export function columnIdentity(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): string {
+  if (isMetaColumn(c))
+    return `${c.param?.startsWith('tag:') ? 'Tag' : 'Keyword'} ${c.param?.slice(c.param.indexOf(':') + 1)}`
+  const pop =
+    c.population === null ? 'All events' : (gates[c.population]?.name ?? 'Missing population')
+  return `${pop} · ${statLabel(c.stat)}${paramText(c, pl)}`
+}
+
+/** Full automatic name with the population path, for tooltips and file headers. */
+export function columnPath(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): string {
+  if (isMetaColumn(c)) return columnIdentity(c, gates, pl)
+  const pop =
+    c.population === null
+      ? 'All events'
+      : gates[c.population]
+        ? populationPath(gates, c.population)
+        : `${c.missing ?? 'Population'} (deleted)`
+  return `${pop} | ${statLabel(c.stat)}${paramText(c, pl)}`
+}
+
+/** Header text: the user's label, else the short automatic name. */
+export const columnTitle = (c: TableColumn, gates: Record<string, GateDoc>, pl: ParamLabels = {}) =>
+  c.label || columnIdentity(c, gates, pl)
+
+/** File header: the user's label, else the full path name (unambiguous across branches). */
+export function columnLabel(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): string {
+  return c.label || columnPath(c, gates, pl)
 }
 
 export interface Needed {
@@ -87,7 +140,7 @@ export function neededStats(columns: TableColumn[], gates: Record<string, GateDo
   const params = new Set<string>()
   const stats = new Set<StatName>(['count'])
   for (const c of columns) {
-    if (isMetaColumn(c)) continue
+    if (isMetaColumn(c) || isMissingColumn(c, gates)) continue
     pops.add(c.population)
     if (c.stat === 'percent_parent' && c.population) pops.add(gates[c.population]?.parent ?? null)
     if (VALUE_STATS.includes(c.stat as StatName) && c.param) {
@@ -107,7 +160,7 @@ export function cellValue(
   r: SampleStats | undefined,
   gates: Record<string, GateDoc>,
 ): number | null {
-  if (!r) return null
+  if (!r || isMissingColumn(c, gates)) return null
   switch (c.stat) {
     case 'count':
       return countOf(r, c.population)
@@ -173,16 +226,85 @@ const csvCell = (v: string | number | null): string => {
   return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-/** Full-precision CSV (or TSV) with a Sample column; numbers are never rounded or locale formatted. */
+/** Number as written to files: counts exact, everything else to 4 significant digits. */
+export function fileNumber(c: TableColumn, v: number | string | null): number | string | null {
+  if (typeof v !== 'number') return v
+  if (!Number.isFinite(v)) return null
+  if (c.stat === 'count') return Math.round(v)
+  return v === 0 ? 0 : Number(v.toPrecision(4))
+}
+
+const lines = (rows: (string | number | null)[][], sep: string) =>
+  `${rows.map((r) => r.map(csvCell).join(sep)).join('\r\n')}\r\n`
+
+/** Wide CSV (or TSV): one row per sample, one column per table column. */
 export function serializeTable(
   table: TableDoc,
   rows: TableRow[],
   gates: Record<string, GateDoc>,
   sep: ',' | '\t' = ',',
+  pl: ParamLabels = {},
 ): string {
-  const join = (cells: (string | number | null)[]) => cells.map(csvCell).join(sep)
-  const header = join(['Sample', ...table.columns.map((c) => columnLabel(c, gates))])
-  return `${[header, ...rows.map((r) => join([r.sample.name, ...r.cells]))].join('\r\n')}\r\n`
+  const header = ['Sample', ...table.columns.map((c) => columnLabel(c, gates, pl))]
+  const body = rows.map((r) => [
+    r.sample.name,
+    ...table.columns.map((c, i) => fileNumber(c, r.cells[i] ?? null)),
+  ])
+  return lines([header, ...body], sep)
+}
+
+/** Long ("tidy") CSV: one row per sample and column, for R, Python and pivot tables. */
+export function serializeLong(
+  table: TableDoc,
+  rows: TableRow[],
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): string {
+  const out: (string | number | null)[][] = [
+    ['sample', 'population', 'statistic', 'parameter', 'value'],
+  ]
+  for (const r of rows)
+    for (const [i, c] of table.columns.entries()) {
+      const v = fileNumber(c, r.cells[i] ?? null)
+      if (isMetaColumn(c)) {
+        const p = c.param ?? ''
+        out.push([
+          r.sample.name,
+          '',
+          p.startsWith('tag:') ? 'tag' : 'keyword',
+          p.slice(p.indexOf(':') + 1),
+          v,
+        ])
+        continue
+      }
+      const pop =
+        c.population === null
+          ? 'All events'
+          : gates[c.population]
+            ? populationPath(gates, c.population)
+            : (c.missing ?? 'Missing population')
+      out.push([
+        r.sample.name,
+        pop,
+        c.label || statLabel(c.stat),
+        c.param ? (pl[c.param] ?? c.param) : '',
+        v,
+      ])
+    }
+  return lines(out, ',')
+}
+
+/** Prism-style CSV: one row per table column (population and statistic), one column per sample. */
+export function serializePrism(
+  table: TableDoc,
+  rows: TableRow[],
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): string {
+  const out: (string | number | null)[][] = [['Column', ...rows.map((r) => r.sample.name)]]
+  for (const [i, c] of table.columns.entries())
+    out.push([columnLabel(c, gates, pl), ...rows.map((r) => fileNumber(c, r.cells[i] ?? null))])
+  return lines(out, ',')
 }
 
 /** Counts and % of parent for every gate. */
@@ -200,4 +322,64 @@ export function templateCountsAndParent(
     cols.push({ id: newId(), population: id, stat: 'percent_parent', param: null, label: '' })
   }
   return cols
+}
+
+const COMMON_KEYWORDS = [
+  '$FIL',
+  '$DATE',
+  '$BTIM',
+  '$ETIM',
+  '$CYT',
+  '$CYTSN',
+  '$SRC',
+  '$SMNO',
+  '$OP',
+  '$INST',
+  '$PROJ',
+  '$COM',
+  '$TOT',
+  '$WELLID',
+  '$PLATENAME',
+  '$PLATEID',
+  'TUBE NAME',
+  'EXPERIMENT NAME',
+  'SAMPLE ID',
+  'WELL ID',
+  'PLATE NAME',
+]
+const PARAM_KEYWORD = /^\$?P\d+[A-Z]|^P\d+DISPLAY$/i
+
+export interface RankedKeywords {
+  /** Well-known keywords and keywords whose value differs between samples. */
+  common: string[]
+  /** Everything else; per-parameter keywords ($P1N, $P2V…) last. */
+  other: string[]
+}
+
+/** Keywords of the samples, the useful ones first. */
+export function rankKeywords(samples: Pick<SampleDoc, 'keywords'>[]): RankedKeywords {
+  const values = new Map<string, Set<string>>()
+  for (const s of samples)
+    for (const [k, v] of Object.entries(s.keywords)) {
+      const set = values.get(k) ?? new Set<string>()
+      set.add(v)
+      values.set(k, set)
+    }
+  const keys = [...values.keys()]
+  const known = (k: string) => COMMON_KEYWORDS.indexOf(k.toUpperCase())
+  const varies = (k: string) => samples.length > 1 && (values.get(k)?.size ?? 0) > 1
+  const isCommon = (k: string) => known(k) >= 0 || (varies(k) && !PARAM_KEYWORD.test(k))
+  const common = keys.filter(isCommon).sort((a, b) => {
+    const ka = known(a)
+    const kb = known(b)
+    if (ka >= 0 || kb >= 0) return (ka < 0 ? 999 : ka) - (kb < 0 ? 999 : kb)
+    return a.localeCompare(b)
+  })
+  const cmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+  const rest = keys.filter((k) => !isCommon(k))
+  const other = [
+    ...rest.filter((k) => !PARAM_KEYWORD.test(k)).sort(cmp),
+    ...rest.filter((k) => PARAM_KEYWORD.test(k)).sort(cmp),
+  ]
+  return { common, other }
 }

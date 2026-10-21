@@ -1,4 +1,11 @@
-import { getStored, loadAutosave, putStored, saveAutosave, useWorkspace } from '@flowstate/state'
+import {
+  autosaveFileKey,
+  getStored,
+  loadAutosave,
+  putStored,
+  saveAutosave,
+  useWorkspace,
+} from '@flowstate/state'
 import { useEffect, useRef } from 'react'
 import { type ProjectFile, useProjectFile } from '../project/fileState'
 import { settings } from './settings'
@@ -7,7 +14,6 @@ import { settings } from './settings'
 interface AutosaveFile extends ProjectFile {
   dirty: boolean
 }
-const FILE_KEY = 'autosave-file'
 
 let restoredDone: () => void = () => undefined
 /** Settles once the last session has been restored (or there was none). */
@@ -29,9 +35,13 @@ export function useAutosave(): void {
     let live = true
     void (async () => {
       try {
-        const saved = await loadAutosave()
-        if (live && saved && saved.sampleOrder.length > 0) {
-          const meta = await getStored<AutosaveFile>(FILE_KEY).catch(() => undefined)
+        const slot = await loadAutosave()
+        const saved = slot?.doc
+        // This tab's own project comes back even when empty; another tab's only with data.
+        if (live && slot && saved && (slot.own || saved.sampleOrder.length > 0)) {
+          const meta = await getStored<AutosaveFile>(autosaveFileKey(saved.id)).catch(
+            () => undefined,
+          )
           useWorkspace.getState().reset(saved)
           let file: ProjectFile | null = null
           if (meta?.name) {
@@ -56,8 +66,10 @@ export function useAutosave(): void {
       if (!restored.current) return
       clearTimeout(timer)
       timer = setTimeout(() => {
-        void saveAutosave(useWorkspace.getState().doc).catch(() => undefined)
-        void putStored(FILE_KEY, fileMeta()).catch(() => undefined)
+        const doc = useWorkspace.getState().doc
+        const meta = fileMeta()
+        void saveAutosave(doc, meta.path).catch(() => undefined)
+        void putStored(autosaveFileKey(doc.id), meta).catch(() => undefined)
       }, settings().autosaveMs)
     }
     const offDoc = useWorkspace.subscribe((s, prev) => {

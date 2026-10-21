@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { findDuplicates, keywordNames, rangeBetween, sortSamples } from './samples'
+import {
+  findDuplicates,
+  keywordNames,
+  keywordPickerSections,
+  rangeBetween,
+  sortSamples,
+  uniqueName,
+} from './samples'
 
 const s = (id: string, name: string, nEvents: number) =>
   ({ id, name, nEvents, params: [], keywords: { $CYT: 'x' }, tags: {}, groupId: 'g' }) as never
@@ -29,6 +36,21 @@ describe('workspace sample helpers', () => {
     expect(keywordNames([{ keywords: { zeta: '1', $CYT: '2' } } as never])).toEqual([
       '$CYT',
       'zeta',
+    ])
+  })
+  it('suffixes taken names', () => {
+    expect(uniqueName('Dose', ['x'])).toBe('Dose')
+    expect(uniqueName('Dose', ['dose', 'Dose 2'])).toBe('Dose 3')
+  })
+  it('orders the keyword picker: common, others, $PnX last', () => {
+    const names = ['$P2N', 'zeta', '$P10N', '$CYT', 'TUBE NAME', '$DATE', '$BTIM']
+    expect(keywordPickerSections(names)).toEqual([
+      { label: 'Common', names: ['$DATE', '$CYT', 'TUBE NAME'] },
+      { label: 'Keywords', names: ['$BTIM', 'zeta'] },
+      { label: 'Parameter keywords ($PnX)', names: ['$P2N', '$P10N'] },
+    ])
+    expect(keywordPickerSections(names, 'tube')).toEqual([
+      { label: 'Common', names: ['TUBE NAME'] },
     ])
   })
 })

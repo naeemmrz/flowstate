@@ -5,6 +5,9 @@
     "includes": [
       "**",
       "!**/dist",
+      "!**/dist-*",
+      "!**/test-results*",
+      "!**/playwright-report",
       "!**/wasm",
       "!**/node_modules",
       "!**/target",

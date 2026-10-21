@@ -158,7 +158,7 @@ fn analyses_write_derived_columns() {
         ("pca", json!({})),
         ("kmeans", json!({"k":4})),
         ("flowsom", json!({"xdim":4,"ydim":4,"metaclusters":4})),
-        ("tsne", json!({"iterations":150})),
+        ("tsne", json!({"iterations":250})),
         ("umap", json!({"epochs":50})),
     ] {
         let (r, _) = call(
@@ -242,6 +242,12 @@ fn wsp_import_and_cytof_calls_respond() {
     // CyTOF calls on a non-CyTOF file must fail with a clear error, never panic
     let e = s.call("bead_normalize", &json!({"sample":id}).to_string(), &[]);
     assert!(e.is_err());
+    // the Gaussian filter refuses instead of "keeping 100%" without the Helios pulse parameters
+    let e = s
+        .call("gaussian_filter", &json!({"sample":id}).to_string(), &[])
+        .err()
+        .expect("refused");
+    assert!(e.to_string().contains("Event_length"), "{e}");
 }
 
 #[test]
@@ -263,4 +269,63 @@ fn gates_on_missing_parameters_count_zero_instead_of_failing() {
     let (ev, _) = call(&mut s, "evaluate", json!({"sample":id,"gates":gates}), &[]);
     assert!(ev["counts"]["a"].as_u64().unwrap() > 0);
     assert_eq!(ev["counts"]["b"].as_u64().unwrap(), 0);
+}
+
+#[test]
+fn compensated_export_drops_spillover_and_is_not_compensated_again() {
+    let mut s = Session::new();
+    let (info, _) = call(
+        &mut s,
+        "load_fcs",
+        json!({"name":"c"}),
+        &fixture("test_comp_example.fcs"),
+    );
+    let id = info["id"].as_str().unwrap().to_string();
+    let original = info["keywords"]["$FIL"].as_str().unwrap_or("c").to_string();
+    assert!(
+        info["keywords"]["FCSVERSION"]
+            .as_str()
+            .unwrap()
+            .starts_with("FCS")
+    );
+    call(
+        &mut s,
+        "set_compensation",
+        json!({"sample":id,"comp":info["spillover"]}),
+        &[],
+    );
+    let export = |s: &mut Session, sample: &str, format: &str, comp: bool| {
+        call(
+            s,
+            "export_events",
+            json!({"sample":sample,"gates":[],"population":null,"format":format,
+                   "compensated":comp,"file_name":"c - all events.fcs"}),
+            &[],
+        )
+        .1
+    };
+    let comp_csv = export(&mut s, &id, "csv", true);
+    let fcs = export(&mut s, &id, "fcs", true);
+    let (back, _) = call(&mut s, "load_fcs", json!({"name":"b"}), &fcs);
+    assert!(back["spillover"].is_null());
+    let kw = &back["keywords"];
+    assert_eq!(kw["FLOWSTATE_COMPENSATED"], "1");
+    assert_eq!(kw["$FIL"], "c - all events.fcs");
+    assert_eq!(kw["$ORIGINALFILE"].as_str().unwrap(), original);
+    for k in ["$SPILLOVER", "$SPILL", "SPILL", "SPILLOVER", "$COMP"] {
+        assert!(kw.get(k).is_none(), "{k} kept");
+    }
+    // re-exporting the re-imported file without compensation gives the compensated values
+    let bid = back["id"].as_str().unwrap().to_string();
+    assert_eq!(export(&mut s, &bid, "csv", false), comp_csv);
+    // and it stays flagged, since its data are already compensated
+    let again = export(&mut s, &bid, "fcs", false);
+    let (b2, _) = call(&mut s, "load_fcs", json!({"name":"b2"}), &again);
+    assert_eq!(b2["keywords"]["FLOWSTATE_COMPENSATED"], "1");
+
+    // an uncompensated export keeps the acquisition matrix
+    let raw = export(&mut s, &id, "fcs", false);
+    let (r, _) = call(&mut s, "load_fcs", json!({"name":"r"}), &raw);
+    assert!(r["spillover"].is_object());
+    assert!(r["keywords"].get("FLOWSTATE_COMPENSATED").is_none());
 }

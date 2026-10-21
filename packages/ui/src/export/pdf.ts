@@ -11,10 +11,18 @@ function mount(svg: string): { el: SVGSVGElement; dispose: () => void } {
   return { el, dispose: () => host.remove() }
 }
 
+/** Document properties written to the PDF. */
+export interface PdfMeta {
+  title?: string
+  author?: string
+  subject?: string
+}
+
 /** One PDF page per rendered page, in points. jsPDF and svg2pdf load on first use. */
 export async function pagesToPdf(
   pages: RenderedPage[],
   onProgress?: (done: number) => void,
+  meta: PdfMeta = {},
 ): Promise<Blob> {
   const [{ jsPDF }, { svg2pdf }] = await Promise.all([import('jspdf'), import('svg2pdf.js')])
   const first = pages[0]
@@ -25,6 +33,12 @@ export async function pagesToPdf(
     format: [first.width, first.height],
     orientation: orient(first),
     compress: true,
+  })
+  pdf.setProperties({
+    title: meta.title ?? '',
+    author: meta.author ?? '',
+    subject: meta.subject ?? '',
+    creator: 'FlowState',
   })
   for (let i = 0; i < pages.length; i++) {
     const p = pages[i] as RenderedPage

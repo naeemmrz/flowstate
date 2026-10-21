@@ -25,3 +25,10 @@ export const DOT_SIZE_RANGE = { min: 0.6, max: 6, step: 0.4 } as const
 /** Populations picked together (Ctrl/Shift+click in the tree); two or more switch the stage to a plot grid. */
 export const MULTI_ROOT = '__root__'
 export const multiPopsAtom = atom<string[]>([])
+/**
+ * Session-only zoom per plot (see `zoomKey`): kept out of the document so zooming is not an undo
+ * step. `null` ranges mean the default range for that axis.
+ */
+export const zoomAtom = atom<
+  Record<string, { xRange: [number, number] | null; yRange: [number, number] | null }>
+>({})

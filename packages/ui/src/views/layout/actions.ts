@@ -3,11 +3,14 @@ import {
   type LayoutItem,
   type LayoutPageDoc,
   type LayoutSheet,
+  layoutSheet,
   layoutSheets,
   newId,
   newLayout,
+  pageDims,
   useWorkspace,
 } from '@flowstate/state'
+import { getDefaultStore } from 'jotai'
 import {
   copyPngToClipboard,
   downloadBlob,
@@ -19,17 +22,41 @@ import {
   type RenderEnv,
   safeName,
 } from '../../export'
-import type { ExportState } from './atoms'
-import { reorder, type ZMove } from './geometry'
-import { cloneItems, pageForSample, samplesWithoutPage } from './items'
+import { type ExportState, pdfAuthorAtom, pngDpiAtom } from './atoms'
+import {
+  clampToPage,
+  findFreeSlot,
+  freeSlot,
+  gridArrange,
+  MIN_SIZE,
+  reorder,
+  type ZMove,
+} from './geometry'
+import {
+  cloneItems,
+  DEFAULT_TILE,
+  fitTextItems,
+  pageForSample,
+  pageInsertIndex,
+  samplesWithoutPage,
+} from './items'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
   useWorkspace.getState().dispatch(...a)
 
-/** Replace the items of the sheet's page. */
+/** Replace the items of the sheet's page. Text items grow to fit their text. */
 export function setItems(layout: LayoutSheet, items: LayoutItem[], coalesce?: string) {
-  const pageId = layout.pageId || useWorkspace.getState().doc.layouts[layout.id]?.pages[0]?.id || ''
-  dispatch({ type: 'setLayoutItems', id: layout.id, pageId, items }, coalesce)
+  const { doc } = useWorkspace.getState()
+  const pageId = layout.pageId || doc.layouts[layout.id]?.pages[0]?.id || ''
+  dispatch(
+    {
+      type: 'setLayoutItems',
+      id: layout.id,
+      pageId,
+      items: fitTextItems(items, doc, layout),
+    },
+    coalesce,
+  )
 }
 
 export function patchItem(
@@ -38,12 +65,56 @@ export function patchItem(
   patch: Record<string, unknown>,
   coalesce?: string,
 ) {
-  const items = layout.items.map((it) => (it.id === id ? ({ ...it, ...patch } as LayoutItem) : it))
-  setItems(layout, items, coalesce ?? `layout-item-${id}-${Object.keys(patch).join(',')}`)
+  // Patch the page as it is now, not as the caller last rendered it: two quick edits (a number
+  // field committing on blur, then a select) must not overwrite each other.
+  const current = useWorkspace.getState().doc.layouts[layout.id]
+  const sheet = current ? layoutSheet(current, layout.pageId) : layout
+  const items = sheet.items.map((it) => (it.id === id ? ({ ...it, ...patch } as LayoutItem) : it))
+  setItems(sheet, items, coalesce ?? `layout-item-${id}-${Object.keys(patch).join(',')}`)
 }
 
 export function addItem(layout: LayoutSheet, item: LayoutItem) {
   setItems(layout, [...layout.items, item])
+}
+
+const MARGIN = 36
+
+/**
+ * Add an item at the first free slot after the page's content. When the page is full, a new plot
+ * or overlay re-tiles every plot and overlay into a grid below any heading items; anything else
+ * cascades. Returns the item's id.
+ */
+export function addItemAuto(layout: LayoutSheet, made: LayoutItem): string {
+  const page = pageDims(layout.page)
+  const slot = freeSlot(layout.items, made.w, made.h, page, MARGIN)
+  if (slot) {
+    addItem(layout, { ...made, ...slot } as LayoutItem)
+    return made.id
+  }
+  const isTile = (i: LayoutItem) => i.kind === 'plot' || i.kind === 'overlay'
+  if (!isTile(made)) {
+    addItem(layout, { ...made, ...findFreeSlot(layout.items, made.w, made.h, page, MARGIN) })
+    return made.id
+  }
+  const tiles = layout.items
+    .filter(isTile)
+    .sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x)
+  const headers = layout.items.filter((i) => !isTile(i) && i.y < page.height * 0.25)
+  const top = Math.max(MARGIN, ...headers.map((i) => i.y + i.h + 12))
+  const area = {
+    x: MARGIN,
+    y: top,
+    w: page.width - 2 * MARGIN,
+    h: Math.max(MIN_SIZE * 2, page.height - MARGIN - top),
+  }
+  const pos = gridArrange([...tiles.map((t) => t.id), made.id], area, DEFAULT_TILE)
+  setItems(
+    layout,
+    [...layout.items, made].map((it) =>
+      pos[it.id] ? ({ ...it, ...pos[it.id] } as LayoutItem) : it,
+    ),
+  )
+  return made.id
 }
 
 export function removeItems(layout: LayoutSheet, ids: string[]) {
@@ -56,6 +127,35 @@ export function removeItems(layout: LayoutSheet, ids: string[]) {
 export function duplicateItems(layout: LayoutSheet, ids: string[]): string[] {
   const src = layout.items.filter((i) => ids.includes(i.id))
   const copies = cloneItems(src)
+  setItems(layout, [...layout.items, ...copies])
+  return copies.map((c) => c.id)
+}
+
+/** Layout items copied with Ctrl+C: pasted on any page of any layout. Session only. */
+let clip: { items: LayoutItem[]; page: string; pastes: number } | null = null
+
+export function copyItems(layout: LayoutSheet, ids: string[]): number {
+  const items = layout.items.filter((i) => ids.includes(i.id))
+  if (items.length > 0)
+    clip = { items: structuredClone(items), page: `${layout.id}/${layout.pageId}`, pastes: 0 }
+  return items.length
+}
+
+export const hasCopiedItems = () => (clip?.items.length ?? 0) > 0
+
+/**
+ * Paste the copied items with new ids, kept inside the page. On the page they came from each paste
+ * steps down and right so copies do not hide each other; elsewhere they keep their positions.
+ * Returns the new ids.
+ */
+export function pasteItems(layout: LayoutSheet): string[] {
+  if (!clip) return []
+  const same = clip.page === `${layout.id}/${layout.pageId}`
+  if (same) clip.pastes++
+  const page = pageDims(layout.page)
+  const copies = cloneItems(clip.items, same ? 12 * clip.pastes : 0).map(
+    (it) => ({ ...it, ...clampToPage(it, page) }) as LayoutItem,
+  )
   setItems(layout, [...layout.items, ...copies])
   return copies.map((c) => c.id)
 }
@@ -99,9 +199,14 @@ export function duplicateLayout(layout: LayoutDoc): LayoutDoc {
   return copy
 }
 
-/** Add an empty page after `afterIndex` (default: at the end); returns its id. */
-export function addPage(layout: LayoutDoc, afterIndex?: number): string {
-  const page: LayoutPageDoc = { id: newId(), items: [] }
+/**
+ * Add an empty page after `afterIndex` (default: at the end); returns its id. `sample` pins it to
+ * that sample (a new page next to a pinned page shows the same sample).
+ */
+export function addPage(layout: LayoutDoc, afterIndex?: number, sample?: string | null): string {
+  const page: LayoutPageDoc = sample
+    ? { id: newId(), items: [], sample }
+    : { id: newId(), items: [] }
   dispatch({
     type: 'addLayoutPage',
     id: layout.id,
@@ -156,6 +261,26 @@ export function applyPageToAllSamples(
   return pages.map((p) => p.id)
 }
 
+/**
+ * A copy of page `pageId` (showing `from`) pinned to `to`, placed among the pages of the other
+ * samples in group order. Returns the new page id.
+ */
+export function addPageForSample(
+  layout: LayoutDoc,
+  pageId: string,
+  from: string,
+  to: string,
+  sampleIds: string[],
+): string | null {
+  const i = layout.pages.findIndex((p) => p.id === pageId)
+  const src = layout.pages[i]
+  if (!src) return null
+  const page = pageForSample(src, from, to)
+  const index = pageInsertIndex(layout, to, sampleIds, i)
+  dispatch({ type: 'addLayoutPage', id: layout.id, page, index })
+  return page.id
+}
+
 /** Pin a page to one sample, or (null) let it repeat for every sample. */
 export function setPageSample(layout: LayoutDoc, pageId: string, sample: string | null) {
   dispatch({ type: 'setLayoutPageSample', id: layout.id, pageId, sample })
@@ -177,6 +302,17 @@ export async function runExport(
   setState: (s: ExportState) => void,
 ): Promise<void> {
   controller = new AbortController()
+  const prefs = getDefaultStore()
+  const dpi = prefs.get(pngDpiAtom)
+  const group = env.doc.groups[full.groupId]?.name ?? ''
+  const meta = (ids: string[]) => ({
+    title: full.name,
+    author: prefs.get(pdfAuthorAtom).trim(),
+    subject:
+      ids.length === 1
+        ? `${env.doc.samples[ids[0] as string]?.name ?? ''}${group ? ` · ${group}` : ''}`
+        : `${ids.length} samples${group ? ` · ${group}` : ''}`,
+  })
   const base = safeName(layout.name)
   const sampleName = (id: string) => safeName(env.doc.samples[id]?.name ?? id)
   const set = (p: Partial<ExportState>) =>
@@ -188,12 +324,16 @@ export async function runExport(
     if (kind === 'svg')
       downloadBlob(`${base}_${sampleName(iter)}.svg`, await exportSvg(env, layout, iter))
     else if (kind === 'png')
-      downloadBlob(`${base}_${sampleName(iter)}.png`, await exportPng(env, layout, iter))
-    else if (kind === 'copy') await copyPngToClipboard(await exportPng(env, layout, iter))
+      downloadBlob(`${base}_${sampleName(iter)}.png`, await exportPng(env, layout, iter, dpi))
+    else if (kind === 'copy') await copyPngToClipboard(await exportPng(env, layout, iter, dpi))
     else if (kind === 'pdf')
       downloadBlob(
         `${base}_${sampleName(iter)}.pdf`,
-        await exportPdf(env, layoutSheets(full), [iter], { signal: controller.signal, onProgress }),
+        await exportPdf(env, layoutSheets(full), [iter], {
+          signal: controller.signal,
+          onProgress,
+          meta: meta([iter]),
+        }),
       )
     else if (kind === 'pdf-all')
       downloadBlob(
@@ -201,6 +341,7 @@ export async function runExport(
         await exportPdf(env, layoutSheets(full), sampleIds, {
           signal: controller.signal,
           onProgress,
+          meta: meta(sampleIds),
         }),
       )
     else
@@ -209,6 +350,7 @@ export async function runExport(
         await exportPngZip(env, layoutSheets(full), sampleIds, {
           signal: controller.signal,
           onProgress,
+          dpi,
         }),
       )
     setState({

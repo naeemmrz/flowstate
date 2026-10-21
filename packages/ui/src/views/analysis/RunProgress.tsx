@@ -1,0 +1,60 @@
+import { Square } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { cancelStep, useSteps } from '../../runtime/steps'
+import { formatDuration, remainingSeconds } from './lib'
+
+/** Live progress of one analysis step: percentage, elapsed and remaining time, and Cancel. */
+export function RunProgress({
+  stepId,
+  name,
+  compact = false,
+}: {
+  stepId: string
+  name: string
+  compact?: boolean
+}) {
+  const progress = useSteps((s) => s.progress[stepId])
+  const status = useSteps((s) => s.status[stepId])
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [])
+  const queued = !progress && status !== 'running'
+  const pct = progress ? Math.round(progress.fraction * 1000) / 10 : 0
+  const elapsed = progress ? now - progress.startedAt : 0
+  const left = progress ? remainingSeconds(progress.fraction, elapsed) : null
+  const label = queued
+    ? 'Waiting for the run before it'
+    : !progress
+      ? 'Starting…'
+      : `${pct.toFixed(pct < 10 ? 1 : 0)}% · ${formatDuration(elapsed)} elapsed${
+          left !== null ? ` · about ${formatDuration(left * 1000)} left` : ''
+        }`
+  return (
+    <div className={compact ? 'fs-an-runprog fs-an-runprog-compact' : 'fs-an-runprog'}>
+      <div
+        className="fs-an-meter"
+        role="progressbar"
+        aria-label={`Progress of ${name}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={queued ? undefined : pct}
+        aria-valuetext={label}
+      >
+        <span className="fs-an-meterfill" style={{ width: `${queued ? 0 : pct}%` }} />
+      </div>
+      <span className="fs-an-muted fs-num" data-testid="run-progress-text">
+        {label}
+      </span>
+      <button
+        type="button"
+        className="fs-an-btn fs-an-btn-quiet"
+        aria-label={`Cancel ${name}`}
+        onClick={() => cancelStep(stepId)}
+      >
+        <Square size={12} /> Cancel
+      </button>
+    </div>
+  )
+}

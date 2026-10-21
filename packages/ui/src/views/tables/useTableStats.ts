@@ -6,7 +6,7 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useEffect, useMemo, useState } from 'react'
-import { useRuntime } from '../../runtime'
+import { ensureLoaded, useRuntime } from '../../runtime'
 import { neededStats, type SampleStats } from './compute'
 
 const cache = new Map<string, SampleStats>()
@@ -27,6 +27,8 @@ export function useTableStats(table: TableDoc | undefined, sampleIds: string[]):
   const engine = useRuntime((s) => s.engine)
   const engineIds = useRuntime((s) => s.engineIds)
   const compVersion = useRuntime((s) => s.compVersion)
+  const status = useRuntime((s) => s.status)
+  const runtimeErrors = useRuntime((s) => s.errors)
   const [state, setState] = useState<TableStatsState>({ data: {}, done: 0, total: 0, errors: {} })
 
   const group = table ? doc.groups[table.groupId] : undefined
@@ -55,6 +57,16 @@ export function useTableStats(table: TableDoc | undefined, sampleIds: string[]):
   }, [table, needed, sampleIds, engineIds, compVersion, doc])
 
   const sig = jobs.map((j) => j.key).join('#')
+  // Samples whose data is not in the engine yet are loaded here; they count towards the total.
+  const unloaded = sampleIds.filter((id) => !engineIds[id])
+  const failed = unloaded.filter((id) => status[id] === 'missing' || status[id] === 'error')
+  const pending = unloaded.length - failed.length
+  const unloadedKey = unloaded.join(',')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: unloadedKey lists the samples to load
+  useEffect(() => {
+    if (!engine) return
+    for (const id of unloaded) void ensureLoaded(id)
+  }, [engine, unloadedKey])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: sig encodes everything the jobs depend on
   useEffect(() => {
@@ -103,5 +115,12 @@ export function useTableStats(table: TableDoc | undefined, sampleIds: string[]):
     }
   }, [engine, sig])
 
-  return state
+  const loadErrors: Record<string, string> = {}
+  for (const id of failed)
+    loadErrors[id] = runtimeErrors[id] ?? 'The sample data could not be loaded'
+  return {
+    ...state,
+    total: state.total + pending,
+    errors: failed.length ? { ...loadErrors, ...state.errors } : state.errors,
+  }
 }

@@ -1,6 +1,7 @@
 import { newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useMemo, useState } from 'react'
 import { useRuntime } from '../../runtime'
+import { controlsName } from './groups'
 import { matchControls } from './spillover'
 
 /** Inline panel: pick the unstained and single-stain controls, then compute a spillover matrix. */
@@ -19,6 +20,7 @@ export function ControlsPanel({
   const engine = useRuntime((s) => s.engine)
   const engineIds = useRuntime((s) => s.engineIds)
   const dispatch = useWorkspace((s) => s.dispatch)
+  const names = useWorkspace((s) => s.doc.compensations)
   const guess = useMemo(() => matchControls(samples), [samples])
   const [unstained, setUnstained] = useState<string | null>(guess.unstained)
   const [picked, setPicked] = useState<Record<string, string | null>>(() =>
@@ -35,6 +37,16 @@ export function ControlsPanel({
   }, [samples])
 
   const used = Object.entries(picked).filter(([id, d]) => d && id !== unstained)
+  const nameOf = (id: string) => samples.find((s) => s.id === id)?.name ?? id
+  // Each detector needs exactly one control; two controls for one detector leave another unmeasured.
+  const duplicate = (() => {
+    const by = new Map<string, string[]>()
+    for (const [id, d] of used) by.set(d as string, [...(by.get(d as string) ?? []), nameOf(id)])
+    const hit = [...by].find(([, ids]) => ids.length > 1)
+    return hit
+      ? `${hit[0]} is picked for ${hit[1].join(' and ')}; each detector needs exactly one single-stain control`
+      : null
+  })()
   const compute = async () => {
     if (!engine) return
     setBusy(true)
@@ -55,7 +67,7 @@ export function ControlsPanel({
         type: 'addCompensation',
         comp: {
           id,
-          name: `From controls (${new Date().toLocaleDateString()})`,
+          name: controlsName(Object.values(names).map((c) => c.name)),
           spec,
           origin: 'controls',
           ...(groupId ? { groupId } : {}),
@@ -63,7 +75,7 @@ export function ControlsPanel({
       })
       onDone(id)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendly(e instanceof Error ? e.message : String(e)))
     } finally {
       setBusy(false)
     }
@@ -135,7 +147,7 @@ export function ControlsPanel({
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={busy || used.length < 2 || !engine}
+          disabled={busy || used.length < 2 || !engine || !!duplicate}
           onClick={() => void compute()}
         >
           {busy ? 'Computing…' : `Compute from ${used.length} controls`}
@@ -143,9 +155,9 @@ export function ControlsPanel({
         <button type="button" className="fsx-btn" onClick={onClose}>
           Cancel
         </button>
-        {error && (
+        {(duplicate ?? error) && (
           <span className="fsx-error" role="alert">
-            {error}
+            {duplicate ?? error}
           </span>
         )}
         <span className="fsx-faint">
@@ -154,4 +166,17 @@ export function ControlsPanel({
       </div>
     </section>
   )
+}
+
+/** Engine messages in the words of the panel. */
+function friendly(msg: string): string {
+  const m = /control for detector "?([^"]+?)"? has too few events/.exec(msg)
+  if (m)
+    return `The control for ${m[1]} has too few events, or no clear positive population, to measure its spillover.`
+  if (/singular/i.test(msg))
+    return 'The controls do not give an invertible matrix: check that each control is stained for the detector picked for it.'
+  if (/no controls/i.test(msg)) return 'Pick at least two single-stain controls.'
+  if (/not a column|missing/i.test(msg))
+    return `A picked detector is missing from one of the controls (${msg.replace(/^.*?:\s*/, '')}).`
+  return `Could not compute the matrix: ${msg}`
 }

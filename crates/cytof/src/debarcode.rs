@@ -115,6 +115,100 @@ impl Default for DebarcodeConfig {
     }
 }
 
+/// Does the input look like barcoded data? Barcode channels are clearly bimodal (positive / negative)
+/// and most events have a clear gap between their positive and negative channels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarcodeQuality {
+    /// Sarle's bimodality coefficient per barcode channel (> 0.555 suggests two modes).
+    pub channel_bimodality: Vec<f64>,
+    /// Median separation over events with finite values.
+    pub median_separation: f64,
+    /// Share of events below the separation cutoff.
+    pub low_separation_fraction: f64,
+    pub looks_barcoded: bool,
+    /// Plain-language reasons when `looks_barcoded` is false.
+    pub warnings: Vec<String>,
+}
+
+/// Above this a distribution is called bimodal (the coefficient of a uniform distribution).
+pub const BIMODALITY_THRESHOLD: f64 = 0.555;
+/// Below this median separation the channels do not separate events into barcodes.
+pub const MIN_MEDIAN_SEPARATION: f64 = 0.2;
+
+/// Sarle's sample bimodality coefficient (skewness^2 + 1) / (excess kurtosis + bias term); 0 for
+/// fewer than 4 finite values or no spread.
+pub fn bimodality_coefficient(x: &[f32]) -> f64 {
+    let v: Vec<f64> = x
+        .iter()
+        .filter(|v| v.is_finite())
+        .map(|&v| v as f64)
+        .collect();
+    let n = v.len() as f64;
+    if v.len() < 4 {
+        return 0.0;
+    }
+    let mean = v.iter().sum::<f64>() / n;
+    let (mut m2, mut m3, mut m4) = (0.0, 0.0, 0.0);
+    for &x in &v {
+        let d = x - mean;
+        let d2 = d * d;
+        m2 += d2;
+        m3 += d2 * d;
+        m4 += d2 * d2;
+    }
+    m2 /= n;
+    m3 /= n;
+    m4 /= n;
+    if m2 <= 1e-12 {
+        return 0.0;
+    }
+    let skew = m3 / m2.powf(1.5);
+    let kurt = m4 / (m2 * m2) - 3.0;
+    (skew * skew + 1.0) / (kurt + 3.0 * (n - 1.0).powi(2) / ((n - 2.0) * (n - 3.0)))
+}
+
+fn quality(cols: &[&[f32]], sep: &[f32], valid: &[bool], sep_cut: f64) -> BarcodeQuality {
+    let channel_bimodality: Vec<f64> = cols.iter().map(|c| bimodality_coefficient(c)).collect();
+    let mut seps: Vec<f64> = sep
+        .iter()
+        .zip(valid)
+        .filter(|(_, ok)| **ok)
+        .map(|(&s, _)| s as f64)
+        .collect();
+    let n = seps.len();
+    let low = seps.iter().filter(|&&s| s < sep_cut).count();
+    let median_separation = if n == 0 {
+        0.0
+    } else {
+        let mid = n / 2;
+        let (_, m, _) = seps.select_nth_unstable_by(mid, f64::total_cmp);
+        *m
+    };
+    let flat = channel_bimodality
+        .iter()
+        .filter(|&&b| b <= BIMODALITY_THRESHOLD)
+        .count();
+    let mut warnings = Vec::new();
+    if flat > 0 {
+        warnings.push(format!(
+            "{flat} of {} selected channels show no clear positive and negative population",
+            cols.len()
+        ));
+    }
+    if median_separation < MIN_MEDIAN_SEPARATION {
+        warnings.push(format!(
+            "most events have no clear gap between positive and negative barcode channels (median separation {median_separation:.2})"
+        ));
+    }
+    BarcodeQuality {
+        channel_bimodality,
+        median_separation,
+        low_separation_fraction: if n == 0 { 1.0 } else { low as f64 / n as f64 },
+        looks_barcoded: warnings.is_empty(),
+        warnings,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DebarcodeResult {
     /// Final assignment after both filters.
@@ -130,6 +224,7 @@ pub struct DebarcodeResult {
     pub yields: Vec<f64>,
     pub sep_cutoff: f64,
     pub mahal_cutoff: f64,
+    pub quality: BarcodeQuality,
 }
 
 /// Default Mahalanobis cutoff for barcodes with `n_positive` positive channels.
@@ -208,6 +303,7 @@ pub fn debarcode_columns(
 
     let mut raw: Vec<Option<u32>> = vec![None; n];
     let mut sep = vec![0f32; n];
+    let mut valid = vec![false; n];
     let mut norm = vec![0f32; n * nc];
     let mut v = vec![0f64; nc];
     let mut order: Vec<usize> = (0..nc).collect();
@@ -227,6 +323,7 @@ pub fn debarcode_columns(
         if !ok || hi <= lo {
             continue;
         }
+        valid[i] = true;
         for c in 0..nc {
             v[c] = (v[c] - lo) / (hi - lo);
             norm[i * nc + c] = v[c] as f32;
@@ -315,7 +412,9 @@ pub fn debarcode_columns(
         .iter()
         .map(|&c| if n == 0 { 0.0 } else { c as f64 / n as f64 })
         .collect();
+    let quality = quality(cols, &sep, &valid, sep_cut);
     Ok(DebarcodeResult {
+        quality,
         assignment,
         raw_assignment: raw,
         separation: sep,

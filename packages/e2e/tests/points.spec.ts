@@ -126,12 +126,15 @@ test.describe('point shape', () => {
     await item.click()
     await expect.poll(() => layoutInk(page), { timeout: 20_000 }).toBeGreaterThan(0)
     const small = await layoutInk(page)
-    // Large points: the same events cover more of the image.
+    // Large points: the same events cover more of the image (default shape is circle).
     await page.getByLabel('Point size').first().fill('5')
-    await page.getByLabel('Point shape').first().selectOption('square')
+    await expect(page.getByLabel('Point shape').first()).toHaveValue('circle')
     await expect.poll(() => layoutInk(page), { timeout: 20_000 }).toBeGreaterThan(small * 1.2)
+    const circle = await layoutInk(page)
+    // The same points as squares cover clearly more area than as circles (a circle is π/4 of its box).
+    await page.getByLabel('Point shape').first().selectOption('square')
+    await expect.poll(() => layoutInk(page), { timeout: 20_000 }).toBeGreaterThan(circle * 1.03)
     const square = await layoutInk(page)
-    // The same points as circles cover clearly less area than as squares (a circle is π/4 of its box).
     await page.getByLabel('Point shape').first().selectOption('circle')
     await expect.poll(() => layoutInk(page), { timeout: 20_000 }).toBeLessThan(square * 0.97)
   })

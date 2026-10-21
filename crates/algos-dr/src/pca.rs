@@ -9,6 +9,10 @@ pub struct Pca {
     pub scores: Vec<f32>,
     /// Variance (sample, n-1) along each component, descending.
     pub explained_variance: Vec<f64>,
+    /// `explained_variance / total_variance`: share of all input variance, so a partial set sums to < 1.
+    pub explained_variance_ratio: Vec<f64>,
+    /// Total variance of the input (trace of the covariance, all `d` dimensions).
+    pub total_variance: f64,
     /// Column means subtracted before projection.
     pub mean: Vec<f64>,
 }
@@ -105,6 +109,7 @@ pub fn pca(data: &[f32], n: usize, d: usize, ncomp: usize) -> Result<Pca, DrErro
             cov[j * d + i] = v;
         }
     }
+    let total: f64 = (0..d).map(|i| cov[i * d + i]).sum();
     let (vals, vecs) = jacobi_eigen(cov, d);
     let mut order: Vec<usize> = (0..d).collect();
     order.sort_by(|&a, &b| {
@@ -139,10 +144,16 @@ pub fn pca(data: &[f32], n: usize, d: usize, ncomp: usize) -> Result<Pca, DrErro
             scores[i * ncomp + c] = s as f32;
         }
     }
+    let ratio = explained
+        .iter()
+        .map(|v| if total > 0.0 { v / total } else { 0.0 })
+        .collect();
     Ok(Pca {
         components,
         scores,
         explained_variance: explained,
+        explained_variance_ratio: ratio,
+        total_variance: total,
         mean,
     })
 }
@@ -191,6 +202,43 @@ mod tests {
                 assert!((dot - if a == b { 1.0 } else { 0.0 }).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn ratio_is_share_of_total_variance() {
+        // Independent axes with variances 4, 2, 1, 1 (known diagonal covariance): PC1+PC2 = 6/8.
+        let sd = [2.0f64, 2f64.sqrt(), 1.0, 1.0];
+        let n = 4000;
+        let d = 4;
+        let mut x = vec![0f32; n * d];
+        let mut s = 99u64;
+        let mut unif = || {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for i in 0..n {
+            for k in 0..d {
+                // uniform on [-a, a] has variance a^2 / 3
+                let a = sd[k] * 3f64.sqrt();
+                x[i * d + k] = ((unif() * 2.0 - 1.0) * a) as f32;
+            }
+        }
+        let p = pca(&x, n, d, 2).unwrap();
+        assert!((p.total_variance - 8.0).abs() < 0.3, "{}", p.total_variance);
+        let r = &p.explained_variance_ratio;
+        assert!((r[0] - 0.5).abs() < 0.03, "{r:?}");
+        assert!((r[1] - 0.25).abs() < 0.03, "{r:?}");
+        assert!(r.iter().sum::<f64>() < 0.8);
+        // all components together explain everything
+        let all = pca(&x, n, d, d).unwrap();
+        assert!((all.explained_variance_ratio.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        // exact on a hand-computed covariance: points (±1, 0), (0, ±2) -> variances 2/3, 8/3
+        let h = [1.0f32, 0.0, -1.0, 0.0, 0.0, 2.0, 0.0, -2.0];
+        let q = pca(&h, 4, 2, 1).unwrap();
+        assert!((q.total_variance - 10.0 / 3.0).abs() < 1e-9);
+        assert!((q.explained_variance_ratio[0] - 0.8).abs() < 1e-9);
     }
 
     #[test]

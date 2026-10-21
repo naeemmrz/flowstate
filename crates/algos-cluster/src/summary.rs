@@ -82,9 +82,11 @@ pub fn cluster_medians(
     })
 }
 
-/// Marker Enrichment Modeling (Diggins et al. 2017). Each cluster is compared with all other
-/// events: `sign(Δmedian) * (|Δmedian| + IQR term)`, where the IQR term is `r - 1` for
-/// `r = IQR_ref / IQR_pop >= 1` and `-(1/r - 1)` otherwise. Scores are clipped to `[-10, 10]`.
+/// Marker Enrichment Modeling (Diggins et al. 2017, cytoMEM). Each cluster (pop) is compared with
+/// all other events (ref): `MEM = |MAG_pop - MAG_ref| + IQR_ref / IQR_pop - 1`, negated when
+/// `MAG_pop < MAG_ref`, where MAG is the median. IQRs below the median population IQR (cytoMEM's
+/// automatic threshold) are raised to it so near-constant markers don't explode the ratio. Scores
+/// are then scaled by `10 / max |MEM|` over the whole matrix, giving `[-10, 10]`.
 /// Feed it transformed data (e.g. arcsinh) so medians and IQRs are comparable across markers.
 pub fn mem_scores(
     data: &[f32],
@@ -94,7 +96,8 @@ pub fn mem_scores(
 ) -> Result<MemScores, ClusterError> {
     check_data(data, n, d)?;
     let nc = check_labels(labels, n)?;
-    let mut scores = vec![0f32; nc * d];
+    // (mag_pop, mag_ref, iqr_pop, iqr_ref) per cluster x marker; None for empty clusters
+    let mut stats: Vec<Option<[f64; 4]>> = vec![None; nc * d];
     let mut pop: Vec<f32> = Vec::new();
     let mut rest: Vec<f32> = Vec::new();
     for c in 0..nc {
@@ -115,29 +118,35 @@ pub fn mem_scores(
             if rest.is_empty() {
                 rest.extend_from_slice(&pop);
             }
-            let (mp, mr) = (
-                quantile_in_place(&mut pop, 0.5),
-                quantile_in_place(&mut rest, 0.5),
-            );
-            let iqr_p =
-                (quantile_in_place(&mut pop, 0.75) - quantile_in_place(&mut pop, 0.25)).max(1e-9);
-            let iqr_r =
-                (quantile_in_place(&mut rest, 0.75) - quantile_in_place(&mut rest, 0.25)).max(1e-9);
-            let ratio = iqr_r / iqr_p;
-            let iqr_term = if ratio >= 1.0 {
-                ratio - 1.0
-            } else {
-                -(1.0 / ratio - 1.0)
-            };
-            let delta = mp - mr;
-            let mem = delta.signum() * (delta.abs() + iqr_term);
-            scores[c * d + j] = if delta == 0.0 {
-                0.0
-            } else {
-                mem.clamp(-10.0, 10.0) as f32
-            };
+            let mp = quantile_in_place(&mut pop, 0.5);
+            let mr = quantile_in_place(&mut rest, 0.5);
+            let iqr_p = quantile_in_place(&mut pop, 0.75) - quantile_in_place(&mut pop, 0.25);
+            let iqr_r = quantile_in_place(&mut rest, 0.75) - quantile_in_place(&mut rest, 0.25);
+            stats[c * d + j] = Some([mp, mr, iqr_p, iqr_r]);
         }
     }
+    let mut iqrs: Vec<f32> = stats.iter().flatten().map(|s| s[2] as f32).collect();
+    let thresh = quantile_in_place(&mut iqrs, 0.5).max(1e-9);
+    let raw: Vec<f64> = stats
+        .iter()
+        .map(|s| {
+            s.map_or(0.0, |[mp, mr, ip, ir]| {
+                let m = (mp - mr).abs() + ir.max(thresh) / ip.max(thresh) - 1.0;
+                if mp < mr { -m } else { m }
+            })
+        })
+        .collect();
+    let max = raw.iter().fold(0f64, |a, v| a.max(v.abs()));
+    let scores = raw
+        .iter()
+        .map(|&v| {
+            if max > 0.0 {
+                (v * 10.0 / max) as f32
+            } else {
+                0.0
+            }
+        })
+        .collect();
     Ok(MemScores {
         n_clusters: nc,
         scores,
@@ -169,4 +178,35 @@ pub fn adjusted_rand_index(a: &[u32], b: &[u32]) -> f64 {
         return 1.0;
     }
     (sum_ij - expected) / (max - expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mem_matches_hand_computed_reference() {
+        // one marker; pop = {4, 5, 6, 7} (median 5.5, IQR 1.5), ref = {0, 1, 2, 3, 4, 5, 6, 7}
+        // minus pop = {0, 1, 2, 3} (median 1.5, IQR 1.5). Threshold = median pop IQR over both
+        // clusters = 1.5. MEM(pop) = |5.5 - 1.5| + 1.5 / 1.5 - 1 = 4; MEM(ref cluster) = -4.
+        // Marker 2: pop = {0, 0, 0, 10} (median 0, IQR 2.5), other = {0, 1, 2, 3} (median 1.5, IQR 1.5).
+        let x0 = [4.0, 5.0, 6.0, 7.0, 0.0, 1.0, 2.0, 3.0];
+        let x1 = [0.0, 0.0, 0.0, 10.0, 0.0, 1.0, 2.0, 3.0];
+        let data: Vec<f32> = x0.iter().zip(&x1).flat_map(|(&a, &b)| [a, b]).collect();
+        let labels = [0, 0, 0, 0, 1, 1, 1, 1];
+        let m = mem_scores(&data, 8, 2, &labels).unwrap();
+        // pop IQRs: c0 = [1.5, 2.5], c1 = [1.5, 1.5] -> threshold (median) 1.5
+        // c0,m0: |5.5-1.5| + 1.5/1.5 - 1 = 4
+        // c0,m1: -(|0-1.5| + 1.5/2.5 - 1) = -1.1
+        // c1,m0: -(4 + 0) = -4
+        // c1,m1: 1.5 + 2.5/1.5 - 1 = 2.1667
+        let raw = [4.0, -1.1, -4.0, 1.5 + 2.5 / 1.5 - 1.0];
+        for (got, want) in m.scores.iter().zip(raw) {
+            assert!(
+                (*got as f64 - want * 10.0 / 4.0).abs() < 1e-5,
+                "{got} vs {want}"
+            );
+        }
+        assert_eq!(m.scores[0], 10.0);
+    }
 }

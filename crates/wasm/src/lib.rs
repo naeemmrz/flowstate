@@ -51,3 +51,27 @@ pub fn rpc(method: &str, json: &str, bin: &[u8]) -> Result<RpcResult, JsError> {
             .map_err(|e| JsError::new(&e.to_string()))
     })
 }
+
+/// Stateless analysis fit for a dedicated worker (see `flowstate_core::runjob`). `progress` receives
+/// the fraction done (throttled); the caller cancels by terminating the worker.
+#[wasm_bindgen]
+pub fn analysis_fit(
+    json: &str,
+    bin: &[u8],
+    progress: &js_sys::Function,
+) -> Result<RpcResult, JsError> {
+    let mut last = -1.0f32;
+    let mut report = |p: f32| {
+        if p - last >= 0.005 || p >= 1.0 {
+            last = p;
+            let _ = progress.call1(&JsValue::NULL, &JsValue::from_f64(p as f64));
+        }
+        true
+    };
+    flowstate_core::runjob::fit_rpc(json, bin, &mut report)
+        .map(|o| RpcResult {
+            json: o.json,
+            bin: o.bin,
+        })
+        .map_err(|e| JsError::new(&e.to_string()))
+}

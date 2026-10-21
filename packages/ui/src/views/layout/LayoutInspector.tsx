@@ -13,12 +13,12 @@ import {
   transformFor,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtomValue } from 'jotai'
-import { type ReactNode, useId } from 'react'
+import { useAtom, useAtomValue } from 'jotai'
+import { type ReactNode, useId, useState } from 'react'
 import { COLOR_MAP_LABELS } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { patchItem, removeItems, setItems } from './actions'
-import { layoutSelectionAtom } from './atoms'
+import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { OKABE } from './palette'
 import { useActive } from './useActive'
 
@@ -32,6 +32,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/** Number field: values below `min` are never stored (on blur the field settles at `min`). */
 function Num({
   label,
   value,
@@ -45,17 +46,27 @@ function Num({
   min?: number
   step?: number
 }) {
+  const shown = Number.isFinite(value) ? Math.round(value * 100) / 100 : 0
+  const [draft, setDraft] = useState<string | null>(null)
+  const ok = (v: number) => Number.isFinite(v) && (min === undefined || v >= min)
   return (
     <label className="fs-lay-num">
       <span>{label}</span>
       <input
         type="number"
-        value={Number.isFinite(value) ? Math.round(value * 100) / 100 : 0}
+        value={draft ?? shown}
         min={min}
         step={step}
+        aria-invalid={draft !== null && !ok(Number.parseFloat(draft))}
         onChange={(e) => {
+          setDraft(e.target.value)
           const v = Number.parseFloat(e.target.value)
-          if (Number.isFinite(v)) onChange(v)
+          if (ok(v)) onChange(v)
+        }}
+        onBlur={() => {
+          const v = Number.parseFloat(draft ?? '')
+          if (draft !== null && !ok(v) && min !== undefined && Number.isFinite(v)) onChange(min)
+          setDraft(null)
         }}
       />
     </label>
@@ -607,6 +618,23 @@ function ItemEditor({
   )
 }
 
+/** Author written into exported PDFs; a preference of this browser, not of the layout. */
+function AuthorField() {
+  const [author, setAuthor] = useAtom(pdfAuthorAtom)
+  return (
+    <input
+      type="text"
+      value={author}
+      placeholder="Name written into PDF exports"
+      aria-label="PDF author"
+      onChange={(e) => {
+        setAuthor(e.target.value)
+        store(PDF_AUTHOR_KEY, e.target.value)
+      }}
+    />
+  )
+}
+
 function PageSettings({ layout }: { layout: LayoutSheet }) {
   const dispatch = useWorkspace((s) => s.dispatch)
   const setStyle = (p: Partial<LayoutSheet['style']>) =>
@@ -734,6 +762,9 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
           </select>
         </Field>
       </div>
+      <Field label="PDF author">
+        <AuthorField />
+      </Field>
       <label className="fs-lay-check">
         <input
           type="checkbox"

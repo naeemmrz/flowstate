@@ -1,8 +1,17 @@
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
+import { useId } from 'react'
 import { selectedSampleAtom } from '../../shell/atoms'
 import { useQcTab } from './hooks'
-import { DEFAULT_QC_FORM, type QcForm } from './qcLib'
+import {
+  DEFAULT_QC_FORM,
+  paramLabel,
+  type QcForm,
+  validateBeadForm,
+  validateDebarcodeForm,
+  validateGaussForm,
+  validateQcForm,
+} from './qcLib'
 import {
   beadFormAtom,
   cytofSectionAtom,
@@ -17,21 +26,35 @@ function Num(props: {
   onChange: (v: number) => void
   step?: number
   min?: number
+  error?: string | undefined
 }) {
+  const id = useId()
   return (
-    <label className="fsq-field">
-      <span>{props.label}</span>
-      <input
-        className="fsx-input fsx-input-num"
-        type="number"
-        value={props.value}
-        step={props.step ?? 1}
-        min={props.min}
-        onChange={(e) =>
-          Number.isFinite(e.target.valueAsNumber) && props.onChange(e.target.valueAsNumber)
-        }
-      />
-    </label>
+    <>
+      <label className="fsq-field">
+        <span>{props.label}</span>
+        <input
+          className="fsx-input fsx-input-num"
+          type="number"
+          value={Number.isFinite(props.value) ? props.value : ''}
+          step={props.step ?? 1}
+          min={props.min}
+          aria-invalid={props.error ? true : undefined}
+          aria-describedby={props.error ? id : undefined}
+          onChange={(e) => props.onChange(e.target.valueAsNumber)}
+        />
+      </label>
+      <FieldError id={id} text={props.error} />
+    </>
+  )
+}
+
+function FieldError({ id, text }: { id?: string; text: string | undefined }) {
+  if (!text) return null
+  return (
+    <p id={id} className="fsq-field-error" role="alert">
+      {text}
+    </p>
   )
 }
 
@@ -60,9 +83,11 @@ export function QcInspector() {
 function QcSettings() {
   const [f, setF] = useAtom(qcFormAtom)
   const set = <K extends keyof QcForm>(k: K, v: QcForm[K]) => setF({ ...f, [k]: v })
+  const err = validateQcForm(f)
   return (
     <div className="fsq-form">
       <h4 className="fsx-h">QC checks</h4>
+      <FieldError text={err['']} />
       <Check label="Flow rate" checked={f.flowRate} onChange={(v) => set('flowRate', v)} />
       <Check label="Signal drift" checked={f.signal} onChange={(v) => set('signal', v)} />
       <Check label="Margin events" checked={f.margin} onChange={(v) => set('margin', v)} />
@@ -75,6 +100,7 @@ function QcSettings() {
       <Num
         label="Events per bin"
         value={f.binEvents}
+        error={err.binEvents}
         min={10}
         step={10}
         onChange={(v) => set('binEvents', v)}
@@ -82,13 +108,15 @@ function QcSettings() {
       <Num
         label="Robust z threshold"
         value={f.flowK}
+        error={err.flowK}
         min={1}
         step={0.5}
         onChange={(v) => set('flowK', v)}
       />
       <Num
-        label="Min relative change"
+        label="Min relative rate change"
         value={f.flowMinRelDev}
+        error={err.flowMinRelDev}
         min={0}
         step={0.05}
         onChange={(v) => set('flowMinRelDev', v)}
@@ -97,6 +125,7 @@ function QcSettings() {
       <Num
         label="Events per bin"
         value={f.signalBinEvents}
+        error={err.signalBinEvents}
         min={20}
         step={20}
         onChange={(v) => set('signalBinEvents', v)}
@@ -104,6 +133,7 @@ function QcSettings() {
       <Num
         label="Robust z threshold"
         value={f.signalK}
+        error={err.signalK}
         min={1}
         step={0.5}
         onChange={(v) => set('signalK', v)}
@@ -127,6 +157,7 @@ function QcSettings() {
       <Num
         label="Doublet z threshold"
         value={f.doubletK}
+        error={err.doubletK}
         min={1}
         step={0.5}
         onChange={(v) => set('doubletK', v)}
@@ -143,6 +174,7 @@ function QcSettings() {
 
 function BeadSettings() {
   const [f, setF] = useAtom(beadFormAtom)
+  const err = validateBeadForm(f)
   return (
     <div className="fsq-form">
       <h4 className="fsx-h">Bead normalisation</h4>
@@ -154,9 +186,11 @@ function BeadSettings() {
           onChange={(e) => setF({ ...f, channels: e.target.value })}
         />
       </label>
+      <FieldError text={err.channels} />
       <Num
         label="Smoothing window (beads)"
         value={f.window}
+        error={err.window}
         min={10}
         step={50}
         onChange={(v) => setF({ ...f, window: v })}
@@ -186,6 +220,7 @@ function DebarcodeSettings() {
     return id ? s.doc.samples[id] : undefined
   })
   const options = (sample?.params ?? []).filter((p) => p.kind === 'mass' || p.kind === 'fluor')
+  const err = validateDebarcodeForm(f)
   const toggle = (name: string) =>
     setF({
       ...f,
@@ -209,11 +244,18 @@ function DebarcodeSettings() {
       </label>
       {f.mode === 'choose' ? (
         <>
-          <Num label="Channels n" value={f.n} min={2} onChange={(v) => setF({ ...f, n: v })} />
+          <Num
+            label="Channels n"
+            value={f.n}
+            min={2}
+            error={err.n}
+            onChange={(v) => setF({ ...f, n: v })}
+          />
           <Num
             label="Positive per barcode m"
             value={f.m}
             min={1}
+            error={err.m}
             onChange={(v) => setF({ ...f, m: v })}
           />
         </>
@@ -232,6 +274,7 @@ function DebarcodeSettings() {
         label="asinh cofactor (0 = already transformed)"
         value={f.cofactor}
         min={0}
+        error={err.cofactor}
         onChange={(v) => setF({ ...f, cofactor: v })}
       />
       <Check
@@ -244,6 +287,7 @@ function DebarcodeSettings() {
           label="Separation cutoff"
           value={f.sep}
           step={0.05}
+          error={err.sep}
           onChange={(v) => setF({ ...f, sep: v })}
         />
       )}
@@ -257,10 +301,12 @@ function DebarcodeSettings() {
           label="Mahalanobis cutoff"
           value={f.mahal}
           step={1}
+          error={err.mahal}
           onChange={(v) => setF({ ...f, mahal: v })}
         />
       )}
       <h4 className="fsx-h">Barcode channels ({f.channels.length} selected, in key order)</h4>
+      <FieldError text={err.csv ?? err.channels} />
       <fieldset className="fsq-channels">
         <legend className="fsx-hint">Barcode channels</legend>
         {options.map((p) => (
@@ -270,7 +316,7 @@ function DebarcodeSettings() {
               checked={f.channels.includes(p.name)}
               onChange={() => toggle(p.name)}
             />
-            <span>{p.name}</span>
+            <span title={paramLabel(p)}>{paramLabel(p)}</span>
           </label>
         ))}
       </fieldset>
@@ -280,6 +326,7 @@ function DebarcodeSettings() {
 
 function GaussSettings() {
   const [f, setF] = useAtom(gaussFormAtom)
+  const err = validateGaussForm(f)
   const labels: Record<string, string> = {
     event_length: 'Event_length',
     center: 'Center',
@@ -300,6 +347,7 @@ function GaussSettings() {
           label="n × MAD"
           value={f.nMad}
           min={1}
+          error={err.nMad}
           step={0.5}
           onChange={(v) => setF({ ...f, nMad: v })}
         />
@@ -330,6 +378,7 @@ function GaussSettings() {
               </span>
             </div>
           ))}
+          <FieldError text={err.manual} />
           <p className="fsx-hint">Leave a pair empty to leave that parameter unconstrained.</p>
         </>
       )}

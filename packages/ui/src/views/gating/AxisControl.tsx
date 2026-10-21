@@ -25,7 +25,13 @@ function useOutside(ref: RefObject<HTMLElement | null>, on: boolean, close: () =
     const down = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) close()
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Leave no control of the closed popover focused (it would stay highlighted).
+      const a = document.activeElement
+      if (a instanceof HTMLElement && ref.current?.contains(a)) a.blur()
+      close()
+    }
     document.addEventListener('pointerdown', down, true)
     document.addEventListener('keydown', key)
     return () => {
@@ -270,8 +276,22 @@ function TransformEditor({
         />
         <span>Use as default for {param?.name ?? 'this parameter'}</span>
       </label>
+      {local.type === 'log' && (
+        <p className="fs-g-hint fs-g-loghint" data-testid="log-hint">
+          Negative values are off-scale on Log; Logicle or Biexponential shows them.{' '}
+          <button
+            type="button"
+            className="fs-g-linkbtn"
+            onClick={() => setLocal(defaultTransformFor('logicle', param))}
+          >
+            Switch to Logicle
+          </button>
+        </p>
+      )}
       <p className="fs-g-hint">
         Gates drawn on this axis are converted so they keep selecting the same events.
+        {asDefault &&
+          ` Every sample then shows ${param?.name ?? 'this parameter'} on this scale; per-sample scales for it are cleared.`}
       </p>
     </div>
   )

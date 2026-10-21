@@ -16,6 +16,12 @@ export function defaultTransform(p: ParamInfo): TransformSpec {
   }
 }
 
+/**
+ * Scale of a parameter for one sample. Precedence: the sample's own override (imports store the
+ * preferred scale from Settings there), then the workspace default, then the built-in scale.
+ * "Use as default for <param>" writes the workspace default and clears every sample's override for
+ * that parameter in the same undo step, so the default is what every sample shows afterwards.
+ */
 export function transformFor(doc: WorkspaceDoc, sampleId: string, param: string): TransformSpec {
   const s = doc.samples[sampleId]
   const override = s?.transforms[param]

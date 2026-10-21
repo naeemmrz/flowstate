@@ -2,15 +2,21 @@ import {
   contourLevels,
   contourSegments,
   densityImage,
+  densityScaleMax,
   drawDensityMarkers,
   drawDensityPoints,
   drawPointMarkers,
+  type EdgeClamp,
+  edgeClampOf,
+  histogramScale,
   layoutTicks,
   type Mapper,
   makeMapper,
   type PlotBox,
-  smooth1d,
+  pileLabel,
   smooth2d,
+  splatDensityPoints,
+  splatPoints,
 } from '@flowstate/plot-engine'
 import type { Dim } from '@flowstate/schemas'
 import { useAtomValue } from 'jotai'
@@ -20,6 +26,17 @@ import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
 export const MARGIN = { left: 66, right: 18, top: 14, bottom: 50 }
+
+/** Above this many events, points are written straight into pixels instead of canvas paths. */
+const SPLAT_MIN = 50_000
+
+/** Packed 0xRRGGBB of a CSS colour as the canvas resolves it; null when it has its own alpha. */
+function packedColor(ctx: CanvasRenderingContext2D, css: string): number | null {
+  ctx.fillStyle = '#000000'
+  ctx.fillStyle = css
+  const v = String(ctx.fillStyle)
+  return /^#[0-9a-f]{6}$/i.test(v) ? Number.parseInt(v.slice(1), 16) : null
+}
 
 function cssVar(el: Element, name: string, fallback: string): string {
   const v = getComputedStyle(el).getPropertyValue(name).trim()
@@ -106,6 +123,29 @@ export function PlotSurface(p: PlotSurfaceProps) {
     p.xAxis && p.yAxis
       ? axesKeyOf({ x: p.x, y: p.y, kind: p.kind, xr: p.xAxis.range, yr: p.yAxis.range })
       : ''
+  const fresh = p.data && p.data.axesKey === axesKey ? p.data : null
+  // Events a clamping scale (log) piles at the axis edge: kept out of the scaling, drawn as a marker.
+  const edges = useMemo((): { x: EdgeClamp; y: EdgeClamp; low: number; high: number } => {
+    const none = { x: {}, y: {}, low: 0, high: 0 }
+    if (!fresh || !mapper) return none
+    if (fresh.hist1d) {
+      const h = fresh.hist1d
+      const x = edgeClampOf(fresh.clampX[0], fresh.clampX[1], mapper.xr, h.bins)
+      const s = histogramScale(h.data, x)
+      return { x, y: {}, low: s.low, high: s.high }
+    }
+    if (fresh.hist2d) {
+      const h = fresh.hist2d
+      return {
+        x: edgeClampOf(fresh.clampX[0], fresh.clampX[1], mapper.xr, h.nx),
+        y: edgeClampOf(fresh.clampY[0], fresh.clampY[1], mapper.yr, h.ny),
+        low: 0,
+        high: 0,
+      }
+    }
+    return none
+  }, [fresh, mapper])
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: theme bumps force a repaint
   useEffect(() => {
     const c = canvas.current
@@ -133,16 +173,23 @@ export function PlotSurface(p: PlotSurfaceProps) {
       }
       return px
     }
-    const dots = (pts: Float32Array, color: string, size: number) => {
+    const dots = (pts: Float32Array, color: string, size: number, alpha: number) => {
+      const packed = pts.length / 2 > SPLAT_MIN ? packedColor(ctx, color) : null
+      if (packed !== null) {
+        const im = ctx.createImageData(c.width, c.height)
+        splatPoints(im, toPixels(pts), dpr, size, shape, () => packed, alpha)
+        ctx.putImageData(im, 0, 0)
+        return
+      }
+      ctx.globalAlpha = alpha
       ctx.fillStyle = color
       drawPointMarkers(ctx, toPixels(pts), shape, size)
+      ctx.globalAlpha = 1
     }
 
     if (d.hist1d) {
       const h = d.hist1d
-      const s = smooth1d(h.data, 2)
-      let max = 0
-      for (const v of s) max = Math.max(max, v)
+      const { counts: s, max } = histogramScale(h.data, edges.x, 2)
       if (max <= 0) return
       ctx.beginPath()
       ctx.moveTo(0, box.h)
@@ -163,13 +210,30 @@ export function PlotSurface(p: PlotSurfaceProps) {
     if (d.hist2d && p.kind === 'density') {
       const h = d.hist2d
       const sm = smooth2d(h.data, h.nx, h.ny, 1)
-      let smMax = 0
-      for (const v of sm) smMax = Math.max(smMax, v)
+      // Colour range from on-scale bins only, so an edge pile does not flatten the populations.
+      const smMax = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 1)
       const img = densityImage(sm, h.nx, h.ny, smMax, {
         ramp: 'sqrt',
         floor: 0.06,
         lut: densityLut(),
       })
+      if (d.points && d.points.length / 2 > SPLAT_MIN) {
+        const im = ctx.createImageData(c.width, c.height)
+        splatDensityPoints(
+          im,
+          toPixels(d.points),
+          dpr,
+          box.w,
+          box.h,
+          img,
+          h.nx,
+          h.ny,
+          shape,
+          p.dotSize ?? DOT_SIZE_DEFAULT,
+        )
+        ctx.putImageData(im, 0, 0)
+        return
+      }
       if (d.points) {
         // Pseudocolour: every drawn event takes the colour of its bin, in the chosen shape and size.
         drawDensityPoints(
@@ -200,8 +264,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
     if (d.hist2d && p.kind === 'contour') {
       const h = d.hist2d
       const f = smooth2d(h.data, h.nx, h.ny, 2)
-      let max = 0
-      for (const v of f) max = Math.max(max, v)
+      const max = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 2)
       const levels = contourLevels(max, 9)
       ctx.lineWidth = 1
       levels.forEach((lv, i) => {
@@ -226,17 +289,16 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     // Quick tier / dot plots: event subsample.
     if (d.points) {
-      ctx.globalAlpha = p.kind === 'dot' ? 0.55 : 0.5
       dots(
         d.points,
         p.kind === 'dot' ? cssVar(w, '--fs-plot-dot', ink) : cssVar(w, '--fs-fg-faint', '#999'),
         p.kind === 'dot'
           ? (p.dotSize ?? DOT_SIZE_DEFAULT)
           : 1.4 * ((p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT),
+        p.kind === 'dot' ? 0.55 : 0.5,
       )
-      ctx.globalAlpha = 1
     }
-  }, [p.data, p.kind, p.dotSize, shape, cmap, mapper, box, axesKey, theme])
+  }, [p.data, p.kind, p.dotSize, shape, cmap, mapper, box, axesKey, theme, edges])
 
   const xt = p.xAxis
   const yt = p.yAxis
@@ -311,6 +373,30 @@ export function PlotSurface(p: PlotSurfaceProps) {
             </g>
           ))}
         {mapper && p.children(mapper, host)}
+        {mapper && fresh?.hist1d && edges.low > 0 && (
+          <rect
+            x={box.x}
+            y={box.y}
+            width={4}
+            height={box.h}
+            className="fs-g-pile"
+            data-testid="offscale-low"
+            data-tip={pileLabel(edges.low, fresh.total, 'low')}
+            aria-label={pileLabel(edges.low, fresh.total, 'low')}
+          />
+        )}
+        {mapper && fresh?.hist1d && edges.high > 0 && (
+          <rect
+            x={box.x + box.w - 4}
+            y={box.y}
+            width={4}
+            height={box.h}
+            className="fs-g-pile"
+            data-testid="offscale-high"
+            data-tip={pileLabel(edges.high, fresh.total, 'high')}
+            aria-label={pileLabel(edges.high, fresh.total, 'high')}
+          />
+        )}
       </svg>
       <div className="fs-g-html" ref={setHost} />
       <div

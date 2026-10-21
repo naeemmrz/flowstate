@@ -40,13 +40,67 @@ export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | 
   return { x: dim(xp), y: dim(yp), kind: 'density', xRange: null, yRange: null }
 }
 
+/**
+ * The plot shown for a population: its remembered view; else the axes its child gates were drawn
+ * on; else its parent's axes (so drilling in keeps the plot you gated on); scatter at the root.
+ */
 export function resolveView(
   doc: WorkspaceDoc,
   sample: SampleDoc,
   group: GroupDoc,
   pop: string | null,
+  seen: ReadonlySet<string> = new Set(),
 ): PlotView {
-  return group.views[popKey(pop)] ?? defaultView(doc, sample, pop)
+  const stored = group.views[popKey(pop)]
+  if (stored) return stored
+  if (pop === null || seen.has(pop)) return defaultView(doc, sample, pop)
+  const child = group.gateOrder
+    .map((id) => group.gates[id])
+    .find((g) => g && g.parent === pop && g.shape.kind !== 'boolean' && g.dims.length > 0)
+  const parent = group.gates[pop]?.parent ?? null
+  const pv = resolveView(doc, sample, group, parent, new Set([...seen, pop]))
+  if (child) {
+    const [x, y] = child.dims as [Dim, Dim | undefined]
+    if (y)
+      return {
+        x,
+        y,
+        kind: pv.kind === 'histogram' ? 'density' : pv.kind,
+        xRange: null,
+        yRange: null,
+      }
+    return { x, y: pv.y ?? x, kind: 'histogram', xRange: null, yRange: null }
+  }
+  return { ...pv, xRange: null, yRange: null }
+}
+
+/** Key of session-only zoom for one plot: the group, population and exact axes it was made on. */
+export const zoomKey = (groupId: string, pop: string | null, x: Dim, y: Dim | null): string =>
+  JSON.stringify([groupId, popKey(pop), x, y])
+
+export const NAME_MAX = 64
+
+/**
+ * Clean a typed population name: tabs and newlines become spaces, runs of spaces collapse, the
+ * result is trimmed and capped at NAME_MAX characters. `null` when nothing is left.
+ */
+export function cleanName(raw: string): string | null {
+  const s = raw
+    .replace(/[\t\r\n\v\f]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, NAME_MAX)
+    .trim()
+  return s === '' ? null : s
+}
+
+/** Number to 4 significant digits without float noise (0.4600000029 -> 0.46, 123456 -> 123500). */
+export function sig4(v: number): string {
+  if (!Number.isFinite(v)) return String(v)
+  if (v === 0) return '0'
+  const a = Math.abs(v)
+  if (a >= 1e6 || a < 1e-3) return Number(v.toPrecision(4)).toExponential()
+  return String(Number(v.toPrecision(4)))
 }
 
 /** Gates needed to evaluate a population: its ancestors plus any boolean operands, transitively. */
@@ -211,4 +265,112 @@ export function fittedRange(sample: SampleDoc, d: Dim): [number, number] | null 
   const lo = p.p01 * 1.1
   const loMag = lo < 0 ? 10 ** Math.floor(Math.log10(-lo)) : 1
   return [lo < 0 ? Math.floor(lo / loMag) * loMag : 0, Math.ceil(hi / mag) * mag]
+}
+
+/** Name to apply for a typed rename, plus a message for the user (empty name, duplicate). */
+export function checkName(
+  gates: Record<string, GateDoc>,
+  id: string,
+  raw: string,
+): { name: string | null; message: string | null } {
+  const old = gates[id]?.name ?? ''
+  const name = cleanName(raw)
+  if (name === null) return { name: null, message: `A population needs a name; kept “${old}”` }
+  const dup = Object.values(gates).some((g) => g.id !== id && g.name === name)
+  const capped = raw.trim().length > NAME_MAX ? ` (shortened to ${NAME_MAX} characters)` : ''
+  if (dup) return { name, message: `Another population is already called “${name}”${capped}` }
+  return { name, message: capped ? `Name${capped}` : null }
+}
+
+/** The gates copied with Ctrl+C: a gate and its subtree, root first. Session only. */
+let clipboard: GateDoc[] = []
+
+export function copyGates(gates: Record<string, GateDoc>, id: string): void {
+  const root = gates[id]
+  if (!root) return
+  const ids = new Set([id])
+  const out: GateDoc[] = [root]
+  // Breadth-first so parents precede children.
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i] as GateDoc
+    for (const g of Object.values(gates))
+      if (g.parent === cur.id && !ids.has(g.id)) {
+        ids.add(g.id)
+        out.push(g)
+      }
+  }
+  clipboard = structuredClone(out)
+}
+
+/**
+ * Fresh copies of the clipboard gates under `parent`: new ids (quadrants get a new quad id, boolean
+ * operands inside the copy are remapped), a unique name for the top gate. `null` when empty.
+ */
+export function pasteInto(
+  gates: Record<string, GateDoc>,
+  parent: string | null,
+  makeId: () => string = () => crypto.randomUUID(),
+): GateDoc[] | null {
+  if (clipboard.length === 0) return null
+  const ids = new Map(clipboard.map((g) => [g.id, makeId()]))
+  const quads = new Map<string, string>()
+  const siblings = new Set(
+    Object.values(gates)
+      .filter((g) => g.parent === parent)
+      .map((g) => g.name),
+  )
+  return clipboard.map((g, i) => {
+    const shape: Shape =
+      g.shape.kind === 'boolean'
+        ? { ...g.shape, operands: g.shape.operands.map((o) => ids.get(o) ?? o) }
+        : g.shape
+    let name = g.name
+    if (i === 0 && siblings.has(name)) {
+      let k = 2
+      while (siblings.has(`${g.name} (${k})`)) k++
+      name = `${g.name} (${k})`
+    }
+    const out: GateDoc = {
+      ...g,
+      id: ids.get(g.id) as string,
+      name,
+      parent: i === 0 ? parent : (ids.get(g.parent ?? '') ?? parent),
+      shape,
+    }
+    if (g.quadId) {
+      if (!quads.has(g.quadId)) quads.set(g.quadId, makeId())
+      out.quadId = quads.get(g.quadId) as string
+    }
+    return out
+  })
+}
+
+/** Parent of a new boolean gate: the operand's parent for NOT, else the deepest common ancestor. */
+export function booleanParent(
+  gates: Record<string, GateDoc>,
+  op: 'and' | 'or' | 'not',
+  operands: string[],
+): string | null {
+  const chain = (id: string): string[] => {
+    const out: string[] = []
+    let cur = gates[id]?.parent ?? null
+    const seen = new Set<string>()
+    while (cur && !seen.has(cur)) {
+      seen.add(cur)
+      out.unshift(cur)
+      cur = gates[cur]?.parent ?? null
+    }
+    return out
+  }
+  const first = operands[0]
+  if (!first) return null
+  if (op === 'not') return gates[first]?.parent ?? null
+  const chains = operands.map(chain)
+  let parent: string | null = null
+  for (let i = 0; ; i++) {
+    const v = chains[0]?.[i]
+    if (v === undefined || !chains.every((c) => c[i] === v)) break
+    parent = v
+  }
+  return parent
 }

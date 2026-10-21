@@ -124,6 +124,8 @@
   min-height: 0;
 }
 .fs-lay-toolbar {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -181,18 +183,47 @@
   font-size: 12px;
   cursor: pointer;
 }
+.fs-lay-menu-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 6px 10px 2px;
+  border-top: 1px solid var(--fs-border);
+  font-size: 12px;
+  color: var(--fs-fg-muted);
+}
+.fs-lay-menu-opt select {
+  font: inherit;
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius);
+  padding: 2px 4px;
+}
 .fs-lay-menu button:hover,
 .fs-lay-menu button:focus-visible {
   background: var(--fs-accent-soft);
   outline: none;
 }
+/* Floats over the canvas so showing or dismissing it never moves the page. */
 .fs-lay-progress {
-  flex-basis: 100%;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 10px;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 10px;
+  max-width: min(520px, calc(100% - 20px));
+  padding: 6px 8px 6px 12px;
   font-size: 12px;
   color: var(--fs-fg-muted);
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
 }
 .fs-lay-progress progress {
   flex: 1;
@@ -242,20 +273,25 @@
   border-radius: 2px;
   box-sizing: border-box;
 }
+/* Snap guides: accent line with a dark halo so it reads on the white page in every theme. */
 .fs-lay-guide {
   position: absolute;
+  z-index: 6;
   background: var(--fs-accent);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
   pointer-events: none;
 }
 .fs-lay-guide-x {
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 2px;
+  margin-left: -1px;
 }
 .fs-lay-guide-y {
   left: 0;
   right: 0;
-  height: 1px;
+  height: 2px;
+  margin-top: -1px;
 }
 .fs-lay-body {
   flex: 1;

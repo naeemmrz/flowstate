@@ -122,3 +122,13 @@ describe('compensation groups', () => {
     expect(specKey(spec(0.1))).not.toBe(specKey(spec(0.2)))
   })
 })
+
+import { controlsName } from './groups'
+
+describe('controls matrix names', () => {
+  it('are dated YYYYMMDD and numbered when taken', () => {
+    const d = new Date(2026, 9, 21)
+    expect(controlsName([], d)).toBe('From controls 20261021')
+    expect(controlsName(['From controls 20261021'], d)).toBe('From controls 20261021 (2)')
+  })
+})

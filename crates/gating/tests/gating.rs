@@ -174,6 +174,7 @@ fn boolean_laws_and_parent_restriction() {
             Shape::Boolean {
                 op,
                 operands: ops.iter().map(|s| s.to_string()).collect(),
+                negate: vec![],
             },
         )
     };
@@ -202,6 +203,51 @@ fn boolean_laws_and_parent_restriction() {
 }
 
 #[test]
+fn boolean_negate_complements_operands() {
+    let mut s = grid();
+    let p = rect("p", None, [Some(0.0), Some(7.0)], [None, None]);
+    let a = rect("a", None, [Some(2.0), Some(9.0)], [Some(1.0), Some(5.0)]);
+    let b = rect("b", None, [Some(5.0), Some(10.0)], [Some(3.0), Some(8.0)]);
+    let bg = |id: &str, op: BoolOp, ops: &[&str], negate: Vec<bool>| {
+        gate(
+            id,
+            Some("p"),
+            &[],
+            Shape::Boolean {
+                op,
+                operands: ops.iter().map(|s| s.to_string()).collect(),
+                negate,
+            },
+        )
+    };
+    let gates = vec![
+        p,
+        a,
+        b,
+        bg("a_not_b", BoolOp::And, &["a", "b"], vec![false, true]),
+        bg("na_or_nb", BoolOp::Or, &["a", "b"], vec![true, true]),
+        bg("nb", BoolOp::Not, &["b"], vec![]),
+        bg("na", BoolOp::Not, &["a"], vec![]),
+    ];
+    let m = evaluate(&gates, &mut s).unwrap();
+    let pm = &m["p"];
+    assert_eq!(m["a_not_b"], m["a"].and(&m["nb"]).and(pm));
+    assert_eq!(m["na_or_nb"], m["na"].or(&m["nb"]));
+    for bad in [
+        bg("x", BoolOp::And, &["a", "b"], vec![true]),
+        bg("x", BoolOp::Not, &["a"], vec![true]),
+    ] {
+        let p = rect("p", None, [Some(0.0), Some(7.0)], [None, None]);
+        let a = rect("a", None, [Some(2.0), Some(9.0)], [Some(1.0), Some(5.0)]);
+        let b = rect("b", None, [Some(5.0), Some(10.0)], [Some(3.0), Some(8.0)]);
+        assert!(matches!(
+            evaluate(&[p, a, b, bad], &mut s),
+            Err(GateError::InvalidShape { .. })
+        ));
+    }
+}
+
+#[test]
 fn boolean_loads_no_columns_and_only_needed_columns_are_requested() {
     let mut s = grid();
     let a = gate(
@@ -219,6 +265,7 @@ fn boolean_loads_no_columns_and_only_needed_columns_are_requested() {
         Shape::Boolean {
             op: BoolOp::Not,
             operands: vec!["a".into()],
+            negate: vec![],
         },
     );
     evaluate(&[a, not_a], &mut s).unwrap();
@@ -327,6 +374,7 @@ fn errors_are_typed() {
         Shape::Boolean {
             op: BoolOp::And,
             operands: vec!["nope".into()],
+            negate: vec![],
         },
     );
     assert!(matches!(
@@ -351,6 +399,7 @@ fn errors_are_typed() {
         Shape::Boolean {
             op: BoolOp::Not,
             operands: vec!["b2".into()],
+            negate: vec![],
         },
     );
     let b2 = gate(
@@ -360,6 +409,7 @@ fn errors_are_typed() {
         Shape::Boolean {
             op: BoolOp::Not,
             operands: vec!["b1".into()],
+            negate: vec![],
         },
     );
     assert!(matches!(
@@ -435,6 +485,7 @@ fn errors_are_typed() {
         Shape::Boolean {
             op: BoolOp::Not,
             operands: vec!["a".into(), "a".into()],
+            negate: vec![],
         },
     );
     assert!(matches!(

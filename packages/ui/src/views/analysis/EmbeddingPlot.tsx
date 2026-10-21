@@ -14,8 +14,16 @@ import {
 } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
 import { clusterSelectedAtom } from './atoms'
-import { categoricalColor, niceTicks, populationOptions, simplifyPath } from './lib'
+import { categoricalColor, middleEllipsis, niceTicks, populationOptions, simplifyPath } from './lib'
 import { colourRange, dataRange, loadCloud, type PointCloud } from './points'
+import {
+  EMBEDDED_SUFFIX,
+  embeddedGate,
+  isEmbeddedGate,
+  legendTicks,
+  runCoverage,
+  sharedInputPopulation,
+} from './results'
 import type { Run } from './useRuns'
 
 const MARGIN = { left: 56, right: 14, top: 10, bottom: 38 }
@@ -30,11 +38,14 @@ export interface EmbeddingPlotProps {
   derived: Set<string>
   /** Derived columns that hold cluster ids (coloured categorically). */
   clusterColumns: Set<string>
+  /** Display labels (`BUV395-A · CD3`) by parameter name. */
+  labels?: Record<string, string>
 }
 
 const NONE = '__none__'
 
-export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotProps) {
+export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: EmbeddingPlotProps) {
+  const label = (p: string) => labels[p] ?? p
   const engine = useEngine()
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
@@ -182,6 +193,24 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
     () => (cloud?.c && !categorical ? colourRange(cloud.c) : ([0, 1] as [number, number])),
     [cloud, categorical],
   )
+  // Colour legend ticks in data units: the engine inverts the display transform for labels.
+  const [cTicks, setCTicks] = useState<Tick[] | null>(null)
+  const cKey = JSON.stringify([cDim?.transform, cRange, categorical])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes inputs
+  useEffect(() => {
+    if (!engine || !cDim || categorical || cDim.transform.type === 'linear') return setCTicks(null)
+    let live = true
+    void engine
+      .axisTicks(cDim.transform, cRange)
+      .then((t) => live && setCTicks(t.filter((x) => x.major)))
+      .catch(() => live && setCTicks(null))
+    return () => {
+      live = false
+    }
+  }, [engine, cKey])
+  const baseTicks: { value: number; label: string }[] =
+    cTicks ?? niceTicks(cRange[0], cRange[1], 4).map((v) => ({ value: v, label: fmt(v) }))
+  const colourTicks = legendTicks(baseTicks, cRange)
   useEffect(() => {
     const cv = canvas.current
     if (!cv) return
@@ -247,6 +276,19 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
   const [created, setCreated] = useState<{ id: string; name: string } | null>(null)
   const group = doc.groups[doc.samples[refId]?.groupId ?? '']
   const popOpts = populationOptions(group)
+  // A subsampled embedding has values only for the fitted events: gates on it go under an
+  // "embedded subsample" parent so their % is relative to the events that were embedded.
+  const emb = run.columns?.embedding ?? null
+  const cov = run.result ? runCoverage(run.result) : null
+  const onEmbedding = Boolean(emb && (emb.includes(xParam) || emb.includes(yParam)))
+  const embeddedOnly = Boolean(onEmbedding && cov?.subsampled && !cov.propagated)
+  const inputPop = sharedInputPopulation(run.step.request)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: default parent per run
+  useEffect(() => {
+    setParent(
+      inputPop !== undefined && (inputPop === null || group?.gates[inputPop]) ? inputPop : null,
+    )
+  }, [runId])
 
   const local = (e: React.PointerEvent<SVGElement>): Pt => {
     const r = (e.currentTarget as SVGElement).getBoundingClientRect()
@@ -327,17 +369,31 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
     if (!sel || !group) return
     const id = newId()
     const name = gateName.trim() || `Selection ${nextSelectionNumber(group.gates)}`
-    dispatch({
-      type: 'addGate',
-      groupId: group.id,
-      gate: {
-        id,
-        name,
-        parent,
-        dims: [xDim, yDim],
-        shape: { kind: 'polygon', points: sel.map(([a, b]) => [a, b]) },
+    const key = `embed-gate-${id}`
+    let under = parent
+    if (embeddedOnly && emb) {
+      const existing = Object.values(group.gates).find((g) => isEmbeddedGate(g, emb[0], parent))
+      if (existing) under = existing.id
+      else {
+        const eg = embeddedGate(newId(), run.step.name, emb[0], parent)
+        dispatch({ type: 'addGate', groupId: group.id, gate: eg }, key)
+        under = eg.id
+      }
+    }
+    dispatch(
+      {
+        type: 'addGate',
+        groupId: group.id,
+        gate: {
+          id,
+          name,
+          parent: under,
+          dims: [xDim, yDim],
+          shape: { kind: 'polygon', points: sel.map(([a, b]) => [a, b]) },
+        },
       },
-    })
+      key,
+    )
     setCreated({ id, name })
     setSel(null)
     setToast({ id: Date.now(), text: `Gate "${name}" created. Find it in the Gating view.` })
@@ -431,14 +487,14 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
               .filter((p) => clusterColumns.has(p.name))
               .map((p) => (
                 <option key={p.name} value={p.name}>
-                  {p.name} (clusters)
+                  {label(p.name)} (clusters)
                 </option>
               ))}
             {params
               .filter((p) => !clusterColumns.has(p.name))
               .map((p) => (
                 <option key={p.name} value={p.name}>
-                  {p.name}
+                  {label(p.name)}
                 </option>
               ))}
           </select>
@@ -454,8 +510,8 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
             >
               <option value="all">All samples</option>
               {sampleIds.map((id) => (
-                <option key={id} value={id}>
-                  {doc.samples[id]?.name}
+                <option key={id} value={id} title={doc.samples[id]?.name}>
+                  {middleEllipsis(doc.samples[id]?.name ?? id, 32)}
                 </option>
               ))}
             </select>
@@ -542,14 +598,14 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
             textAnchor="middle"
             className="fs-an-axislabel"
           >
-            {xParam}
+            {label(xParam)}
           </text>
           <text
             transform={`translate(12 ${box.y + box.h / 2}) rotate(-90)`}
             textAnchor="middle"
             className="fs-an-axislabel"
           >
-            {yParam}
+            {label(yParam)}
           </text>
           {selPx && (
             <polygon points={selPx.map((p) => p.join(',')).join(' ')} className="fs-an-sel" />
@@ -611,10 +667,24 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
           </span>
         )}
         {cDim && !categorical && cloud?.c && (
-          <span className="fs-an-gradient" title={`${colourBy} colour scale`}>
-            <span className="fs-num">{fmt(cRange[0])}</span>
-            <span className="fs-an-gradbar" />
-            <span className="fs-num">{fmt(cRange[1])}</span>
+          <span
+            className="fs-an-colourscale"
+            title={`${label(colourBy)} colour scale (data units)`}
+            data-testid="colour-legend"
+          >
+            <span className="fs-an-colourscale-name">{label(colourBy)}</span>
+            <span className="fs-an-colourscale-bar">
+              <span className="fs-an-gradbar" />
+              {colourTicks.map((t) => (
+                <span
+                  key={t.value}
+                  className="fs-an-colourscale-tick fs-num"
+                  style={{ left: `${t.pos * 100}%` }}
+                >
+                  {t.label}
+                </span>
+              ))}
+            </span>
           </span>
         )}
         {categorical && (
@@ -636,6 +706,11 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
         )}
       </div>
 
+      {tool !== 'none' && !sel && embeddedOnly && cov && (
+        <p className="fs-hint" data-testid="embedded-hint">
+          {`Gates on this embedding are computed on the embedded subsample (${cov.used.toLocaleString()} of ${cov.total.toLocaleString()} events).`}
+        </p>
+      )}
       {tool !== 'none' && !sel && (
         <p className="fs-hint">
           {tool === 'lasso' && 'Drag on the plot to draw a free-hand outline.'}
@@ -685,6 +760,11 @@ export function EmbeddingPlot({ run, derived, clusterColumns }: EmbeddingPlotPro
           <button type="submit" className="fs-an-btn fs-an-btn-primary">
             Create gate
           </button>
+          {embeddedOnly && cov && (
+            <p className="fs-hint fs-an-embed-note" data-testid="embedded-note">
+              {`Only ${cov.used.toLocaleString()} of ${cov.total.toLocaleString()} events were embedded. The gate goes under "${run.step.name} · ${EMBEDDED_SUFFIX}", so its % is relative to the embedded events.`}
+            </p>
+          )}
           <button
             type="button"
             className="fs-an-iconbtn"

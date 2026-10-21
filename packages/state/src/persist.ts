@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { openDB } from 'idb'
+import { type IDBPDatabase, openDB } from 'idb'
 import {
   DEFAULT_LAYOUT_STYLE,
   type LayoutDoc,
@@ -9,33 +9,356 @@ import {
 } from './document'
 
 const DB = 'flowstate'
+let dbp: Promise<IDBPDatabase> | null = null
 const db = () =>
-  openDB(DB, 1, {
+  (dbp ??= openDB(DB, 1, {
     upgrade(d) {
       d.createObjectStore('fcs')
       d.createObjectStore('project')
     },
-  })
+    terminated() {
+      dbp = null
+    },
+  }).catch((e) => {
+    dbp = null
+    throw e
+  }))
 
-export async function saveFcs(key: string, bytes: Uint8Array): Promise<void> {
-  await (await db()).put('fcs', bytes, key)
+/**
+ * FCS bytes are stored in chunks (`<key>/0`, `<key>/1`, …) under a manifest at `<key>`:
+ * Chromium rejects single IndexedDB values of about 127 MB and more. Older stores hold the
+ * whole file as one Uint8Array at `<key>`; those still load.
+ */
+export const FCS_CHUNK = 32 * 1024 * 1024
+
+interface FcsManifest {
+  chunks: number
+  size: number
 }
+const isManifest = (v: unknown): v is FcsManifest =>
+  typeof v === 'object' && v !== null && 'chunks' in v && 'size' in v
+const chunkKey = (key: string, i: number) => `${key}/${i}`
+/** Store key -> the FCS key it belongs to (a chunk's prefix, or the key itself). */
+export const fcsKeyOf = (storeKey: string) => storeKey.split('/')[0] as string
+const chunkRange = (key: string) => IDBKeyRange.bound(`${key}/`, `${key}/￿`)
+
+/**
+ * Store FCS bytes. A Blob (File) is read one chunk at a time, so the whole file never has to sit
+ * in memory for this. Chunks go first and the manifest last: a manifest means complete data.
+ */
+export async function saveFcs(key: string, data: Uint8Array | Blob): Promise<void> {
+  // Other tabs must see the key as referenced before any chunk of it exists.
+  writing.add(key)
+  await publishRefs().catch(() => undefined)
+  try {
+    await writeFcs(key, data)
+  } finally {
+    writing.delete(key)
+    written.set(key, Date.now())
+  }
+}
+
+async function writeFcs(key: string, data: Uint8Array | Blob): Promise<void> {
+  const d = await db()
+  const size = data instanceof Blob ? data.size : data.byteLength
+  const chunks = Math.max(1, Math.ceil(size / FCS_CHUNK))
+  try {
+    for (let i = 0; i < chunks; i++) {
+      const a = i * FCS_CHUNK
+      const b = Math.min(size, a + FCS_CHUNK)
+      // A view would be cloned with its whole buffer; slice copies just this chunk.
+      const part =
+        data instanceof Blob
+          ? new Uint8Array(await data.slice(a, b).arrayBuffer())
+          : data.slice(a, b)
+      await d.put('fcs', part, chunkKey(key, i))
+    }
+    await d.put('fcs', { chunks, size } satisfies FcsManifest, key)
+  } catch (e) {
+    await deleteFcs(key).catch(() => undefined)
+    throw e
+  }
+}
+
 export async function loadFcs(key: string): Promise<Uint8Array | undefined> {
-  return (await db()).get('fcs', key)
-}
-export async function deleteFcs(key: string): Promise<void> {
-  await (await db()).delete('fcs', key)
+  const d = await db()
+  const head: unknown = await d.get('fcs', key)
+  if (head instanceof Uint8Array) return head
+  if (head instanceof ArrayBuffer) return new Uint8Array(head)
+  if (!isManifest(head)) return undefined
+  const out = new Uint8Array(head.size)
+  let at = 0
+  for (let i = 0; i < head.chunks; i++) {
+    const part: Uint8Array | undefined = await d.get('fcs', chunkKey(key, i))
+    if (!part) return undefined
+    out.set(part, at)
+    at += part.byteLength
+  }
+  return at === head.size ? out : undefined
 }
 
-export async function saveAutosave(doc: WorkspaceDoc): Promise<void> {
-  await (await db()).put('project', doc, 'autosave')
+/** Remove a stored file with all its chunks. */
+export async function deleteFcs(key: string): Promise<void> {
+  const tx = (await db()).transaction('fcs', 'readwrite')
+  await Promise.all([tx.store.delete(key), tx.store.delete(chunkRange(key)), tx.done])
 }
-export async function loadAutosave(): Promise<WorkspaceDoc | undefined> {
-  const d = await (await db()).get('project', 'autosave')
-  return d && migrate(d)
+
+/*
+ * Several tabs share the store. Each tab publishes the FCS keys it references (document, undo
+ * history, imports in progress) under `tabrefs/<tab id>` in the project store, and holds a Web
+ * Lock named after its id for as long as it lives (the browser drops it when the page goes, even
+ * on a crash). A sweep keeps every key a live tab references; without Web Locks a heartbeat
+ * younger than REFS_TTL_MS counts as live. Keys are published before their chunks are written,
+ * and the sweep lists stored keys before reading the refs, so a write can't slip between them.
+ */
+const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+const REFS = 'tabrefs/'
+const refsKey = (tab: string) => `${REFS}${tab}`
+const lockName = (tab: string) => `flowstate-tab-${tab}`
+const refsRange = () => IDBKeyRange.bound(REFS, `${REFS}\uffff`)
+/** Without Web Locks, a tab whose heartbeat is older than this is gone. */
+export const REFS_TTL_MS = 3 * 60_000
+/** Recently written keys stay published this long, until the document that uses them is published. */
+const WRITTEN_TTL_MS = 2 * 60_000
+const writing = new Set<string>()
+const written = new Map<string, number>()
+let refSource: () => Iterable<string> = () => []
+
+interface TabRefs {
+  keys: string[]
+  at: number
 }
-export async function clearAutosave(): Promise<void> {
-  await (await db()).delete('project', 'autosave')
+interface Locks {
+  request: <T>(name: string, opts: object, f: () => Promise<T>) => Promise<T>
+  query: () => Promise<{ held?: { name?: string }[] }>
+}
+const locks = () => (globalThis.navigator as { locks?: Locks } | undefined)?.locks
+
+let tabLock: Promise<void> | null = null
+/** Hold this tab's lock until the page goes away (resolves once it is held). */
+function holdTabLock(): Promise<void> {
+  const l = locks()
+  if (!l) return Promise.resolve()
+  tabLock ??= new Promise<void>((held) => {
+    void l.request(lockName(TAB_ID), { mode: 'exclusive' }, () => {
+      held()
+      return new Promise<never>(() => undefined)
+    })
+  })
+  return tabLock
+}
+
+/** What this tab references; called on every publish and sweep. */
+export function setFcsRefSource(f: () => Iterable<string>) {
+  refSource = f
+}
+
+function localRefs(): Set<string> {
+  const keys = new Set(refSource())
+  for (const k of writing) keys.add(k)
+  return keys
+}
+
+/** Publish this tab's referenced keys (with recent writes, which its document may not show yet). */
+export async function publishRefs(): Promise<void> {
+  await holdTabLock()
+  const keys = localRefs()
+  const now = Date.now()
+  for (const [k, at] of written) {
+    if (now - at > WRITTEN_TTL_MS) written.delete(k)
+    else keys.add(k)
+  }
+  await (await db()).put('project', { keys: [...keys], at: now } satisfies TabRefs, refsKey(TAB_ID))
+}
+
+/** Keys referenced by other live tabs; drops the refs of tabs that are gone. */
+async function otherTabsRefs(): Promise<Set<string>> {
+  const l = locks()
+  const held = l ? new Set(((await l.query()).held ?? []).map((x) => x.name ?? '')) : null
+  const d = await db()
+  const out = new Set<string>()
+  const tx = d.transaction('project', 'readwrite')
+  let cur = await tx.store.openCursor(refsRange())
+  const now = Date.now()
+  while (cur) {
+    const tab = String(cur.key).slice(REFS.length)
+    const v = cur.value as TabRefs
+    const live = held ? held.has(lockName(tab)) : now - v.at <= REFS_TTL_MS
+    if (tab !== TAB_ID) {
+      if (!live) await cur.delete()
+      else for (const k of v.keys) out.add(k)
+    }
+    cur = await cur.continue()
+  }
+  await tx.done
+  return out
+}
+
+const exclusive = <T>(f: () => Promise<T>): Promise<T> => {
+  const l = locks()
+  return l ? l.request('flowstate-sweep', { mode: 'exclusive' }, f) : f()
+}
+
+/**
+ * Delete stored FCS files (chunks included) that neither `keep`, this tab's references, any
+ * other live tab's references nor a retained autosave slot name; returns how many.
+ */
+export function sweepFcs(keep: Iterable<string> = []): Promise<number> {
+  return exclusive(async () => {
+    const d = await db()
+    const stored = new Set((await d.getAllKeys('fcs')).map((k) => fcsKeyOf(String(k))))
+    const used = await otherTabsRefs()
+    for (const k of await autosavedKeys()) used.add(k)
+    for (const k of keep) used.add(k)
+    for (const k of localRefs()) used.add(k)
+    let n = 0
+    for (const key of stored) {
+      if (used.has(key)) continue
+      await deleteFcs(key)
+      n++
+    }
+    return n
+  })
+}
+
+/*
+ * Autosaves are kept per project: the document at `autosave/<doc id>`, its file association at
+ * `autosave-file/<doc id>`, and an index of the slots (newest first, at most AUTOSAVE_SLOTS).
+ * Each tab remembers its project's id in sessionStorage, so a reload brings back that tab's
+ * project; a new tab gets the most recently saved one.
+ */
+export const AUTOSAVE_SLOTS = 5
+const INDEX = 'autosave-index'
+const LEGACY = 'autosave'
+const LEGACY_FILE = 'autosave-file'
+const SLOT = 'autosave/'
+const slotKey = (id: string) => `${SLOT}${id}`
+const slotRange = () => IDBKeyRange.bound(SLOT, `${SLOT}\uffff`)
+/** Where the UI keeps a slot's file association. */
+export const autosaveFileKey = (id: string) => `${LEGACY_FILE}/${id}`
+const TAB_DOC = 'flowstate-doc-id'
+
+export interface AutosaveEntry {
+  docId: string
+  name: string
+  savedAt: number
+  samples: number
+  filePath?: string
+}
+
+function tabDoc(): string | null {
+  try {
+    return globalThis.sessionStorage?.getItem(TAB_DOC) ?? null
+  } catch {
+    return null
+  }
+}
+function setTabDoc(id: string) {
+  try {
+    globalThis.sessionStorage?.setItem(TAB_DOC, id)
+  } catch {
+    // storage blocked: reloads fall back to the newest slot
+  }
+}
+
+/** Slots past the cap, oldest first to go; empty projects go before ones with samples. */
+export function autosaveOverflow(index: AutosaveEntry[], keep: string): AutosaveEntry[] {
+  const rest = index.filter((e) => e.docId !== keep)
+  const room = AUTOSAVE_SLOTS - (rest.length < index.length ? 1 : 0)
+  if (rest.length <= room) return []
+  const order = [...rest].sort(
+    (a, b) => Number(a.samples > 0) - Number(b.samples > 0) || a.savedAt - b.savedAt,
+  )
+  return order.slice(0, rest.length - room)
+}
+
+/** Save the document to its project's slot (and make it this tab's project). */
+export async function saveAutosave(doc: WorkspaceDoc, filePath?: string): Promise<void> {
+  setTabDoc(doc.id)
+  const tx = (await db()).transaction('project', 'readwrite')
+  const index: AutosaveEntry[] = (await tx.store.get(INDEX)) ?? []
+  const entry: AutosaveEntry = {
+    docId: doc.id,
+    name: doc.name,
+    savedAt: Date.now(),
+    samples: doc.sampleOrder.length,
+  }
+  if (filePath) entry.filePath = filePath
+  const next = [entry, ...index.filter((e) => e.docId !== doc.id)]
+  const drop = new Set(autosaveOverflow(next, doc.id).map((e) => e.docId))
+  await Promise.all([
+    tx.store.put(doc, slotKey(doc.id)),
+    tx.store.put(
+      next.filter((e) => !drop.has(e.docId)),
+      INDEX,
+    ),
+    ...[...drop].flatMap((id) => [
+      tx.store.delete(slotKey(id)),
+      tx.store.delete(autosaveFileKey(id)),
+    ]),
+  ])
+  await tx.done
+}
+
+/** The pre-slot single autosave becomes a slot. */
+async function migrateLegacyAutosave(): Promise<void> {
+  const d = await db()
+  const legacy = await d.get('project', LEGACY)
+  if (!legacy) return
+  const doc = migrate(legacy)
+  const file = await d.get('project', LEGACY_FILE)
+  if (file) await d.put('project', file, autosaveFileKey(doc.id))
+  await saveAutosave(doc)
+  await d.delete('project', LEGACY)
+  await d.delete('project', LEGACY_FILE)
+}
+
+/**
+ * The project to restore: this tab's own (even when empty), else the newest one with samples.
+ * `own` says which.
+ */
+export async function loadAutosave(): Promise<{ doc: WorkspaceDoc; own: boolean } | undefined> {
+  await migrateLegacyAutosave()
+  const d = await db()
+  const mine = tabDoc()
+  if (mine) {
+    const doc = await d.get('project', slotKey(mine))
+    if (doc) return { doc: migrate(doc), own: true }
+  }
+  const index: AutosaveEntry[] = (await d.get('project', INDEX)) ?? []
+  const newest = index.filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)[0]
+  const doc = newest && (await d.get('project', slotKey(newest.docId)))
+  return doc ? { doc: migrate(doc), own: false } : undefined
+}
+
+/** The autosave slots, newest first. */
+export async function listAutosaves(): Promise<AutosaveEntry[]> {
+  return ((await (await db()).get('project', INDEX)) ?? []) as AutosaveEntry[]
+}
+
+export async function clearAutosave(docId: string): Promise<void> {
+  const d = await db()
+  const index = await listAutosaves()
+  await d.put(
+    'project',
+    index.filter((e) => e.docId !== docId),
+    INDEX,
+  )
+  await d.delete('project', slotKey(docId))
+  await d.delete('project', autosaveFileKey(docId))
+}
+
+/** FCS keys used by any retained autosave slot (or the legacy autosave). */
+async function autosavedKeys(): Promise<Set<string>> {
+  const d = await db()
+  const docs = [...(await d.getAll('project', slotRange())), await d.get('project', LEGACY)] as (
+    | Partial<WorkspaceDoc>
+    | undefined
+  )[]
+  const out = new Set<string>()
+  for (const doc of docs)
+    for (const s of Object.values(doc?.samples ?? {})) if (s?.fcsKey) out.add(s.fcsKey)
+  return out
 }
 
 /** Small structured-clone values kept next to the autosave (file associations, recent handles). */

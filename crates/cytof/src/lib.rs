@@ -16,16 +16,20 @@ mod nnls;
 mod norm;
 
 pub use debarcode::{
-    BarcodeKey, DebarcodeConfig, DebarcodeResult, debarcode, debarcode_columns,
+    BIMODALITY_THRESHOLD, BarcodeKey, BarcodeQuality, DebarcodeConfig, DebarcodeResult,
+    MIN_MEDIAN_SEPARATION, bimodality_coefficient, debarcode, debarcode_columns,
     default_mahal_cutoff,
 };
-pub use filters::{GaussianFilter, auto_gaussian_filter, gaussian_filter, time_scale_hint};
+pub use filters::{
+    GaussianFilter, auto_gaussian_filter, gaussian_filter, missing_gaussian_message,
+    missing_gaussian_params, time_scale_hint,
+};
 pub use nnls::{SingleStain, Spill, estimate_spillover, nnls, nnls_comp, nnls_gram};
 pub use norm::{BeadConfig, NormReport, NormResult, normalize_beads};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum CytofError {
-    #[error("channel {0:?} not found in the data")]
+    #[error("channel {0:?} is not in this sample")]
     MissingChannel(String),
     #[error("{0}")]
     Invalid(String),

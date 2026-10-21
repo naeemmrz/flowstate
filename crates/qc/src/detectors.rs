@@ -1,7 +1,7 @@
 use flowstate_frame::bitset::Bitset;
 
 use crate::binning::{TimeOrder, event_bins, second_bins};
-use crate::robust::{iterative_outliers, median, median_in_place, median_sigma};
+use crate::robust::{iterative_outliers, median, median_in_place, median_sigma, quantile_in_place};
 use crate::{
     ChannelKind, FlaggedBin, FlowRateBinning, FlowRateSeries, QcError, QcInput, QcParams, QcReport,
 };
@@ -124,33 +124,43 @@ pub(crate) fn signal(
             .collect();
         median_in_place(&mut sizes).unwrap_or(1.0).max(1.0)
     };
-    let mut scratch: Vec<f64> = Vec::new();
     for (ci, c) in channels.iter().enumerate() {
         progress(ci as f32 / channels.len() as f32)?;
-        let mut medians = Vec::with_capacity(n_bins);
-        for b in 0..n_bins {
-            scratch.clear();
-            scratch.extend(
-                (starts[b]..starts[b + 1])
-                    .map(|pos| f64::from(c.data[t.order[pos] as usize]))
-                    .filter(|v| v.is_finite()),
-            );
-            medians.push(median_in_place(&mut scratch).unwrap_or(f64::NAN));
-        }
-        let all: Vec<f64> = c
+        // Per-bin mean of values clipped to the channel's global 1st..99th percentiles. Unlike a
+        // per-bin median it moves smoothly with the mix of populations, so a bimodal channel does
+        // not jump between its modes from bin to bin; clipping keeps it robust to outliers.
+        let mut all: Vec<f64> = c
             .data
             .iter()
             .map(|&v| f64::from(v))
             .filter(|v| v.is_finite())
             .collect();
-        let floor = median_sigma(&all)
-            .map(|(_, s)| 1.2533 * s / median_bin.sqrt())
-            .unwrap_or(0.0);
-        let flags = iterative_outliers(&medians, p.signal_k, floor, 0.0, true);
+        let Some((lo, hi)) = clip_range(&mut all) else {
+            continue;
+        };
+        let clip = |v: f64| v.clamp(lo, hi);
+        let mut levels = Vec::with_capacity(n_bins);
+        for b in 0..n_bins {
+            let (mut sum, mut k) = (0.0, 0usize);
+            for pos in starts[b]..starts[b + 1] {
+                let v = f64::from(c.data[t.order[pos] as usize]);
+                if v.is_finite() {
+                    sum += clip(v);
+                    k += 1;
+                }
+            }
+            levels.push(if k > 0 { sum / k as f64 } else { f64::NAN });
+        }
+        // noise floor: standard error of a bin mean of the clipped values
+        let n_all = all.len() as f64;
+        let mean = all.iter().map(|&v| clip(v)).sum::<f64>() / n_all;
+        let var = all.iter().map(|&v| (clip(v) - mean).powi(2)).sum::<f64>() / n_all;
+        let floor = var.sqrt() / median_bin.sqrt();
+        let flags = iterative_outliers(&levels, p.signal_k, floor, 0.0, true);
         for (b, f) in flags.iter().enumerate() {
             bin_flag[b] |= *f;
         }
-        report.channel_medians.insert(c.name.to_string(), medians);
+        report.channel_medians.insert(c.name.to_string(), levels);
     }
     smooth_short_good_runs(&mut bin_flag, p.signal_min_good_run);
     report.signal_bin_centers = (0..n_bins)
@@ -173,6 +183,13 @@ pub(crate) fn signal(
         }
     }
     Ok(())
+}
+
+/// Global 1st and 99th percentiles (reorders `v`); `None` when empty.
+fn clip_range(v: &mut [f64]) -> Option<(f64, f64)> {
+    let lo = quantile_in_place(v, 0.01)?;
+    let hi = quantile_in_place(v, 0.99)?;
+    Some((lo, hi))
 }
 
 /// Un-flagged stretches shorter than `min_run` bins that touch a flagged bin are flagged as well,

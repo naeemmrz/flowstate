@@ -1,15 +1,64 @@
-import { newId, useWorkspace, type WorkspaceDoc } from '@flowstate/state'
-import { removeStep, runStep } from '../../runtime'
+import {
+  newId,
+  type StepDoc,
+  type StepKind,
+  useWorkspace,
+  type WorkspaceDoc,
+} from '@flowstate/state'
+import { removeStep, runStep, stepsIdle } from '../../runtime'
 import { type QcForm, qcParams, samplesMissingParam } from './qcLib'
 
-/** Run QC (the derived column is always called `QC`). A new run replaces earlier QC steps for the same samples. */
+/**
+ * Run a step; if it fails, take the failed step back out of the document (so its error is reported
+ * once, by the caller, and the tool can be run again) and rethrow.
+ */
+export async function runStepOrDiscard(
+  kind: StepKind,
+  name: string,
+  sampleIds: string[],
+  request: Record<string, unknown>,
+): Promise<string> {
+  const before = new Set(useWorkspace.getState().doc.stepOrder)
+  try {
+    return await runStep(kind, name, sampleIds, request)
+  } catch (e) {
+    for (const id of useWorkspace.getState().doc.stepOrder) if (!before.has(id)) removeStep(id)
+    await stepsIdle()
+    throw e
+  }
+}
+
+/**
+ * Run QC (the derived column is always called `QC`). A new run replaces earlier QC steps for the
+ * same samples; samples of an earlier step that are not re-run keep their report. If the new run
+ * fails, the earlier steps are put back so the previous report stays.
+ */
 export async function runQc(sampleIds: string[], form: QcForm): Promise<void> {
   const doc = useWorkspace.getState().doc
-  for (const id of doc.stepOrder) {
-    const st = doc.steps[id]
-    if (st?.kind === 'qc' && st.sampleIds.some((s) => sampleIds.includes(s))) removeStep(id)
+  const old: StepDoc[] = doc.stepOrder
+    .map((id) => doc.steps[id])
+    .filter(
+      (st): st is StepDoc => st?.kind === 'qc' && st.sampleIds.some((s) => sampleIds.includes(s)),
+    )
+  for (const st of old) removeStep(st.id)
+  try {
+    await runStepOrDiscard('qc', 'QC', sampleIds, { params: qcParams(form) })
+  } catch (e) {
+    for (const st of old) useWorkspace.getState().dispatch({ type: 'addStep', step: st })
+    await stepsIdle()
+    throw e
   }
-  await runStep('qc', 'QC', sampleIds, { params: qcParams(form) })
+  for (const st of old) {
+    const rest = st.sampleIds.filter((s) => !sampleIds.includes(s))
+    if (rest.length > 0) await runStep('qc', 'QC', rest, st.request)
+  }
+}
+
+/** Samples in the same group as `sampleId` (document order); all samples when it has none. */
+export function groupSamples(doc: WorkspaceDoc, sampleId: string | undefined): string[] {
+  const gid = sampleId ? doc.samples[sampleId]?.groupId : undefined
+  const ids = doc.sampleOrder.filter((id) => doc.samples[id] && doc.samples[id]?.groupId === gid)
+  return gid && ids.length > 0 ? ids : doc.sampleOrder.filter((id) => doc.samples[id])
 }
 
 export const groupOf = (doc: WorkspaceDoc, sampleId: string): string | null =>

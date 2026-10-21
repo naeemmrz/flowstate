@@ -316,3 +316,38 @@ describe('layouts', () => {
     expect(back.doc.samples.b?.compensationId).toBe('m')
   })
 })
+
+describe('removeGate and tables', () => {
+  it('keeps table columns of removed populations, marked missing, and undo restores them', () => {
+    let d = newWorkspace()
+    const g = DEFAULT_GROUP_ID
+    const h: History = { past: [], future: [] }
+    const run = (c: Parameters<typeof reduce>[1]) => {
+      const r = apply(d, c)
+      d = r.doc
+      h.past.push(r.entry)
+    }
+    run({ type: 'addGate', groupId: g, gate: rect('cells', null) })
+    run({ type: 'addGate', groupId: g, gate: rect('live', 'cells') })
+    run({
+      type: 'addTable',
+      table: {
+        id: 't',
+        name: 'T',
+        groupId: g,
+        columns: [
+          { id: 'c1', population: 'live', stat: 'count', param: null, label: 'Live n' },
+          { id: 'c2', population: 'cells', stat: 'count', param: null, label: '' },
+        ],
+      },
+    })
+    run({ type: 'removeGate', groupId: g, gateId: 'live' })
+    const cols = d.tables.t?.columns ?? []
+    expect(cols.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(cols[0]).toMatchObject({ label: 'Live n', missing: '/cells/live' })
+    expect(cols[1]?.missing).toBeUndefined()
+    d = undo(d, h).doc
+    expect(d.tables.t?.columns[0]?.missing).toBeUndefined()
+    expect(d.groups[g]?.gates.live).toBeDefined()
+  })
+})

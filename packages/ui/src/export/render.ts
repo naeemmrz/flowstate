@@ -1,3 +1,4 @@
+import { edgeClampOf } from '@flowstate/plot-engine'
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
@@ -17,13 +18,16 @@ import { chainGates, fmtCount, fmtNum, fmtPct, gatesOnPlot, paramLabel } from '.
 import { colorMapLut, dotColor } from './colormaps'
 import {
   type AxisInfoLite,
+  cachedFragment,
   loadAxis,
+  loadClamp,
   loadCounts,
   loadHist1d,
   loadHist2d,
   loadPoints,
   loadStats,
   type RenderEnv,
+  rememberFragment,
   sampleCtx,
 } from './data'
 import { esc, n2 } from './svgText'
@@ -39,6 +43,8 @@ import {
 } from './tile'
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+/** Smallest point size drawn (points); smaller or negative stored sizes are raised to it. */
+export const MIN_DOT = 0.2
 
 export const STAT_LABELS: Record<string, string> = {
   count: 'Count',
@@ -119,10 +125,12 @@ async function renderPlot(
   const outW = Math.round(box.w * sc)
   const outH = Math.round(box.h * sc)
   const yDim = it.y_dim
+  const dotSize = Math.max(MIN_DOT, it.dotSize ?? style.dotSize)
 
   if (isHist || !yDim) {
     const bins = clamp(Math.round(box.w * sc * 0.6), 64, 512)
     const h = await loadHist1d(env, c, it.x_dim, xInfo.range, bins, chain, it.population)
+    const [lo, hi] = await loadClamp(env, it.x_dim)
     return plotTileSvg({
       w: it.w,
       h: it.h,
@@ -134,6 +142,7 @@ async function renderPlot(
       imageHref: null,
       grid: null,
       hist: h.data,
+      histClamp: edgeClampOf(lo, hi, xInfo.range, h.data.length),
       gates: [],
     })
   }
@@ -150,14 +159,22 @@ async function renderPlot(
   let imageHref: string | null = null
   let grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null = null
   if (it.plotKind === 'dot') {
-    const pts = await loadPoints(env, c, it.x_dim, yDim, chain, it.population, 60000)
+    const pts = await loadPoints(
+      env,
+      c,
+      it.x_dim,
+      yDim,
+      chain,
+      it.population,
+      sc < 1 ? 15000 : 60000,
+    )
     imageHref = await env.raster.dots({
       points: pts.data,
       xr: xInfo.range,
       yr: yInfo.range,
       outW,
       outH,
-      size: (it.dotSize ?? style.dotSize) * sc,
+      size: dotSize * sc,
       shape: it.pointShape ?? style.pointShape ?? 'circle',
       color: dotColor(style.colorMap),
     })
@@ -178,12 +195,21 @@ async function renderPlot(
       grid = { counts: h.data, nx: h.nx, ny: h.ny, max: h.max }
     } else {
       // Pseudocolour: events drawn in the chosen shape and size, coloured by their bin's density.
-      const pts = await loadPoints(env, c, it.x_dim, yDim, chain, it.population, 100000)
+      const pts = await loadPoints(
+        env,
+        c,
+        it.x_dim,
+        yDim,
+        chain,
+        it.population,
+        // Thumbnails are a few pixels per plot: fewer events look the same there.
+        sc < 1 ? 20000 : 100000,
+      )
       imageHref = await env.raster.density({
         points: pts.data,
         xr: xInfo.range,
         yr: yInfo.range,
-        size: (it.dotSize ?? style.dotSize) * sc,
+        size: dotSize * sc,
         counts: h.data,
         nx: h.nx,
         ny: h.ny,
@@ -192,7 +218,7 @@ async function renderPlot(
         outW,
         outH,
         shape: it.pointShape ?? style.pointShape ?? 'circle',
-        sizeMul: (it.dotSize ?? style.dotSize) / DEFAULT_LAYOUT_STYLE.dotSize,
+        sizeMul: dotSize / DEFAULT_LAYOUT_STYLE.dotSize,
       })
     }
   }
@@ -233,6 +259,8 @@ async function renderOverlay(
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
   const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
+  const [lo, hi] = await loadClamp(env, it.x_dim)
+  const edge = edgeClampOf(lo, hi, xInfo.range, bins)
   const series: OverlaySeriesSpec[] = []
   for (const s of it.series) {
     const sid = s.sample ?? iter
@@ -250,7 +278,7 @@ async function renderOverlay(
     const label =
       s.label ??
       (sampleIds.size > 1 ? (env.doc.samples[sid]?.name ?? sid) : popName(env, sid, s.population))
-    series.push({ color: s.color, label, bins: h.data })
+    series.push({ color: s.color, label, bins: h.data, clamp: edge })
   }
   return overlayTileSvg({
     w: it.w,
@@ -338,6 +366,37 @@ async function renderLabel(
   })
 }
 
+async function renderItemRaw(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  it: LayoutItem,
+  iter: string,
+): Promise<string> {
+  switch (it.kind) {
+    case 'plot':
+      return await renderPlot(env, layout, it, iter)
+    case 'overlay':
+      return await renderOverlay(env, layout, it, iter)
+    case 'table':
+      return await renderTable(env, layout, it, iter)
+    case 'label':
+      return await renderLabel(env, layout, it, iter)
+    case 'text': {
+      const t: LayoutTextItem = it
+      return textSvg({
+        w: t.w,
+        h: t.h,
+        style: layout.style,
+        fontSize: t.fontSize,
+        bold: t.bold,
+        color: t.color,
+        align: t.align,
+        text: expandTokens(env, layout, iter, t.text),
+      })
+    }
+  }
+}
+
 /** SVG fragment of one item in its own coordinates (origin top-left). Never throws: errors become a note in the box. */
 export async function renderItem(
   env: RenderEnv,
@@ -345,30 +404,13 @@ export async function renderItem(
   it: LayoutItem,
   iter: string,
 ): Promise<string> {
+  const key = env.scale <= 2 ? itemRenderKey(env, layout, it, iter) : null
+  const hit = key ? cachedFragment(key) : undefined
+  if (hit !== undefined) return hit
   try {
-    switch (it.kind) {
-      case 'plot':
-        return await renderPlot(env, layout, it, iter)
-      case 'overlay':
-        return await renderOverlay(env, layout, it, iter)
-      case 'table':
-        return await renderTable(env, layout, it, iter)
-      case 'label':
-        return await renderLabel(env, layout, it, iter)
-      case 'text': {
-        const t: LayoutTextItem = it
-        return textSvg({
-          w: t.w,
-          h: t.h,
-          style: layout.style,
-          fontSize: t.fontSize,
-          bold: t.bold,
-          color: t.color,
-          align: t.align,
-          text: expandTokens(env, layout, iter, t.text),
-        })
-      }
-    }
+    const svg = await renderItemRaw(env, layout, it, iter)
+    if (key) rememberFragment(key, svg)
+    return svg
   } catch (e) {
     return placeholderSvg(
       it.w,
@@ -379,14 +421,14 @@ export async function renderItem(
   }
 }
 
-/** Identity of a rendered fragment: anything that changes the drawing (not the item's position). */
+/** Identity of a rendered fragment: anything that changes the drawing (not the item's id or position). */
 export function itemRenderKey(
   env: RenderEnv,
   layout: LayoutSheet,
   it: LayoutItem,
   iter: string,
 ): string {
-  const { x: _x, y: _y, ...rest } = it
+  const { x: _x, y: _y, id: _id, ...rest } = it
   const sampleIds = new Set<string>([iter])
   if ('sample' in it && it.sample) sampleIds.add(it.sample)
   if (it.kind === 'overlay') for (const s of it.series) if (s.sample) sampleIds.add(s.sample)
@@ -402,6 +444,7 @@ export function itemRenderKey(
       g?.tailored[sid],
       g?.gateOrder,
       s?.transforms,
+      s?.params,
     ]
   })
   return JSON.stringify([
@@ -411,6 +454,7 @@ export function itemRenderKey(
     parts,
     env.scale,
     env.doc.groups[layout.groupId]?.name,
+    env.doc.transformDefaults,
   ])
 }
 
@@ -440,7 +484,11 @@ export async function renderPage(
 ): Promise<RenderedPage> {
   const sid = sheetSample(env.doc.samples, layout, sampleId)
   const fragments: string[] = []
-  for (const it of layout.items) fragments.push(await renderItem(env, layout, it, sid))
+  for (const it of layout.items) {
+    fragments.push(await renderItem(env, layout, it, sid))
+    // Let input and paint through between items.
+    await new Promise((r) => setTimeout(r, 0))
+  }
   return pageSvgFromFragments(layout, fragments)
 }
 

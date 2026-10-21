@@ -18,6 +18,20 @@ async function at(page: Page, fx: number, fy: number) {
   return { x: box.x + fx * box.width, y: box.y + (1 - fy) * box.height }
 }
 
+/** Pick the plot's parameters with the X / Y keys. */
+async function setAxes(page: Page, x: string, y: string) {
+  for (const [key, name] of [
+    ['x', x],
+    ['y', y],
+  ] as const) {
+    await page.keyboard.press(key)
+    await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill(name)
+    await page.keyboard.press('Enter')
+  }
+  await expect(page.getByLabel(new RegExp(`^X axis: ${x}`))).toBeVisible()
+  await expect(page.getByLabel(new RegExp(`^Y axis: ${y}`))).toBeVisible()
+}
+
 const treeCount = async (page: Page, name: string) => {
   const row = page.getByTestId(`tree-${name}`)
   await expect(row).toBeVisible()
@@ -94,9 +108,10 @@ test.describe('gating', () => {
     await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).toBeGreaterThan(25_000)
 
-    // Drill in: the plot now shows the population with marker axes.
+    // Drill in: the population opens on the axes it was gated on; pick marker axes.
     await page.getByTestId('tree-Gate 1').dblclick()
-    await expect(page.getByLabel(/^X axis: CD3/)).toBeVisible()
+    await expect(page.getByLabel(/^X axis: FSC-A/)).toBeVisible()
+    await setAxes(page, 'CD3', 'CD4')
 
     await page.getByTestId('tool-quadrant').click()
     const c = await at(page, 0.5, 0.5)
@@ -159,7 +174,7 @@ test.describe('gating', () => {
     await page.mouse.up()
     await page.keyboard.press('Enter')
     await page.getByTestId('tree-Gate 1').dblclick()
-    await expect(page.getByLabel(/^X axis: CD3/)).toBeVisible()
+    await setAxes(page, 'CD3', 'CD4')
     await page.getByTestId('tool-rect').click()
     const c = await at(page, 0.55, 0.6)
     const d = await at(page, 0.85, 0.9)
@@ -255,6 +270,200 @@ test.describe('gating', () => {
     await expect(page.getByTestId('gating-multi')).toHaveCount(0)
     await expect(page.getByTestId('gate-hitarea')).toBeVisible()
   })
+  const rect = async (page: Page, fx0: number, fy0: number, fx1: number, fy1: number) => {
+    await page.getByTestId('tool-rect').click()
+    const a = await at(page, fx0, fy0)
+    const b = await at(page, fx1, fy1)
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 6 })
+    await page.mouse.up()
+    await page.keyboard.press('Enter')
+  }
+  const level = (page: Page, name: string) =>
+    page.getByTestId(`tree-${name}`).getAttribute('aria-level')
+
+  test('boolean gates: OR of two populations, NOT of one', async ({ page }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await rect(page, 0.6, 0.4, 0.9, 0.8)
+    await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const g1 = await treeCount(page, 'Gate 1')
+    await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const g2 = await treeCount(page, 'Gate 2')
+
+    await page.getByRole('button', { name: /Combine populations/ }).click()
+    const form = page.getByRole('form', { name: 'Boolean gate' })
+    await form.getByRole('button', { name: 'OR' }).click()
+    await form.getByLabel('Gate 1').check()
+    await form.getByLabel('Gate 2').check()
+    await form.getByLabel('Boolean gate name').fill('Either')
+    await form.getByRole('button', { name: 'Create gate' }).click()
+    await expect.poll(() => treeCount(page, 'Either'), { timeout: 15_000 }).toBe(g1 + g2)
+
+    await page.getByTestId('tree-Gate 1').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: /Combine/ }).click()
+    await expect(form.getByRole('button', { name: 'NOT' })).toHaveAttribute('aria-pressed', 'true')
+    await form.getByRole('button', { name: 'Create gate' }).click()
+    await expect.poll(() => treeCount(page, 'Not 1'), { timeout: 15_000 }).toBe(50_000 - g1)
+    // One undo step removes it.
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Not 1')).toHaveCount(0)
+  })
+
+  test('copy a gate with its children and paste it onto another population; one undo step', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await page.getByTestId('tree-Gate 1').dblclick()
+    await rect(page, 0.05, 0.05, 0.95, 0.5)
+    await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const child = await treeCount(page, 'Gate 2')
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('Control+c')
+    // Paste at the root: a second copy of the subtree appears next to the original.
+    await page.getByRole('treeitem', { name: /All events/ }).click()
+    await page.keyboard.press('Control+v')
+    await expect(page.getByTestId('tree-Gate 1 (2)')).toBeVisible()
+    await expect(page.getByTestId('tree-Gate 2')).toHaveCount(2)
+    await expect
+      .poll(() => treeCount(page, 'Gate 1 (2)'), { timeout: 15_000 })
+      .toBe(await treeCount(page, 'Gate 1'))
+    const counts = page.getByTestId('tree-Gate 2').locator('.fs-g-rowcount')
+    await expect(counts.nth(1)).toHaveText(child.toLocaleString('en-US'))
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Gate 1 (2)')).toHaveCount(0)
+    await expect(page.getByTestId('tree-Gate 2')).toHaveCount(1)
+  })
+
+  test('drag a tree row onto another to reparent it; cycles are refused; undo', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.2, 0.05, 0.6, 0.4)
+    await rect(page, 0.3, 0.1, 0.5, 0.3)
+    await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(0)
+    const before = await treeCount(page, 'Gate 2')
+    expect(await level(page, 'Gate 2')).toBe('2')
+    await page.getByTestId('tree-Gate 2').dragTo(page.getByTestId('tree-Gate 1'))
+    await expect.poll(() => level(page, 'Gate 2')).toBe('3')
+    // Gate 2 lies inside Gate 1, so its count is unchanged.
+    await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBe(before)
+    // Gate 1 cannot move under its own child.
+    await page.getByTestId('tree-Gate 1').dragTo(page.getByTestId('tree-Gate 2'))
+    expect(await level(page, 'Gate 1')).toBe('2')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => level(page, 'Gate 2')).toBe('2')
+  })
+
+  test('"Use as default" makes the scale the default for that parameter everywhere', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await page.getByTestId('tree-Gate 1').dblclick()
+    await setAxes(page, 'CD3', 'CD4')
+    await expect(page.getByLabel(/^X axis scale: Log/)).toBeVisible()
+    await rect(page, 0.55, 0.6, 0.85, 0.9)
+    await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(1000)
+    const before = await treeCount(page, 'Gate 2')
+
+    await page.getByRole('button', { name: /^X axis scale/ }).click()
+    const dlg = page.getByRole('dialog', { name: 'Axis scale' })
+    await expect(dlg.getByTestId('log-hint')).toContainText('Negative values are off-scale on Log')
+    await dlg.getByRole('combobox').selectOption('asinh')
+    await dlg.getByLabel(/Use as default for CD3/).check()
+    await expect(page.getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await page.waitForTimeout(600)
+    await page.keyboard.press('Escape')
+    expect(await treeCount(page, 'Gate 2')).toBeGreaterThan(before * 0.98)
+    expect(await treeCount(page, 'Gate 2')).toBeLessThan(before * 1.02)
+
+    // Another plot that picks CD3 now opens it on the default scale (the sample's own Log is gone).
+    await page.getByRole('treeitem', { name: /All events/ }).click()
+    await page.keyboard.press('x')
+    await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+  })
+
+  test('log histogram: the off-scale pile is a marker, not the peak; Logicle switch', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await page.keyboard.press('x')
+    await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Histogram' }).click()
+    await expect(page.getByLabel(/^X axis scale: Log/)).toBeVisible()
+    const pile = page.getByTestId('offscale-low')
+    await expect(pile).toBeVisible()
+    await expect(pile).toHaveAttribute('aria-label', /% of events below axis minimum/)
+    await page.getByRole('button', { name: /^X axis scale/ }).click()
+    await page.getByRole('button', { name: 'Switch to Logicle' }).click()
+    await expect(page.getByLabel(/^X axis scale: Logicle/)).toBeVisible()
+    await expect(pile).toHaveCount(0)
+  })
+
+  test('renaming: empty reverts with a message, duplicates warn, quadrants ask for names', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await rect(page, 0.6, 0.4, 0.9, 0.8)
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('F2')
+    await page.getByLabel('Population name').fill('   ')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('toast')).toContainText('needs a name')
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    await page.keyboard.press('F2')
+    await page.getByLabel('Population name').fill('Gate 2')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('toast')).toContainText('already called')
+
+    // Quadrants open the name box; typing there does not trigger tool hotkeys.
+    await page.getByTestId('tool-quadrant').click()
+    const c = await at(page, 0.5, 0.5)
+    await page.mouse.click(c.x, c.y)
+    await expect(page.getByLabel('Gate name')).toBeFocused()
+    await page.keyboard.type('Rpq')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('tree-Rpq')).toBeVisible()
+    await expect(page.getByTestId('tool-select')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('deleting a gate with children offers undo; zoom is not an undo step; Ctrl+Y redoes', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await page.getByTestId('tree-Gate 1').dblclick()
+    await rect(page, 0.05, 0.05, 0.95, 0.5)
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    await page.getByTestId('zoom-in').click()
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('Delete')
+    await expect(page.getByTestId('gating-note')).toContainText('Deleted Gate 1 and 1 child gate')
+    await page.getByTestId('gating-note').getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    // Undo past the gates: zooming never added a step.
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Gate 2')).toHaveCount(0)
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
+    await page.keyboard.press('Control+y')
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    await page.keyboard.press('Control+y')
+    await expect(page.getByTestId('tree-Gate 2')).toBeVisible()
+    // The undone delete is redone too; past the end it says so.
+    await page.keyboard.press('Control+y')
+    await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
+    await page.keyboard.press('Control+y')
+    await expect(page.getByTestId('toast')).toHaveText('Nothing to redo')
+  })
+
   test.describe('at 1280x720', () => {
     test.use({ viewport: { width: 1280, height: 720 } })
     const xr = async (page: Page) => {

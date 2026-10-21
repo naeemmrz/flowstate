@@ -219,7 +219,34 @@ export const clampToPage = (b: Box, page: { width: number; height: number }): Bo
   y: Math.min(Math.max(0, b.y), Math.max(0, page.height - b.h)),
 })
 
-/** First top-left spot (scanning rows left to right, on a 12pt step) where a w by h box fits without overlapping. */
+/**
+ * First top-left spot (scanning rows left to right on a 12pt step) where a w by h box fits without
+ * overlapping anything: first from the row of the lowest item down (new items go after the
+ * content), then anywhere. Null when the page has no room.
+ */
+export function freeSlot(
+  boxes: Box[],
+  w: number,
+  h: number,
+  page: { width: number; height: number },
+  margin = 36,
+  step = 12,
+): { x: number; y: number } | null {
+  const hit = (x: number, y: number) =>
+    boxes.some((b) => x < b.x + b.w + 6 && x + w + 6 > b.x && y < b.y + b.h + 6 && y + h + 6 > b.y)
+  const scan = (y0: number) => {
+    for (let y = y0; y + h <= page.height - margin / 2; y += step) {
+      for (let x = margin; x + w <= page.width - margin / 2; x += step) {
+        if (!hit(x, y)) return { x, y }
+      }
+    }
+    return null
+  }
+  const lastTop = Math.max(margin, ...boxes.map((b) => b.y))
+  return (lastTop > margin ? scan(lastTop) : null) ?? scan(margin)
+}
+
+/** `freeSlot`, falling back to a cascade (visible and selectable) when the page is full. */
 export function findFreeSlot(
   boxes: Box[],
   w: number,
@@ -228,14 +255,48 @@ export function findFreeSlot(
   margin = 36,
   step = 12,
 ): { x: number; y: number } {
-  const hit = (x: number, y: number) =>
-    boxes.some((b) => x < b.x + b.w + 6 && x + w + 6 > b.x && y < b.y + b.h + 6 && y + h + 6 > b.y)
-  for (let y = margin; y + h <= page.height - margin / 2; y += step) {
-    for (let x = margin; x + w <= page.width - margin / 2; x += step) {
-      if (!hit(x, y)) return { x, y }
-    }
-  }
-  // Page is full: cascade so the new item is at least visible and selectable.
+  const slot = freeSlot(boxes, w, h, page, margin, step)
+  if (slot) return slot
   const n = boxes.length
   return { x: margin + (n % 8) * 14, y: margin + (n % 8) * 14 }
+}
+
+/**
+ * Tile boxes (in the order given) into the grid over `area` that makes them largest at the
+ * w:h `aspect`. Returns the new box of each id.
+ */
+export function gridArrange(
+  ids: string[],
+  area: Box,
+  aspect: { w: number; h: number },
+  gap = 12,
+): Record<string, Box> {
+  const n = ids.length
+  const out: Record<string, Box> = {}
+  if (n === 0) return out
+  let best = { cols: 1, scale: 0 }
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols)
+    const cw = (area.w - gap * (cols - 1)) / cols
+    const ch = (area.h - gap * (rows - 1)) / rows
+    const scale = Math.min(cw / aspect.w, ch / aspect.h)
+    if (scale > best.scale) best = { cols, scale }
+  }
+  const { cols } = best
+  const rows = Math.ceil(n / cols)
+  const cw = (area.w - gap * (cols - 1)) / cols
+  const ch = (area.h - gap * (rows - 1)) / rows
+  const w = Math.max(MIN_SIZE, Math.floor(aspect.w * best.scale))
+  const h = Math.max(MIN_SIZE, Math.floor(aspect.h * best.scale))
+  ids.forEach((id, i) => {
+    const c = i % cols
+    const r = Math.floor(i / cols)
+    out[id] = {
+      x: Math.round(area.x + c * (cw + gap)),
+      y: Math.round(area.y + r * (ch + gap)),
+      w,
+      h,
+    }
+  })
+  return out
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { align, bounds, distribute, findFreeSlot, reorder, snapMove, snapResize } from './geometry'
+import {
+  align,
+  bounds,
+  distribute,
+  findFreeSlot,
+  freeSlot,
+  gridArrange,
+  reorder,
+  snapMove,
+  snapResize,
+} from './geometry'
 
 const page = { width: 800, height: 600 }
 const box = (x: number, y: number, w = 100, h = 80) => ({ x, y, w, h })
@@ -100,5 +110,30 @@ describe('findFreeSlot', () => {
   it('falls back to a cascade when the page is full', () => {
     const full = { x: 0, y: 0, w: page.width, h: page.height }
     expect(findFreeSlot([full], 100, 100, page).x).toBeGreaterThanOrEqual(36)
+  })
+})
+
+describe('placing new items', () => {
+  it('goes after the content, not into a hole above it', () => {
+    const low = { x: 400, y: 300, w: 100, h: 80 }
+    const p = freeSlot([low], 100, 80, page)
+    expect(p?.y).toBeGreaterThanOrEqual(300)
+  })
+  it('reports a full page', () => {
+    expect(freeSlot([{ x: 0, y: 0, w: page.width, h: page.height }], 100, 100, page)).toBeNull()
+  })
+  it('tiles items into a grid that fits the area without overlaps', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const area = { x: 36, y: 36, w: 728, h: 528 }
+    const r = gridArrange(ids, area, { w: 220, h: 200 })
+    const boxes = ids.map((id) => r[id] as { x: number; y: number; w: number; h: number })
+    for (const b of boxes) {
+      expect(b.x).toBeGreaterThanOrEqual(area.x)
+      expect(b.y + b.h).toBeLessThanOrEqual(area.y + area.h + 1)
+      expect(b.x + b.w).toBeLessThanOrEqual(area.x + area.w + 1)
+    }
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y).toBe(false)
   })
 })

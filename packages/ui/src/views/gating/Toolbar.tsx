@@ -15,7 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import type { ComponentType } from 'react'
+import { type ComponentType, useEffect, useRef, useState } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import { DOT_SIZE_RANGE, type GateTool } from './atoms'
 import type { PlotKindLite } from './usePlotData'
@@ -69,6 +69,8 @@ interface Props {
   onShrink: () => void
   maxPoints: number
   onMaxPoints: (n: number) => void
+  /** Short notice for the user (e.g. an out-of-range value was clamped). */
+  onMessage: (text: string) => void
   /** Events actually drawn and the population size they were drawn from. */
   shown: number | null
   populationTotal: number | null
@@ -187,7 +189,7 @@ export function Toolbar(p: Props) {
         </button>
       </fieldset>
       <span className="fs-g-spacer" />
-      <label
+      <div
         className="fs-g-events"
         title="Most events drawn per plot (density plots colour each drawn event by local density). Densities and all statistics always use every event."
       >
@@ -196,18 +198,8 @@ export function Toolbar(p: Props) {
             ? 'Events'
             : `${p.shown.toLocaleString()} of ${p.populationTotal.toLocaleString()}`}
         </span>
-        <input
-          type="number"
-          aria-label="Maximum events per plot"
-          min={1000}
-          step={100000}
-          value={p.maxPoints}
-          onChange={(e) => {
-            const v = Math.round(Number(e.target.value))
-            if (Number.isFinite(v) && v >= 1000) p.onMaxPoints(v)
-          }}
-        />
-      </label>
+        <MaxPointsInput value={p.maxPoints} onChange={p.onMaxPoints} onMessage={p.onMessage} />
+      </div>
       <fieldset
         className="fs-g-seg"
         aria-label="Point size"
@@ -272,5 +264,61 @@ export function Toolbar(p: Props) {
         </button>
       </fieldset>
     </div>
+  )
+}
+
+export const MAX_POINTS_RANGE = { min: 1000, max: 10_000_000 } as const
+
+/** Events-per-plot field: commits on Enter / blur, clamping out-of-range values with a notice. */
+function MaxPointsInput({
+  value,
+  onChange,
+  onMessage,
+}: {
+  value: number
+  onChange: (n: number) => void
+  onMessage: (text: string) => void
+}) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const { min, max } = MAX_POINTS_RANGE
+  const cancelled = useRef(false)
+  const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return setText(String(value))
+    }
+    const raw = Number(text.replace(/[,\s_]/g, ''))
+    if (text.trim() === '' || !Number.isFinite(raw)) {
+      setText(String(value))
+      onMessage(
+        `Events per plot must be a number between ${min.toLocaleString()} and ${max.toLocaleString()}`,
+      )
+      return
+    }
+    const v = Math.min(max, Math.max(min, Math.round(raw)))
+    if (v !== Math.round(raw))
+      onMessage(
+        `Events per plot set to ${v.toLocaleString()} (allowed ${min.toLocaleString()}–${max.toLocaleString()})`,
+      )
+    setText(String(v))
+    if (v !== value) onChange(v)
+  }
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label="Maximum events per plot"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          cancelled.current = true
+          e.currentTarget.blur()
+        }
+      }}
+    />
   )
 }

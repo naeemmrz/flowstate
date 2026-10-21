@@ -1,5 +1,6 @@
 import {
   type LayoutDoc,
+  type LayoutPageDoc,
   type LayoutSheet,
   layoutSheet,
   pageDims,
@@ -13,6 +14,7 @@ import {
   type MouseEvent,
   memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -32,46 +34,64 @@ import { usePageSvg } from './useRender'
 
 const PAGE_MIME = 'application/x-flowstate-layout-page'
 
-/** True once the element has scrolled into view (thumbnails render lazily). */
-function useSeen<T extends Element>(): [React.RefObject<T | null>, boolean] {
+/** Whether the element is (near) the visible part of the page strip. */
+function useVisible<T extends Element>(): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T>(null)
-  const [seen, setSeen] = useState(false)
+  const [visible, setVisible] = useState(false)
   useEffect(() => {
     const el = ref.current
-    if (!el || seen) return
-    if (typeof IntersectionObserver === 'undefined') return setSeen(true)
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) setSeen(true)
+    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') return setVisible(true)
+    const io = new IntersectionObserver((es) => setVisible(es.some((e) => e.isIntersecting)), {
+      rootMargin: '120px 0px',
     })
     io.observe(el)
     return () => io.disconnect()
-  }, [seen])
-  return [ref, seen]
+  }, [])
+  return [ref, visible]
 }
 
 /** Live SVG thumbnail of one page drawn for one sample. */
-const Thumb = memo(function Thumb({
-  env,
-  sheet,
-  sampleId,
-}: {
-  env: RenderEnv | null
-  sheet: LayoutSheet
-  sampleId: string | null
-}) {
-  const [ref, seen] = useSeen<HTMLSpanElement>()
-  const svg = usePageSvg(seen ? env : null, sheet, sampleId, 350)
-  const { width, height } = pageDims(sheet.page)
-  return (
-    <span
-      ref={ref}
-      className="fs-lay-pthumb"
-      style={{ aspectRatio: `${width} / ${height}` }}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string
-      dangerouslySetInnerHTML={svg ? { __html: svg } : undefined}
-    />
-  )
-})
+const Thumb = memo(
+  function Thumb({
+    env,
+    full,
+    page,
+    sampleId,
+  }: {
+    env: RenderEnv | null
+    full: LayoutDoc
+    page: LayoutPageDoc
+    sampleId: string | null
+  }) {
+    const [ref, visible] = useVisible<HTMLSpanElement>()
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the sheet depends on this page and the shared settings only
+    const sheet = useMemo(
+      () => layoutSheet(full, page.id),
+      [page, full.page, full.style, full.name, full.groupId, full.id],
+    )
+    const { svg, stale } = usePageSvg(env, sheet, sampleId, 400, visible)
+    const { width, height } = pageDims(sheet.page)
+    return (
+      <span
+        ref={ref}
+        className="fs-lay-pthumb"
+        data-stale={stale || undefined}
+        style={{ aspectRatio: `${width} / ${height}` }}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string
+        dangerouslySetInnerHTML={svg ? { __html: svg } : undefined}
+      />
+    )
+  },
+  (a, b) =>
+    a.env === b.env &&
+    a.page === b.page &&
+    a.sampleId === b.sampleId &&
+    a.full.page === b.full.page &&
+    a.full.style === b.full.style &&
+    a.full.name === b.full.name &&
+    a.full.groupId === b.full.groupId,
+)
 
 /**
  * PowerPoint-style page strip: live thumbnails labelled with the sample each page shows, click to
@@ -103,6 +123,8 @@ export function PagesPanel({
     full.pages.findIndex((p) => p.id === current),
   )
 
+  const pinnedTo = (sample: string | null | undefined) =>
+    sample && doc.samples[sample] ? sample : null
   const open = (pageId: string) => {
     if (pageId !== current) setSelection([])
     setPage(pageId)
@@ -111,8 +133,9 @@ export function PagesPanel({
     requestAnimationFrame(() =>
       listRef.current?.querySelector<HTMLElement>(`[data-page="${pageId}"]`)?.focus(),
     )
+  // A new page goes right after the page it was made from and shows the same sample.
   const doAdd = (after = index) => {
-    const id = addPage(full, after)
+    const id = addPage(full, after, pinnedTo(full.pages[after]?.sample))
     open(id)
     focusSoon(id)
   }
@@ -178,9 +201,6 @@ export function PagesPanel({
     const to = at > from ? at - 1 : at
     if (to !== from) doMove(pageId, to)
   }
-
-  const pinnedTo = (sample: string | null | undefined) =>
-    sample && doc.samples[sample] ? sample : null
 
   const menuFor = (pageId: string): MenuEntry[] => {
     const i = full.pages.findIndex((p) => p.id === pageId)
@@ -343,7 +363,7 @@ export function PagesPanel({
                   setMenu({ x: e.clientX, y: e.clientY, pageId: p.id })
                 }}
               >
-                <Thumb env={env} sheet={layoutSheet(full, p.id)} sampleId={iter} />
+                <Thumb env={env} full={full} page={p} sampleId={iter} />
                 <span
                   className={`fs-lay-pname${pinned || sampleIds.length < 2 ? '' : ' is-repeat'}`}
                   data-testid="layout-page-sample"

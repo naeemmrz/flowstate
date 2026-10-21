@@ -31,7 +31,8 @@ export function LineChart(p: Props) {
   const id = useId()
   const w = p.width ?? 640
   const h = p.height ?? 200
-  const m = p.compact ? { l: 34, r: 6, t: 6, b: 18 } : M
+  // compact charts still leave a separate line for the axis title below the tick labels
+  const m = p.compact ? { l: 34, r: 6, t: 6, b: 28 } : M
   const [hover, setHover] = useState<number | null>(null)
 
   const { xmin, xmax, ymin, ymax } = useMemo(() => {

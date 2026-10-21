@@ -1,6 +1,14 @@
 import { DEFAULT_GROUP_ID, newWorkspace, reduce, type SampleDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
-import { compareCounts, matchAll, planImport, verificationCsv } from './convert'
+import {
+  checkPair,
+  compareCounts,
+  describeCheck,
+  flowjoCount,
+  matchAll,
+  planImport,
+  verificationCsv,
+} from './convert'
 import type { ImportedGate, ImportedSample, ImportedWorkspace } from './types'
 
 const lin = { type: 'linear' } as const
@@ -42,14 +50,26 @@ const sample = (name: string, x0: number, groups: string[], idp = ''): ImportedS
     counts: { [`${idp}c`]: 90, [`${idp}l`]: 40 },
   }
 }
-const doc = () => {
+const param = (name: string, index: number) => ({
+  index,
+  name,
+  stain: null,
+  range: 1024,
+  kind: 'scatter' as const,
+  min: 0,
+  max: 1024,
+  p01: 0,
+  p99: 1000,
+  log_decoded: false,
+})
+const doc = (params = ['FSC-A', 'SSC-A']) => {
   const d = newWorkspace()
   for (const id of ['d1', 'd2']) {
     const s: SampleDoc = {
       id,
       name: id === 'd1' ? 'A' : 'B',
       nEvents: 100,
-      params: [],
+      params: params.map(param),
       keywords: {},
       spillover: null,
       fcsKey: id,
@@ -108,7 +128,7 @@ describe('planImport', () => {
 
   it('puts ungrouped samples in the default group and shares identical compensation', () => {
     const d = doc()
-    const comp = { name: 'M', detectors: ['A', 'B'], values: [1, 0.1, 0.2, 1] }
+    const comp = { name: 'M', detectors: ['FSC-A', 'SSC-A'], values: [1, 0.1, 0.2, 1] }
     const a = { ...sample('A', 2, ['All Samples'], 'a'), compensation: comp }
     const b = { ...sample('B', 2, ['All Samples'], 'b'), compensation: comp }
     const plan = planImport(
@@ -140,6 +160,84 @@ describe('planImport', () => {
     )
     expect(plan.notes.join(' ')).toMatch(/Extra/)
   })
+
+  it('leaves out gates on parameters the sample lacks, with their children and dependents', () => {
+    const d = doc(['FSC-A'])
+    const a = sample('A', 2, [], 'a')
+    const c = checkPair({ imported: a, docSampleId: 'd1' }, d.samples.d1)
+    expect(c.missing).toEqual(['SSC-A'])
+    expect(c.blocked.size).toBe(3)
+    expect(describeCheck(c)).toBe('missing parameter: SSC-A (3 gates affected)')
+    const plan = planImport(imp([a]), [{ imported: a, docSampleId: 'd1' }], d)
+    for (const cmd of plan.commands) reduce(d, cmd)
+    expect(d.groups[DEFAULT_GROUP_ID]?.gateOrder).toHaveLength(0)
+    expect(plan.verify[0]?.populations.every((p) => p.gateId === null)).toBe(true)
+    expect(plan.verify[0]?.populations[0]?.skipped).toBe('missing SSC-A')
+    expect(plan.notes.join(' ')).toMatch(/has no SSC-A: 3 gates not imported/)
+  })
+
+  it('does not apply a compensation whose detectors are missing, and blocks gates on them', () => {
+    const d = doc()
+    const comp = { name: 'M', detectors: ['FSC-A', 'FL9'], values: [1, 0.1, 0.2, 1] }
+    const a = { ...sample('A', 2, [], 'a'), compensation: comp }
+    const c = checkPair({ imported: a, docSampleId: 'd1' }, d.samples.d1)
+    expect(c.compMissing).toEqual(['FL9'])
+    expect(describeCheck(c)).toMatch(/compensation cannot be applied/)
+    const plan = planImport(imp([a]), [{ imported: a, docSampleId: 'd1' }], d)
+    expect(plan.commands.some((x) => x.type === 'assignCompensation')).toBe(false)
+    expect(plan.notes.join(' ')).toMatch(/not applied/)
+  })
+
+  it('re-importing: skip merges, keep both renames, replace swaps the gates', () => {
+    const run = (mode: 'skip' | 'keep' | 'replace') => {
+      const d = doc()
+      const a = sample('A', 2, [], 'a')
+      for (const cmd of planImport(imp([a]), [{ imported: a, docSampleId: 'd1' }], d).commands)
+        reduce(d, cmd)
+      const before = [...(d.groups[DEFAULT_GROUP_ID]?.gateOrder ?? [])]
+      const plan = planImport(imp([a]), [{ imported: a, docSampleId: 'd1' }], d, undefined, {
+        duplicates: mode,
+      })
+      expect(plan.duplicates.map((x) => x.path)).toContain('/Cells')
+      for (const cmd of plan.commands) reduce(d, cmd)
+      const g = d.groups[DEFAULT_GROUP_ID]
+      return { before, g, plan }
+    }
+    const skip = run('skip')
+    expect(skip.g?.gateOrder).toEqual(skip.before)
+    expect(skip.plan.verify[0]?.populations.map((p) => p.gateId)).toEqual(skip.before)
+    const keep = run('keep')
+    expect(keep.g?.gateOrder.map((id) => keep.g?.gates[id]?.name)).toEqual([
+      'Cells',
+      'Live',
+      'NotLive',
+      'Cells (2)',
+      'Live',
+      'NotLive',
+    ])
+    const rep = run('replace')
+    expect(rep.g?.gateOrder).toHaveLength(3)
+    expect(rep.g?.gateOrder.some((id) => rep.before.includes(id))).toBe(false)
+  })
+
+  it('applies a Gating-ML template in the current group with its transforms', () => {
+    const d = doc()
+    reduce(d, { type: 'addGroup', id: 'g1', name: 'Mine' })
+    reduce(d, { type: 'moveSamples', sampleIds: ['d1'], groupId: 'g1' })
+    const t = {
+      ...sample('(Gating-ML)', 2, []),
+      transforms: { 'FSC-A': { type: 'asinh', cofactor: 5 } as const, FL9: lin },
+    }
+    const w = { ...imp([t]), format: 'gating-ml', workspace_name: 'Gating-ML' }
+    const plan = planImport(w, [{ imported: t, docSampleId: 'd1' }], d)
+    for (const cmd of plan.commands) reduce(d, cmd)
+    expect(d.groupOrder.map((g) => d.groups[g]?.name)).not.toContain('Gating-ML')
+    expect(d.groups.g1?.gateOrder).toHaveLength(3)
+    expect(d.samples.d1?.groupId).toBe('g1')
+    expect(d.samples.d1?.transforms['FSC-A']).toEqual({ type: 'asinh', cofactor: 5 })
+    expect(d.samples.d1?.transforms.FL9).toBeUndefined()
+    expect(plan.created.gates.map((g) => g.path)).toEqual(['Cells', 'Cells/Live', 'Cells/NotLive'])
+  })
 })
 
 describe('matching and verification', () => {
@@ -154,6 +252,11 @@ describe('matching and verification', () => {
     expect(compareCounts(100000, 100005).status).toBe('within')
     expect(compareCounts(1000, 1010).status).toBe('fail')
     expect(compareCounts(null, 5).status).toBe('unknown')
+    expect(compareCounts(0, 0).status).toBe('exact')
+    expect(compareCounts(0, 3).status).toBe('fail')
+    expect(flowjoCount(0)).toBe(0)
+    expect(flowjoCount(-1)).toBeNull()
+    expect(flowjoCount(undefined)).toBeNull()
   })
   it('writes a CSV with escaping', () => {
     const csv = verificationCsv([

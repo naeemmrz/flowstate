@@ -317,3 +317,130 @@ function lowestKey(img: ArrayLike<number>): number {
   }
   return best < 0 ? 0x808080 : best
 }
+
+/** Pixel image the splat functions write into (an ImageData, or a test stand-in). */
+export interface PixelImage {
+  data: Uint8ClampedArray
+  width: number
+  height: number
+}
+
+/** Pixel offsets covered by a marker of `size` device pixels (always at least one pixel). */
+export function markerStamp(size: number, shape: PointShape): Int32Array {
+  const d = Math.max(1, Math.round(size))
+  const r = d / 2
+  const out: number[] = []
+  for (let y = 0; y < d; y++) {
+    for (let x = 0; x < d; x++) {
+      const dx = x + 0.5 - r
+      const dy = y + 0.5 - r
+      if (shape === 'square' || d <= 2 || dx * dx + dy * dy <= r * r + 0.25)
+        out.push(x - Math.floor(r - 0.5), y - Math.floor(r - 0.5))
+    }
+  }
+  return Int32Array.from(out)
+}
+
+/**
+ * Write markers straight into pixels: for the hundreds of thousands of events of a large sample this
+ * is two orders of magnitude faster than canvas paths. `px` holds x,y pairs in CSS pixels, `scale`
+ * is the device-pixel ratio, `size` the marker diameter in CSS pixels. `colorOf(i)` gives the packed
+ * 0xRRGGBB colour of point i; `alpha` < 1 blends over what is already there.
+ */
+export function splatPoints(
+  img: PixelImage,
+  px: ArrayLike<number>,
+  scale: number,
+  size: number,
+  shape: PointShape,
+  colorOf: (i: number) => number,
+  alpha = 1,
+): void {
+  const { data, width, height } = img
+  const stamp = markerStamp(size * scale, shape)
+  const a = Math.min(1, Math.max(0, alpha))
+  const ia = 1 - a
+  for (let i = 0; i + 1 < px.length; i += 2) {
+    const cx = Math.floor((px[i] as number) * scale)
+    const cy = Math.floor((px[i + 1] as number) * scale)
+    const c = colorOf(i >> 1)
+    const r = (c >> 16) & 255
+    const g = (c >> 8) & 255
+    const b = c & 255
+    for (let k = 0; k < stamp.length; k += 2) {
+      const x = cx + (stamp[k] as number)
+      const y = cy + (stamp[k + 1] as number)
+      if (x < 0 || y < 0 || x >= width || y >= height) continue
+      const o = (y * width + x) * 4
+      if (a >= 1) {
+        data[o] = r
+        data[o + 1] = g
+        data[o + 2] = b
+        data[o + 3] = 255
+      } else {
+        const da = (data[o + 3] as number) / 255
+        const oa = a + da * ia
+        data[o] = (r * a + (data[o] as number) * da * ia) / oa
+        data[o + 1] = (g * a + (data[o + 1] as number) * da * ia) / oa
+        data[o + 2] = (b * a + (data[o + 2] as number) * da * ia) / oa
+        data[o + 3] = oa * 255
+      }
+    }
+  }
+}
+
+/**
+ * `drawDensityPoints` into pixels: each event takes its bin's colour, denser colours drawn last.
+ * Returns the number of points drawn.
+ */
+export function splatDensityPoints(
+  out: PixelImage,
+  px: ArrayLike<number>,
+  scale: number,
+  w: number,
+  h: number,
+  img: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  shape: PointShape,
+  size: number,
+): number {
+  const n = px.length >> 1
+  const keys = new Int32Array(n)
+  let floorKey = -1
+  for (let i = 0; i < n; i++) {
+    const x = px[2 * i] as number
+    const y = px[2 * i + 1] as number
+    const ix = Math.min(nx - 1, Math.max(0, Math.floor((x / w) * nx)))
+    const iy = Math.min(ny - 1, Math.max(0, Math.floor((y / h) * ny)))
+    const o = (iy * nx + ix) * 4
+    if ((img[o + 3] ?? 0) === 0) {
+      if (floorKey < 0) floorKey = lowestKey(img)
+      keys[i] = floorKey
+    } else keys[i] = ((img[o] ?? 0) << 16) | ((img[o + 1] ?? 0) << 8) | (img[o + 2] ?? 0)
+  }
+  // Order events by colour brightness (dense cores on top) with a counting sort on luminance.
+  const lum = (k: number) => ((k >> 16) & 255) + ((k >> 8) & 255) + (k & 255)
+  const counts = new Uint32Array(766)
+  for (let i = 0; i < n; i++) {
+    const l = lum(keys[i] as number) + 1
+    counts[l] = (counts[l] as number) + 1
+  }
+  for (let l = 1; l < counts.length; l++)
+    counts[l] = (counts[l] as number) + (counts[l - 1] as number)
+  const order = new Uint32Array(n)
+  for (let i = 0; i < n; i++) {
+    const l = lum(keys[i] as number)
+    const at = counts[l] as number
+    order[at] = i
+    counts[l] = at + 1
+  }
+  const sorted = new Float32Array(n * 2)
+  for (let j = 0; j < n; j++) {
+    const i = order[j] as number
+    sorted[2 * j] = px[2 * i] as number
+    sorted[2 * j + 1] = px[2 * i + 1] as number
+  }
+  splatPoints(out, sorted, scale, size, shape, (j) => keys[order[j] as number] as number)
+  return n
+}

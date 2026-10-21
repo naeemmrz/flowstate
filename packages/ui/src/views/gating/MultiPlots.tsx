@@ -8,9 +8,10 @@ import {
   transformFor,
   useWorkspace,
 } from '@flowstate/state'
+import { useAtomValue } from 'jotai'
 import { useCallback, useMemo, useState } from 'react'
 import { AxisControl } from './AxisControl'
-import type { GateTool } from './atoms'
+import { type GateTool, zoomAtom } from './atoms'
 import { GateLayer, type GateLayerProps } from './GateLayer'
 import {
   chainGates,
@@ -20,6 +21,7 @@ import {
   gatesOnPlot,
   popKey,
   resolveView,
+  zoomKey,
 } from './lib'
 import { PlotSurface } from './PlotSurface'
 import { HIST_AXIS, type PlotKindLite, useAxis, usePlotData } from './usePlotData'
@@ -80,17 +82,18 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   const isHist = view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, s.sample, pop).y ?? view.x
   const paramRange = (name: string) => s.sample.params.find((p) => p.name === name)?.range ?? 262144
+  const zoomed = useAtomValue(zoomAtom)[zoomKey(s.group.id, pop, view.x, isHist ? null : yDim)]
   const xAxis = useAxis(
     s.engine,
     view.x,
     paramRange(view.x.param),
-    view.xRange ?? fittedRange(s.sample, view.x),
+    (zoomed ? zoomed.xRange : view.xRange) ?? fittedRange(s.sample, view.x),
   )
   const yReal = useAxis(
     s.engine,
     isHist ? null : yDim,
     paramRange(yDim.param),
-    view.yRange ?? fittedRange(s.sample, yDim),
+    (zoomed ? zoomed.yRange : view.yRange) ?? fittedRange(s.sample, yDim),
   )
   const yAxis = isHist ? HIST_AXIS : yReal
   const [box, setBox] = useState({ w: 360, h: 280 })

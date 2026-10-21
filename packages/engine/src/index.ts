@@ -9,6 +9,7 @@ export type {
   AnalysisKind,
   AnalysisRequest,
   AnalysisResult,
+  AnalysisRunOptions,
   AutoCompRequest,
   BeadNormResult,
   DebarcodeRequest,

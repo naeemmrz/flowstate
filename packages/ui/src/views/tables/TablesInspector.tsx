@@ -1,15 +1,51 @@
-import { DEFAULT_GROUP_ID, useWorkspace } from '@flowstate/state'
+import { DEFAULT_GROUP_ID, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom } from 'jotai'
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import '../../project/ui.css'
-import { columnLabel } from './compute'
+import { columnIdentity, columnPath, isMissingColumn, paramLabelsOf } from './compute'
 import { selectedTableAtom } from './state'
+import './tables.css'
+
+/** Table name field: never commits an empty name (the last non-empty name is kept). */
+function NameField({ id, name }: { id: string; name: string }) {
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const [draft, setDraft] = useState(name)
+  useEffect(() => setDraft(name), [name])
+  return (
+    <input
+      className="fsx-input"
+      style={{ width: '100%', boxSizing: 'border-box' }}
+      aria-label="Table name"
+      value={draft}
+      aria-invalid={draft.trim() === ''}
+      title={draft.trim() === '' ? 'A table needs a name' : undefined}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        const t = useWorkspace.getState().doc.tables[id]
+        if (t && e.target.value.trim())
+          dispatch({ type: 'updateTable', table: { ...t, name: e.target.value } }, `tname:${id}`)
+      }}
+      onBlur={() => setDraft(name)}
+    />
+  )
+}
 
 export function TablesInspector() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const [selected, setSelected] = useAtom(selectedTableAtom)
   const table = selected ? doc.tables[selected] : undefined
+  const groupId = table?.groupId
+  const pl = useMemo(
+    () =>
+      paramLabelsOf(
+        doc.sampleOrder.flatMap((id) =>
+          doc.samples[id]?.groupId === groupId ? [doc.samples[id] as SampleDoc] : [],
+        ),
+      ),
+    [doc.sampleOrder, doc.samples, groupId],
+  )
   if (!table) return <p className="fsx-faint">Select a table to edit its columns.</p>
   const gates = doc.groups[table.groupId]?.gates ?? {}
   const update = (t: typeof table) => dispatch({ type: 'updateTable', table: t })
@@ -25,18 +61,7 @@ export function TablesInspector() {
       <h3 className="fsx-h" style={{ marginTop: 0 }}>
         Table
       </h3>
-      <input
-        className="fsx-input"
-        style={{ width: '100%', boxSizing: 'border-box' }}
-        aria-label="Table name"
-        value={table.name}
-        onChange={(e) =>
-          dispatch(
-            { type: 'updateTable', table: { ...table, name: e.target.value } },
-            `tname:${table.id}`,
-          )
-        }
-      />
+      <NameField key={table.id} id={table.id} name={table.name} />
       <label
         className="fsx-muted"
         htmlFor="tbl-group"
@@ -69,53 +94,66 @@ export function TablesInspector() {
       </p>
       <h3 className="fsx-h">Columns</h3>
       {table.columns.length === 0 && <p className="fsx-faint">No columns yet.</p>}
-      {table.columns.map((c, i) => (
-        <div key={c.id} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 4 }}>
-          <input
-            className="fsx-input"
-            style={{ flex: 1 }}
-            aria-label={`Label of column ${i + 1}`}
-            placeholder={columnLabel({ ...c, label: '' }, gates)}
-            value={c.label}
-            onChange={(e) =>
-              update({
-                ...table,
-                columns: table.columns.map((x) =>
-                  x.id === c.id ? { ...x, label: e.target.value } : x,
-                ),
-              })
-            }
-          />
-          <button
-            type="button"
-            className="fsx-btn fsx-btn-ghost"
-            aria-label="Move up"
-            disabled={i === 0}
-            onClick={() => move(i, -1)}
-          >
-            <ArrowUp size={12} />
-          </button>
-          <button
-            type="button"
-            className="fsx-btn fsx-btn-ghost"
-            aria-label="Move down"
-            disabled={i === table.columns.length - 1}
-            onClick={() => move(i, 1)}
-          >
-            <ArrowDown size={12} />
-          </button>
-          <button
-            type="button"
-            className="fsx-btn fsx-btn-ghost"
-            aria-label="Remove column"
-            onClick={() =>
-              update({ ...table, columns: table.columns.filter((x) => x.id !== c.id) })
-            }
-          >
-            <Trash2 size={12} />
-          </button>
-        </div>
-      ))}
+      <ol className="fsx-tcols" aria-label="Table columns">
+        {table.columns.map((c, i) => {
+          const missing = isMissingColumn(c, gates)
+          const identity = columnIdentity(c, gates, pl)
+          const path = missing
+            ? `The population ${c.missing ?? ''} was deleted; this column stays empty until it is restored (undo) or removed.`
+            : columnPath(c, gates, pl)
+          return (
+            <li key={c.id} className="fsx-tcol" data-missing={missing || undefined} title={path}>
+              <div className="fsx-tcol-row">
+                <input
+                  className="fsx-input"
+                  aria-label={`Label of column ${i + 1}`}
+                  placeholder={identity}
+                  value={c.label}
+                  onChange={(e) =>
+                    update({
+                      ...table,
+                      columns: table.columns.map((x) =>
+                        x.id === c.id ? { ...x, label: e.target.value } : x,
+                      ),
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  className="fsx-btn fsx-btn-ghost"
+                  aria-label="Move up"
+                  disabled={i === 0}
+                  onClick={() => move(i, -1)}
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="fsx-btn fsx-btn-ghost"
+                  aria-label="Move down"
+                  disabled={i === table.columns.length - 1}
+                  onClick={() => move(i, 1)}
+                >
+                  <ArrowDown size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="fsx-btn fsx-btn-ghost"
+                  aria-label="Remove column"
+                  onClick={() =>
+                    update({ ...table, columns: table.columns.filter((x) => x.id !== c.id) })
+                  }
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+              <div className="fsx-tcol-sub" data-testid="table-column-identity">
+                {missing ? `Missing population (${c.missing ?? 'deleted'})` : identity}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
       <button
         type="button"
         className="fsx-btn fsx-btn-danger"

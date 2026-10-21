@@ -779,3 +779,152 @@
   padding: 0;
   min-width: 0;
 }
+
+/* colour legend in data units */
+.fs-an-colourscale {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11px;
+}
+.fs-an-colourscale-name {
+  white-space: nowrap;
+  color: var(--fs-fg-muted);
+}
+.fs-an-colourscale-bar {
+  position: relative;
+  display: inline-block;
+  width: 180px;
+  height: 24px;
+  margin: 0 12px;
+}
+.fs-an-colourscale-bar .fs-an-gradbar {
+  display: block;
+  width: 100%;
+}
+.fs-an-colourscale-tick {
+  position: absolute;
+  top: 10px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 10px;
+}
+.fs-an-colourscale-tick::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 1px;
+  height: 3px;
+  background: currentColor;
+}
+
+/* sample names and abundance table */
+.fs-an-stacklabel {
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+.fs-an-abund-wrap {
+  margin-top: 10px;
+}
+.fs-an-abund td,
+.fs-an-abund th {
+  white-space: nowrap;
+}
+.fs-an-abund td .fs-an-muted {
+  font-size: 10px;
+}
+.fs-an-abund th.fs-an-abund-name {
+  text-align: left;
+  font-weight: normal;
+  max-width: 22ch;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.fs-an-abund .fs-an-dot {
+  margin-right: 4px;
+}
+.fs-an-embed-note {
+  margin: 4px 0 0;
+}
+.fs-an-plainlist li {
+  overflow-wrap: anywhere;
+}
+
+/* ---- run progress, inline field errors, sample names (form) */
+.fs-an-runprog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fs-an-runprog-compact {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.fs-an-meter {
+  flex: 1 1 120px;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fs-bg-sunken);
+  overflow: hidden;
+}
+.fs-an-runprog-compact .fs-an-meter {
+  flex: 0 0 60px;
+  min-width: 60px;
+}
+.fs-an-meterfill {
+  display: block;
+  height: 100%;
+  background: var(--fs-accent);
+  transition: width 0.3s ease;
+}
+.fs-an-fielderr {
+  color: var(--fs-danger);
+}
+.fs-an-field input[aria-invalid="true"] {
+  border-color: var(--fs-danger);
+}
+/* sample rows wrap: the full (middle-shortened) name on one line, the population picker below */
+.fs-an-fieldset .fs-an-samplerow {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding: 2px 0;
+}
+.fs-an-fieldset .fs-an-samplerow .fs-an-check {
+  flex: 1 1 100%;
+}
+.fs-an-fieldset .fs-an-samplerow .fs-an-select {
+  flex: 1 1 auto;
+  margin-left: 22px;
+  min-width: 0;
+}
+.fs-an-samplename {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fs-an-meterfill {
+    transition: none;
+  }
+}
+
+/* parameter rows: the full "detector · marker" label, the transform picker wraps below when needed */
+.fs-an-fieldset .fs-an-paramrow {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.fs-an-fieldset .fs-an-paramrow .fs-an-check {
+  flex: 1 1 auto;
+}
+.fs-an-paramname {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fs-an-fieldset .fs-an-paramrow .fs-an-select {
+  margin-left: auto;
+}

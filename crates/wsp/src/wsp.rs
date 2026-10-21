@@ -815,6 +815,7 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                             shape: Shape::Boolean {
                                 op: BoolOp::Not,
                                 operands: vec![inner],
+                                negate: Vec::new(),
                             },
                         },
                         f.pop.count,
@@ -847,27 +848,19 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
                     skipped[i] = true;
                     continue;
                 }
+                // NOT of several populations is "none of them": fold into one expression.
                 let shape = if *op == BoolOp::Not && operands.len() > 1 {
-                    let helper = format!("{}.or", f.id);
-                    push(
-                        Gate {
-                            id: helper.clone(),
-                            name: format!("{} (union)", f.pop.name),
-                            parent: parent_id.clone(),
-                            dims: Vec::new(),
-                            shape: Shape::Boolean {
-                                op: BoolOp::Or,
-                                operands,
-                            },
-                        },
-                        None,
-                    );
                     Shape::Boolean {
-                        op: BoolOp::Not,
-                        operands: vec![helper],
+                        op: BoolOp::And,
+                        negate: vec![true; operands.len()],
+                        operands,
                     }
                 } else {
-                    Shape::Boolean { op: *op, operands }
+                    Shape::Boolean {
+                        op: *op,
+                        operands,
+                        negate: Vec::new(),
+                    }
                 };
                 push(
                     Gate {

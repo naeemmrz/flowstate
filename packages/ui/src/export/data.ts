@@ -32,6 +32,36 @@ function memo<T>(key: string, make: () => Promise<T>): Promise<T> {
 
 export function clearRenderCache(): void {
   cache.clear()
+  frags.clear()
+  fragBytes = 0
+}
+
+// Screen-resolution item fragments by render key, so a duplicated page, a page seen before or an
+// item that only moved draws at once. Bounded by size (fragments carry PNG data URLs).
+const FRAG_BUDGET = 48 * 1024 * 1024
+const frags = new Map<string, string>()
+let fragBytes = 0
+
+export function cachedFragment(key: string): string | undefined {
+  const hit = frags.get(key)
+  if (hit !== undefined) {
+    frags.delete(key)
+    frags.set(key, hit)
+  }
+  return hit
+}
+
+export function rememberFragment(key: string, svg: string): void {
+  const old = frags.get(key)
+  if (old !== undefined) fragBytes -= key.length + old.length
+  frags.delete(key)
+  frags.set(key, svg)
+  fragBytes += key.length + svg.length
+  for (const [k, v] of frags) {
+    if (fragBytes <= FRAG_BUDGET) break
+    frags.delete(k)
+    fragBytes -= k.length + v.length
+  }
 }
 
 export interface SampleCtx {
@@ -181,4 +211,22 @@ export function loadStats(
         })
       ).results,
   )
+}
+
+/** Scale values a transform clamps to below / above (null where it does not clamp). */
+export function loadClamp(env: RenderEnv, dim: Dim): Promise<[number | null, number | null]> {
+  return memo(`clamp|${JSON.stringify(dim.transform)}`, async () => {
+    try {
+      const [a, b, c, d] = await env.engine.convert(
+        dim.transform,
+        [-1e12, -1e15, 1e12, 1e15],
+        false,
+      )
+      const same = (u: number | undefined, v: number | undefined) =>
+        u !== undefined && v !== undefined && Number.isFinite(u) && u === v ? u : null
+      return [same(a, b), same(c, d)] as [number | null, number | null]
+    } catch {
+      return [null, null] as [number | null, number | null]
+    }
+  })
 }

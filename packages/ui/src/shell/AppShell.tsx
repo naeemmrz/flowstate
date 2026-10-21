@@ -144,6 +144,31 @@ export function AppShell() {
         when: () => ws.canRedo(),
       },
       {
+        id: 'edit.redo.y',
+        title: 'Redo',
+        group: 'Workspace',
+        shortcut: 'mod+y',
+        run: () => ws.redo(),
+        when: () => ws.canRedo(),
+      },
+      // At either end of the history say so instead of doing nothing.
+      {
+        id: 'edit.undo.none',
+        title: 'Nothing to undo',
+        group: 'Workspace',
+        shortcut: 'mod+z',
+        run: () => toast('Nothing to undo'),
+        when: () => !ws.canUndo(),
+      },
+      ...['mod+shift+z', 'mod+y'].map((shortcut, i) => ({
+        id: `edit.redo.none${i}`,
+        title: 'Nothing to redo',
+        group: 'Workspace' as const,
+        shortcut,
+        run: () => toast('Nothing to redo'),
+        when: () => !ws.canRedo(),
+      })),
+      {
         id: 'debug.hello',
         title: 'Say hello from the Rust engine',
         group: 'Debug',

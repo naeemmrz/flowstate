@@ -100,6 +100,39 @@ export function specIsValid(spec: TransformSpec): boolean {
   return Object.values(spec).every((v) => typeof v === 'string' || Number.isFinite(v))
 }
 
+const BIG = 1e8
+
+/** Why a transform's settings cannot be used, or null when they are fine. */
+export function specError(spec: TransformSpec): string | null {
+  if (!specIsValid(spec)) return 'Enter a number'
+  switch (spec.type) {
+    case 'linear':
+      return null
+    case 'log':
+      if (!(spec.decades > 0 && spec.decades <= 10)) return 'Decades must be between 0 and 10'
+      if (!(spec.top > 0 && spec.top <= BIG)) return 'Top must be positive and at most 1e8'
+      return null
+    case 'logicle':
+      if (!(spec.t > 0 && spec.t <= BIG)) return 'T must be positive and at most 1e8'
+      if (!(spec.m > 0 && spec.m <= 10)) return 'M must be between 0 and 10 decades'
+      if (!(spec.w >= 0 && spec.w <= spec.m / 2)) return 'W must be between 0 and M/2'
+      if (!(spec.a >= -spec.w && spec.a + 2 * spec.w <= spec.m))
+        return 'A must be between −W and M − 2W'
+      return null
+    case 'biex':
+      if (!(spec.max_range > 0 && spec.max_range <= BIG))
+        return 'Max must be positive and at most 1e8'
+      if (!(spec.positive > 0 && spec.positive <= 10)) return 'Pos must be between 0 and 10 decades'
+      if (!(spec.negative >= 0 && spec.negative <= spec.positive))
+        return 'Neg must be between 0 and Pos'
+      if (!(spec.width < 0 && spec.width >= -1000)) return 'Width must be negative (e.g. −10)'
+      return null
+    case 'asinh':
+      if (!(spec.cofactor > 0 && spec.cofactor <= 1e6)) return 'Cofactor must be positive'
+      return null
+  }
+}
+
 export function setField(spec: TransformSpec, key: string, value: number): TransformSpec {
   return { ...spec, [key]: value } as TransformSpec
 }

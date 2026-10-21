@@ -28,3 +28,17 @@ describe('transform presets', () => {
     expect(specIsValid(defaultSpecFor('logicle', 1000))).toBe(true)
   })
 })
+
+import { specError } from './transforms'
+
+describe('transform field validation', () => {
+  it('accepts defaults and rejects out-of-range fields with a reason', () => {
+    for (const t of ['linear', 'log', 'logicle', 'biex', 'asinh'] as const)
+      expect(specError(defaultSpecFor(t, 262144))).toBeNull()
+    expect(specError(setField(defaultSpecFor('log', 262144), 'decades', -1))).toMatch(/Decades/)
+    expect(specError(setField(defaultSpecFor('log', 262144), 'top', 1e9))).toMatch(/Top/)
+    expect(specError(setField(defaultSpecFor('logicle', 262144), 'w', 3))).toMatch(/W/)
+    expect(specError(setField(defaultSpecFor('biex', 262144), 'width', 5))).toMatch(/Width/)
+    expect(specError(setField(defaultSpecFor('asinh', 1), 'cofactor', 0))).toMatch(/Cofactor/)
+  })
+})

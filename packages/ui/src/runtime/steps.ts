@@ -18,29 +18,45 @@ import {
 } from '@flowstate/state'
 import { useEffect } from 'react'
 import { create } from 'zustand'
+import { hashInputs, loadRun, saveRun } from './resultCache'
 import { registerEngineReset, useRuntime } from './runtime'
 
 export type StepStatus = 'pending' | 'running' | 'ready' | 'error'
 
 /** Result payloads by step kind, recomputed on replay (also persisted in `StepDoc.summary` for quick display). */
 export type StepResult =
-  | { kind: 'analysis'; value: AnalysisResult }
+  | { kind: 'analysis'; value: AnalysisResult; cached?: boolean }
   | { kind: 'qc'; value: { name: string; report: QcReport }[] }
   | { kind: 'bead'; value: { sampleId: string; result: BeadNormResult }[] }
   | { kind: 'debarcode'; value: { sampleId: string; result: DebarcodeResult }[] }
   | { kind: 'gauss'; value: { sampleId: string; n_keep: number }[] }
 
+export interface StepProgress {
+  /** 0..1 */
+  fraction: number
+  startedAt: number
+}
 interface StepsState {
   status: Record<string, StepStatus>
   results: Record<string, StepResult>
   errors: Record<string, string>
+  /** Live progress of running analysis steps. */
+  progress: Record<string, StepProgress>
 }
-export const useSteps = create<StepsState>(() => ({ status: {}, results: {}, errors: {} }))
+export const useSteps = create<StepsState>(() => ({
+  status: {},
+  results: {},
+  errors: {},
+  progress: {},
+}))
 const setSteps = useSteps.setState
 
 /** Steps currently materialised in the engine, so undo/redo and reloads can reconcile. */
 const materialised = new Map<string, { sampleIds: string[]; columns: string[]; kind: StepKind }>()
 let queue: Promise<void> = Promise.resolve()
+/** Abort handles of running analysis steps. */
+const controllers = new Map<string, AbortController>()
+const versions = new WeakMap<Engine, Promise<string>>()
 
 export interface AnalysisSpec {
   kind: AnalysisKind
@@ -76,7 +92,10 @@ function analysisRequest(spec: AnalysisSpec): Record<string, unknown> {
   }
 }
 
-async function refreshParams(engine: Engine, sampleIds: string[]): Promise<void> {
+/** History key so a step's own bookkeeping (parameter lists) undoes together with the step. */
+const stepKey = (id: string, op: 'add' | 'remove' = 'add') => `step:${op}:${id}`
+
+async function refreshParams(engine: Engine, sampleIds: string[], key?: string): Promise<void> {
   const ws = useWorkspace.getState()
   for (const id of sampleIds) {
     const eid = useRuntime.getState().engineIds[id]
@@ -84,7 +103,7 @@ async function refreshParams(engine: Engine, sampleIds: string[]): Promise<void>
     const params: ParamInfo[] = await engine.listParams(eid)
     const cur = ws.doc.samples[id]?.params ?? []
     if (JSON.stringify(cur.map((p) => p.name)) !== JSON.stringify(params.map((p) => p.name))) {
-      useWorkspace.getState().dispatch({ type: 'setSampleParams', sampleId: id, params })
+      useWorkspace.getState().dispatch({ type: 'setSampleParams', sampleId: id, params }, key)
     }
   }
 }
@@ -95,20 +114,86 @@ interface Req {
   [k: string]: unknown
 }
 
-/** Execute one step in the engine, mapping document sample ids to engine ids. */
-async function exec(engine: Engine, step: StepDoc): Promise<StepResult> {
+/**
+ * Everything an analysis result depends on: its request (gates snapshotted), the samples' data and
+ * compensation, earlier steps on the same samples (they can rewrite channels) and the engine version.
+ */
+async function analysisInputHash(engine: Engine, step: StepDoc): Promise<string> {
+  const doc = useWorkspace.getState().doc
+  let version = versions.get(engine)
+  if (!version) {
+    version = engine.engineVersion().catch(() => '?')
+    versions.set(engine, version)
+  }
+  const samples = step.sampleIds.map((id) => {
+    const s = doc.samples[id]
+    return {
+      fcsKey: s?.fcsKey,
+      nEvents: s?.nEvents,
+      comp: s?.compensationId ? (doc.compensations[s.compensationId] ?? null) : null,
+    }
+  })
+  const before = doc.stepOrder.slice(0, Math.max(0, doc.stepOrder.indexOf(step.id)))
+  const prior = before
+    .map((id) => doc.steps[id])
+    .filter((p) => p?.sampleIds.some((x) => step.sampleIds.includes(x)))
+    .map((p) => ({ kind: p?.kind, name: p?.name, request: p?.request }))
+  return hashInputs({ v: 1, engine: await version, request: step.request, samples, prior })
+}
+
+async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> {
   const req = step.request as Req
-  switch (step.kind) {
-    case 'analysis': {
-      const r = await engine.runAnalysis({
+  const hash = await analysisInputHash(engine, step).catch(() => null)
+  const hit = hash ? await loadRun(step.id, hash) : null
+  if (hit) {
+    const doc = useWorkspace.getState().doc
+    const fits = hit.samples.every((s) => doc.samples[s.sampleId]?.nEvents === s.nEvents)
+    if (fits) {
+      for (const s of hit.samples)
+        await engine.setColumns(engineIdOf(s.sampleId), hit.names, s.columns)
+      return { kind: 'analysis', value: hit.result, cached: true }
+    }
+  }
+  const ctrl = new AbortController()
+  controllers.set(step.id, ctrl)
+  const startedAt = Date.now()
+  const setProgress = (fraction: number) =>
+    setSteps((s) => ({ progress: { ...s.progress, [step.id]: { fraction, startedAt } } }))
+  setProgress(0)
+  try {
+    const r = await engine.runAnalysis(
+      {
         ...(req as Record<string, unknown>),
         inputs: (req.inputs ?? []).map((i) => ({
           ...i,
           sample: engineIdOf(i.sample),
         })),
-      } as never)
-      return { kind: 'analysis', value: r }
+      } as never,
+      { signal: ctrl.signal, onProgress: setProgress },
+    )
+    if (hash) {
+      const names = [...new Set(r.columns.map((c) => c.name))]
+      const samples = []
+      for (const id of step.sampleIds)
+        samples.push({ sampleId: id, columns: await engine.getColumns(engineIdOf(id), names) })
+      void saveRun(step.id, hash, r, names, samples)
     }
+    return { kind: 'analysis', value: r }
+  } finally {
+    controllers.delete(step.id)
+    setSteps((s) => {
+      const { [step.id]: _, ...progress } = s.progress
+      return { progress }
+    })
+  }
+}
+
+/** Execute one step in the engine, mapping document sample ids to engine ids. */
+async function exec(engine: Engine, step: StepDoc): Promise<StepResult> {
+  const req = step.request as Req
+  switch (step.kind) {
+    case 'analysis':
+      return execAnalysis(engine, step)
     case 'qc': {
       const out = []
       for (const id of step.sampleIds) {
@@ -184,16 +269,22 @@ async function materialise(step: StepDoc): Promise<void> {
     const result = await exec(engine, step)
     const columns = columnsOf(step.kind, step, result)
     materialised.set(step.id, { sampleIds: step.sampleIds, columns, kind: step.kind })
-    await refreshParams(engine, step.sampleIds)
+    await refreshParams(engine, step.sampleIds, stepKey(step.id))
     setSteps((s) => ({
       status: { ...s.status, [step.id]: 'ready' },
       results: { ...s.results, [step.id]: result },
     }))
   } catch (e) {
-    setSteps((s) => ({
-      status: { ...s.status, [step.id]: 'error' },
-      errors: { ...s.errors, [step.id]: e instanceof Error ? e.message : String(e) },
-    }))
+    const message = e instanceof Error ? e.message : String(e)
+    // a cancelled step has left the document; forget its status so an undo can run it again
+    const gone = !useWorkspace.getState().doc.steps[step.id]
+    setSteps((s) => {
+      const { [step.id]: _, ...rest } = s.status
+      return {
+        status: gone ? rest : { ...s.status, [step.id]: 'error' },
+        errors: { ...s.errors, [step.id]: message },
+      }
+    })
   }
 }
 
@@ -209,7 +300,7 @@ async function dematerialise(stepId: string): Promise<void> {
     const keep = m.columns
     await engine.dropColumns(eid, keep)
   }
-  await refreshParams(engine, m.sampleIds)
+  await refreshParams(engine, m.sampleIds, stepKey(stepId, 'remove'))
   setSteps((s) => {
     const { [stepId]: _a, ...status } = s.status
     const { [stepId]: _b, ...results } = s.results
@@ -223,6 +314,7 @@ export async function runStep(
   name: string,
   sampleIds: string[],
   request: Record<string, unknown>,
+  onStep?: (id: string) => void,
 ): Promise<string> {
   const step: StepDoc = {
     id: newId(),
@@ -234,31 +326,44 @@ export async function runStep(
     summary: null,
     createdAt: Date.now(),
   }
-  useWorkspace.getState().dispatch({ type: 'addStep', step })
+  useWorkspace.getState().dispatch({ type: 'addStep', step }, stepKey(step.id))
+  onStep?.(step.id)
   await stepsIdle()
   const err = useSteps.getState().errors[step.id]
+  if (!useWorkspace.getState().doc.steps[step.id]) throw new Error(err ?? 'Run cancelled.')
   if (useSteps.getState().status[step.id] === 'error') throw new Error(err ?? 'Step failed')
   const result = useSteps.getState().results[step.id]
   if (result) {
-    useWorkspace.getState().dispatch({
-      type: 'updateStep',
-      id: step.id,
-      columns: materialised.get(step.id)?.columns ?? [],
-    })
+    useWorkspace.getState().dispatch(
+      {
+        type: 'updateStep',
+        id: step.id,
+        columns: materialised.get(step.id)?.columns ?? [],
+      },
+      stepKey(step.id),
+    )
   }
   return step.id
 }
 
-export const runAnalysis = (spec: AnalysisSpec) =>
+/** Record and run an analysis; `onStep` receives the step id at once (for progress and cancel). */
+export const runAnalysis = (spec: AnalysisSpec, onStep?: (id: string) => void) =>
   runStep(
     'analysis',
     spec.name,
     [...new Set(spec.inputs.map((i) => i.sampleId))],
     analysisRequest(spec),
+    onStep,
   )
 
 export function removeStep(stepId: string): void {
-  useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId })
+  controllers.get(stepId)?.abort()
+  useWorkspace.getState().dispatch({ type: 'removeStep', id: stepId }, stepKey(stepId, 'remove'))
+}
+
+/** Stop a running or queued analysis: the fit worker is stopped and the run leaves the document. */
+export function cancelStep(stepId: string): void {
+  removeStep(stepId)
 }
 
 export function stepsIdle(): Promise<void> {
@@ -314,7 +419,8 @@ export function useStepSync(): void {
 /** Engine was replaced (e.g. restarted): forget what was materialised. */
 export function resetSteps(): void {
   materialised.clear()
-  setSteps({ status: {}, results: {}, errors: {} })
+  for (const c of controllers.values()) c.abort()
+  setSteps({ status: {}, results: {}, errors: {}, progress: {} })
 }
 
 registerEngineReset(resetSteps)

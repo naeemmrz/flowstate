@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { saveProject } from '../project/commands'
 import { savePromptAtom } from '../project/dialogs'
 import { projectName, useDirty, useProjectFile } from '../project/fileState'
+import { cancelImport, useRuntime } from '../runtime'
 import { toastAtom } from './atoms'
 import { useEngine } from './EngineProvider'
 
@@ -16,6 +17,8 @@ export function StatusBar() {
   const dirty = useDirty()
   const file = useProjectFile((s) => s.file)
   const [savePrompt, setSavePrompt] = useAtom(savePromptAtom)
+  const progress = useRuntime((s) => s.importProgress)
+  const cancelling = useRuntime((s) => s.importCancel)
   useEffect(() => {
     if (!engine) return
     let live = true
@@ -40,6 +43,19 @@ export function StatusBar() {
         {dirty && <span className="fs-dot fs-dot-dirty" role="img" aria-label="Unsaved changes" />}
         {projectName(file, doc)}
       </span>
+      {progress && (
+        <span className="fs-status-prompt" data-testid="import-status">
+          <span className="fs-dot fs-dot-busy" />
+          {cancelling
+            ? `Stopping after ${progress.name}…`
+            : `Importing ${progress.index} of ${progress.total}: ${progress.name}`}
+          {!cancelling && progress.index < progress.total && (
+            <button type="button" className="fs-status-btn" onClick={cancelImport}>
+              Cancel
+            </button>
+          )}
+        </span>
+      )}
       {savePrompt && (
         <span className="fs-status-prompt" data-testid="save-prompt">
           Keep this project in a file:

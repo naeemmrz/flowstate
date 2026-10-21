@@ -9,12 +9,19 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
   axisValues,
+  booleanParent,
   chainGates,
+  checkName,
+  cleanName,
+  copyGates,
   defaultView,
   fittedRange,
   fmtPct,
   gatesOnPlot,
   nextGateName,
+  pasteInto,
+  resolveView,
+  sig4,
   treeRows,
   withAxisValues,
 } from './lib'
@@ -170,5 +177,83 @@ describe('fittedRange lower bound', () => {
     expect(fittedRange(sample, { param: 'FSC-A', transform: { type: 'linear' } } as never)).toEqual(
       [-300, 200_000],
     )
+  })
+})
+
+describe('drilling in', () => {
+  it('a population opens on its children’s axes, else its parent’s', () => {
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample })
+    const G = DEFAULT_GROUP_ID
+    const cd = [
+      { param: 'CD3', transform: lin },
+      { param: 'CD4', transform: lin },
+    ]
+    reduce(doc, {
+      type: 'addGates',
+      groupId: G,
+      gates: [
+        g('cells', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+        g('t', 'cells', { kind: 'rect', x: [0, 1], y: [0, 1] }, cd),
+        g('leaf', 't', { kind: 'rect', x: [0, 1], y: [0, 1] }, cd),
+      ],
+    })
+    const grp = doc.groups[G]
+    if (!grp) throw new Error('no group')
+    // cells has a child gated on CD3 x CD4
+    const v = resolveView(doc, sample, grp, 'cells')
+    expect([v.x.param, v.y?.param]).toEqual(['CD3', 'CD4'])
+    // leaf has no children: it keeps the axes of its parent (which come from leaf itself)
+    const l = resolveView(doc, sample, grp, 'leaf')
+    expect([l.x.param, l.y?.param]).toEqual(['CD3', 'CD4'])
+    // a remembered view wins
+    grp.views.leaf = { ...l, x: { param: 'FSC-A', transform: lin } }
+    expect(resolveView(doc, sample, grp, 'leaf').x.param).toBe('FSC-A')
+  })
+})
+
+describe('names', () => {
+  it('cleans, caps, rejects empty and flags duplicates', () => {
+    expect(cleanName('  a\tb\nc  ')).toBe('a b c')
+    expect(cleanName(' \t ')).toBeNull()
+    expect(cleanName('x'.repeat(120))?.length).toBe(64)
+    const gates = {
+      a: g('a', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      b: g('b', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+    }
+    expect(checkName(gates, 'a', '   ')).toEqual({
+      name: null,
+      message: 'A population needs a name; kept “a”',
+    })
+    expect(checkName(gates, 'a', 'b').message).toMatch(/already called “b”/)
+    expect(checkName(gates, 'a', 'T cells')).toEqual({ name: 'T cells', message: null })
+    expect(sig4(0.4600000029)).toBe('0.46')
+    expect(sig4(123456)).toBe('123500')
+    expect(sig4(-12.3456)).toBe('-12.35')
+  })
+})
+
+describe('copy / paste and boolean parents', () => {
+  it('pastes a subtree with fresh ids under the target', () => {
+    const gates = {
+      a: g('a', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      b: g('b', 'a', { kind: 'rect', x: [0, 1], y: [0, 1] }),
+      n: g('n', 'a', { kind: 'boolean', op: 'not', operands: ['b'] }),
+      c: g('c', null, { kind: 'rect', x: [0, 1], y: [0, 1] }),
+    }
+    copyGates(gates, 'a')
+    let k = 0
+    const out = pasteInto(gates, 'c', () => `new${k++}`)
+    if (!out) throw new Error('nothing pasted')
+    expect(out.map((x) => x.name)).toEqual(['a', 'b', 'n'])
+    expect(out[0]?.parent).toBe('c')
+    expect(out[1]?.parent).toBe(out[0]?.id)
+    const not = out[2]?.shape
+    expect(not?.kind === 'boolean' && not.operands).toEqual([out[1]?.id])
+    // Pasting next to the original renames the copy.
+    expect(pasteInto(gates, null, () => `z${k++}`)?.[0]?.name).toBe('a (2)')
+    expect(booleanParent(gates, 'not', ['b'])).toBe('a')
+    expect(booleanParent(gates, 'and', ['b', 'n'])).toBe('a')
+    expect(booleanParent(gates, 'or', ['b', 'c'])).toBeNull()
   })
 })

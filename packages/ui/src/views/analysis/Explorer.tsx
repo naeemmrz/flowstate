@@ -1,7 +1,7 @@
 import type { Dim } from '@flowstate/schemas'
 import { newId, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   selectedGateAtom,
   selectedPopAtom,
@@ -16,6 +16,7 @@ import { EmbeddingPlot } from './EmbeddingPlot'
 import { FlowSomTree } from './FlowSomTree'
 import { Heatmap } from './Heatmap'
 import { clusterGates, clusterSummary, kindMeta, populationOptions, stepKind } from './lib'
+import { paramLabelMap, runCoverage } from './results'
 import type { Run } from './useRuns'
 
 /** Results of one run: embedding with selection to gates, cluster heatmap, sizes, tree, per-sample frequencies. */
@@ -30,11 +31,22 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const setSelGate = useSetAtom(selectedGateAtom)
   const [parent, setParent] = useState<string | null>(null)
   const [madeIds, setMadeIds] = useState<string[]>([])
+  const [made, setMade] = useState<{ added: number; kept: number } | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the run changes
+  useEffect(() => {
+    setMadeIds([])
+    setMade(null)
+  }, [run.step.id])
 
   const kind = stepKind(run.step)
   const summary = clusterSummary(run.result ?? undefined)
   const clusterColumn = run.columns?.cluster ?? null
   const markers = (run.step.request as { params?: Dim[] }).params?.map((d) => d.param) ?? []
+  const labels = useMemo(
+    () => paramLabelMap(run.step.sampleIds.flatMap((id) => doc.samples[id] ?? [])),
+    [run.step.sampleIds, doc.samples],
+  )
+  const markerLabels = markers.map((m) => labels[m] ?? m)
 
   const derived = useMemo(() => {
     const s = new Set<string>()
@@ -62,22 +74,41 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
 
   const makeGates = (only?: number[]) => {
     if (!summary || !clusterColumn || !group) return
-    const gates = clusterGates({
+    const plan = clusterGates({
       column: clusterColumn,
       runName: run.step.name,
       n: summary.n,
       parent,
-      existingNames: Object.values(group.gates)
-        .filter((g) => g.parent === parent)
-        .map((g) => g.name),
+      existing: Object.values(group.gates),
       makeId: newId,
+      unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
       ...(only ? { only } : {}),
     })
-    dispatch({ type: 'addGates', groupId: group.id, gates })
-    setMadeIds(gates.map((g) => g.id))
+    // one undo step for the whole batch
+    const key = `cluster-gates-${newId()}`
+    if (plan.add.length) dispatch({ type: 'addGates', groupId: group.id, gates: plan.add }, key)
+    for (const g of plan.update) {
+      dispatch(
+        {
+          type: 'updateGate',
+          groupId: group.id,
+          gateId: g.id,
+          patch: { name: g.name, shape: g.shape, ...(g.color ? { color: g.color } : {}) },
+        },
+        key,
+      )
+    }
+    setMadeIds(plan.ids)
+    const nAdd = plan.add.length
+    const nOld = plan.ids.length - nAdd
+    const plural = (k: number) => (k === 1 ? '' : 's')
+    setMade({ added: nAdd, kept: nOld })
     setToast({
       id: Date.now(),
-      text: `${gates.length} cluster gate${gates.length === 1 ? '' : 's'} created. Find them in the Gating view.`,
+      text:
+        nAdd > 0
+          ? `${nAdd} cluster gate${plural(nAdd)} created${nOld ? `, ${nOld} already existed` : ''}. Find them in the Gating view.`
+          : `The ${nOld} cluster gate${plural(nOld)} already exist${nOld === 1 ? 's' : ''}; ${plan.update.length ? 'names updated' : 'nothing to change'}.`,
     })
   }
 
@@ -94,18 +125,34 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   }
 
   const meta = kindMeta(kind)
+  const cov = runCoverage(run.result)
+  const ev = run.result.explained_variance
+  const evTotal = ev?.reduce((a, b) => a + b, 0) ?? 0
   return (
     <section className="fs-an-explorer" aria-label={`Results of ${run.step.name}`}>
       <header className="fs-an-sechead">
         <h2>{run.step.name}</h2>
-        <span className="fs-an-muted">
-          {meta.title} · {run.result.n_used.toLocaleString()} events · {sampleIds.length} sample
-          {sampleIds.length === 1 ? '' : 's'}
+        <span className="fs-an-muted" data-testid="run-coverage">
+          {meta.title} ·{' '}
+          {cov.subsampled
+            ? `computed on ${cov.used.toLocaleString()} of ${cov.total.toLocaleString()} events`
+            : `${cov.used.toLocaleString()} events`}
+          {cov.subsampled && cov.propagated && ' (labels assigned to all events)'}
+          {cov.subsampled &&
+            !cov.propagated &&
+            meta.embedding &&
+            ' (other events have no embedding values)'}{' '}
+          · {sampleIds.length} sample{sampleIds.length === 1 ? '' : 's'}
         </span>
       </header>
 
       <div className="fs-an-grid">
-        <EmbeddingPlot run={run} derived={derived} clusterColumns={clusterColumns} />
+        <EmbeddingPlot
+          run={run}
+          derived={derived}
+          clusterColumns={clusterColumns}
+          labels={labels}
+        />
 
         <div className="fs-an-side">
           {clusterColumn && summary && (
@@ -147,11 +194,13 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
               </div>
               <p className="fs-hint">
                 One gate per cluster on the {run.step.name} parameter. They appear in the Gating
-                view and in tables.
+                view and in tables. Clicking again updates the same gates instead of adding copies.
               </p>
-              {madeIds.length > 0 && (
+              {madeIds.length > 0 && made && (
                 <p className="fs-an-ok" role="status">
-                  {madeIds.length} gate{madeIds.length === 1 ? '' : 's'} added.{' '}
+                  {made.added > 0
+                    ? `${made.added} gate${made.added === 1 ? '' : 's'} added${made.kept ? `, ${made.kept} already present` : ''}.`
+                    : `${made.kept} gate${made.kept === 1 ? '' : 's'} already present; updated.`}{' '}
                   <button type="button" className="fs-an-link" onClick={() => gating(madeIds[0])}>
                     Show in Gating
                   </button>
@@ -165,29 +214,30 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           {run.result.flowsom && (
             <FlowSomTree som={run.result.flowsom} selected={clusterSel} onSelect={setClusterSel} />
           )}
-          {run.result.explained_variance && (
+          {ev && (
             <section className="fs-an-section" aria-label="Explained variance">
               <header className="fs-an-sechead">
                 <h3>Explained variance</h3>
+                <span className="fs-an-muted fs-num" data-testid="pca-total">
+                  {`PC1–${ev.length} explain ${(100 * evTotal).toFixed(1)}% of variance`}
+                </span>
               </header>
               <ul className="fs-an-bars">
-                {run.result.explained_variance.map((v, i) => {
-                  const total = run.result?.explained_variance?.reduce((a, b) => a + b, 0) || 1
-                  return (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: components have a fixed order
-                    <li key={i} className="fs-an-barrow-static">
-                      <span className="fs-an-barlabel fs-num">PC{i + 1}</span>
-                      <span className="fs-an-bartrack">
-                        <span
-                          className="fs-an-barfill"
-                          style={{ width: `${(100 * v) / total}%` }}
-                        />
-                      </span>
-                      <span className="fs-an-barvalue fs-num">{`${((100 * v) / total).toFixed(1)}%`}</span>
-                    </li>
-                  )
-                })}
+                {ev.map((v, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: components have a fixed order
+                  <li key={i} className="fs-an-barrow-static">
+                    <span className="fs-an-barlabel fs-num">PC{i + 1}</span>
+                    <span className="fs-an-bartrack">
+                      <span
+                        className="fs-an-barfill"
+                        style={{ width: `${Math.min(100, 100 * v)}%` }}
+                      />
+                    </span>
+                    <span className="fs-an-barvalue fs-num">{`${(100 * v).toFixed(1)}%`}</span>
+                  </li>
+                ))}
               </ul>
+              <p className="fs-hint">Share of the total variance of all input parameters.</p>
             </section>
           )}
         </div>
@@ -195,7 +245,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
 
       {summary && (
         <Heatmap
-          markers={markers}
+          markers={markerLabels}
           summary={summary}
           selected={clusterSel}
           onSelect={setClusterSel}
@@ -204,6 +254,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
       {summary && clusterColumn && (
         <Compare
           column={clusterColumn}
+          runName={run.step.name}
+          unit={kind === 'flowsom' ? 'Metacluster' : 'Cluster'}
           n={summary.n}
           sampleIds={sampleIds}
           selected={clusterSel}

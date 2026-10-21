@@ -337,3 +337,75 @@ fn params_and_report_round_trip_through_json() {
     assert_eq!(rep.by_reason, r.report.by_reason);
     assert_eq!(rep.flagged_bins.len(), r.report.flagged_bins.len());
 }
+
+/// Two well-separated populations in near-equal shares (45/55): a per-bin median flips between the modes
+/// from bin to bin, which must not read as drift; a real shift of the whole channel still must.
+fn bimodal(shift_from: Option<usize>, seed: u64) -> (Vec<f32>, Vec<f32>) {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let (mut time, mut fl) = (Vec::with_capacity(N), Vec::with_capacity(N));
+    let mut t = 0.0f64;
+    for i in 0..N {
+        t += -(rng.random::<f64>().max(1e-12)).ln() * STEP;
+        time.push((t / STEP) as f32);
+        let mut v = if rng.random::<f64>() < 0.45 {
+            normal(&mut rng, 500.0, 60.0)
+        } else {
+            normal(&mut rng, 5_000.0, 300.0)
+        };
+        if shift_from.is_some_and(|s| i >= s) {
+            v *= 1.5;
+        }
+        fl.push(v as f32);
+    }
+    (time, fl)
+}
+
+fn bimodal_qc(time: &[f32], fl: &[f32]) -> QcResult {
+    let inp = QcInput {
+        n_events: time.len(),
+        time: Some(time),
+        time_step: STEP,
+        channels: vec![Channel {
+            name: "FL1",
+            data: fl,
+            range: Some(RANGE),
+            kind: ChannelKind::Fluor,
+        }],
+        fsc_a: None,
+        fsc_h: None,
+    };
+    let p = QcParams {
+        flow_rate: false,
+        margin: false,
+        doublet: false,
+        ..QcParams::default()
+    };
+    run_qc(&inp, &p, &mut |_| true).unwrap()
+}
+
+#[test]
+fn bimodal_channel_is_not_flagged_but_a_real_shift_is() {
+    for seed in [1, 2, 3, 4, 5] {
+        let (time, fl) = bimodal(None, seed);
+        let r = bimodal_qc(&time, &fl);
+        let frac = r.report.by_reason.signal as f64 / N as f64;
+        assert!(
+            frac < 0.01,
+            "seed {seed}: {frac:.4} of a stable bimodal channel flagged"
+        );
+
+        let (time, fl) = bimodal(Some(25_000), seed);
+        let r = bimodal_qc(&time, &fl);
+        let shifted: Vec<usize> = (25_000..N).collect();
+        assert!(
+            recall(&r.signal, &shifted) >= 0.9,
+            "seed {seed}: shift recall {}",
+            recall(&r.signal, &shifted)
+        );
+        let early = (0..24_000).filter(|&i| r.signal.get(i)).count();
+        assert!(
+            early < 500,
+            "seed {seed}: {early} false positives before the shift"
+        );
+    }
+}

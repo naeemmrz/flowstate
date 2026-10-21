@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   type ClusterSummaryView,
   categoricalColor,
@@ -10,8 +10,13 @@ import {
   rdbu,
 } from './lib'
 
-const CELL_W = 30
+const MIN_CELL_W = 22
+const MAX_CELL_W = 72
 const CELL_H = 20
+/** Approximate glyph width of the 11 px label font, for sizing the rotated column labels. */
+const CHAR_W = 6.4
+const SIN = Math.sin((50 * Math.PI) / 180)
+const COS = Math.cos((50 * Math.PI) / 180)
 const LABEL_W = 128
 const DENDRO = 56
 const TOP = 8
@@ -28,6 +33,17 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
   const [mode, setMode] = useState<HeatMode>('zscore')
   const [order, setOrder] = useState(true)
   const [dendro, setDendro] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [avail, setAvail] = useState(800)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const measure = () => setAvail(Math.max(200, el.clientWidth - 14))
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const rows = summary.n
   const cols = Math.min(summary.d, markers.length || summary.d)
   const hasMem = summary.mem.length === rows * summary.d && summary.mem.some((v) => v !== 0)
@@ -62,7 +78,11 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
   const topPad = dendro && colH ? DENDRO : 0
   const gridX = LABEL_W + leftPad
   const gridY = TOP + topPad
-  const bottom = 86
+  // Fill the available width; labels are rotated so they extend down-left of their column.
+  const CELL_W = Math.max(MIN_CELL_W, Math.min(MAX_CELL_W, Math.floor((avail - gridX - 8) / cols)))
+  const longest = Math.max(4, ...Array.from({ length: cols }, (_, j) => (markers[j] ?? '').length))
+  const bottom = Math.ceil(longest * CHAR_W * SIN) + 18
+  const overhangLeft = Math.max(0, longest * CHAR_W * COS - gridX - CELL_W / 2)
   const width = gridX + cols * CELL_W + 8
   const height = gridY + rows * CELL_H + bottom
 
@@ -111,10 +131,11 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
           </label>
         </div>
       </header>
-      <div className="fs-an-scroll">
+      <div className="fs-an-scroll" ref={scroller}>
         <svg
-          width={width}
+          width={width + overhangLeft}
           height={height}
+          viewBox={`${-overhangLeft} 0 ${width + overhangLeft} ${height}`}
           role="img"
           aria-label={`Heatmap of ${rows} clusters by ${cols} markers`}
           data-testid="heatmap"
@@ -216,7 +237,9 @@ export function Heatmap({ markers, summary, selected, onSelect }: HeatmapProps) 
             <text
               key={marker}
               className="fs-an-hlabel"
-              transform={`translate(${gridX + ci * CELL_W + CELL_W / 2} ${gridY + rows * CELL_H + 8}) rotate(50)`}
+              textAnchor="end"
+              data-testid="heatmap-col"
+              transform={`translate(${gridX + ci * CELL_W + CELL_W / 2 + 4} ${gridY + rows * CELL_H + 10}) rotate(-50)`}
             >
               {markers[marker] ?? `P${marker + 1}`}
             </text>

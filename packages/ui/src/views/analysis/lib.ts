@@ -47,10 +47,9 @@ export const KINDS: KindMeta[] = [
         label: 'Components',
         kind: 'number',
         default: 2,
-        min: 2,
-        max: 10,
+        min: 1,
         step: 1,
-        help: 'Number of principal components written as columns (PCA_1, PCA_2, ...).',
+        help: 'Number of principal components written as columns (PCA_1, PCA_2, ...); at most the number of parameters.',
       },
     ],
   },
@@ -68,16 +67,15 @@ export const KINDS: KindMeta[] = [
         kind: 'number',
         default: 30,
         min: 2,
-        max: 200,
         step: 1,
-        help: 'Effective neighbourhood size. 30 suits most data.',
+        help: 'Effective neighbourhood size. 30 suits most data; at most (events - 1) / 3.',
       },
       {
         key: 'iterations',
         label: 'Iterations',
         kind: 'number',
         default: 1000,
-        min: 100,
+        min: 250,
         max: 5000,
         step: 50,
         help: 'Gradient steps. Fewer is faster but may leave clusters unresolved.',
@@ -148,9 +146,8 @@ export const KINDS: KindMeta[] = [
         kind: 'number',
         default: 8,
         min: 2,
-        max: 100,
         step: 1,
-        help: 'Number of clusters to find.',
+        help: 'Number of clusters to find; at most a tenth of the events.',
       },
     ],
   },
@@ -199,9 +196,8 @@ export const KINDS: KindMeta[] = [
         kind: 'number',
         default: 10,
         min: 2,
-        max: 60,
         step: 1,
-        help: 'Final number of populations the nodes are merged into.',
+        help: 'Final number of populations the nodes are merged into; at most the grid nodes.',
       },
       {
         key: 'consensus',
@@ -225,8 +221,7 @@ export const KINDS: KindMeta[] = [
         label: 'Neighbours (k)',
         kind: 'number',
         default: 30,
-        min: 5,
-        max: 200,
+        min: 2,
         step: 1,
         help: 'Larger k gives fewer, larger clusters.',
       },
@@ -235,8 +230,6 @@ export const KINDS: KindMeta[] = [
         label: 'Resolution',
         kind: 'number',
         default: 1,
-        min: 0.1,
-        max: 5,
         step: 0.1,
         help: 'Louvain resolution: above 1 splits into more communities.',
       },
@@ -258,17 +251,90 @@ export function defaultOptions(kind: AnalysisKind): OptionValues {
   return out
 }
 
-/** Engine options: drop unset values and clamp numbers into the field's range. */
+/** Engine options: drop unset values. Nothing is clamped: `optionErrors` blocks bad values instead. */
 export function cleanOptions(kind: AnalysisKind, v: OptionValues): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const f of kindMeta(kind).fields) {
     const x = v[f.key]
     if (x === undefined || x === '' || (typeof x === 'number' && !Number.isFinite(x))) continue
-    if (f.kind === 'number' && typeof x === 'number') {
-      out[f.key] = Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, x))
-    } else out[f.key] = x
+    out[f.key] = x
   }
   return out
+}
+
+const fmtInt = (x: number) => Math.floor(x).toLocaleString('en-US')
+
+/**
+ * Inline problems per option field for `n` fitted events and `d` parameters (same limits as the
+ * engine, which rejects rather than clamps).
+ */
+export function optionErrors(
+  kind: AnalysisKind,
+  v: OptionValues,
+  n: number,
+  d: number,
+): Record<string, string> {
+  const e: Record<string, string> = {}
+  const fields = kindMeta(kind).fields
+  const num = (k: string): number | undefined => {
+    const x = v[k]
+    return typeof x === 'number' ? x : undefined
+  }
+  for (const f of fields) {
+    if (f.kind !== 'number') continue
+    const x = v[f.key]
+    if (x === undefined || x === '') {
+      if (f.default !== undefined) e[f.key] = `${f.label} is required.`
+      continue
+    }
+    if (typeof x !== 'number' || !Number.isFinite(x)) e[f.key] = 'Enter a number.'
+    else if (f.step === 1 && !Number.isInteger(x)) e[f.key] = 'Use a whole number.'
+    else if (f.min !== undefined && x < f.min) e[f.key] = `Must be at least ${f.min}.`
+    else if (f.max !== undefined && x > f.max) e[f.key] = `Must be at most ${f.max}.`
+  }
+  const check = (key: string, ok: (x: number) => boolean, msg: string) => {
+    const x = num(key)
+    if (x !== undefined && !e[key] && !ok(x)) e[key] = msg
+  }
+  const big = n > 0 // limits that depend on the event count need a known count
+  switch (kind) {
+    case 'pca':
+      check('components', (x) => x <= Math.max(1, d), `At most ${d} (the number of parameters).`)
+      break
+    case 'tsne': {
+      const hi = (n - 1) / 3
+      if (big) check('perplexity', (x) => x <= hi, `At most ${fmtInt(hi)} for ${fmtInt(n)} events.`)
+      break
+    }
+    case 'umap':
+      if (big) check('n_neighbors', (x) => x <= n - 1, `At most ${fmtInt(n - 1)}.`)
+      check('min_dist', (x) => x >= 0 && x <= 1, 'Must be between 0 and 1.')
+      break
+    case 'kmeans': {
+      const hi = Math.max(2, Math.floor(n / 10))
+      if (big) check('k', (x) => x <= hi, `At most ${fmtInt(hi)} (a tenth of the events).`)
+      break
+    }
+    case 'flowsom': {
+      const nodes = (num('xdim') ?? 10) * (num('ydim') ?? 10)
+      check('metaclusters', (x) => x <= nodes, `At most ${nodes} (the grid has ${nodes} nodes).`)
+      if (big && nodes > n) e.xdim ??= `The grid has more nodes (${nodes}) than events.`
+      break
+    }
+    case 'phenograph':
+      if (big) check('k', (x) => x <= n - 1, `At most ${fmtInt(n - 1)}.`)
+      check('resolution', (x) => x > 0, 'Must be greater than 0.')
+      break
+  }
+  return e
+}
+
+/** Middle ellipsis so names that differ at the end (donor1.fcs / donor2.fcs) stay distinguishable. */
+export function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max || max < 5) return text
+  const keep = max - 1
+  const tail = Math.ceil(keep / 2)
+  return `${text.slice(0, keep - tail)}…${text.slice(text.length - tail)}`
 }
 
 /** `UMAP 1`, `UMAP 2`, ... skipping names that are taken. */
@@ -283,33 +349,57 @@ export function uniqueName(base: string, existing: Iterable<string>): string {
 
 /* ------------------------------------------------------------------ timing hints */
 
-/** Rough wall-clock range in seconds for the single-threaded WASM engine (native is ~2-3x faster). */
-export function estimateSeconds(kind: AnalysisKind, n: number, d: number): [number, number] {
-  const k = n / 1000
+/**
+ * Wall-clock range in seconds for the browser (WASM) engine, from per-method power laws fitted to
+ * measured runs with ~15 parameters on a busy node: UMAP 20k 25 s, 50k 72 s, 300k 455 s; t-SNE 20k
+ * 102 s; FlowSOM 200k 8.4 s; k-means (k = 8) 200k 18 s; PhenoGraph 30k 4.7 s; PCA 100k 0.4 s.
+ * While a run is going, `remainingSeconds` from live progress is more reliable.
+ */
+export function estimateSeconds(
+  kind: AnalysisKind,
+  n: number,
+  d: number,
+  options: Record<string, unknown> = {},
+): [number, number] {
   const dd = Math.max(1, d) / 15
+  const opt = (k: string, def: number) => {
+    const v = options[k]
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : def
+  }
   let base: number
   switch (kind) {
     case 'pca':
-      base = 0.002 * k * dd
+      base = 0.4 * (n / 100_000) * dd
       break
     case 'tsne':
-      base = 0.12 * k * dd ** 0.5 * (1 + Math.log10(Math.max(1, k)) * 0.4)
+      base = 102 * (n / 20_000) ** 1.15 * dd ** 0.3 * (opt('iterations', 1000) / 1000)
       break
     case 'umap':
-      base = 0.06 * k * dd ** 0.5
+      base = 25 * (n / 20_000) ** 1.08 * dd ** 0.3 * (opt('n_neighbors', 15) / 15) ** 0.5
       break
     case 'kmeans':
-      base = 0.02 * k * dd
+      base = 18 * (n / 200_000) * dd * (opt('k', 8) / 8)
       break
     case 'flowsom':
-      base = 0.025 * k * dd
+      base =
+        8.4 *
+        (n / 200_000) *
+        dd *
+        (opt('rlen', 10) / 10) *
+        ((opt('xdim', 10) * opt('ydim', 10)) / 100) ** 0.7
       break
     case 'phenograph':
-      base = 0.3 * k * dd ** 0.5
+      base = 4.7 * (n / 30_000) ** 1.2 * dd ** 0.5 * (opt('k', 30) / 30) ** 0.7
       break
   }
-  const lo = Math.max(0.2, base * 0.5)
-  return [lo, Math.max(lo * 2, base * 2)]
+  const lo = Math.max(0.2, base * 0.7)
+  return [lo, Math.max(lo * 1.5, base * 1.5)]
+}
+
+/** Seconds left from live progress (fraction 0..1) and elapsed ms; null until there is signal. */
+export function remainingSeconds(fraction: number, elapsedMs: number): number | null {
+  if (!(fraction > 0.02) || elapsedMs < 1500) return null
+  return ((elapsedMs / 1000) * (1 - fraction)) / fraction
 }
 
 export function formatDuration(ms: number | undefined): string {
@@ -341,15 +431,27 @@ export interface FormState {
   options: OptionValues
 }
 
-export function validateForm(f: FormState): string[] {
+/**
+ * Problems that block Run. `ctx.n` (events to fit) enables the size-dependent option limits;
+ * `ctx.takenNames` are names of existing runs and parameters the run's columns would collide with.
+ */
+export function validateForm(
+  f: FormState,
+  ctx: { n?: number; takenNames?: Iterable<string> } = {},
+): string[] {
   const errors: string[] = []
   if (f.inputs.length === 0) errors.push('Choose at least one sample.')
   if (f.params.length === 0) errors.push('Choose at least one parameter.')
   if (f.kind !== 'pca' && f.params.length < 2) errors.push('Choose at least two parameters.')
   if (!f.name.trim()) errors.push('Give the run a name.')
+  else if (ctx.takenNames && new Set(ctx.takenNames).has(f.name.trim()))
+    errors.push(`The name "${f.name.trim()}" is already used; choose another.`)
   if (!f.allEvents && !(f.maxEvents >= 100))
     errors.push('Downsample to at least 100 events per sample.')
   if (!Number.isFinite(f.seed)) errors.push('Seed must be a number.')
+  const opt = optionErrors(f.kind, f.options, ctx.n ?? 0, f.params.length)
+  for (const field of kindMeta(f.kind).fields)
+    if (opt[field.key]) errors.push(`${field.label}: ${opt[field.key]}`)
   return errors
 }
 
@@ -729,29 +831,72 @@ export interface ClusterGateOptions {
   runName: string
   n: number
   parent: string | null
-  existingNames: Iterable<string>
+  /** Gates already in the group: a gate of this run's column for the same cluster under `parent` is reused. */
+  existing: GateDoc[]
   makeId: () => string
   /** Only these cluster ids (1-based); default all. */
   only?: number[]
+  /** Word used in names: `Cluster` (default) or `Metacluster`. */
+  unit?: string
 }
 
-/** One range gate per cluster on the cluster column: [id - 0.5, id + 0.5]. */
-export function clusterGates(o: ClusterGateOptions): GateDoc[] {
-  const taken = new Set(o.existingNames)
+export interface ClusterGatePlan {
+  /** New gates to add. */
+  add: GateDoc[]
+  /** Existing gates (same id) whose name, colour or shape differ from the wanted ones. */
+  update: GateDoc[]
+  /** Every gate id for the requested clusters, existing or new, in cluster order. */
+  ids: string[]
+}
+
+const clusterIdOf = (g: GateDoc, column: string): number | null =>
+  g.dims.length === 1 &&
+  g.dims[0]?.param === column &&
+  g.shape.kind === 'range' &&
+  g.shape.x[0] !== null &&
+  g.shape.x[1] !== null
+    ? (g.shape.x[0] + g.shape.x[1]) / 2
+    : null
+
+/**
+ * One range gate per cluster on the cluster column ([id - 0.5, id + 0.5]) named
+ * `<run> · Cluster N`. Idempotent: clusters that already have a gate under `parent` are updated.
+ */
+export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
+  const unit = o.unit ?? 'Cluster'
+  const siblings = o.existing.filter((g) => g.parent === o.parent)
+  const byId = new Map<number, GateDoc>()
+  for (const g of siblings) {
+    const c = clusterIdOf(g, o.column)
+    if (c !== null && Number.isInteger(c) && !byId.has(c)) byId.set(c, g)
+  }
+  const taken = new Set(siblings.filter((g) => ![...byId.values()].includes(g)).map((g) => g.name))
   const ids = o.only ?? Array.from({ length: o.n }, (_, i) => i + 1)
-  return ids.map((id) => {
-    let name = `Cluster ${id}`
-    if (taken.has(name)) name = `${o.runName} Cluster ${id}`
+  const plan: ClusterGatePlan = { add: [], update: [], ids: [] }
+  for (const id of ids) {
+    const base = `${o.runName} · ${unit} ${id}`
+    let name = base
+    for (let k = 2; taken.has(name); k++) name = `${base} (${k})`
     taken.add(name)
-    return {
-      id: o.makeId(),
+    const prev = byId.get(id)
+    const want: GateDoc = {
+      id: prev?.id ?? o.makeId(),
       name,
       parent: o.parent,
       dims: [{ param: o.column, transform: { type: 'linear' } }],
       shape: { kind: 'range', x: [id - 0.5, id + 0.5] },
       color: categoricalColor(id - 1),
     }
-  })
+    plan.ids.push(want.id)
+    if (!prev) plan.add.push(want)
+    else if (
+      prev.name !== want.name ||
+      prev.color !== want.color ||
+      JSON.stringify(prev.shape) !== JSON.stringify(want.shape)
+    )
+      plan.update.push(want)
+  }
+  return plan
 }
 
 /** Ramer-Douglas-Peucker simplification of a freehand lasso path (pixel or data units). */

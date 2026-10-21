@@ -51,6 +51,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  position: relative;
 }
 .fs-g-plotwrap {
   flex: 1;
@@ -202,6 +203,12 @@ fieldset.fs-g-swatches {
 .fs-g-frame {
   fill: none;
   stroke: var(--fs-border-strong);
+}
+.fs-g-pile {
+  fill: var(--fs-warning, #e0a030);
+  opacity: 0.85;
+  pointer-events: auto;
+  cursor: help;
 }
 .fs-g-grid {
   stroke: var(--fs-border);
@@ -471,6 +478,12 @@ fieldset.fs-g-swatches {
   min-height: 0;
   overflow: auto;
   padding: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fs-g-tree input {
+  user-select: text;
+  -webkit-user-select: text;
 }
 .fs-g-row {
   display: flex;
@@ -782,4 +795,80 @@ fieldset.fs-g-swatches {
 }
 .fs-g-cell > .fs-g-plot {
   flex: 1;
+}
+.fs-g-linkbtn {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--fs-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.fs-g-loghint {
+  color: var(--fs-fg-muted);
+}
+.fs-g-boolform {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--fs-border);
+}
+.fs-g-boollist {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-height: 160px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.fs-g-note {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-raised, var(--fs-bg));
+  border: 1px solid var(--fs-border-strong);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+  z-index: 20;
+}
+/* The name wins the row's width; counts give way first, the delete button overlays them. */
+/* biome-ignore lint/style/noDescendingSpecificity: tree rows only; unrelated to the viewing state */
+.fs-g-tree .fs-g-rowname {
+  flex: 1 1 auto;
+  min-width: 4.5em;
+}
+.fs-g-tree .fs-g-rowcount {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.fs-g-tree .fs-g-rowpct {
+  flex: none;
+  width: 46px;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: tree rows only; display is still set by hover rules */
+.fs-g-tree .fs-g-rowdel {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.fs-g-row[data-drop] {
+  outline: 2px dashed var(--fs-accent);
+  outline-offset: -2px;
+}
+.fs-g-row[data-nodrop] {
+  outline: 2px dashed var(--fs-danger, #c0392b);
+  outline-offset: -2px;
 }

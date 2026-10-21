@@ -23,9 +23,21 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useSetAtom, useStore } from 'jotai'
-import { Copy, Hexagon, Maximize, Minimize, Pencil, Trash2, Undo2, Users } from 'lucide-react'
+import {
+  ClipboardCopy,
+  ClipboardPaste,
+  Combine,
+  Copy,
+  Hexagon,
+  Maximize,
+  Minimize,
+  Pencil,
+  Trash2,
+  Undo2,
+  Users,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { commands } from '../../commands/registry'
+import { commands, formatShortcut } from '../../commands/registry'
 import { useGateCounts, useRuntime } from '../../runtime'
 import {
   selectedGateAtom,
@@ -46,20 +58,27 @@ import {
   multiPopsAtom,
   renamingGateAtom,
   toolAtom,
+  zoomAtom,
 } from './atoms'
+import { BooleanForm } from './BooleanForm'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { axisIndexOf, reexpressShape } from './convert'
 import { GateLayer } from './GateLayer'
 import {
+  booleanParent,
   chainGates,
+  checkName,
+  copyGates,
   defaultView,
   fittedRange,
   gatesOnPlot,
   nextGateName,
+  pasteInto,
   popKey,
   resolveView,
   sameDim,
   sameTransform,
+  zoomKey,
 } from './lib'
 import { MultiPlots } from './MultiPlots'
 import { PlotSurface } from './PlotSurface'
@@ -108,6 +127,18 @@ export function GatingView() {
 }
 
 const GROW = 1.08
+
+/** Focus in a text field, or text selected on the page: copy / paste are the browser's then. */
+function typingOrSelecting(): boolean {
+  const a = document.activeElement
+  if (
+    a instanceof HTMLElement &&
+    (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+  )
+    return true
+  const sel = window.getSelection()
+  return !!sel && !sel.isCollapsed && sel.toString().trim() !== ''
+}
 
 const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) * 32))
 
@@ -162,16 +193,22 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const view = useMemo(() => resolveView(doc, sample, group, pop), [doc, sample, group, pop])
   const isHist = view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, sample, pop).y ?? view.x
+  // Zoom and Fit live outside the document (not undo steps), per plot and axes.
+  const [zooms, setZooms] = useAtom(zoomAtom)
+  const zk = zoomKey(group.id, pop, view.x, isHist ? null : yDim)
+  const zoomed = zooms[zk]
+  const xRange = zoomed ? zoomed.xRange : view.xRange
+  const yRange = zoomed ? zoomed.yRange : view.yRange
 
   const paramRange = (name: string) => sample.params.find((p) => p.name === name)?.range ?? 262144
   /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */
   const fitted = (d: Dim) => fittedRange(sample, d)
-  const xAxis = useAxis(engine, view.x, paramRange(view.x.param), view.xRange ?? fitted(view.x))
+  const xAxis = useAxis(engine, view.x, paramRange(view.x.param), xRange ?? fitted(view.x))
   const yAxisReal = useAxis(
     engine,
     isHist ? null : yDim,
     paramRange(yDim.param),
-    view.yRange ?? fitted(yDim),
+    yRange ?? fitted(yDim),
   )
   const yAxis = isHist ? HIST_AXIS : yAxisReal
 
@@ -222,6 +259,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     yDim,
     tool,
     bounds: { xAxis, yAxis },
+    zk,
+    yRange,
   })
   S.current = {
     view,
@@ -234,6 +273,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     yDim,
     tool,
     bounds: { xAxis, yAxis },
+    zk,
+    yRange,
   }
 
   const setView = useCallback(
@@ -313,10 +354,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       color,
       quadId,
     }))
-    dispatch({ type: 'addGates', groupId: group.id, gates })
+    const key = `quad-new-${quadId}`
+    dispatch({ type: 'addGates', groupId: group.id, gates }, key)
     const v = ensureView()
-    dispatch({ type: 'setView', groupId: group.id, popKey: v.popKey, view: v.view })
+    dispatch({ type: 'setView', groupId: group.id, popKey: v.popKey, view: v.view }, key)
     finishCreate(gates[0]?.id ?? '', sticky)
+    // Name the quadrants right away (Tab moves to the next one).
+    setRenaming(gates[0]?.id ?? null)
   }
   const editGates = (updates: { id: string; shape: Shape }[], key: string) => {
     for (const u of updates) {
@@ -339,14 +383,25 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       }
     }
   }
+  const say = (text: string) => setToast({ id: Date.now(), text })
+  /** Apply a typed name: empty reverts (with a message), duplicates are allowed but flagged. */
+  const commitName = (id: string, raw: string) => {
+    const g = S.current.group.gates[id]
+    if (!g) return
+    const r = checkName(S.current.group.gates, id, raw)
+    if (r.message) say(r.message)
+    if (r.name !== null && r.name !== g.name)
+      dispatch({
+        type: 'updateGate',
+        groupId: S.current.group.id,
+        gateId: id,
+        patch: { name: r.name },
+      })
+  }
   const renameGate = (id: string, name: string | null) => {
     if (store.get(renamingGateAtom) !== id) return
     setRenaming(null)
-    const clean = name?.trim()
-    const g = group.gates[id]
-    if (clean && g && clean !== g.name) {
-      dispatch({ type: 'updateGate', groupId: group.id, gateId: id, patch: { name: clean } })
-    }
+    if (name !== null) commitName(id, name)
   }
   const deleteGate = (id: string) => {
     const g = group.gates[id]
@@ -355,6 +410,82 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     dispatch({ type: 'removeGate', groupId: group.id, gateId: id })
     if (selGate && gone.has(selGate)) setSelGate(null)
     if (selPop && gone.has(selPop)) setSelPop(g.parent)
+    const n = gone.size - 1
+    setNote({
+      id: Date.now(),
+      text:
+        n > 0 ? `Deleted ${g.name} and ${n} child gate${n === 1 ? '' : 's'}` : `Deleted ${g.name}`,
+      undo: true,
+    })
+  }
+  const [note, setNote] = useState<{ id: number; text: string; undo?: boolean } | null>(null)
+  useEffect(() => {
+    if (!note) return
+    const t = setTimeout(() => setNote(null), 8000)
+    return () => clearTimeout(t)
+  }, [note])
+
+  // ---------- sample-only edits ----------
+  // "This sample only" is armed for the sample it was turned on for; switching sample disarms it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset whenever the sample changes
+  useEffect(() => setEditSample(false), [sample.id, setEditSample])
+  /** Make this sample's version of a gate the group gate (and drop the tailoring), one undo step. */
+  const promoteTailored = (id: string) => {
+    const t = group.tailored[sample.id]?.[id]
+    if (!t) return
+    const key = `promote-${id}-${Date.now()}`
+    dispatch({ type: 'updateGate', groupId: group.id, gateId: id, patch: { shape: t } }, key)
+    dispatch(
+      { type: 'tailorGate', groupId: group.id, sampleId: sample.id, gateId: id, shape: null },
+      key,
+    )
+    say(
+      `Every sample in ${group.name} now uses this version of ${group.gates[id]?.name ?? 'the gate'}`,
+    )
+  }
+
+  // ---------- tree structure: copy / paste / reparent / boolean ----------
+  const copyGate = (id: string) => {
+    const g = S.current.group.gates[id]
+    if (!g) return
+    copyGates(S.current.group.gates, id)
+    const n = descendants(S.current.group.gates, id).length
+    say(`Copied ${g.name}${n ? ` and ${n} child gate${n === 1 ? '' : 's'}` : ''}`)
+  }
+  const pasteGates = () => {
+    const s = S.current
+    const target = s.selGate && s.group.gates[s.selGate] ? s.selGate : s.pop
+    const gates = pasteInto(s.group.gates, target, newId)
+    if (!gates?.[0]) return say('Nothing to paste: copy a gate first (Ctrl+C)')
+    dispatch({ type: 'addGates', groupId: s.group.id, gates })
+    setSelGate(gates[0].id)
+    const where = target ? (s.group.gates[target]?.name ?? 'population') : 'All events'
+    say(
+      `Pasted ${gates[0].name}${gates.length > 1 ? ` and ${gates.length - 1} child gates` : ''} into ${where}`,
+    )
+  }
+  const reparent = (id: string, parent: string | null) => {
+    const g = group.gates[id]
+    if (!g) return
+    if (parent !== null && (parent === id || descendants(group.gates, id).includes(parent)))
+      return say(`Can't move ${g.name} inside its own subpopulation`)
+    dispatch({ type: 'reparentGate', groupId: group.id, gateId: id, parent })
+    say(`Moved ${g.name} into ${parent ? (group.gates[parent]?.name ?? '') : 'All events'}`)
+  }
+  const [boolFor, setBoolFor] = useState<string[] | null>(null)
+  const createBoolean = (op: 'and' | 'or' | 'not', operands: string[], name: string | null) => {
+    const id = newId()
+    const gate: GateDoc = {
+      id,
+      name: name ?? nextGateName(group.gates, op === 'not' ? 'Not' : op === 'and' ? 'And' : 'Or'),
+      parent: booleanParent(group.gates, op, operands),
+      dims: [],
+      shape: { kind: 'boolean', op, operands },
+      color: gateColor(Object.keys(group.gates).length),
+    }
+    dispatch({ type: 'addGate', groupId: group.id, gate })
+    setBoolFor(null)
+    setSelGate(id)
   }
 
   /** Rectangle, polygon, ellipse and range gates can be grown / shrunk; quadrants and booleans cannot. */
@@ -458,27 +589,59 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             },
           ]
         : []),
+      {
+        label: 'Copy',
+        hint: `Copy this gate and its child gates (${formatShortcut('mod+c')})`,
+        icon: <ClipboardCopy size={13} />,
+        onSelect: () => copyGate(id),
+      },
+      {
+        label: 'Paste into this population',
+        hint: `Paste copied gates as children of this population (${formatShortcut('mod+v')})`,
+        icon: <ClipboardPaste size={13} />,
+        onSelect: () => {
+          setSelGate(id)
+          S.current.selGate = id
+          pasteGates()
+        },
+      },
+      {
+        label: 'Combine (AND / OR / NOT)…',
+        hint: 'Make a boolean gate from this and other populations',
+        icon: <Combine size={13} />,
+        onSelect: () => setBoolFor([id]),
+      },
       null,
-      isTailored
-        ? {
-            label: 'Apply group gate to this sample',
-            hint: 'Discard this sample’s own version of the gate',
-            icon: <Undo2 size={13} />,
-            onSelect: () =>
-              dispatch({
-                type: 'tailorGate',
-                groupId: group.id,
-                sampleId: sample.id,
-                gateId: id,
-                shape: null,
-              }),
-          }
-        : {
-            label: 'Edit for this sample only',
-            hint: 'Further edits change only this sample',
-            icon: <Users size={13} />,
-            onSelect: () => setEditSample(true),
-          },
+      ...(isTailored
+        ? [
+            {
+              label: 'Apply this version to group',
+              hint: 'Every sample in the group uses this sample’s version of the gate',
+              icon: <Users size={13} />,
+              onSelect: () => promoteTailored(id),
+            },
+            {
+              label: 'Apply group gate to this sample',
+              hint: 'Discard this sample’s own version of the gate',
+              icon: <Undo2 size={13} />,
+              onSelect: () =>
+                dispatch({
+                  type: 'tailorGate',
+                  groupId: group.id,
+                  sampleId: sample.id,
+                  gateId: id,
+                  shape: null,
+                }),
+            },
+          ]
+        : [
+            {
+              label: 'Edit for this sample only',
+              hint: 'Further edits change only this sample',
+              icon: <Users size={13} />,
+              onSelect: () => setEditSample(true),
+            },
+          ]),
       null,
       {
         label: 'Delete',
@@ -500,44 +663,52 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     )
   }
   const queue = useRef<Promise<void>>(Promise.resolve())
+  /**
+   * Change the scale of one axis. Gates drawn on that axis of this plot are re-expressed so they keep
+   * selecting the same events. With `asDefault` the scale also becomes the workspace default for the
+   * parameter: every sample's own scale for it is cleared and every gate and plot of any group that
+   * showed the parameter on the old scale follows. One undo step either way.
+   */
   const applyTransform = (axis: 'x' | 'y', next: TransformSpec, asDefault: boolean) => {
     queue.current = queue.current.then(async () => {
       const s = S.current
       const dim = axis === 'x' ? s.view.x : s.yDim
-      if (sameTransform(dim.transform, next)) {
-        if (asDefault) dispatch({ type: 'setTransformDefault', param: dim.param, spec: next })
-        return
-      }
       const key = `tf-${popKey(s.pop)}-${axis}-${Math.floor(Date.now() / 4000)}`
+      const changed = !sameTransform(dim.transform, next)
       try {
-        const targets = Object.values(s.group.gates).filter(
-          (g) =>
-            g.parent === s.pop &&
-            g.shape.kind !== 'boolean' &&
-            axisIndexOf(g.dims, dim.param, dim.transform) !== null,
-        )
+        const groups = asDefault ? Object.values(s.doc.groups) : [s.group]
+        const onAxis = (g: GateDoc) =>
+          g.shape.kind !== 'boolean' && axisIndexOf(g.dims, dim.param, dim.transform) !== null
         const updates: {
+          groupId: string
           g: GateDoc
           shape: Shape
           dims: Dim[]
           tailored: Record<string, Shape>
         }[] = []
-        for (const g of targets) {
-          const ai = axisIndexOf(g.dims, dim.param, dim.transform) as 0 | 1
-          const shape = await reexpressShape(engine, g.shape, ai, dim.transform, next)
-          const tail: Record<string, Shape> = {}
-          for (const [sid, overrides] of Object.entries(s.group.tailored)) {
-            const o = overrides[g.id]
-            if (o) tail[sid] = await reexpressShape(engine, o, ai, dim.transform, next)
+        if (changed) {
+          for (const grp of groups) {
+            const targets = Object.values(grp.gates).filter(
+              (g) => onAxis(g) && (asDefault || g.parent === s.pop),
+            )
+            for (const g of targets) {
+              const ai = axisIndexOf(g.dims, dim.param, dim.transform) as 0 | 1
+              const shape = await reexpressShape(engine, g.shape, ai, dim.transform, next)
+              const tail: Record<string, Shape> = {}
+              for (const [sid, overrides] of Object.entries(grp.tailored)) {
+                const o = overrides[g.id]
+                if (o) tail[sid] = await reexpressShape(engine, o, ai, dim.transform, next)
+              }
+              const dims = g.dims.map((d, i) => (i === ai ? { ...d, transform: next } : d))
+              updates.push({ groupId: grp.id, g, shape, dims, tailored: tail })
+            }
           }
-          const dims = g.dims.map((d, i) => (i === ai ? { ...d, transform: next } : d))
-          updates.push({ g, shape, dims, tailored: tail })
         }
         for (const u of updates) {
           dispatch(
             {
               type: 'updateGate',
-              groupId: s.group.id,
+              groupId: u.groupId,
               gateId: u.g.id,
               patch: { shape: u.shape, dims: u.dims },
             },
@@ -545,19 +716,50 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           )
           for (const [sid, shape] of Object.entries(u.tailored)) {
             dispatch(
-              { type: 'tailorGate', groupId: s.group.id, sampleId: sid, gateId: u.g.id, shape },
+              { type: 'tailorGate', groupId: u.groupId, sampleId: sid, gateId: u.g.id, shape },
               key,
             )
           }
         }
-        const nd: Dim = { ...dim, transform: next }
-        const v = S.current.view
-        setView(
-          axis === 'x'
-            ? { ...v, y: v.y ?? S.current.yDim, x: nd, xRange: null }
-            : { ...v, y: nd, yRange: null },
-        )
-        if (asDefault) dispatch({ type: 'setTransformDefault', param: dim.param, spec: next })
+        if (changed) {
+          const nd: Dim = { ...dim, transform: next }
+          const v = S.current.view
+          dispatch(
+            {
+              type: 'setView',
+              groupId: s.group.id,
+              popKey: popKey(s.pop),
+              view:
+                axis === 'x'
+                  ? { ...v, y: v.y ?? S.current.yDim, x: nd, xRange: null }
+                  : { ...v, y: nd, yRange: null },
+            },
+            key,
+          )
+        }
+        if (!asDefault) return
+        // Remembered plots elsewhere that showed the parameter on the old scale move to the new one.
+        const same = (d: Dim | null) => !!d && sameDim(d, dim)
+        for (const grp of groups) {
+          for (const [pk, v] of Object.entries(grp.views)) {
+            if (grp.id === s.group.id && pk === popKey(s.pop)) continue
+            if (!changed || (!same(v.x) && !same(v.y))) continue
+            const nv: PlotView = {
+              ...v,
+              ...(same(v.x) ? { x: { ...v.x, transform: next }, xRange: null } : {}),
+              ...(same(v.y) && v.y ? { y: { ...v.y, transform: next }, yRange: null } : {}),
+            }
+            dispatch({ type: 'setView', groupId: grp.id, popKey: pk, view: nv }, key)
+          }
+        }
+        dispatch({ type: 'setTransformDefault', param: dim.param, spec: next }, key)
+        for (const sm of Object.values(useWorkspace.getState().doc.samples)) {
+          if (sm.transforms[dim.param])
+            dispatch(
+              { type: 'setSampleTransform', sampleId: sm.id, param: dim.param, spec: null },
+              key,
+            )
+        }
       } catch (e) {
         setToast({ id: Date.now(), text: e instanceof Error ? e.message : String(e) })
       }
@@ -583,43 +785,31 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     }
     const xr = await range(s.view.x)
     const yr = s.isHist ? null : await range(s.yDim)
-    setView({ ...s.view, y: s.view.y ?? s.yDim, xRange: xr, yRange: yr ?? s.view.yRange })
-  }, [engine, setView])
+    setZooms((z) => ({ ...z, [s.zk]: { xRange: xr, yRange: yr ?? s.yRange } }))
+  }, [engine, setZooms])
 
   // ---------- zoom ----------
   /**
    * Zoom the plot's axes by `factor` (>1 zooms in) around a point given as fractions of the plot
-   * (y = 0 at the bottom; default the centre). 'reset' returns to the default ranges. Repeated
-   * zoom steps coalesce into one undo entry.
+   * (y = 0 at the bottom; default the centre). 'reset' returns to the default ranges. Zooming is
+   * not an undo step.
    */
   const zoom = useCallback(
     (how: number | 'reset', at?: { fx: number; fy: number }) => {
       const s = S.current
       const { xAxis: xa, yAxis: ya } = s.bounds
       if (!xa || !ya) return
-      const y = s.isHist ? s.view.y : (s.view.y ?? s.yDim)
       const put = (xRange: [number, number] | null, yRange: [number, number] | null) =>
-        dispatch(
-          {
-            type: 'setView',
-            groupId: s.group.id,
-            popKey: popKey(s.pop),
-            view: { ...s.view, y, xRange, yRange },
-          },
-          'gating-zoom',
-        )
-      if (how === 'reset') return put(null, s.isHist ? s.view.yRange : null)
+        setZooms((z) => ({ ...z, [s.zk]: { xRange, yRange } }))
+      if (how === 'reset') return put(null, s.isHist ? s.yRange : null)
       const f = Math.min(8, Math.max(1 / 8, how))
       const around = (r: [number, number], t: number): [number, number] => {
         const c = r[0] + t * (r[1] - r[0])
         return [c - (c - r[0]) / f, c + (r[1] - c) / f]
       }
-      put(
-        around(xa.range, at?.fx ?? 0.5),
-        s.isHist ? s.view.yRange : around(ya.range, at?.fy ?? 0.5),
-      )
+      put(around(xa.range, at?.fx ?? 0.5), s.isHist ? s.yRange : around(ya.range, at?.fy ?? 0.5))
     },
-    [dispatch],
+    [setZooms],
   )
   const onZoom = useCallback(
     (dir: 'in' | 'out' | 'reset') =>
@@ -785,8 +975,35 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           setRenaming(S.current.selGate)
         },
       },
+      {
+        id: 'gating.copy',
+        title: 'Copy selected gate with its child gates',
+        group: 'Gating',
+        shortcut: 'mod+c',
+        // Text fields and text selections keep the normal copy.
+        when: () => !!S.current.selGate && !typingOrSelecting(),
+        run: () => {
+          if (S.current.selGate) actions.current.copyGate(S.current.selGate)
+        },
+      },
+      {
+        id: 'gating.paste',
+        title: 'Paste gates into the selected population',
+        group: 'Gating',
+        shortcut: 'mod+v',
+        when: () => !typingOrSelecting(),
+        run: () => actions.current.pasteGates(),
+      },
+      {
+        id: 'gating.boolean',
+        title: 'Combine populations (AND / OR / NOT)…',
+        group: 'Gating',
+        run: () => actions.current.setBoolFor(S.current.selGate ? [S.current.selGate] : []),
+      },
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming])
+  const actions = useRef({ copyGate, pasteGates, setBoolFor, say })
+  actions.current = { copyGate, pasteGates, setBoolFor, say }
   const deleteRef = useRef(deleteGate)
   deleteRef.current = deleteGate
 
@@ -854,20 +1071,31 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onSelectRoot={selectRoot}
           onSelectGate={selectGate}
           onDrill={drill}
-          onRename={(id, name) => {
-            const clean = name.trim()
-            const g = group.gates[id]
-            if (clean && g && clean !== g.name)
-              dispatch({
-                type: 'updateGate',
-                groupId: group.id,
-                gateId: id,
-                patch: { name: clean },
-              })
-          }}
+          onRename={commitName}
           onDelete={deleteGate}
           onContextMenu={(id, x, y) => setMenu({ id, x, y })}
+          onReparent={reparent}
         />
+        {boolFor ? (
+          <BooleanForm
+            key={boolFor.join()}
+            gates={allGates}
+            initial={boolFor}
+            onCreate={createBoolean}
+            onCancel={() => setBoolFor(null)}
+          />
+        ) : (
+          allGates.length > 0 && (
+            <button
+              type="button"
+              className="fs-g-textbtn fs-g-boolbtn"
+              title="Make a boolean gate (AND / OR / NOT) from populations"
+              onClick={() => setBoolFor(selGate ? [selGate] : [])}
+            >
+              <Combine size={13} /> Combine populations…
+            </button>
+          )
+        )}
         {counts.error && <p className="fs-g-error fs-g-sideerr">{counts.error}</p>}
       </aside>
       <section className="fs-g-main" ref={setMainEl}>
@@ -891,6 +1119,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onShrink={() => selGate && scaleGate(selGate, 1 / GROW)}
           maxPoints={maxPoints}
           onMaxPoints={setMaxPoints}
+          onMessage={say}
           shown={data?.points ? data.points.length / 2 : null}
           populationTotal={data ? data.total : null}
           dotSize={dotSize}
@@ -1001,6 +1230,23 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                   />
                 )}
               </PlotSurface>
+            )}
+          </div>
+        )}
+        {note && (
+          <div className="fs-g-note" role="status" data-testid="gating-note" key={note.id}>
+            <span>{note.text}</span>
+            {note.undo && (
+              <button
+                type="button"
+                className="fs-g-linkbtn"
+                onClick={() => {
+                  useWorkspace.getState().undo()
+                  setNote(null)
+                }}
+              >
+                Undo
+              </button>
             )}
           </div>
         )}

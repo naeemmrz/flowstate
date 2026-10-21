@@ -11,14 +11,102 @@ import {
 } from './spillover'
 
 describe('spillover matrices', () => {
-  it('round-trips through CSV', () => {
+  it('round-trips through CSV in percent with a units comment', () => {
     const spec = setCell(identity(['FITC-A', 'PE-A', 'APC-A']), 0, 1, 0.123)
-    const parsed = parseMatrixText(serializeMatrixCsv(spec))
-    expect(parsed).toEqual({ ok: true, spec })
+    const csv = serializeMatrixCsv(spec)
+    expect(csv.split('\n')[0]).toMatch(/^# .*percent/)
+    expect(csv.split('\n')[2]).toBe('FITC-A,100,12.3,0')
+    const parsed = parseMatrixText(csv)
+    if (!parsed.ok) throw new Error(parsed.error)
+    expect(parsed.units).toBe('percent')
+    expect(parsed.spec.detectors).toEqual(spec.detectors)
+    for (const [i, v] of parsed.spec.values.entries())
+      expect(v).toBeCloseTo(spec.values[i] as number, 12)
   })
   it('accepts tab-separated, unlabelled and percent matrices', () => {
     const r = parseMatrixText('A\tB\n100\t5\n2\t100')
-    expect(r).toEqual({ ok: true, spec: { detectors: ['A', 'B'], values: [1, 0.05, 0.02, 1] } })
+    expect(r).toMatchObject({ ok: true, units: 'percent', headerless: false })
+    expect(r.ok && r.spec).toEqual({ detectors: ['A', 'B'], values: [1, 0.05, 0.02, 1] })
+  })
+  it('guesses units without silently scaling fractions, and honours the choice', () => {
+    // diagonal 99.9: still percent (values well above 1)
+    const p = parseMatrixText('A,B\n99.9,5\n2,100')
+    expect(p).toMatchObject({ ok: true, units: 'percent', guessed: 'percent' })
+    // fractions stay fractions
+    const f = parseMatrixText(',A,B\nA,1,0.16\nB,0.015,1')
+    expect(f.ok && f.spec.values).toEqual([1, 0.16, 0.015, 1])
+    expect(f).toMatchObject({ units: 'fraction', guessed: 'fraction' })
+    // the user's choice wins over the guess
+    const forced = parseMatrixText('A,B\n1,0.5\n0,1', { units: 'percent' })
+    expect(forced.ok && forced.spec.values).toEqual([0.01, 0.005, 0, 0.01])
+    expect(forced).toMatchObject({ units: 'percent', guessed: 'fraction' })
+  })
+  it('reads corner cells, row labels, decimal commas and trailing tabs', () => {
+    const want = { detectors: ['A', 'B'], values: [1, 0.055, 0.06, 1] }
+    for (const t of [
+      'Spill\tA\tB\nA\t100\t5,5\nB\t6\t100',
+      'x;A;B\nA;100;5,5\nB;6;100',
+      'A\tB\t\r\n100\t5.5\t\r\n6\t100\t\r\n',
+      'A,100,5.5\nB,6,100',
+      'My comp\n<\n>\nA\tB\n100\t5.5\n6\t100',
+    ]) {
+      const r = parseMatrixText(t)
+      if (!r.ok) throw new Error(`${t}: ${r.error}`)
+      expect(r.spec.detectors).toEqual(want.detectors)
+      for (const [i, v] of r.spec.values.entries())
+        expect(v).toBeCloseTo(want.values[i] as number, 12)
+    }
+  })
+  it('puts rows labelled in another order back in header order', () => {
+    const r = parseMatrixText(',A,B\nB,0.2,1\nA,1,0.1')
+    expect(r.ok && r.spec.values).toEqual([1, 0.1, 0.2, 1])
+  })
+  it('maps a headerless square block to the given detectors, or explains why not', () => {
+    const block = '100,5,0\n6,100,3\n0,4,100'
+    expect(parseMatrixText(block)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('header'),
+    })
+    expect(parseMatrixText(block, { detectors: ['A', 'B'] })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('2 fluorescence detectors'),
+    })
+    const r = parseMatrixText(block, { detectors: ['A', 'B', 'C'] })
+    expect(r).toMatchObject({ ok: true, headerless: true, units: 'percent' })
+    expect(r.ok && r.spec.detectors).toEqual(['A', 'B', 'C'])
+  })
+  it('reads FlowJo .mtx XML and Gating-ML spectrum matrices', () => {
+    const mtx = `<?xml version="1.0" encoding="UTF-8"?>
+<gating:gatingML>
+<transforms:spilloverMatrix name="Comp" prefix="Comp-">
+<data-type:parameters><data-type:parameter data-type:name="FITC-A"/><data-type:parameter data-type:name="PE-A"/></data-type:parameters>
+<transforms:spillover data-type:parameter="FITC-A" userProvidedCompInfix="FITC-A">
+<transforms:coefficient data-type:parameter="FITC-A" transforms:value="1"/>
+<transforms:coefficient data-type:parameter="PE-A" transforms:value="0.2"/>
+</transforms:spillover>
+<transforms:spillover data-type:parameter="PE-A">
+<transforms:coefficient data-type:parameter="FITC-A" transforms:value="0.01"/>
+<transforms:coefficient data-type:parameter="PE-A" transforms:value="1"/>
+</transforms:spillover>
+</transforms:spilloverMatrix>
+</gating:gatingML>`
+    const r = parseMatrixText(mtx)
+    expect(r.ok && r.spec).toEqual({ detectors: ['FITC-A', 'PE-A'], values: [1, 0.2, 0.01, 1] })
+    const gml = `<transforms:spectrumMatrix transforms:id="s">
+<transforms:fluorochromes><data-type:fcs-dimension data-type:name="FITC"/><data-type:fcs-dimension data-type:name="PE"/></transforms:fluorochromes>
+<transforms:detectors><data-type:fcs-dimension data-type:name="FITC-A"/><data-type:fcs-dimension data-type:name="PE-A"/></transforms:detectors>
+<transforms:spectrum><transforms:coefficient transforms:value="1"/><transforms:coefficient transforms:value="0.2"/></transforms:spectrum>
+<transforms:spectrum><transforms:coefficient transforms:value="0.01"/><transforms:coefficient transforms:value="1"/></transforms:spectrum>
+</transforms:spectrumMatrix>`
+    expect(parseMatrixText(gml)).toMatchObject({
+      ok: true,
+      spec: { detectors: ['FITC-A', 'PE-A'] },
+    })
+    expect(
+      parseMatrixText(
+        '<?xml version="1.0"?>\n<gating:spilloverMatrix name="x">\n</gating:spilloverMatrix>',
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining('no spillover values') })
   })
   it('reports shape and numeric errors precisely', () => {
     expect(parseMatrixText('A,B\n1,0')).toMatchObject({ ok: false })
@@ -29,6 +117,10 @@ describe('spillover matrices', () => {
     expect(parseMatrixText('A,A\n1,0\n0,1')).toMatchObject({
       ok: false,
       error: expect.stringContaining('unique'),
+    })
+    expect(parseMatrixText('A,B,C\n1,0\n0,1')).toMatchObject({
+      ok: false,
+      error: 'The header names 3 detectors but there are 2 rows of values',
     })
   })
   it('detects singular matrices', () => {
@@ -78,5 +170,65 @@ describe('applicability', () => {
       { name: 'Time', kind: 'time' },
     ] as never
     expect(detectorNames(params)).toEqual(['FITC-A'])
+  })
+})
+
+import {
+  applyBlockReason,
+  isUnusual,
+  moveCell,
+  parseCellInput,
+  uncoveredDetectors,
+} from './spillover'
+
+describe('cell entry', () => {
+  it('reads decimal commas and percent signs, rejects letters', () => {
+    expect(parseCellInput('0,5')).toEqual({ ok: true, value: 0.005 })
+    expect(parseCellInput('12.5 %')).toEqual({ ok: true, value: 0.125 })
+    expect(parseCellInput('abc')).toMatchObject({ ok: false, error: '"abc" is not a number' })
+    expect(parseCellInput('')).toMatchObject({ ok: false })
+    expect(parseCellInput('0x10')).toMatchObject({ ok: false })
+  })
+  it('flags values outside 0-100 % as unusual', () => {
+    expect(isUnusual(-0.05)).toBe(true)
+    expect(isUnusual(2.5)).toBe(true)
+    expect(isUnusual(0.3)).toBe(false)
+  })
+})
+
+describe('matrix keyboard navigation', () => {
+  const shown = [0, 1, 2, 3]
+  it('moves in four directions and skips the diagonal', () => {
+    expect(moveCell(shown, 0, 1, 'ArrowDown')).toEqual({ row: 2, col: 1 })
+    expect(moveCell(shown, 0, 1, 'Enter')).toEqual({ row: 2, col: 1 })
+    expect(moveCell(shown, 2, 1, 'ArrowUp')).toEqual({ row: 0, col: 1 })
+    expect(moveCell(shown, 1, 0, 'ArrowRight')).toEqual({ row: 1, col: 2 })
+    expect(moveCell(shown, 1, 2, 'ArrowLeft')).toEqual({ row: 1, col: 0 })
+  })
+  it('stops at the edges and follows the shown detectors only', () => {
+    expect(moveCell(shown, 0, 1, 'ArrowUp')).toBeNull()
+    expect(moveCell(shown, 3, 2, 'ArrowRight')).toBeNull()
+    expect(moveCell([0, 2, 4], 0, 2, 'ArrowDown')).toEqual({ row: 4, col: 2 })
+    expect(moveCell(shown, 0, 1, 'Tab')).toBeNull()
+  })
+})
+
+describe('singular guard', () => {
+  it('refuses singular matrices and engine errors, allows invertible ones', () => {
+    expect(applyBlockReason(identity(['A', 'B']))).toBeNull()
+    expect(applyBlockReason({ detectors: ['A', 'B'], values: [1, 1, 1, 1] })).toMatch(/singular/)
+    expect(applyBlockReason(identity(['A', 'B']), 'detector "B" is not a column')).toMatch(
+      /engine cannot use/,
+    )
+  })
+  it('lists sample detectors a partial matrix leaves uncompensated', () => {
+    const params = [
+      { name: 'FSC-A', kind: 'scatter' },
+      { name: 'A-A', kind: 'fluor' },
+      { name: 'B-A', kind: 'fluor' },
+      { name: 'B-H', kind: 'fluor' },
+      { name: 'C-A', kind: 'fluor' },
+    ] as never
+    expect(uncoveredDetectors(identity(['A-A', 'B-A']), params)).toEqual(['C-A'])
   })
 })

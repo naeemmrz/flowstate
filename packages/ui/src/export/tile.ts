@@ -6,15 +6,17 @@
 import {
   contourLevels,
   contourSegments,
+  type EdgeClamp,
   ellipsePolygon,
+  histogramScale,
   labelAnchor,
   layoutTicks,
   type Mapper,
   makeMapper,
+  nudgeLabels,
   type PlotBox,
   quadSplit,
   resolveRect,
-  smooth1d,
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
 import type { LayoutStyle } from '@flowstate/state'
@@ -122,6 +124,155 @@ export function axesSvg(m: Mapper, x: AxisSpec, y: AxisSpec, style: LayoutStyle)
   return out.join('')
 }
 
+export interface PlacedLabel {
+  id: string
+  /** Text anchor x and baseline y of the first line. */
+  x: number
+  y: number
+  anchor: 'start' | 'middle' | 'end'
+  /** The label as drawn (lines joined by a space). */
+  text: string
+  /** One or two lines (name / percentage). */
+  lines: string[]
+  /** Font size actually used (quadrant rows may shrink to fit). */
+  font: number
+  /** Width of the widest line. */
+  w: number
+  /** Full label kept as a tooltip when only the percentage fits. */
+  title?: string
+}
+
+/** Line pitch of two-line gate labels, in em. */
+const LABEL_LEADING = 1.15
+/** Quadrant rows shrink their labels to no less than this share of the set font. */
+export const LABEL_FLOOR = 0.7
+
+/** Name and percentage parts of a label like `Q1 (UL)  12.5%`. */
+function splitLabel(g: GateOverlay): { name: string; pct: string } {
+  const t = g.text
+  if (g.name && t.startsWith(g.name) && t.length > g.name.length)
+    return { name: g.name, pct: t.slice(g.name.length).trim() }
+  const m = /^(.*?)\s+(\S+%)$/.exec(t)
+  return m ? { name: m[1] as string, pct: m[2] as string } : { name: t, pct: '' }
+}
+
+type RowFit = { font: number; lines: (g: GateOverlay) => string[]; title: boolean }
+
+/**
+ * How the labels of one quadrant row (left and right corner) fit side by side in `avail` points:
+ * one line at the set font, else one line shrunk down to the floor, else two lines (name /
+ * percentage) at the floor, else the percentage alone (the name goes in a tooltip).
+ */
+function fitRow(row: GateOverlay[], font: number, avail: number): RowFit {
+  const em = glyphEm()
+  const width = (lines: string[], f: number) => Math.max(...lines.map((l) => l.length)) * f * em
+  const total = (f: number, lines: (g: GateOverlay) => string[]) =>
+    row.reduce((n, g) => n + width(lines(g), f), 0)
+  const one = (g: GateOverlay) => [g.text]
+  const full = total(font, one)
+  if (full <= avail) return { font, lines: one, title: false }
+  const floor = font * LABEL_FLOOR
+  const shrunk = (font * avail) / full
+  if (shrunk >= floor) return { font: shrunk, lines: one, title: false }
+  const two = (g: GateOverlay) => {
+    const { name, pct } = splitLabel(g)
+    return pct ? [name, pct] : [g.text]
+  }
+  if (total(floor, two) <= avail) return { font: floor, lines: two, title: false }
+  const pctOnly = (g: GateOverlay) => [splitLabel(g).pct || g.text]
+  return { font: floor, lines: pctOnly, title: true }
+}
+
+/**
+ * Gate label positions inside the plotting box: quadrant labels in their own corner, padded in
+ * proportion to the font, with each row (left and right corner) fitted so the two never overprint;
+ * other labels above their gate, clamped inside the frame and nudged apart so none overlap. Labels
+ * wider than the box are shortened with an ellipsis.
+ */
+export function placeGateLabels(m: Mapper, gates: GateOverlay[], font: number): PlacedLabel[] {
+  const { x: bx, y: by, w: bw, h: bh } = m.box
+  const pad = Math.max(2.5, font * 0.45)
+  const em = glyphEm()
+  const shorten = (t: string, f: number) => {
+    const max = Math.max(1, Math.floor((bw - 2 * pad) / (f * em)))
+    return t.length <= max ? t : `${t.slice(0, Math.max(1, max - 1))}…`
+  }
+  const quad = (g: GateOverlay) => {
+    if (!g.text || g.shape.kind !== 'rect' || !quadSplit(g.shape)) return null
+    return { left: g.shape.x[0] === null, top: g.shape.y[1] === null }
+  }
+  // Fit each quadrant row as a whole.
+  const rowFit = new Map<string, RowFit>()
+  for (const top of [true, false]) {
+    const row = gates.filter((g) => quad(g)?.top === top)
+    if (row.length === 0) continue
+    const avail = bw - 2 * pad - (row.length > 1 ? font * 0.6 : 0)
+    const fit = fitRow(row, font, avail)
+    for (const g of row) rowFit.set(g.id, fit)
+  }
+  const out: PlacedLabel[] = []
+  for (const g of gates) {
+    if (!g.text) continue
+    const q = quad(g)
+    const fit = rowFit.get(g.id)
+    if (q && fit) {
+      const f = fit.font
+      const lines = fit.lines(g).map((l) => shorten(l, f))
+      const w = Math.max(...lines.map((l) => l.length)) * f * em
+      const extra = (lines.length - 1) * f * LABEL_LEADING
+      out.push({
+        id: g.id,
+        x: q.left ? bx + pad : bx + bw - pad,
+        y: q.top ? by + pad + f * 0.8 : by + bh - pad - f * 0.22 - extra,
+        anchor: q.left ? 'start' : 'end',
+        text: lines.join(' '),
+        lines,
+        font: f,
+        w,
+        ...(fit.title ? { title: g.text } : {}),
+      })
+      continue
+    }
+    const text = shorten(g.text, font)
+    const w = text.length * font * em
+    const at = labelAnchor(g.shape, m)
+    if (!at) continue
+    const cx = Math.min(bx + bw - pad - w / 2, Math.max(bx + pad + w / 2, at[0]))
+    const y = Math.min(by + bh - pad - font * 0.22, Math.max(by + pad + font * 0.8, at[1]))
+    out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
+  }
+  // Quadrant labels come first, so they keep their corners and the others move.
+  const left = (l: PlacedLabel) =>
+    l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - l.w : l.x - l.w / 2
+  const boxes = out.map((l) => {
+    const h = l.font * (1.2 + (l.lines.length - 1) * LABEL_LEADING)
+    return {
+      id: l.id,
+      x: left(l) + l.w / 2,
+      y: l.y - l.font * 0.95 + h / 2,
+      w: l.w + 2,
+      h,
+    }
+  })
+  const order = [...boxes].sort(
+    (a, b) =>
+      Number(out.find((l) => l.id === b.id)?.anchor !== 'middle') -
+      Number(out.find((l) => l.id === a.id)?.anchor !== 'middle'),
+  )
+  const dy = nudgeLabels(order, by + pad + font * 0.25, by + bh - pad - font * 0.6)
+  return out.map((l) => ({ ...l, y: l.y + (dy[l.id] ?? 0) }))
+}
+
+/** SVG text of a placed gate label: one `<text>` per line; a shortened label keeps a tooltip. */
+export function gateLabelSvg(l: PlacedLabel): string {
+  return l.lines
+    .map((line, i) => {
+      const t = text(l.x, l.y + i * l.font * LABEL_LEADING, line, l.font, { anchor: l.anchor })
+      return l.title && i === 0 ? t.replace('>', `><title>${esc(l.title)}</title>`) : t
+    })
+    .join('')
+}
+
 /** Gate outlines and labels for gates drawn on exactly this plot's axes. */
 export function gatesSvg(m: Mapper, gates: GateOverlay[], style: LayoutStyle): string {
   const out: string[] = []
@@ -158,10 +309,8 @@ export function gatesSvg(m: Mapper, gates: GateOverlay[], style: LayoutStyle): s
       const pts = (s.kind === 'polygon' ? s.points : ellipsePolygon(s, 64)).map((p) => m.toPx(p))
       out.push(`<path d="M${pts.map((p) => `${n2(p[0])} ${n2(p[1])}`).join('L')}Z" ${stroke}/>`)
     }
-    const at = labelAnchor(s, m)
-    if (at && g.text && style.showGateLabels)
-      out.push(text(at[0], at[1], g.text, gl, { anchor: 'middle' }))
   }
+  if (style.showGateLabels) for (const l of placeGateLabels(m, gates, gl)) out.push(gateLabelSvg(l))
   return out.join('')
 }
 
@@ -178,8 +327,10 @@ export interface PlotTileSpec {
   imageHref: string | null
   /** Smoothed density grid for contour lines: counts row-major, iy = 0 at the bottom. */
   grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null
-  /** Histogram bins (counts); normalised to the tallest bin when drawn. */
+  /** Histogram bins (counts); normalised to the tallest on-scale bin when drawn. */
   hist: ArrayLike<number> | null
+  /** Edge bins of `hist` that hold clamped (off-scale) events. */
+  histClamp?: EdgeClamp
   gates: GateOverlay[]
 }
 
@@ -188,19 +339,24 @@ export const HIST_AXIS_SPEC: Pick<AxisSpec, 'range' | 'ticks'> = {
   ticks: [0, 0.25, 0.5, 0.75, 1].map((v) => ({ value: v, label: String(v * 100), major: true })),
 }
 
-function histPath(m: Mapper, bins: ArrayLike<number>, close: boolean): string {
+/**
+ * Histogram outline normalised to its mode. Edge bins holding events the scale clamped (below a
+ * log axis minimum, say) are left out of the line and of the mode, so the pile cannot flatten it.
+ */
+function histPath(m: Mapper, bins: ArrayLike<number>, close: boolean, clamp?: EdgeClamp): string {
   const n = bins.length
   if (n === 0) return ''
-  const sm = smooth1d(bins, 2)
-  let max = 0
-  for (const v of sm) max = Math.max(max, v)
+  const { counts: sm, max } = histogramScale(bins, clamp, 2)
   if (max <= 0) return ''
   const [x0, x1] = m.xr
   const xs = (i: number) => m.px(x0 + ((i + 0.5) / n) * (x1 - x0))
-  const ys = (v: number) => m.py((v / max) * 0.98)
-  let d = `M${n2(xs(0))} ${n2(m.py(0))}`
-  for (let i = 0; i < n; i++) d += `L${n2(xs(i))} ${n2(ys(sm[i] ?? 0))}`
-  d += `L${n2(xs(n - 1))} ${n2(m.py(0))}`
+  const ys = (v: number) => m.py(Math.min(1, v / max) * 0.98)
+  const i0 = clamp?.clampedLow ? 1 : 0
+  const i1 = clamp?.clampedHigh ? n - 2 : n - 1
+  if (i1 < i0) return ''
+  let d = `M${n2(xs(i0))} ${n2(m.py(0))}`
+  for (let i = i0; i <= i1; i++) d += `L${n2(xs(i))} ${n2(ys(sm[i] ?? 0))}`
+  d += `L${n2(xs(i1))} ${n2(m.py(0))}`
   return close ? `${d}Z` : d
 }
 
@@ -238,9 +394,9 @@ export function plotTileSvg(p: PlotTileSpec): string {
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
   )
   if (isHist && p.hist) {
-    out.push(`<path d="${histPath(m, p.hist, true)}" fill="#c9ced6" stroke="none"/>`)
+    out.push(`<path d="${histPath(m, p.hist, true, p.histClamp)}" fill="#c9ced6" stroke="none"/>`)
     out.push(
-      `<path d="${histPath(m, p.hist, false)}" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linejoin="round"/>`,
+      `<path d="${histPath(m, p.hist, false, p.histClamp)}" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linejoin="round"/>`,
     )
   } else if (p.kind === 'contour' && p.grid) {
     out.push(contoursSvg(m, p.grid))
@@ -261,6 +417,8 @@ export interface OverlaySeriesSpec {
   label: string
   /** Histogram bins for this series. */
   bins: ArrayLike<number>
+  /** Edge bins holding clamped (off-scale) events. */
+  clamp?: EdgeClamp
 }
 
 export interface OverlayTileSpec {
@@ -295,7 +453,7 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   )
   for (const s of p.series) {
     out.push(
-      `<path d="${histPath(m, s.bins, false)}" fill="none" stroke="${esc(s.color)}" stroke-width="1.4" stroke-linejoin="round"/>`,
+      `<path d="${histPath(m, s.bins, false, s.clamp)}" fill="none" stroke="${esc(s.color)}" stroke-width="1.4" stroke-linejoin="round"/>`,
     )
   }
   out.push(axesSvg(m, p.x, { ...HIST_AXIS_SPEC, label: 'Normalised to mode (%)' }, p.style))
@@ -320,14 +478,24 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   return out.join('')
 }
 
-/** Greedy word wrap using an average glyph width of 0.5 em (Helvetica-like). */
-export function wrapText(s: string, maxWidth: number, fontSize: number): string[] {
-  const per = fontSize * 0.5
+/** Average glyph width in em (Helvetica-like; bold runs wider). */
+export const glyphEm = (bold = false) => (bold ? 0.58 : 0.53)
+
+/** Greedy word wrap using an average glyph width; words longer than a line are split. */
+export function wrapText(s: string, maxWidth: number, fontSize: number, bold = false): string[] {
+  const per = fontSize * glyphEm(bold)
   const maxChars = Math.max(1, Math.floor(maxWidth / per))
   const lines: string[] = []
   for (const para of s.split('\n')) {
     let cur = ''
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (let word of para.split(/\s+/).filter(Boolean)) {
+      while (word.length > maxChars) {
+        if (cur) lines.push(cur)
+        lines.push(word.slice(0, maxChars))
+        word = word.slice(maxChars)
+        cur = ''
+      }
+      if (!word) continue
       if (!cur) cur = word
       else if (cur.length + 1 + word.length <= maxChars) cur += ` ${word}`
       else {
@@ -338,6 +506,15 @@ export function wrapText(s: string, maxWidth: number, fontSize: number): string[
     lines.push(cur)
   }
   return lines
+}
+
+/** Line pitch of text items, in em. */
+export const TEXT_LEADING = 1.25
+
+/** Height a text item needs for its wrapped lines (first baseline at 1 em, room for descenders). */
+export function textHeight(s: string, w: number, fontSize: number, bold = false): number {
+  const n = wrapText(s, w, fontSize, bold).length
+  return Math.ceil(fontSize * (1 + (n - 1) * TEXT_LEADING + 0.4))
 }
 
 export interface TextSpec {
@@ -352,12 +529,16 @@ export interface TextSpec {
 }
 
 export function textSvg(p: TextSpec): string {
-  const lines = wrapText(p.text, p.w, p.fontSize)
+  const lines = wrapText(p.text, p.w, p.fontSize, p.bold)
   const x = p.align === 'left' ? 0 : p.align === 'center' ? p.w / 2 : p.w
   const anchor = p.align === 'left' ? 'start' : p.align === 'center' ? 'middle' : 'end'
   const body = lines
     .map((l, i) =>
-      text(x, p.fontSize * (1 + i * 1.25), l, p.fontSize, { anchor, bold: p.bold, fill: p.color }),
+      text(x, p.fontSize * (1 + i * TEXT_LEADING), l, p.fontSize, {
+        anchor,
+        bold: p.bold,
+        fill: p.color,
+      }),
     )
     .join('')
   return `<g font-family="${esc(p.style.fontFamily)}">${body}</g>`

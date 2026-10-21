@@ -83,13 +83,27 @@ test.describe('layout editor', () => {
     // Image data is base64, which can contain any letters; only the vector markup is checked.
     expect(text.replace(/xlink:href="data:[^"]*"/g, '')).not.toContain('NaN')
 
+    // PNG at the chosen resolution, recorded in the file (pHYs, pixels per metre).
+    await page.getByTestId('layout-export').click()
+    await page.getByLabel('PNG resolution').selectOption('150')
+    await page.getByTestId('layout-export').click()
     const png = await download(page, 'export-png')
     expect(png.bytes.subarray(1, 4).toString('ascii')).toBe('PNG')
     expect(png.bytes.length).toBeGreaterThan(5_000)
+    const phys = png.bytes.indexOf('pHYs')
+    expect(phys).toBeGreaterThan(0)
+    expect(Math.round(png.bytes.readUInt32BE(phys + 4) * 0.0254)).toBe(150)
+    expect(png.bytes.readUInt32BE(16)).toBe(Math.round((842 * 150) / 72))
 
+    // PDF carries title (layout name) and author.
+    await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+    await page.getByLabel('PDF author').fill('A. Researcher')
     const pdf = await download(page, 'export-pdf')
     expect(pdf.bytes.subarray(0, 5).toString('ascii')).toBe('%PDF-')
     expect(pdf.bytes.length).toBeGreaterThan(3_000)
+    const meta = pdf.bytes.toString('latin1')
+    expect(meta).toMatch(/\/Title \(Layout 1\)/)
+    expect(meta).toMatch(/\/Author \(A\. Researcher\)/)
     expect(errors).toEqual([])
   })
 
@@ -293,11 +307,87 @@ test.describe('layout editor', () => {
     await sampleSelect.selectOption({ label: 'donor_a' })
     await expect(thumbs.nth(0)).toHaveAttribute('aria-current', 'page')
 
-    // A repeating page is exported for every sample, a sample's own page once.
+    // A new page goes right after the current one and shows the same sample.
     await page.getByTestId('layout-page-new').click()
     await expect(thumbs).toHaveCount(3)
-    const pdf = await download(page, 'export-pdf-all')
-    const pdfPages = pdf.bytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []
-    expect(pdfPages.length).toBe(4)
+    await expect(thumbs.nth(1)).toHaveAttribute('aria-current', 'page')
+    await expect(labels).toHaveText(['donor_a', 'donor_a', 'donor_b'])
+    // Pinned pages are exported once each.
+    let pdf = await download(page, 'export-pdf-all')
+    const count = (b: Buffer) => (b.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length
+    expect(count(pdf.bytes)).toBe(3)
+    // A repeating page is exported for every sample.
+    await thumbs.nth(1).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Repeat for every sample' }).click()
+    pdf = await download(page, 'export-pdf-all')
+    expect(count(pdf.bytes)).toBe(4)
+
+    // On a pinned page, picking a sample without a page makes one (never re-pins this page).
+    await thumbs.nth(2).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Delete page' }).click()
+    await expect(thumbs).toHaveCount(2)
+    await thumbs.nth(0).click()
+    await sampleSelect.selectOption({ label: 'donor_b' })
+    await expect(thumbs).toHaveCount(3)
+    // It goes after the pages of the samples before it in the group.
+    await expect(thumbs.nth(1)).toHaveAttribute('aria-current', 'page')
+    await expect(labels.nth(1)).toHaveText('donor_b')
+    await expect(labels.nth(0)).toHaveText('donor_a')
+  })
+
+  test('copy and paste items across pages, text grows to fit, add tiles a full page', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await openLayout(page)
+    const plots = page.getByTestId('layout-item-plot')
+    await expect(plots).toHaveCount(1)
+    // Ctrl+C / Ctrl+V: on the same page the copy steps aside; on another page it keeps its place.
+    await plots.first().click()
+    await page.keyboard.press('Control+c')
+    await page.keyboard.press('Control+v')
+    await expect(plots).toHaveCount(2)
+    await page.getByTestId('layout-page-new').click()
+    await expect(plots).toHaveCount(0)
+    await page.keyboard.press('Control+v')
+    await expect(plots).toHaveCount(1)
+    // Typing in a field keeps the browser's own copy and paste.
+    await page.getByLabel('Title').first().fill('abc')
+    await page.getByLabel('Title').first().press('Control+a')
+    await page.getByLabel('Title').first().press('Control+c')
+    await expect(plots).toHaveCount(1)
+
+    // A long text item grows to fit its wrapped lines.
+    await page.getByRole('button', { name: 'Text', exact: true }).click()
+    const text = page.getByTestId('layout-item-text')
+    const h0 = (await text.boundingBox())?.height ?? 0
+    await page
+      .getByLabel('Text', { exact: true })
+      .fill('A long figure title that certainly needs more than one line in this box')
+    await expect.poll(async () => (await text.boundingBox())?.height ?? 0).toBeGreaterThan(h0 * 1.8)
+
+    // Point size never goes below 0.2.
+    await plots.first().click()
+    const size = page.getByLabel('Point size')
+    if (await size.count()) {
+      await size.fill('-1')
+      await size.blur()
+      await expect(size).toHaveValue('0.2')
+    }
+
+    // Adding plots to a full page re-tiles them into a grid: no two overlap.
+    for (let i = 0; i < 14; i++) await page.getByTestId('layout-add-plot').click()
+    await expect(plots).toHaveCount(15)
+    const boxes = await plots.evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return { x: r.x, y: r.y, w: r.width, h: r.height }
+      }),
+    )
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(
+          a.x < b.x + b.w - 1 && a.x + a.w > b.x + 1 && a.y < b.y + b.h - 1 && a.y + a.h > b.y + 1,
+        ).toBe(false)
   })
 })

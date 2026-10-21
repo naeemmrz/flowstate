@@ -22,12 +22,40 @@ fn bounds(f: &GaussianFilter) -> [Option<[f32; 2]>; 5] {
     [f.event_length, f.center, f.offset, f.width, f.residual]
 }
 
+/// Lower-case ASCII letters and digits only, so `Event_length`, `Event Length` and `EventLength` match.
+fn norm(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 fn column<'a>(frame: &'a EventFrame, name: &str) -> Option<&'a [f32]> {
+    let want = norm(name);
     frame
         .columns()
         .iter()
-        .find(|c| c.meta.name.eq_ignore_ascii_case(name))
+        .find(|c| norm(&c.meta.name) == want)
         .map(|c| c.data.as_slice())
+}
+
+/// Helios pulse parameters the Gaussian filter needs that the frame lacks (empty = all present).
+pub fn missing_gaussian_params(frame: &EventFrame) -> Vec<&'static str> {
+    NAMES
+        .iter()
+        .copied()
+        .filter(|n| column(frame, n).is_none())
+        .collect()
+}
+
+/// User-facing refusal for a frame without (some of) the Gaussian pulse parameters.
+pub fn missing_gaussian_message(missing: &[&str]) -> String {
+    format!(
+        "The Gaussian filter needs the CyTOF (Helios) pulse parameters Event_length, Center, \
+         Offset, Width and Residual. This sample has no {}, so it does not look like a CyTOF file; \
+         nothing was filtered.",
+        missing.join(", ")
+    )
 }
 
 /// Events inside every specified bound. NaN values fail a bound that applies to their column.
@@ -36,7 +64,8 @@ pub fn gaussian_filter(frame: &EventFrame, f: &GaussianFilter) -> Result<Bitset,
     let mut keep = Bitset::ones(n);
     for (name, b) in NAMES.iter().zip(bounds(f)) {
         let Some([lo, hi]) = b else { continue };
-        let col = column(frame, name).ok_or_else(|| CytofError::MissingChannel((*name).into()))?;
+        let col = column(frame, name)
+            .ok_or_else(|| CytofError::Invalid(missing_gaussian_message(&[*name])))?;
         for (i, &x) in col.iter().enumerate() {
             if !(x >= lo && x <= hi) {
                 keep.clear(i);
@@ -133,7 +162,19 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(err.unwrap_err(), CytofError::MissingChannel("Width".into()));
+        assert!(matches!(err, Err(CytofError::Invalid(m)) if m.contains("Width")));
+        assert_eq!(
+            missing_gaussian_params(&f),
+            vec!["Center", "Offset", "Width", "Residual"]
+        );
+        let g = frame(&[
+            ("Event Length", vec![1.0]),
+            ("center", vec![1.0]),
+            ("Offset", vec![1.0]),
+            ("WIDTH", vec![1.0]),
+            ("Residual", vec![1.0]),
+        ]);
+        assert!(missing_gaussian_params(&g).is_empty());
     }
 
     #[test]

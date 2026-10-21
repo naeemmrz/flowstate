@@ -1,22 +1,26 @@
 import type { Dim, ParamInfo } from '@flowstate/schemas'
 import {
   type GateDoc,
+  type GroupDoc,
   type LayoutDoc,
   type LayoutItem,
   type LayoutLabelItem,
   type LayoutOverlayItem,
   type LayoutPageDoc,
   type LayoutPlotItem,
+  type LayoutSheet,
   type LayoutStat,
   type LayoutTableItem,
   type LayoutTextItem,
   newId,
   newLayout,
+  type PlotView,
   type SampleDoc,
   sheetSample,
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { textHeight } from '../../export/tile'
 import { resolveView } from '../gating/lib'
 import { OKABE } from './palette'
 
@@ -29,6 +33,21 @@ export function dimFor(doc: WorkspaceDoc, sampleId: string, p: ParamInfo | undef
   }
 }
 
+/**
+ * A leaf population (no gates below it, no saved view) is shown on the axes it was gated on: there
+ * is nothing below it to suggest other axes.
+ */
+function leafView(group: GroupDoc, population: string | null): PlotView | null {
+  const gate = population ? group.gates[population] : undefined
+  if (!gate || group.views[population as string] || gate.shape.kind === 'boolean') return null
+  if (Object.values(group.gates).some((g) => g.parent === population)) return null
+  const [x, y] = gate.dims as [Dim | undefined, Dim | undefined]
+  if (!x) return null
+  return y
+    ? { x, y, kind: 'density', xRange: null, yRange: null }
+    : { x, y: null, kind: 'histogram', xRange: null, yRange: null }
+}
+
 /** A plot of a population, with the axes the Gating view shows for it. */
 export function plotItemFor(
   doc: WorkspaceDoc,
@@ -37,14 +56,14 @@ export function plotItemFor(
   at: { x: number; y: number },
 ): LayoutPlotItem {
   const group = doc.groups[sample.groupId]
-  const view = group
-    ? resolveView(doc, sample, group, population)
-    : resolveView(
-        doc,
-        sample,
-        { id: '', name: '', gates: {}, gateOrder: [], views: {}, tailored: {} },
-        population,
-      )
+  const view =
+    (group && leafView(group, population)) ||
+    resolveView(
+      doc,
+      sample,
+      group ?? { id: '', name: '', gates: {}, gateOrder: [], views: {}, tailored: {} },
+      population,
+    )
   return {
     id: newId(),
     kind: 'plot',
@@ -171,8 +190,9 @@ export function samplesWithoutPage(
 
 /**
  * A copy of a page (new ids) pinned to sample `to`. Items bound to the sample the page showed
- * (`from`) are re-bound to `to`; items following the page's sample keep following it. Population
- * ids are the group's gate ids, so they carry over unchanged.
+ * (`from`) are re-bound to `to`; items following the page's sample keep following it. Overlays that
+ * compare samples keep their series as they are; only an overlay whose series all show `from` (one
+ * sample's populations) moves to `to`. Population ids are the group's gate ids, so they carry over.
  */
 export function pageForSample(page: LayoutPageDoc, from: string, to: string): LayoutPageDoc {
   const rebind = (s: string | null) => (s === from ? to : s)
@@ -181,12 +201,35 @@ export function pageForSample(page: LayoutPageDoc, from: string, to: string): La
     sample: to,
     items: page.items.map((it): LayoutItem => {
       const copy = { ...structuredClone(it), id: newId() }
-      if (copy.kind === 'overlay')
-        return { ...copy, series: copy.series.map((s) => ({ ...s, sample: rebind(s.sample) })) }
+      if (copy.kind === 'overlay') {
+        const single = copy.series.every((s) => s.sample === null || s.sample === from)
+        return single
+          ? { ...copy, series: copy.series.map((s) => ({ ...s, sample: rebind(s.sample) })) }
+          : copy
+      }
       if (copy.kind === 'text') return copy
       return { ...copy, sample: rebind(copy.sample) }
     }),
   }
+}
+
+/**
+ * Where a new page pinned to `sample` goes: after the last page pinned to a sample that comes
+ * before it in the group order, else right after page `fallback`.
+ */
+export function pageInsertIndex(
+  layout: LayoutDoc,
+  sample: string,
+  sampleIds: string[],
+  fallback: number,
+): number {
+  const rank = sampleIds.indexOf(sample)
+  let at = -1
+  layout.pages.forEach((p, i) => {
+    const r = p.sample ? sampleIds.indexOf(p.sample) : -1
+    if (r >= 0 && r < rank) at = i
+  })
+  return at >= 0 ? at + 1 : fallback + 1
 }
 
 /** A starter layout with one plot of the given population and a title. */
@@ -208,3 +251,35 @@ export function layoutFromPlot(
 
 export const gateName = (gates: Record<string, GateDoc> | undefined, id: string | null): string =>
   id === null ? 'All events' : (gates?.[id]?.name ?? 'Missing')
+
+/**
+ * Text items grow to fit their wrapped text (never shrink), with tokens expanded for the longest
+ * sample name of the group so every sample's page fits. Returns `items` itself when nothing grew.
+ */
+export function fitTextItems(
+  items: LayoutItem[],
+  doc: WorkspaceDoc,
+  layout: Pick<LayoutSheet, 'groupId' | 'name'>,
+): LayoutItem[] {
+  if (!items.some((i) => i.kind === 'text')) return items
+  let longest = ''
+  for (const id of doc.sampleOrder) {
+    const s = doc.samples[id]
+    if (s?.groupId === layout.groupId && s.name.length > longest.length) longest = s.name
+  }
+  const expand = (t: string) =>
+    t
+      .replaceAll('{sample}', longest)
+      .replaceAll('{group}', doc.groups[layout.groupId]?.name ?? '')
+      .replaceAll('{layout}', layout.name)
+      .replaceAll('{date}', '0000-00-00')
+  let grew = false
+  const out = items.map((it) => {
+    if (it.kind !== 'text') return it
+    const need = textHeight(expand(it.text), it.w, it.fontSize, it.bold)
+    if (it.h >= need) return it
+    grew = true
+    return { ...it, h: need }
+  })
+  return grew ? out : items
+}

@@ -193,6 +193,32 @@ fn classify(name: &str) -> ParamKind {
     ParamKind::Fluor
 }
 
+/// `classify`, plus: a low-resolution channel (`$PnR` <= 1024) whose name does not look like a
+/// detector or fluorochrome is an instrument channel (Miltenyi `HDR-T`, CyFlow `DOUBLET`).
+fn classify_param(name: &str, stain: Option<&str>, range: f64) -> ParamKind {
+    let kind = classify(name);
+    if kind != ParamKind::Fluor || range <= 0.0 || range > 1024.0 {
+        return kind;
+    }
+    let up = name.trim().to_ascii_uppercase();
+    let detector = ["-A", "-H", "-W", "-AREA", "-HEIGHT", "-WIDTH"]
+        .iter()
+        .any(|s| up.ends_with(s))
+        || (up.starts_with("FL") && up[2..].starts_with(|c: char| c.is_ascii_digit()));
+    const FLUORS: [&str; 16] = [
+        "FITC", "PE", "APC", "PERCP", "BV", "BUV", "ALEXA", "AF", "PACIFIC", "CY5", "CY7", "GFP",
+        "YFP", "RFP", "DAPI", "QDOT",
+    ];
+    let fluor = FLUORS.iter().any(|f| up.contains(f));
+    let marker =
+        stain.is_some_and(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case(name.trim()));
+    if detector || fluor || marker {
+        ParamKind::Fluor
+    } else {
+        ParamKind::Other
+    }
+}
+
 /// `Eu151Di`, `Ir191Di`, `Pt195`, `Gd155` ... element symbol + mass number (+ optional `Di`/`Dd`).
 /// Without the detector suffix the symbol must be a common CyTOF isotope element.
 fn is_mass_like(name: &str) -> bool {
@@ -401,7 +427,7 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             range,
-            kind: classify(&name),
+            kind: classify_param(&name, kw.get(&format!("$P{n}S")), range),
             log_decoded: log.is_some(),
         });
     }
@@ -456,11 +482,16 @@ pub fn read(bytes: &[u8]) -> Result<Dataset, FcsError> {
             col,
         )?;
     }
-    let spillover = parse_spillover(
-        kw,
-        &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-        &mut warnings,
-    );
+    // Files FlowState exported already compensated carry no matrix to apply again.
+    let spillover = if kw.get("FLOWSTATE_COMPENSATED").map(str::trim) == Some("1") {
+        None
+    } else {
+        parse_spillover(
+            kw,
+            &params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            &mut warnings,
+        )
+    };
     Ok(Dataset {
         version: meta.header.version_str.clone(),
         keywords: meta.keywords.clone(),
@@ -541,6 +572,24 @@ mod tests {
         assert_eq!(classify("Time"), ParamKind::Time);
         assert_eq!(classify("Event_length"), ParamKind::Other);
         assert_eq!(classify("Center"), ParamKind::Other);
+    }
+
+    #[test]
+    fn low_range_instrument_channels() {
+        assert_eq!(
+            classify_param("HDR-T", Some("HDR-T"), 32.0),
+            ParamKind::Other
+        );
+        assert_eq!(
+            classify_param("DOUBLET", Some("DOUBLET"), 255.0),
+            ParamKind::Other
+        );
+        for n in ["FL1-H", "V2-A", "B1-W", "FL4"] {
+            assert_eq!(classify_param(n, None, 1024.0), ParamKind::Fluor, "{n}");
+        }
+        assert_eq!(classify_param("X", Some("CD3"), 1024.0), ParamKind::Fluor);
+        assert_eq!(classify_param("DOUBLET", None, 262144.0), ParamKind::Fluor);
+        assert_eq!(classify_param("FSC-H", None, 1024.0), ParamKind::Scatter);
     }
 
     #[test]

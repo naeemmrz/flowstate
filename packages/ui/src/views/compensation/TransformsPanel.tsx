@@ -1,15 +1,17 @@
 import type { ParamInfo, TransformSpec } from '@flowstate/schemas'
-import { transformFor, useWorkspace } from '@flowstate/state'
-import { useAtomValue } from 'jotai'
+import { defaultTransform, transformFor, useWorkspace } from '@flowstate/state'
+import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { useRuntime } from '../../runtime'
-import { selectedSampleAtom } from '../../shell/atoms'
+import { selectedSampleAtom, toastAtom } from '../../shell/atoms'
+import { parseNumber } from './spillover'
 import {
   defaultSpecFor,
   FIELDS,
   PRESETS,
   paramRange,
   setField,
+  specError,
   specIsValid,
   TRANSFORM_TYPES,
   type TransformType,
@@ -31,12 +33,12 @@ function Sparkline({
   const eid = useRuntime((s) => s.engineIds[sampleId])
   const compV = useRuntime((s) => s.compVersion[sampleId] ?? 0)
   const key = JSON.stringify(spec)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes spec; compV re-runs on compensation changes
   useEffect(() => {
     const canvas = ref.current
-    if (!engine || !eid || !canvas || !specIsValid(spec)) return
+    if (!engine || !eid || !canvas || specError(spec)) return
     let live = true
     const t = setTimeout(async () => {
       try {
@@ -65,9 +67,9 @@ function Sparkline({
           const v = Math.sqrt((h.data[i] ?? 0) / Math.max(1, h.max))
           ctx.fillRect(i * bw, hgt - v * (hgt - 2), Math.max(1, bw - 0.3), v * (hgt - 2))
         }
-        setFailed(false)
-      } catch {
-        if (live) setFailed(true)
+        setFailed(null)
+      } catch (e) {
+        if (live) setFailed(e instanceof Error ? e.message : String(e))
       }
     }, 120)
     return () => {
@@ -77,7 +79,9 @@ function Sparkline({
   }, [engine, eid, param, range, key, compV])
 
   return failed ? (
-    <span className="fsx-error">no preview</span>
+    <span className="fsx-error" title={failed}>
+      no preview: {failed}
+    </span>
   ) : (
     <canvas
       ref={ref}
@@ -93,11 +97,17 @@ function NumField(props: {
   label: string
   value: number
   step: number
-  onCommit: (n: number) => void
+  /** Returns why the value cannot be used, or null once it is stored. */
+  onCommit: (n: number) => string | null
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const commit = (text: string) => {
+    const n = parseNumber(text)
+    setError(n === null ? `"${text.trim()}" is not a number` : props.onCommit(n))
+  }
   return (
-    <label>
+    <label title={error ?? undefined}>
       {props.label}
       <input
         className="fsx-input fsx-input-num"
@@ -105,31 +115,46 @@ function NumField(props: {
         type="text"
         inputMode="decimal"
         aria-label={props.label}
+        aria-invalid={!!error || undefined}
         value={draft ?? String(props.value)}
         onChange={(e) => {
           setDraft(e.target.value)
-          const n = Number.parseFloat(e.target.value)
-          if (Number.isFinite(n)) props.onCommit(n)
+          commit(e.target.value)
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null)
+          setError(null)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault()
-            props.onCommit(
-              Math.round((props.value + (e.key === 'ArrowUp' ? 1 : -1) * props.step) * 1e6) / 1e6,
-            )
+            const next =
+              Math.round((props.value + (e.key === 'ArrowUp' ? 1 : -1) * props.step) * 1e6) / 1e6
+            setDraft(null)
+            setError(props.onCommit(next))
           }
         }}
       />
+      {error && (
+        <span className="fsx-error" role="alert">
+          {error}
+        </span>
+      )}
     </label>
   )
 }
 
 type Scope = 'workspace' | 'sample'
 
+const TYPE_LABEL = Object.fromEntries(TRANSFORM_TYPES.map((t) => [t.type, t.label])) as Record<
+  TransformType,
+  string
+>
+
 export function TransformsPanel() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
+  const setToast = useSetAtom(toastAtom)
   const selected = useAtomValue(selectedSampleAtom)
   const sampleId = selected && doc.samples[selected] ? selected : (doc.sampleOrder[0] ?? null)
   const sample = sampleId ? doc.samples[sampleId] : undefined
@@ -150,26 +175,62 @@ export function TransformsPanel() {
     else dispatch({ type: 'setSampleTransform', sampleId, param: p.name, spec }, key)
   }
 
+  /** The value edited in the current scope: the workspace default, or what this sample uses. */
+  const edited = (p: ParamInfo): TransformSpec =>
+    scope === 'workspace'
+      ? (doc.transformDefaults[p.name] ?? defaultTransform(p))
+      : transformFor(doc, sampleId, p.name)
+
   const applyPreset = (id: string) => {
     const preset = PRESETS.find((p) => p.id === id)
     if (!preset) return
+    let n = 0
     for (const p of sample.params) {
       const spec = preset.make(p)
-      if (spec) write(p, spec, false)
+      if (spec) {
+        write(p, spec, false)
+        n++
+      }
     }
+    const shadowed =
+      scope === 'workspace'
+        ? sample.params.filter((p) => preset.make(p) && sample.transforms[p.name]).length
+        : 0
+    setToast({
+      id: Date.now(),
+      text: `${preset.label}: ${n} parameter${n === 1 ? '' : 's'} set ${scope === 'workspace' ? 'as workspace defaults' : `for ${sample.name}`}${shadowed ? `; ${shadowed} still overridden in ${sample.name}` : ''}`,
+    })
   }
 
   const applyToGroup = () => {
-    for (const other of Object.values(doc.samples)) {
-      if (other.id === sampleId || other.groupId !== sample.groupId) continue
-      for (const p of sample.params) {
-        const spec = sample.transforms[p.name]
-        if (spec && other.params.some((q) => q.name === p.name)) {
-          dispatch({ type: 'setSampleTransform', sampleId: other.id, param: p.name, spec })
+    const overrides = Object.entries(sample.transforms)
+    const others = Object.values(doc.samples).filter(
+      (o) => o.id !== sampleId && o.groupId === sample.groupId,
+    )
+    let touched = 0
+    for (const other of others) {
+      let any = false
+      for (const [param, spec] of overrides) {
+        if (other.params.some((q) => q.name === param)) {
+          dispatch({ type: 'setSampleTransform', sampleId: other.id, param, spec })
+          any = true
         }
       }
+      if (any) touched++
     }
+    const group = doc.groups[sample.groupId]?.name ?? 'the group'
+    setToast({
+      id: Date.now(),
+      text:
+        overrides.length === 0
+          ? `${sample.name} has no overrides to copy`
+          : others.length === 0
+            ? `${sample.name} is the only sample in ${group}`
+            : `Copied ${overrides.length} override${overrides.length === 1 ? '' : 's'} to ${touched} sample${touched === 1 ? '' : 's'} in ${group}`,
+    })
   }
+
+  const nOverrides = Object.keys(sample.transforms).length
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
@@ -206,31 +267,50 @@ export function TransformsPanel() {
           type="button"
           className="fsx-btn"
           onClick={applyToGroup}
-          title="Copy this sample's overrides to every sample in its group"
+          disabled={nOverrides === 0}
+          title={
+            nOverrides === 0
+              ? `${sample.name} has no overrides`
+              : `Copy ${sample.name}'s ${nOverrides} override${nOverrides === 1 ? '' : 's'} to every sample in its group`
+          }
         >
           Apply overrides to group
         </button>
         <span className="fsx-spacer" />
+      </div>
+      <p className="fsx-muted fsx-tf-scope" data-testid="tf-scope">
+        {scope === 'workspace'
+          ? `Editing the workspace default: used by every sample that has no override of its own. The “In ${sample.name}” column shows what that sample actually uses.`
+          : `Editing ${sample.name} only: an override that wins over the workspace default for this sample.`}{' '}
         <span className="fsx-faint">
           Resolution: sample override, then workspace default, then parameter-type default. Gate
           geometry is stored in scale space.
         </span>
-      </div>
+      </p>
       <div className="fsx-scroll" style={{ flex: 1 }}>
         <table className="fsx-tf-table" aria-label="Parameter transforms">
           <thead>
             <tr>
               <th>Parameter</th>
-              <th>Transform</th>
+              <th>{scope === 'workspace' ? 'Workspace default' : `${sample.name} transform`}</th>
               <th>Settings</th>
+              <th>In {sample.name}</th>
               <th>Distribution</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {sample.params.map((p) => {
-              const spec = transformFor(doc, sampleId, p.name)
+              const spec = edited(p)
+              const effective = transformFor(doc, sampleId, p.name)
               const overridden = sample.transforms[p.name] !== undefined
+              const hasDefault = doc.transformDefaults[p.name] !== undefined
+              const source = overridden
+                ? 'sample override'
+                : hasDefault
+                  ? 'workspace default'
+                  : 'built-in default'
+              const resettable = scope === 'workspace' ? hasDefault : overridden
               const range = paramRange(p)
               return (
                 <tr key={p.name}>
@@ -263,26 +343,62 @@ export function TransformsPanel() {
                           value={(spec as unknown as Record<string, number>)[f.key] ?? 0}
                           onCommit={(n) => {
                             const next = setField(spec, f.key, n)
-                            if (specIsValid(next)) write(p, next)
+                            const err = specIsValid(next) ? specError(next) : 'Enter a number'
+                            if (!err) write(p, next)
+                            return err
                           }}
                         />
                       ))}
                     </div>
                   </td>
+                  <td data-testid={`tf-effective-${p.name}`}>
+                    <span>{TYPE_LABEL[effective.type]}</span>{' '}
+                    <span
+                      className={`fsx-chip${overridden ? ' fsx-chip-accent' : ''}`}
+                      title={
+                        overridden && scope === 'workspace'
+                          ? `${sample.name} overrides the workspace default for ${p.name}`
+                          : undefined
+                      }
+                    >
+                      {source}
+                    </span>
+                    {overridden && scope === 'workspace' && (
+                      <button
+                        type="button"
+                        className="fsx-btn fsx-btn-ghost"
+                        title={`Remove ${sample.name}'s override so it follows the workspace default`}
+                        onClick={() =>
+                          dispatch({
+                            type: 'setSampleTransform',
+                            sampleId,
+                            param: p.name,
+                            spec: null,
+                          })
+                        }
+                      >
+                        Use default
+                      </button>
+                    )}
+                  </td>
                   <td>
                     <Sparkline sampleId={sampleId} param={p.name} range={range} spec={spec} />
                   </td>
                   <td>
-                    {overridden && <span className="fsx-chip fsx-chip-accent">override</span>}{' '}
-                    {(overridden || doc.transformDefaults[p.name]) && (
+                    {resettable && (
                       <button
                         type="button"
                         className="fsx-btn fsx-btn-ghost"
+                        title={
+                          scope === 'workspace'
+                            ? 'Back to the built-in default for this parameter type'
+                            : 'Remove this sample override'
+                        }
                         onClick={() =>
                           dispatch(
-                            overridden
-                              ? { type: 'setSampleTransform', sampleId, param: p.name, spec: null }
-                              : { type: 'setTransformDefault', param: p.name, spec: null },
+                            scope === 'workspace'
+                              ? { type: 'setTransformDefault', param: p.name, spec: null }
+                              : { type: 'setSampleTransform', sampleId, param: p.name, spec: null },
                           )
                         }
                       >

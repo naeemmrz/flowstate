@@ -1,3 +1,4 @@
+import type { GateDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
   buildSpec,
@@ -38,12 +39,13 @@ const form = (over: Partial<FormState> = {}): FormState => ({
 
 describe('request building', () => {
   it('drops unset options and clamps numbers', () => {
+    // values are passed through (never silently clamped); optionErrors blocks bad ones
     expect(cleanOptions('umap', { n_neighbors: 15, min_dist: 5, epochs: undefined })).toEqual({
       n_neighbors: 15,
-      min_dist: 1,
+      min_dist: 5,
     })
     expect(cleanOptions('flowsom', { metaclusters: 1, consensus: true })).toEqual({
-      metaclusters: 2,
+      metaclusters: 1,
       consensus: true,
     })
   })
@@ -61,7 +63,11 @@ describe('request building', () => {
     expect(validateForm(form({ maxEvents: 5 }))).toContain(
       'Downsample to at least 100 events per sample.',
     )
-    expect(validateForm(form({ kind: 'pca', params: form().params.slice(0, 1) }))).toEqual([])
+    expect(
+      validateForm(
+        form({ kind: 'pca', params: form().params.slice(0, 1), options: { components: 1 } }),
+      ),
+    ).toEqual([])
   })
   it('numbers names uniquely', () => {
     expect(uniqueName('UMAP', ['UMAP 1', 'UMAP 2', 'x'])).toBe('UMAP 3')
@@ -138,32 +144,57 @@ describe('hierarchical ordering', () => {
 describe('cluster gates', () => {
   let n = 0
   const makeId = () => `g${++n}`
-  it('creates one range gate per cluster', () => {
-    const gs = clusterGates({
+  it('creates one range gate per cluster named after the run', () => {
+    const { add, update } = clusterGates({
       column: 'FlowSOM 1',
       runName: 'FlowSOM 1',
       n: 3,
       parent: 'cells',
-      existingNames: [],
+      existing: [],
       makeId,
+      unit: 'Metacluster',
     })
-    expect(gs.map((g) => g.name)).toEqual(['Cluster 1', 'Cluster 2', 'Cluster 3'])
-    expect(gs[1]?.shape).toEqual({ kind: 'range', x: [1.5, 2.5] })
-    expect(gs[1]?.dims).toEqual([{ param: 'FlowSOM 1', transform: { type: 'linear' } }])
-    expect(gs.every((g) => g.parent === 'cells')).toBe(true)
+    expect(update).toEqual([])
+    expect(add.map((g) => g.name)).toEqual([
+      'FlowSOM 1 · Metacluster 1',
+      'FlowSOM 1 · Metacluster 2',
+      'FlowSOM 1 · Metacluster 3',
+    ])
+    expect(add[1]?.shape).toEqual({ kind: 'range', x: [1.5, 2.5] })
+    expect(add[1]?.dims).toEqual([{ param: 'FlowSOM 1', transform: { type: 'linear' } }])
+    expect(add.every((g) => g.parent === 'cells')).toBe(true)
   })
-  it('avoids name collisions and honours `only`', () => {
-    const gs = clusterGates({
+  it('is idempotent: a second call reuses existing gates and honours `only`', () => {
+    const first = clusterGates({
       column: 'K 2',
       runName: 'K 2',
-      n: 5,
+      n: 3,
       parent: null,
-      existingNames: ['Cluster 2'],
+      existing: [],
       makeId,
-      only: [2, 4],
     })
-    expect(gs.map((g) => g.name)).toEqual(['K 2 Cluster 2', 'Cluster 4'])
-    expect(gs[0]?.shape).toEqual({ kind: 'range', x: [1.5, 2.5] })
+    const renamed = { ...(first.add[0] as GateDoc), name: 'my T cells' }
+    const again = clusterGates({
+      column: 'K 2',
+      runName: 'K 2',
+      n: 3,
+      parent: null,
+      existing: [renamed, ...first.add.slice(1)],
+      makeId,
+    })
+    expect(again.add).toEqual([])
+    expect(again.update.map((g) => [g.id, g.name])).toEqual([[renamed.id, 'K 2 · Cluster 1']])
+    expect(again.ids).toEqual(first.ids)
+    const one = clusterGates({
+      column: 'K 2',
+      runName: 'K 2',
+      n: 3,
+      parent: 'other',
+      existing: first.add,
+      makeId,
+      only: [2],
+    })
+    expect(one.add.map((g) => g.name)).toEqual(['K 2 · Cluster 2'])
   })
 })
 

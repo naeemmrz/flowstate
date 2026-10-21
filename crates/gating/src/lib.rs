@@ -54,6 +54,9 @@ pub enum Shape {
     Boolean {
         op: BoolOp,
         operands: Vec<String>,
+        /// Per-operand complement (`and`/`or` only): `negate[i]` uses NOT operand `i`. Empty = none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        negate: Vec<bool>,
     },
 }
 
@@ -216,7 +219,11 @@ pub fn evaluate_with<T: Clone>(
             None => None,
         };
         let own = match &g.shape {
-            Shape::Boolean { op, operands } => eval_boolean(g, *op, operands, parent, &sets, n)?,
+            Shape::Boolean {
+                op,
+                operands,
+                negate,
+            } => eval_boolean(g, *op, operands, negate, parent, &sets, n)?,
             shape => eval_geometric(g, shape, parent, src, n, scan)?,
         };
         sets.insert(g.id.clone(), own);
@@ -235,6 +242,7 @@ fn eval_boolean<T>(
     g: &Gate<T>,
     op: BoolOp,
     operands: &[String],
+    negate: &[bool],
     parent: Option<&Bitset>,
     sets: &HashMap<String, Bitset>,
     n: usize,
@@ -245,6 +253,12 @@ fn eval_boolean<T>(
             operand: id.clone(),
         })
     };
+    if !negate.is_empty() && (op == BoolOp::Not || negate.len() != operands.len()) {
+        return Err(invalid(
+            g,
+            "'negate' needs one flag per operand and only applies to 'and'/'or'",
+        ));
+    }
     let expr = match op {
         BoolOp::Not => {
             if operands.len() != 1 {
@@ -256,13 +270,18 @@ fn eval_boolean<T>(
             let (first, rest) = operands
                 .split_first()
                 .ok_or_else(|| invalid(g, "boolean gate needs at least one operand"))?;
+            let neg = |i: usize| negate.get(i).copied().unwrap_or(false);
             let mut acc = get(first)?.clone();
-            for o in rest {
+            if neg(0) {
+                acc = acc.not();
+            }
+            for (i, o) in rest.iter().enumerate() {
                 let b = get(o)?;
+                let b = if neg(i + 1) { b.not() } else { b.clone() };
                 acc = if op == BoolOp::And {
-                    acc.and(b)
+                    acc.and(&b)
                 } else {
-                    acc.or(b)
+                    acc.or(&b)
                 };
             }
             acc

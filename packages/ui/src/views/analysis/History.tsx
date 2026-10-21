@@ -2,9 +2,10 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { removeStep, runAnalysis } from '../../runtime/steps'
+import { removeStep, runAnalysis, useSteps } from '../../runtime/steps'
 import { runSelectedAtom, runTimingsAtom } from './atoms'
-import { formatDuration, kindMeta, specFromStep, stepKind } from './lib'
+import { formatDuration, kindMeta, middleEllipsis, specFromStep, stepKind } from './lib'
+import { RunProgress } from './RunProgress'
 import type { Run } from './useRuns'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -21,6 +22,7 @@ export function History({ runs }: { runs: Run[] }) {
   const setTimings = useSetAtom(runTimingsAtom)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const results = useSteps((s) => s.results)
 
   const rerun = async (run: Run) => {
     setError(null)
@@ -94,10 +96,36 @@ export function History({ runs }: { runs: Run[] }) {
                     </span>
                   </td>
                   <td title={names.join(', ')}>
-                    {names.length === 1 ? names[0] : `${names.length} samples`}
+                    {names.length === 1
+                      ? middleEllipsis(names[0] ?? '', 28)
+                      : `${names.length} samples`}
                   </td>
-                  <td className="fs-num">{r.result ? r.result.n_used.toLocaleString() : '-'}</td>
-                  <td className="fs-num">{formatDuration(timings[r.step.id])}</td>
+                  <td
+                    className="fs-num"
+                    title={
+                      r.result?.n_total && r.result.n_total > r.result.n_used
+                        ? `Computed on ${r.result.n_used.toLocaleString()} of ${r.result.n_total.toLocaleString()} events`
+                        : undefined
+                    }
+                  >
+                    {r.result
+                      ? r.result.n_total && r.result.n_total > r.result.n_used
+                        ? `${r.result.n_used.toLocaleString()} of ${r.result.n_total.toLocaleString()}`
+                        : r.result.n_used.toLocaleString()
+                      : '-'}
+                  </td>
+                  <td className="fs-num">
+                    {(() => {
+                      const res = results[r.step.id]
+                      if (r.status === 'running' || r.status === 'pending')
+                        return <RunProgress stepId={r.step.id} name={r.step.name} compact />
+                      if (res?.kind === 'analysis' && res.cached)
+                        return (
+                          <span title="Restored from the saved result; not recomputed">saved</span>
+                        )
+                      return formatDuration(timings[r.step.id])
+                    })()}
+                  </td>
                   <td className="fs-an-actions">
                     <button
                       type="button"

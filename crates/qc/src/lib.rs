@@ -2,8 +2,10 @@
 //! into one keep mask and a serialisable [`QcReport`]:
 //!
 //! * flow rate (flowAI-style): events/second per time bin, robust outliers in log space;
-//! * signal stability (PeacoQC-inspired, not a port): per-bin channel medians against a robust
-//!   global reference with a noise floor from the event-level spread, then short-run smoothing;
+//! * signal stability (PeacoQC-inspired, not a port): per-bin channel levels (mean of values
+//!   clipped to the global 1st..99th percentiles, which unlike a median does not jump between the
+//!   modes of a bimodal channel) against a robust global reference with a noise floor from the
+//!   event-level spread, then short-run smoothing;
 //! * range margins: events at the `$PnR` ceiling (and scatter at the floor);
 //! * doublets: FSC-A / FSC-H ratio band.
 //!
@@ -29,7 +31,7 @@ pub enum QcError {
         expected: usize,
         got: usize,
     },
-    #[error("invalid QC parameters: {0}")]
+    #[error("QC settings are not valid: {0}")]
     BadParams(String),
     #[error("QC cancelled")]
     Cancelled,
@@ -169,6 +171,7 @@ pub struct QcReport {
     pub by_reason: ByReason,
     pub flow_rate: FlowRateSeries,
     pub signal_bin_centers: Vec<f64>,
+    /// Per-bin signal level per channel (clipped mean; the name is kept for compatibility).
     pub channel_medians: BTreeMap<String, Vec<f64>>,
     pub flagged_bins: Vec<FlaggedBin>,
     pub warnings: Vec<String>,
@@ -299,27 +302,32 @@ fn validate(input: &QcInput<'_>, p: &QcParams) -> Result<(), QcError> {
         if v.is_finite() && v > 0.0 {
             Ok(())
         } else {
-            Err(QcError::BadParams(format!("{what} must be > 0")))
+            Err(QcError::BadParams(format!("{what} must be greater than 0")))
         }
     };
-    pos(p.flow_k, "flow_k")?;
-    pos(p.signal_k, "signal_k")?;
-    pos(p.doublet_k, "doublet_k")?;
+    pos(p.flow_k, "the flow-rate threshold")?;
+    pos(p.signal_k, "the signal-drift threshold")?;
+    pos(p.doublet_k, "the doublet threshold")?;
+    if p.flow_min_rel_dev.is_nan() || p.flow_min_rel_dev < 0.0 {
+        return Err(QcError::BadParams(
+            "the minimum relative flow-rate change must be 0 or more".into(),
+        ));
+    }
     if input.time.is_some() {
-        pos(input.time_step, "time_step")?;
+        pos(input.time_step, "the time step ($TIMESTEP)")?;
     }
     match p.flow_binning {
         FlowRateBinning::Events { n } if n < 10 => {
             return Err(QcError::BadParams(
-                "flow bins need at least 10 events".into(),
+                "flow-rate bins need at least 10 events".into(),
             ));
         }
-        FlowRateBinning::Seconds { s } => pos(s, "flow bin seconds")?,
+        FlowRateBinning::Seconds { s } => pos(s, "the flow-rate bin length")?,
         FlowRateBinning::Events { .. } => {}
     }
     if p.signal_bin_events < 20 {
         return Err(QcError::BadParams(
-            "signal bins need at least 20 events".into(),
+            "signal-drift bins need at least 20 events".into(),
         ));
     }
     Ok(())

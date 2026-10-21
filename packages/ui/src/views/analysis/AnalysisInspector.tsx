@@ -1,8 +1,10 @@
 import type { Dim } from '@flowstate/schemas'
 import { useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
+import { useMemo } from 'react'
 import { clusterSelectedAtom, runSelectedAtom, runTimingsAtom } from './atoms'
 import { formatDuration, kindMeta, stepKind, transformLabel } from './lib'
+import { paramLabelMap, runCoverage } from './results'
 import { useRuns } from './useRuns'
 
 /** Settings of the run shown in the explorer, plus the highlighted cluster. */
@@ -13,6 +15,10 @@ export function AnalysisInspector() {
   const timings = useAtomValue(runTimingsAtom)
   const doc = useWorkspace((s) => s.doc)
   const run = runs.find((r) => r.step.id === selected)
+  const labels = useMemo(
+    () => paramLabelMap((run?.step.sampleIds ?? []).flatMap((id) => doc.samples[id] ?? [])),
+    [run?.step.sampleIds, doc.samples],
+  )
   if (!run) {
     return <p className="fs-hint">Run or select an analysis to see its settings here.</p>
   }
@@ -37,7 +43,13 @@ export function AnalysisInspector() {
         <dt>Status</dt>
         <dd>{run.status}</dd>
         <dt>Events used</dt>
-        <dd className="fs-num">{result ? result.n_used.toLocaleString() : '-'}</dd>
+        <dd className="fs-num">
+          {result
+            ? runCoverage(result).subsampled
+              ? `${result.n_used.toLocaleString()} of ${runCoverage(result).total.toLocaleString()}`
+              : result.n_used.toLocaleString()
+            : '-'}
+        </dd>
         <dt>Per sample</dt>
         <dd className="fs-num">
           {req.max_events_per_sample ? req.max_events_per_sample.toLocaleString() : 'all'}
@@ -56,14 +68,17 @@ export function AnalysisInspector() {
       <h4 className="fs-an-h4">Samples</h4>
       <ul className="fs-an-plainlist">
         {run.step.sampleIds.map((id) => (
-          <li key={id}>{doc.samples[id]?.name ?? id}</li>
+          <li key={id} title={doc.samples[id]?.name ?? id}>
+            {doc.samples[id]?.name ?? id}
+          </li>
         ))}
       </ul>
       <h4 className="fs-an-h4">Parameters</h4>
       <ul className="fs-an-plainlist">
         {(req.params ?? []).map((d) => (
           <li key={d.param}>
-            {d.param} <span className="fs-an-muted">{transformLabel(d.transform)}</span>
+            {labels[d.param] ?? d.param}{' '}
+            <span className="fs-an-muted">{transformLabel(d.transform)}</span>
           </li>
         ))}
       </ul>
@@ -111,7 +126,7 @@ export function AnalysisInspector() {
               clusters.mem,
               idx,
               clusters.d,
-              (req.params ?? []).map((d) => d.param),
+              (req.params ?? []).map((d) => labels[d.param] ?? d.param),
             ).map((t) => (
               <li key={t.name}>
                 {t.name} <span className="fs-an-muted fs-num">{t.score.toFixed(1)}</span>

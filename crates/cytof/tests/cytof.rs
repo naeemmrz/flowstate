@@ -228,6 +228,50 @@ fn debarcoding_accuracy_and_yields() {
 }
 
 #[test]
+fn barcode_quality_separates_barcoded_from_ordinary_markers() {
+    let (cols, _, key) = barcoded(20_000, 0.35, 5);
+    let refs: Vec<&[f32]> = cols.iter().map(Vec::as_slice).collect();
+    let q = debarcode_columns(&refs, &key, None, None).unwrap().quality;
+    assert!(q.looks_barcoded, "{q:?}");
+    assert!(
+        q.channel_bimodality
+            .iter()
+            .all(|&b| b > BIMODALITY_THRESHOLD)
+    );
+
+    // unimodal marker channels (one population each)
+    let mut rng = ChaCha8Rng::seed_from_u64(9);
+    let flat: Vec<Vec<f32>> = (0..6)
+        .map(|_| {
+            (0..20_000)
+                .map(|_| (3.0 + 0.5 * gauss(&mut rng)) as f32)
+                .collect()
+        })
+        .collect();
+    let refs: Vec<&[f32]> = flat.iter().map(Vec::as_slice).collect();
+    let q = debarcode_columns(&refs, &key, None, None).unwrap().quality;
+    assert!(!q.looks_barcoded, "{q:?}");
+    assert!(!q.warnings.is_empty());
+
+    // bimodal phenotype markers that are positive independently of each other (not a 3-of-6 code)
+    let pos = [0.3, 0.5, 0.15, 0.6, 0.4, 0.25];
+    let markers: Vec<Vec<f32>> = pos
+        .iter()
+        .map(|&p| {
+            (0..20_000)
+                .map(|_| {
+                    let base = if rng.random::<f64>() < p { 5.0 } else { 1.0 };
+                    (base + 0.5 * gauss(&mut rng)) as f32
+                })
+                .collect()
+        })
+        .collect();
+    let refs: Vec<&[f32]> = markers.iter().map(Vec::as_slice).collect();
+    let q = debarcode_columns(&refs, &key, None, None).unwrap().quality;
+    assert!(!q.looks_barcoded, "{q:?}");
+}
+
+#[test]
 fn debarcode_rejects_invalid_barcodes_and_works_from_frame() {
     // events with four hot channels do not match any 3-of-6 barcode cleanly
     let (mut cols, truth, key) = barcoded(6_000, 0.3, 11);

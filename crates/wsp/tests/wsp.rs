@@ -210,7 +210,7 @@ fn rotated_ellipse_on_linear_axes_keeps_its_angle() {
 }
 
 #[test]
-fn boolean_nodes_resolve_paths_and_not_with_many_dependents_gets_a_union_helper() {
+fn boolean_nodes_resolve_paths_and_not_with_many_dependents_folds_to_and_of_complements() {
     let r = |name: &str, lo: f64| {
         format!(
             r#"<gating:RectangleGate>{}</gating:RectangleGate>"#,
@@ -239,31 +239,21 @@ fn boolean_nodes_resolve_paths_and_not_with_many_dependents_gets_a_union_helper(
         and.gate.shape,
         Shape::Boolean {
             op: BoolOp::And,
-            operands: vec!["ga".into(), "gb".into()]
+            operands: vec!["ga".into(), "gb".into()],
+            negate: vec![],
         }
     );
     assert_eq!(and.gate.parent.as_deref(), Some("g0"));
     let not = by("not A or B");
-    let Shape::Boolean {
-        op: BoolOp::Not,
-        operands,
-    } = &not.gate.shape
-    else {
-        panic!()
-    };
-    assert_eq!(operands.len(), 1);
-    let helper = s
-        .gates
-        .iter()
-        .find(|g| g.gate.id == operands[0])
-        .expect("helper");
     assert_eq!(
-        helper.gate.shape,
+        not.gate.shape,
         Shape::Boolean {
-            op: BoolOp::Or,
-            operands: vec!["ga".into(), "gb".into()]
+            op: BoolOp::And,
+            operands: vec!["ga".into(), "gb".into()],
+            negate: vec![true, true],
         }
     );
+    assert!(s.gates.iter().all(|g| !g.gate.id.ends_with(".or")));
     assert!(s.gates.iter().all(|g| g.gate.name != "ghost"));
     assert!(
         s_all.warnings.iter().any(|w| w.contains("Cells/Nope")),
@@ -302,7 +292,8 @@ fn events_outside_becomes_not_of_an_inside_gate() {
         out.gate.shape,
         Shape::Boolean {
             op: BoolOp::Not,
-            operands: vec!["go.in".into()]
+            operands: vec!["go.in".into()],
+            negate: vec![],
         }
     );
     assert_eq!(out.expected_count, Some(6));
@@ -730,4 +721,21 @@ fn count_verification_hook() {
             );
         }
     }
+}
+
+#[test]
+fn a_flowjo_count_of_zero_is_a_count_and_minus_one_is_unknown() {
+    let g = format!(
+        r#"<gating:RectangleGate>{}</gating:RectangleGate>"#,
+        dim("FSC-A", Some(1.0), None)
+    );
+    let s = one(&ws("", &pop("Empty", "ge", None, &g, 0, ""), ""));
+    let e = s.gates.iter().find(|x| x.gate.id == "ge").unwrap();
+    assert_eq!(e.expected_count, Some(0));
+    assert_eq!(s.counts.get("ge"), Some(&0));
+    let xml =
+        ws("", &pop("Unk", "gu", None, &g, 0, ""), "").replace(r#"count="0""#, r#"count="-1""#);
+    let u = one(&xml);
+    assert_eq!(u.gates[0].expected_count, None);
+    assert!(u.counts.is_empty());
 }

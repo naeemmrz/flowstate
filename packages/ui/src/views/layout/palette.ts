@@ -1,11 +1,14 @@
-/** Okabe-Ito (colour-blind safe), assigned in fixed order. Same set as the gating view. */
+/**
+ * Okabe-Ito (colour-blind safe), in the published order: black, orange, sky blue, bluish green,
+ * yellow, blue, vermillion, reddish purple. Overlay series take them in this order.
+ */
 export const OKABE = [
+  '#000000',
   '#E69F00',
   '#56B4E9',
   '#009E73',
-  '#D55E00',
-  '#0072B2',
-  '#CC79A7',
   '#F0E442',
-  '#555555',
+  '#0072B2',
+  '#D55E00',
+  '#CC79A7',
 ] as const

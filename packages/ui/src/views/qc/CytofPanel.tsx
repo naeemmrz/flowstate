@@ -1,12 +1,21 @@
 import type { BeadNormResult, DebarcodeResult } from '@flowstate/engine'
-import { useWorkspace } from '@flowstate/state'
+import { type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { Filter, Play, Undo2 } from 'lucide-react'
+import { AlertTriangle, Filter, Play, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { removeStep, runStep, useRuntime, useSteps } from '../../runtime'
-import { addRangeGate } from './actions'
+import { removeStep, useRuntime, useSteps } from '../../runtime'
+import { addRangeGate, groupSamples, runStepOrDiscard } from './actions'
 import { BarChart, LineChart } from './Chart'
-import { fmtNum } from './qcLib'
+import {
+  firstProblem,
+  fmtNum,
+  looksLikeCytof,
+  middleEllipsis,
+  missingGaussParams,
+  validateBeadForm,
+  validateDebarcodeForm,
+  validateGaussForm,
+} from './qcLib'
 import {
   type BeadForm,
   beadFormAtom,
@@ -22,13 +31,27 @@ const SECTIONS: [CytofSection, string][] = [
   ['gauss', 'Gaussian filter'],
 ]
 
+export const beadChannels = (f: BeadForm): string[] =>
+  f.channels
+    .split(/[,\s]+/)
+    .map((c) => c.trim())
+    .filter(Boolean)
+
+/** Bead channels a sample lacks; names match exactly or by prefix (Eu151 matches Eu151Di), as in the engine. */
+export function missingBeadChannels(
+  sample: { params: { name: string }[] } | undefined,
+  wanted: string[],
+): string[] {
+  const have = (sample?.params ?? []).map((p) => p.name)
+  return wanted.filter(
+    (w) => !have.some((h) => h === w || h.toLowerCase().startsWith(w.toLowerCase())),
+  )
+}
+
 export function beadRequest(f: BeadForm): Record<string, unknown> {
   return {
     config: {
-      channels: f.channels
-        .split(/[,\s]+/)
-        .map((c) => c.trim())
-        .filter(Boolean),
+      channels: beadChannels(f),
       window: Math.max(10, Math.round(f.window)),
       remove_beads: f.removeBeads,
       remove_doublets: f.removeDoublets,
@@ -85,7 +108,8 @@ function useStepFor(kind: 'bead' | 'debarcode' | 'gauss', sampleId: string) {
   return null
 }
 
-function useRunner() {
+/** Runs one tool at a time; a failure is reported once (failed steps are taken back out). */
+function useRunner(what: string) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const go = async (fn: () => Promise<unknown>) => {
@@ -94,13 +118,37 @@ function useRunner() {
     try {
       await fn()
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      setMsg({ ok: false, text: `${what} failed: ${e instanceof Error ? e.message : String(e)}` })
     } finally {
       setBusy(false)
     }
   }
   return { busy, msg, setMsg, go }
 }
+
+/** One message line: the runner's own message, else a failure recorded on the step (e.g. on reload). */
+function Status(props: {
+  msg: { ok: boolean; text: string } | null
+  stepError: string | undefined
+  what: string
+}) {
+  if (props.msg) {
+    return (
+      <p className={props.msg.ok ? 'fsx-muted' : 'fsx-error'} role="status">
+        {props.msg.text}
+      </p>
+    )
+  }
+  if (!props.stepError) return null
+  return (
+    <p className="fsx-error" role="alert">
+      {props.what} failed: {props.stepError}
+    </p>
+  )
+}
+
+const names = (doc: { samples: Record<string, SampleDoc | undefined> }, ids: string[]) =>
+  ids.map((id) => doc.samples[id]?.name ?? id).join(', ')
 
 function Intro({ children }: { children: React.ReactNode }) {
   return <p className="fsx-muted fsq-intro">{children}</p>
@@ -109,10 +157,30 @@ function Intro({ children }: { children: React.ReactNode }) {
 function BeadSection({ sampleId }: { sampleId: string }) {
   const doc = useWorkspace((s) => s.doc)
   const [form] = useAtom(beadFormAtom)
-  const { busy, msg, setMsg, go } = useRunner()
+  const { busy, msg, setMsg, go } = useRunner('Bead normalisation')
   const entry = useStepFor('bead', sampleId)
   const sample = doc.samples[sampleId]
-  const all = doc.sampleOrder
+  const all = groupSamples(doc, sampleId)
+  const wanted = beadChannels(form)
+  const lacking = (ids: string[]) =>
+    ids.filter((id) => missingBeadChannels(doc.samples[id], wanted).length > 0)
+  const missingHere = missingBeadChannels(sample, wanted)
+  const problem =
+    firstProblem(validateBeadForm(form)) ??
+    (missingHere.length > 0
+      ? `This sample has no ${missingHere.join(', ')} channel${missingHere.length === 1 ? '' : 's'}. Bead normalisation needs the EQ bead channels of a CyTOF file (set them in the inspector).`
+      : null)
+  const runOn = (ids: string[]) => {
+    const bad = lacking(ids)
+    if (bad.length > 0) {
+      setMsg({
+        ok: false,
+        text: `Not run: ${names(doc, bad)} lack${bad.length === 1 ? 's' : ''} the bead channels ${wanted.join(', ')}.`,
+      })
+      return
+    }
+    void go(() => runStepOrDiscard('bead', 'Bead normalisation', ids, beadRequest(form)))
+  }
   const result: BeadNormResult | undefined =
     entry?.result?.kind === 'bead'
       ? entry.result.value.find((v) => v.sampleId === sampleId)?.result
@@ -130,22 +198,20 @@ function BeadSection({ sampleId }: { sampleId: string }) {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={busy || !!entry}
-          onClick={() =>
-            void go(() => runStep('bead', 'Bead normalisation', [sampleId], beadRequest(form)))
-          }
+          disabled={busy || !!entry || !!problem}
+          title={sample?.name}
+          onClick={() => runOn([sampleId])}
         >
-          <Play size={13} /> Normalise {sample?.name}
+          <Play size={13} /> Normalise {middleEllipsis(sample?.name ?? '', 28)}
         </button>
         <button
           type="button"
           className="fsx-btn"
-          disabled={busy || !!entry}
-          onClick={() =>
-            void go(() => runStep('bead', 'Bead normalisation', all, beadRequest(form)))
-          }
+          disabled={busy || !!entry || !!problem}
+          title="Every sample in this sample's group"
+          onClick={() => runOn(all)}
         >
-          Normalise all {all.length}
+          Normalise group ({all.length})
         </button>
         {entry && (
           <>
@@ -178,12 +244,8 @@ function BeadSection({ sampleId }: { sampleId: string }) {
           </span>
         )}
       </div>
-      {entry?.error && (
-        <p className="fsx-error" role="alert">
-          {entry.error}
-        </p>
-      )}
-      {msg && <p className={msg.ok ? 'fsx-muted' : 'fsx-error'}>{msg.text}</p>}
+      {problem && !entry && <p className="fsx-error">{problem}</p>}
+      <Status msg={msg} stepError={entry?.error} what="Bead normalisation" />
       {result && <BeadResult r={result} />}
     </>
   )
@@ -258,26 +320,44 @@ function BeadResult({ r }: { r: BeadNormResult }) {
   )
 }
 
+/** Reasons the chosen channels may not be barcode channels, known before running. */
+function preflightReasons(sample: SampleDoc | undefined, channels: string[]): string[] {
+  const out: string[] = []
+  if (sample && !looksLikeCytof(sample.params)) {
+    out.push('This sample does not look like mass cytometry data.')
+  }
+  const notMass = channels.filter((c) => sample?.params.find((p) => p.name === c)?.kind !== 'mass')
+  if (notMass.length > 0) {
+    const list = `${notMass.slice(0, 4).join(', ')}${notMass.length > 4 ? ', …' : ''}`
+    out.push(
+      notMass.length === channels.length
+        ? `None of the selected channels is a mass channel (${list}).`
+        : `${notMass.length} of the selected channels are not mass channels (${list}).`,
+    )
+  }
+  return out
+}
+
 function DebarcodeSection({ sampleId }: { sampleId: string }) {
   const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
   const [form] = useAtom(debarcodeFormAtom)
-  const { busy, msg, setMsg, go } = useRunner()
+  const { busy, msg, setMsg, go } = useRunner('Debarcoding')
+  const [confirm, setConfirm] = useState<{ ids: string[]; reasons: string[] } | null>(null)
   const entry = useStepFor('debarcode', sampleId)
   const sample = doc.samples[sampleId]
+  const group = groupSamples(doc, sampleId)
+  const problem = firstProblem(validateDebarcodeForm(form))
   const result: DebarcodeResult | undefined =
     entry?.result?.kind === 'debarcode'
       ? entry.result.value.find((v) => v.sampleId === sampleId)?.result
       : undefined
+  const summary = (entry?.step.summary ?? null) as { accepted?: boolean } | null
+  const doubtful = !!result?.quality && !result.quality.looks_barcoded && !summary?.accepted
 
   const request = (): Record<string, unknown> => {
     const rows = parseKeyCsv(form.csv)
     const key = form.mode === 'choose' ? { n: form.n, m: form.m } : { rows }
-    const cols = form.mode === 'choose' ? form.n : (rows[0]?.length ?? 0)
-    if (form.channels.length !== cols) {
-      throw new Error(
-        `The key has ${cols} columns but ${form.channels.length} barcode channels are selected.`,
-      )
-    }
     return {
       key,
       channels: form.channels,
@@ -285,6 +365,22 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
       ...(form.autoSep ? {} : { sep_cutoff: form.sep }),
       ...(form.autoMahal ? {} : { mahal_cutoff: form.mahal }),
     }
+  }
+  const accept = (stepId: string) => {
+    const prev = (doc.steps[stepId]?.summary ?? {}) as Record<string, unknown>
+    dispatch({ type: 'updateStep', id: stepId, summary: { ...prev, accepted: true } })
+  }
+  const start = (ids: string[], confirmed: boolean) => {
+    setConfirm(null)
+    const reasons = preflightReasons(sample, form.channels)
+    if (!confirmed && reasons.length > 0) {
+      setConfirm({ ids, reasons })
+      return
+    }
+    void go(async () => {
+      const id = await runStepOrDiscard('debarcode', 'Debarcode', ids, request())
+      if (confirmed) accept(id)
+    })
   }
 
   return (
@@ -299,20 +395,20 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={busy || !!entry}
-          onClick={() => void go(() => runStep('debarcode', 'Debarcode', [sampleId], request()))}
+          disabled={busy || !!entry || !!problem}
+          title={sample?.name}
+          onClick={() => start([sampleId], false)}
         >
-          <Play size={13} /> Debarcode {sample?.name}
+          <Play size={13} /> Debarcode {middleEllipsis(sample?.name ?? '', 28)}
         </button>
         <button
           type="button"
           className="fsx-btn"
-          disabled={busy || !!entry}
-          onClick={() =>
-            void go(() => runStep('debarcode', 'Debarcode', doc.sampleOrder, request()))
-          }
+          disabled={busy || !!entry || !!problem}
+          title="Every sample in this sample's group"
+          onClick={() => start(group, false)}
         >
-          Debarcode all {doc.sampleOrder.length}
+          Debarcode group ({group.length})
         </button>
         {entry && (
           <>
@@ -322,7 +418,7 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
             <button
               type="button"
               className="fsx-btn"
-              disabled={!result}
+              disabled={!result || doubtful}
               onClick={() => {
                 if (!result) return
                 const out: string[] = []
@@ -351,13 +447,68 @@ function DebarcodeSection({ sampleId }: { sampleId: string }) {
           </span>
         )}
       </div>
-      {entry?.error && (
-        <p className="fsx-error" role="alert">
-          {entry.error}
-        </p>
+      {problem && !entry && (
+        <p className="fsx-error">Check the debarcoding settings in the inspector: {problem}</p>
       )}
-      {msg && <p className={msg.ok ? 'fsx-muted' : 'fsx-error'}>{msg.text}</p>}
-      {result && <DebarcodeResultView sampleId={sampleId} r={result} />}
+      {confirm && (
+        <div className="fsq-confirm" role="alertdialog" aria-label="Check barcode channels">
+          <strong>
+            <AlertTriangle size={13} aria-hidden /> These channels may not be barcode channels
+          </strong>
+          <ul>
+            {confirm.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <span className="fsx-muted">
+            Debarcoding data that is not barcoded still assigns events to barcodes, so the yields
+            would not mean anything.
+          </span>
+          <div className="fsx-toolbar">
+            <button type="button" className="fsx-btn" onClick={() => start(confirm.ids, true)}>
+              Debarcode anyway
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-primary"
+              onClick={() => setConfirm(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      <Status msg={msg} stepError={entry?.error} what="Debarcoding" />
+      {result && entry && doubtful && (
+        <div className="fsq-confirm" role="alertdialog" aria-label="Debarcoding looks unreliable">
+          <strong>
+            <AlertTriangle size={13} aria-hidden /> The selected channels do not look like barcode
+            channels
+          </strong>
+          <ul>
+            {(result.quality?.warnings ?? []).map((w) => (
+              <li key={w}>{w}.</li>
+            ))}
+          </ul>
+          <span className="fsx-muted">
+            Yields are hidden until you confirm. Check the key and the channel order in the
+            inspector.
+          </span>
+          <div className="fsx-toolbar">
+            <button type="button" className="fsx-btn" onClick={() => accept(entry.step.id)}>
+              Keep results anyway
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-primary"
+              onClick={() => removeStep(entry.step.id)}
+            >
+              Discard results
+            </button>
+          </div>
+        </div>
+      )}
+      {result && !doubtful && <DebarcodeResultView sampleId={sampleId} r={result} />}
     </>
   )
 }
@@ -423,6 +574,15 @@ function DebarcodeResultView({ sampleId, r }: { sampleId: string; r: DebarcodeRe
           <span className="fsq-card-k">Mahalanobis cutoff</span>
           <span className="fsq-card-v fs-num">{r.mahal_cutoff.toFixed(1)}</span>
         </div>
+        {r.quality && (
+          <div
+            className="fsq-card"
+            title="Median gap between positive and negative barcode channels"
+          >
+            <span className="fsq-card-k">Median separation</span>
+            <span className="fsq-card-v fs-num">{r.quality.median_separation.toFixed(2)}</span>
+          </div>
+        )}
       </div>
       <div className="fsq-multiples">
         {sep && sepRange && (
@@ -481,9 +641,27 @@ const BOUND_KEYS = ['event_length', 'center', 'offset', 'width', 'residual'] as 
 function GaussSection({ sampleId }: { sampleId: string }) {
   const doc = useWorkspace((s) => s.doc)
   const [form] = useAtom(gaussFormAtom)
-  const { busy, msg, setMsg, go } = useRunner()
+  const { busy, msg, setMsg, go } = useRunner('Gaussian filter')
   const entry = useStepFor('gauss', sampleId)
   const sample = doc.samples[sampleId]
+  const group = groupSamples(doc, sampleId)
+  const missingHere = missingGaussParams(sample?.params ?? [])
+  const problem =
+    firstProblem(validateGaussForm(form)) ??
+    (missingHere.length > 0
+      ? `The Gaussian filter needs the CyTOF (Helios) pulse parameters Event_length, Center, Offset, Width and Residual. This sample has no ${missingHere.join(', ')}, so it does not look like a CyTOF file.`
+      : null)
+  const runOn = (ids: string[]) => {
+    const bad = ids.filter((id) => missingGaussParams(doc.samples[id]?.params ?? []).length > 0)
+    if (bad.length > 0) {
+      setMsg({
+        ok: false,
+        text: `Not run: ${names(doc, bad)} lack${bad.length === 1 ? 's' : ''} the Gaussian pulse parameters (not CyTOF data).`,
+      })
+      return
+    }
+    void go(() => runStepOrDiscard('gauss', 'GaussOK', ids, request()))
+  }
   const result =
     entry?.result?.kind === 'gauss'
       ? entry.result.value.find((v) => v.sampleId === sampleId)
@@ -513,18 +691,20 @@ function GaussSection({ sampleId }: { sampleId: string }) {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={busy || !!entry}
-          onClick={() => void go(() => runStep('gauss', 'GaussOK', [sampleId], request()))}
+          disabled={busy || !!entry || !!problem}
+          title={sample?.name}
+          onClick={() => runOn([sampleId])}
         >
-          <Play size={13} /> Filter {sample?.name}
+          <Play size={13} /> Filter {middleEllipsis(sample?.name ?? '', 28)}
         </button>
         <button
           type="button"
           className="fsx-btn"
-          disabled={busy || !!entry}
-          onClick={() => void go(() => runStep('gauss', 'GaussOK', doc.sampleOrder, request()))}
+          disabled={busy || !!entry || !!problem}
+          title="Every sample in this sample's group"
+          onClick={() => runOn(group)}
         >
-          Filter all {doc.sampleOrder.length}
+          Filter group ({group.length})
         </button>
         {entry && (
           <>
@@ -551,12 +731,12 @@ function GaussSection({ sampleId }: { sampleId: string }) {
           </span>
         )}
       </div>
-      {entry?.error && (
+      {problem && !entry && (
         <p className="fsx-error" role="alert">
-          {entry.error}
+          {problem}
         </p>
       )}
-      {msg && <p className={msg.ok ? 'fsx-muted' : 'fsx-error'}>{msg.text}</p>}
+      <Status msg={msg} stepError={entry?.error} what="Gaussian filter" />
       {result && sample && (
         <div className="fsq-cards" data-testid="gauss-report">
           <div className="fsq-card">

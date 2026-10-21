@@ -1,23 +1,28 @@
 import type { QcReport } from '@flowstate/engine'
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { AlertTriangle, CheckCircle2, Filter, Play, XOctagon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Download, Filter, Play, XOctagon } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import '../../project/ui.css'
+import { downloadBlob } from '../../export/download'
 import { useRuntime, useSteps } from '../../runtime'
 import { selectedSampleAtom, viewAtom } from '../../shell/atoms'
-import { addRangeGate, runQc } from './actions'
+import { addRangeGate, groupSamples, runQc } from './actions'
 import { LineChart } from './Chart'
 import { CytofPanel } from './CytofPanel'
 import { useQcTab } from './hooks'
 import {
   bands,
+  firstProblem,
   fmtNum,
   latestQc,
   looksLikeCytof,
+  middleEllipsis,
   pctRemoved,
+  qcReportCsv,
   type Severity,
   severity,
+  validateQcForm,
 } from './qcLib'
 import { qcFormAtom, qcTabAtom } from './state'
 import './qc.css'
@@ -53,14 +58,23 @@ export function QcView() {
     () => samples.map((s) => ({ s, qc: latestQc(doc, results, s.id) })),
     [samples, doc, results],
   )
+  const group = sel ? groupSamples(doc, sel.id) : []
+  const groupName = sel ? doc.groups[sel.groupId]?.name : undefined
+  const problem = firstProblem(validateQcForm(form))
+  const selId = sel?.id
+  // messages belong to the sample they were about
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the sample changes
+  useEffect(() => setMessage(null), [selId])
 
   const run = async (ids: string[]) => {
+    if (problem) return
     setBusy(true)
     setMessage(null)
     try {
       await runQc(ids, form)
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      const text = e instanceof Error ? e.message : String(e)
+      setMessage({ ok: false, text: `QC failed: ${text} The previous report, if any, was kept.` })
     } finally {
       setBusy(false)
     }
@@ -94,11 +108,14 @@ export function QcView() {
           <button
             type="button"
             className="fsx-btn fsx-btn-primary"
-            disabled={busy || samples.length === 0}
-            onClick={() => void run(samples.map((s) => s.id))}
-            title="Run QC on every sample"
+            disabled={busy || group.length === 0 || !!problem}
+            onClick={() => void run(group)}
+            title={
+              problem ??
+              `Run QC on every sample in ${groupName ? `“${groupName}”` : 'the workspace'}`
+            }
           >
-            <Play size={13} /> QC all
+            <Play size={13} /> QC {groupName ? 'group' : 'all'} ({group.length})
           </button>
         </div>
         <ul>
@@ -110,7 +127,9 @@ export function QcView() {
                 aria-current={sel?.id === s.id ? 'true' : undefined}
                 onClick={() => setSelected(s.id)}
               >
-                <span className="fsq-sample-name">{s.name}</span>
+                <span className="fsq-sample-name" title={s.name}>
+                  {middleEllipsis(s.name, 30)}
+                </span>
                 {qc ? (
                   <SeverityChip pct={pctRemoved(qc.report)} />
                 ) : (
@@ -150,14 +169,18 @@ export function QcView() {
             onRun={() => void run([sel.id])}
             onGate={() => void gateGood()}
             engineReady={!!ready[sel.id]}
+            problem={problem}
+            message={message}
+            onExport={() => {
+              const reports = rows.flatMap(({ s, qc }) =>
+                qc ? [{ sample: s.name, report: qc.report }] : [],
+              )
+              downloadBlob('qc_report.csv', new Blob([qcReportCsv(reports)], { type: 'text/csv' }))
+            }}
+            canExport={rows.some((r) => r.qc)}
           />
         )}
         {tab === 'cytof' && sel && <CytofPanel sampleId={sel.id} />}
-        {message && (
-          <p className={message.ok ? 'fsx-muted' : 'fsx-error'} role="status">
-            {message.text}
-          </p>
-        )}
       </section>
     </div>
   )
@@ -168,8 +191,12 @@ function QcPanel(props: {
   busy: boolean
   running: Record<string, string>
   engineReady: boolean
+  problem: string | null
+  message: { ok: boolean; text: string } | null
+  canExport: boolean
   onRun: () => void
   onGate: () => void
+  onExport: () => void
 }) {
   const doc = useWorkspace((s) => s.doc)
   const results = useSteps((s) => s.results)
@@ -204,10 +231,12 @@ function QcPanel(props: {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={props.busy || !props.engineReady}
+          disabled={props.busy || !props.engineReady || !!props.problem}
           onClick={props.onRun}
+          title={sample?.name}
         >
-          <Play size={13} /> {qc ? 'Re-run QC' : 'Run QC'} on {sample?.name}
+          <Play size={13} /> {qc ? 'Re-run QC' : 'Run QC'} on{' '}
+          {middleEllipsis(sample?.name ?? '', 28)}
         </button>
         <button
           type="button"
@@ -218,6 +247,15 @@ function QcPanel(props: {
         >
           <Filter size={13} /> Gate good events
         </button>
+        <button
+          type="button"
+          className="fsx-btn"
+          disabled={!props.canExport}
+          onClick={props.onExport}
+          title="Per-reason counts and flagged time bins of every sample with a QC report"
+        >
+          <Download size={13} /> Export CSV
+        </button>
         <span className="fsx-spacer" />
         {(props.busy || running) && (
           <span className="fsx-muted" role="status">
@@ -225,10 +263,21 @@ function QcPanel(props: {
           </span>
         )}
       </div>
-      {stepErr && (
+      {props.problem && (
         <p className="fsx-error" role="alert">
-          {stepErr}
+          Check the QC settings in the inspector: {props.problem}
         </p>
+      )}
+      {props.message ? (
+        <p className={props.message.ok ? 'fsx-muted' : 'fsx-error'} role="status">
+          {props.message.text}
+        </p>
+      ) : (
+        stepErr && (
+          <p className="fsx-error" role="alert">
+            QC failed: {stepErr}
+          </p>
+        )
       )}
       {!qc && !stepErr && (
         <div className="fsq-empty">
@@ -336,23 +385,25 @@ function Report({
       {channels.length > 0 && (
         <figure className="fsq-fig">
           <figcaption>
-            Median signal over time{' '}
-            <span className="fsx-muted">per channel, hatched = flagged drift</span>
+            Signal level over time{' '}
+            <span className="fsx-muted">
+              per channel (trimmed mean per time bin), hatched = flagged drift
+            </span>
           </figcaption>
           <div className="fsq-multiples">
             {(all ? channels : channels.slice(0, 12)).map(([name, ys]) => (
               <div key={name} className="fsq-multiple">
                 <span className="fsq-multiple-title">{name}</span>
                 <LineChart
-                  title={`${name} median over time`}
+                  title={`${name} signal level over time`}
                   series={[{ label: name, xs: report.signal_bin_centers.slice(0, ys.length), ys }]}
                   bands={sigBands}
                   bandLabel="Flagged for drift (click to open in Gating)"
                   onBandClick={onOpenGating}
-                  xLabel="t"
-                  yLabel="median"
+                  xLabel="Time (s)"
+                  yLabel="level"
                   width={240}
-                  height={96}
+                  height={110}
                   compact
                 />
               </div>

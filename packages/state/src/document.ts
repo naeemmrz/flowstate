@@ -87,6 +87,8 @@ export interface TableColumn {
   stat: StatName | 'percent_parent' | 'percent_total'
   param: string | null
   label: string
+  /** Path of the population when its gate was deleted; the column stays with empty cells. */
+  missing?: string
 }
 export interface TableDoc {
   id: string

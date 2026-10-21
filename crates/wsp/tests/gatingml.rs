@@ -116,30 +116,26 @@ fn quadrants_become_open_ended_rectangles_and_children_keep_their_parent() {
 }
 
 #[test]
-fn boolean_with_complement_gets_a_not_helper_and_dependencies_come_first() {
+fn boolean_complement_folds_into_the_expression_without_helpers() {
     let b = gml("gml_boolean_and3_complement_gate.xml");
     let and = find(&b, "And3");
     let Shape::Boolean {
         op: BoolOp::And,
         operands,
+        negate,
     } = &and.gate.shape
     else {
         panic!("and")
     };
-    assert_eq!(operands.len(), 3);
-    assert_eq!(operands[0], "Range1");
-    assert_eq!(operands[2], "Polygon1");
-    let helper = find(&b, &operands[1]);
-    assert_eq!(
-        helper.gate.shape,
-        Shape::Boolean {
-            op: BoolOp::Not,
-            operands: vec!["Ellipse1".into()]
-        }
+    assert_eq!(operands, &["Range1", "Ellipse1", "Polygon1"]);
+    assert_eq!(negate, &[false, true, false]);
+    assert!(
+        gates(&b).iter().all(|g| !g.gate.id.contains(".not")),
+        "no complement helper populations"
     );
     let order: Vec<&str> = gates(&b).iter().map(|g| g.gate.id.as_str()).collect();
     let at = |id: &str| order.iter().position(|x| *x == id).unwrap();
-    assert!(at("Ellipse1") < at(&operands[1]) && at(&operands[1]) < at("And3"));
+    assert!(at("Ellipse1") < at("And3"));
     assert_evaluates(&b.samples[0]).unwrap();
     let o = gml("gml_boolean_or2_gate.xml");
     assert!(
@@ -368,4 +364,16 @@ fn multi_value_dividers_give_interval_quadrants_and_three_way_quadrants_are_skip
     );
     assert!(gates(&q).iter().all(|g| g.gate.id != "FSCD-SSCN-FL1N"));
     assert_evaluates(&q.samples[0]).unwrap();
+}
+
+#[test]
+fn explicit_transformations_become_sample_transforms() {
+    let l = gml("gml_transform_logicle_range4_gate.xml");
+    let t = &l.samples[0].transforms;
+    assert!(
+        matches!(t.get("FL1-H"), Some(TransformSpec::Logicle { .. })),
+        "{t:?}"
+    );
+    // no transformation-ref: nothing is forced onto the sample
+    assert!(gml("gml_rect1_gate.xml").samples[0].transforms.is_empty());
 }

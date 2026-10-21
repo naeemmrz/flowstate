@@ -128,6 +128,22 @@ export function preferredTransforms(params: ParamInfo[]): Record<string, Transfo
   return out
 }
 
+/**
+ * Workspace transform defaults to add for a newly imported sample: the preferred transform of each
+ * parameter that has no workspace default yet and differs from the built-in one. Stored once per
+ * parameter (not as an override on every sample), so the Transforms tab's workspace default edits
+ * them; existing defaults are never changed, so gates already drawn stay put.
+ */
+export function preferredTransformDefaults(
+  existing: Record<string, TransformSpec>,
+  params: ParamInfo[],
+): Record<string, TransformSpec> {
+  const out: Record<string, TransformSpec> = {}
+  for (const [name, t] of Object.entries(preferredTransforms(params)))
+    if (!existing[name]) out[name] = t
+  return out
+}
+
 /** Ask before deleting when the user turned confirmation on; otherwise go ahead (undo is available). */
 export function confirmDelete(what: string): boolean {
   if (!settings().confirmDelete) return true

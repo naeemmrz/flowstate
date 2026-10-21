@@ -2,7 +2,8 @@ import { type LayoutSheet, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import type { RenderEnv } from './data'
-import { pagesToPdf } from './pdf'
+import { type PdfMeta, pagesToPdf } from './pdf'
+import { withPngDpi } from './png'
 import { type RenderedPage, renderPage } from './render'
 
 export interface BatchProgress {
@@ -13,6 +14,10 @@ export interface BatchProgress {
 export interface BatchOptions {
   onProgress?: (p: BatchProgress) => void
   signal?: AbortSignal
+  /** PNG resolution in pixels per inch (default 216, i.e. 3 px per point). */
+  dpi?: number
+  /** PDF document properties. */
+  meta?: PdfMeta
 }
 
 const FILE_SCALE = 3
@@ -85,13 +90,26 @@ export async function exportSvg(
   return new Blob([page.svg], { type: 'image/svg+xml' })
 }
 
+/** Rasterise a page at `dpi` (capped by the rasteriser's size limit) and record the resolution. */
+async function pagePng(env: RenderEnv, page: RenderedPage, dpi?: number): Promise<Uint8Array> {
+  const scale = dpi ? dpi / 72 : PNG_SCALE
+  const blob = await env.raster.svgToPng(page.svg, page.width, page.height, scale)
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  // The rasteriser may cap very large pages; the stored resolution follows the real pixel size.
+  const real = Math.min(scale, 8000 / Math.max(page.width, page.height)) * 72
+  return withPngDpi(bytes, Math.round(real))
+}
+
 export async function exportPng(
   env: RenderEnv,
   layout: LayoutSheet,
   sampleId: string,
+  dpi?: number,
 ): Promise<Blob> {
   const page = await renderPage(forFile(env), layout, sampleId)
-  return env.raster.svgToPng(page.svg, page.width, page.height, PNG_SCALE)
+  return new Blob([(await pagePng(env, page, dpi)) as Uint8Array<ArrayBuffer>], {
+    type: 'image/png',
+  })
 }
 
 /**
@@ -109,6 +127,7 @@ export async function exportPdf(
   const blob = await pagesToPdf(
     pages.map((p) => p.page),
     (done) => opts.onProgress?.({ done, total: pages.length, label: 'Building PDF' }),
+    opts.meta,
   )
   opts.onProgress?.({ done: pages.length, total: pages.length, label: 'Done' })
   return blob
@@ -127,11 +146,11 @@ export async function exportPngZip(
   for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     opts.onProgress?.({ done: i, total: pages.length, label: `Encoding PNG ${i + 1}` })
-    const png = await env.raster.svgToPng(page.svg, page.width, page.height, PNG_SCALE)
+    const png = await pagePng(env, page, opts.dpi)
     const stem = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}${multi ? `_p${pageIndex + 1}` : ''}`
     let name = `${stem}.png`
     for (let k = 2; files[name]; k++) name = `${stem}_${k}.png`
-    files[name] = new Uint8Array(await png.arrayBuffer())
+    files[name] = png
   }
   opts.onProgress?.({ done: pages.length, total: pages.length, label: 'Done' })
   return new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {

@@ -44,7 +44,7 @@ impl RpcOut {
             bin: Vec::new(),
         })
     }
-    fn with_bin<T: Serialize>(v: &T, bin: Vec<u8>) -> Result<Self, RpcError> {
+    pub(crate) fn with_bin<T: Serialize>(v: &T, bin: Vec<u8>) -> Result<Self, RpcError> {
         let mut o = Self::json(v)?;
         o.bin = bin;
         Ok(o)
@@ -149,6 +149,9 @@ impl DimSource<TransformSpec> for Source<'_> {
 pub struct Session {
     pub(crate) samples: HashMap<String, Sample>,
     next: u64,
+    /// analysis runs prepared for an off-engine fit, by token
+    pub(crate) jobs: HashMap<u64, crate::runjob::Pending>,
+    pub(crate) job_seq: u64,
 }
 
 #[derive(Serialize)]
@@ -262,6 +265,9 @@ struct ExportReq {
     population: Option<String>,
     format: String,
     compensated: bool,
+    /// Name of the exported file, written to `$FIL` (the source name goes to `$ORIGINALFILE`).
+    #[serde(default)]
+    file_name: Option<String>,
 }
 #[derive(Deserialize)]
 struct AutoCompReq {
@@ -333,7 +339,21 @@ impl Session {
             }
             "export_events" => self.export_events(parse(json)?),
             "auto_comp" => self.auto_comp(parse(json)?),
-            "run_analysis" => crate::analysis::run(self, parse(json)?),
+            "run_analysis" => crate::runjob::run(self, parse(json)?),
+            "analysis_prepare" => crate::runjob::prepare(self, parse(json)?),
+            "analysis_fit" => crate::runjob::fit_rpc(json, bin, &mut |_| true),
+            "analysis_commit" => crate::runjob::commit(self, parse(json)?, bin),
+            "analysis_discard" => {
+                #[derive(Deserialize)]
+                struct TokenReq {
+                    token: u64,
+                }
+                let r: TokenReq = parse(json)?;
+                crate::runjob::discard(self, r.token);
+                RpcOut::json(&serde_json::json!({}))
+            }
+            "get_columns" => crate::runjob::get_columns(self, parse(json)?),
+            "set_columns" => crate::runjob::set_columns(self, parse(json)?, bin),
             "list_params" => crate::analysis::list_params(self, parse(json)?),
             "run_qc" => crate::analysis::qc(self, parse(json)?),
             "bead_normalize" => crate::analysis::bead_normalize(self, parse(json)?),
@@ -374,6 +394,8 @@ impl Session {
                 .keywords
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
+                // The header version is not a TEXT keyword; FlowJo shows it as FCSversion.
+                .chain([("FCSVERSION".to_string(), data.version.clone())])
                 .collect(),
             spillover: data
                 .spillover
@@ -617,9 +639,11 @@ impl Session {
             Some(m) => m.iter_ones().collect(),
             None => (0..s.data.frame.n_events()).collect(),
         };
+        // Only columns the engine actually compensated count; a sample without a matrix exports raw.
+        let compensated = req.compensated && !s.caches.comp.is_empty();
         let mut frame = EventFrame::new(idx.len());
         for c in s.data.frame.columns() {
-            let source: &[f32] = match (req.compensated, s.caches.comp.get(&c.meta.name)) {
+            let source: &[f32] = match (compensated, s.caches.comp.get(&c.meta.name)) {
                 (true, Some(a)) => a,
                 _ => &c.data,
             };
@@ -637,8 +661,12 @@ impl Session {
         }
         let bytes = match req.format.as_str() {
             "fcs" => {
-                let mut kw = s.data.keywords.clone();
-                kw.insert("$SRC", s.name.clone());
+                let kw = export_keywords(
+                    &s.data.keywords,
+                    &s.name,
+                    req.file_name.as_deref(),
+                    compensated,
+                );
                 flowstate_fcs::write_fcs(&frame, &s.data.params, &kw)
             }
             "csv" => flowstate_fcs::write_csv(&frame).into_bytes(),
@@ -687,6 +715,38 @@ impl Session {
             .map_err(|e| RpcError::new("comp", e.to_string()))?;
         RpcOut::json(&spec)
     }
+}
+
+/// Keywords of an exported FCS file. Compensated data drop the spillover keywords and carry
+/// `FLOWSTATE_COMPENSATED=1`, so a re-import does not compensate them a second time.
+fn export_keywords(
+    src: &flowstate_fcs::Keywords,
+    name: &str,
+    file_name: Option<&str>,
+    compensated: bool,
+) -> flowstate_fcs::Keywords {
+    const SPILL: [&str; 5] = ["$SPILLOVER", "$SPILL", "SPILL", "SPILLOVER", "$COMP"];
+    let mut kw = flowstate_fcs::Keywords::default();
+    kw.delimiter = src.delimiter;
+    for (k, v) in src.iter() {
+        let up = k.to_ascii_uppercase();
+        if (compensated && SPILL.contains(&up.as_str()))
+            || (file_name.is_some() && matches!(up.as_str(), "$FIL" | "$ORIGINALFILE"))
+        {
+            continue;
+        }
+        kw.insert(k, v.to_string());
+    }
+    kw.insert("$SRC", name.to_string());
+    if let Some(f) = file_name {
+        let original = src.get("$ORIGINALFILE").or(src.get("$FIL")).unwrap_or(name);
+        kw.insert("$ORIGINALFILE", original.to_string());
+        kw.insert("$FIL", f.to_string());
+    }
+    if compensated {
+        kw.insert("FLOWSTATE_COMPENSATED", "1".into());
+    }
+    kw
 }
 
 fn tick_json(ticks: &[flowstate_transform::Tick]) -> Vec<serde_json::Value> {

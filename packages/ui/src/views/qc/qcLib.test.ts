@@ -4,11 +4,19 @@ import { describe, expect, it } from 'vitest'
 import {
   bands,
   DEFAULT_QC_FORM,
+  firstProblem,
   latestQc,
+  middleEllipsis,
+  missingGaussParams,
   niceTicks,
+  paramLabel,
   pctRemoved,
   qcParams,
+  qcReportCsv,
   severity,
+  validateDebarcodeForm,
+  validateGaussForm,
+  validateQcForm,
 } from './qcLib'
 
 const report = (): QcReport => ({
@@ -69,5 +77,83 @@ describe('qc helpers', () => {
   })
   it('makes nice ticks', () => {
     expect(niceTicks(0, 100, 5)).toEqual([0, 20, 40, 60, 80, 100])
+  })
+})
+
+describe('qc validation and export', () => {
+  it('accepts the defaults and names bad fields in plain words', () => {
+    expect(validateQcForm(DEFAULT_QC_FORM)).toEqual({})
+    const bad = validateQcForm({
+      ...DEFAULT_QC_FORM,
+      doubletK: -1,
+      binEvents: 5,
+      flowK: Number.NaN,
+    })
+    expect(bad.doubletK).toMatch(/doublet threshold must be greater than 0/)
+    expect(bad.binEvents).toMatch(/at least 10/)
+    expect(bad.flowK).toMatch(/Enter a number/)
+    expect(firstProblem(bad)).not.toMatch(/doublet_k/)
+    // disabled checks are not validated
+    expect(validateQcForm({ ...DEFAULT_QC_FORM, doublet: false, doubletK: -1 })).toEqual({})
+    expect(
+      validateQcForm({
+        ...DEFAULT_QC_FORM,
+        flowRate: false,
+        signal: false,
+        margin: false,
+        doublet: false,
+      })[''],
+    ).toMatch(/at least one/)
+  })
+  it('validates CyTOF forms', () => {
+    const base = {
+      mode: 'choose' as const,
+      n: 6,
+      m: 3,
+      csv: '',
+      channels: ['a', 'b', 'c', 'd', 'e', 'f'],
+      cofactor: 5,
+      autoSep: true,
+      sep: 0.3,
+      autoMahal: true,
+      mahal: 30,
+    }
+    expect(validateDebarcodeForm(base)).toEqual({})
+    expect(validateDebarcodeForm({ ...base, m: 6 }).m).toBeTruthy()
+    expect(validateDebarcodeForm({ ...base, channels: ['a'] }).channels).toMatch(/6 channels/)
+    const g = {
+      auto: false,
+      nMad: 4,
+      manual: {
+        event_length: ['', ''],
+        center: ['', ''],
+        offset: ['', ''],
+        width: ['', ''],
+        residual: ['', ''],
+      },
+    }
+    expect(validateGaussForm(g as never).manual).toMatch(/at least one/)
+    expect(validateGaussForm({ ...g, auto: true, nMad: 0 } as never).nMad).toBeTruthy()
+  })
+  it('finds missing Gaussian parameters regardless of spelling', () => {
+    expect(missingGaussParams([{ name: 'FSC-A' }])).toHaveLength(5)
+    expect(
+      missingGaussParams(
+        ['Event_length', 'center', 'Offset', 'WIDTH', 'Residual'].map((name) => ({ name })),
+      ),
+    ).toEqual([])
+  })
+  it('shortens names in the middle and labels markers', () => {
+    expect(middleEllipsis('2026-10-20_panel_donor1_stim.fcs', 20)).toBe('2026-10-20…_stim.fcs')
+    expect(middleEllipsis('short', 20)).toBe('short')
+    expect(paramLabel({ name: 'BUV395-A', stain: 'CD3' })).toBe('BUV395-A · CD3')
+    expect(paramLabel({ name: 'Time', stain: null })).toBe('Time')
+  })
+  it('exports reports as CSV', () => {
+    const csv = qcReportCsv([{ sample: 'donor, 1', report: report() }])
+    const lines = csv.trim().split('\n')
+    expect(lines[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin')
+    expect(lines).toContain('summary,"donor, 1",Flow rate,100,10.000,,,')
+    expect(lines.filter((l) => l.startsWith('flagged_bin'))).toHaveLength(3)
   })
 })

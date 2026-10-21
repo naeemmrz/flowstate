@@ -14,17 +14,19 @@ import {
   type FeatureTransformType,
   type FormState,
   featureTransformType,
-  formatDuration,
   formatRange,
   kindMeta,
+  middleEllipsis,
   type OptionField,
   type OptionValues,
+  optionErrors,
   populationOptions,
   transformLabel,
   transformOfType,
   uniqueName,
   validateForm,
 } from './lib'
+import { RunProgress } from './RunProgress'
 import { useRuns } from './useRuns'
 
 const ALL_EVENTS_WARN = 200_000
@@ -44,13 +46,20 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     [doc.stepOrder, doc.steps],
   )
 
+  // Every sample of the current group (the selected sample's group first), so multi-sample runs
+  // compare like with like by default.
   const initialSamples = useMemo(() => {
-    if (selectedSample && doc.samples[selectedSample]) return [selectedSample]
-    const inGroup = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === selectedGroup)
+    const group = doc.samples[selectedSample ?? '']?.groupId ?? selectedGroup
+    const inGroup = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === group)
     return inGroup.length ? inGroup : doc.sampleOrder
   }, [doc.sampleOrder, doc.samples, selectedGroup, selectedSample])
 
   const [chosen, setChosen] = useState<string[]>(initialSamples)
+  const [touched, setTouched] = useState(false)
+  // Follow the group (e.g. samples still importing) until the user picks samples by hand.
+  useEffect(() => {
+    if (!touched) setChosen(initialSamples)
+  }, [initialSamples, touched])
   const [populations, setPopulations] = useState<Record<string, string | null>>({})
   const [allEvents, setAllEvents] = useState(false)
   const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
@@ -64,7 +73,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   )
   const [error, setError] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
-  const [elapsed, setElapsed] = useState(0)
+  const [stepId, setStepId] = useState<string | null>(null)
   const started = useRef(0)
 
   // Parameters common to every chosen sample.
@@ -93,12 +102,6 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     })
   }, [common])
 
-  useEffect(() => {
-    if (!running) return
-    const t = setInterval(() => setElapsed(Date.now() - started.current), 250)
-    return () => clearInterval(t)
-  }, [running])
-
   const transformOf = (param: string): TransformSpec =>
     overrides[param] ?? transformFor(doc, refSample, param)
 
@@ -110,7 +113,16 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const fitEvents = allEvents
     ? totalEvents
     : chosen.reduce((n, id) => n + Math.min(maxEvents, doc.samples[id]?.nEvents ?? 0), 0)
-  const eta = estimateSeconds(kind, fitEvents, params.length)
+  const eta = estimateSeconds(kind, fitEvents, params.length, options as Record<string, unknown>)
+  const takenNames = useMemo(() => {
+    const s = new Set<string>([...runs.map((r) => r.step.name), ...derivedNames])
+    for (const id of chosen) for (const p of doc.samples[id]?.params ?? []) s.add(p.name)
+    return s
+  }, [runs, derivedNames, chosen, doc.samples])
+  const fieldErrors = optionErrors(kind, options, fitEvents, params.length)
+  const mixedScales =
+    params.some((p) => p.transform.type === 'linear') &&
+    params.some((p) => p.transform.type !== 'linear')
 
   const form: FormState = {
     kind,
@@ -122,11 +134,13 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     seed,
     options,
   }
-  const problems = validateForm(form)
+  const problems = validateForm(form, { n: fitEvents, takenNames })
   const heavyWarning = allEvents && totalEvents > ALL_EVENTS_WARN && kind !== 'pca'
 
-  const toggleSample = (id: string) =>
+  const toggleSample = (id: string) => {
+    setTouched(true)
     setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
+  }
 
   const setType = (param: string, type: FeatureTransformType) => {
     const info = common.find((p) => p.name === param)
@@ -141,10 +155,9 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     setError(null)
     if (problems.length) return setError(problems[0] ?? 'Check the form.')
     setRunning(true)
-    setElapsed(0)
     started.current = Date.now()
     try {
-      const id = await runAnalysis(buildSpec(form))
+      const id = await runAnalysis(buildSpec(form), setStepId)
       const took = Date.now() - started.current
       setTimings((t) => ({ ...t, [id]: took }))
       setRun(id)
@@ -153,6 +166,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setRunning(false)
+      setStepId(null)
     }
   }
 
@@ -187,8 +201,8 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                 <li key={id} className="fs-an-samplerow">
                   <label className="fs-an-check">
                     <input type="checkbox" checked={on} onChange={() => toggleSample(id)} />
-                    <span className="fs-an-ellipsis" title={s.name}>
-                      {s.name}
+                    <span className="fs-an-samplename" title={s.name}>
+                      {middleEllipsis(s.name, 40)}
                     </span>
                     <span className="fs-num fs-an-muted">{s.nEvents.toLocaleString()}</span>
                   </label>
@@ -232,7 +246,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                       onChange={(e) => setChecked((c) => ({ ...c, [p.name]: e.target.checked }))}
                     />
                     <span
-                      className="fs-an-ellipsis"
+                      className="fs-an-paramname"
                       title={p.stain ? `${p.name} · ${p.stain}` : p.name}
                     >
                       {p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name}
@@ -274,6 +288,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               )
             })}
           </ul>
+          {mixedScales && (
+            <p className="fs-hint" role="note">
+              Linear and transformed parameters are mixed, so each parameter is scaled to 0–1 before
+              the run (otherwise the linear ones would dominate the distances).
+            </p>
+          )}
           <div className="fs-an-rowbtns">
             <button
               type="button"
@@ -366,6 +386,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               key={f.key}
               field={f}
               value={options[f.key]}
+              error={fieldErrors[f.key]}
               onChange={(v) => setOptions((o) => ({ ...o, [f.key]: v }))}
             />
           ))}
@@ -394,13 +415,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
         </span>
       </div>
 
-      {running && (
+      {running && stepId && (
         <div className="fs-an-progress" role="status">
-          <div className="fs-an-bar" aria-hidden="true" />
+          <RunProgress stepId={stepId} name={name} />
           <p className="fs-hint">
-            Running for {formatDuration(elapsed)}. The engine works on one thread and cannot be
-            interrupted, so Run is disabled until it finishes; the interface stays responsive. The
-            estimate is a rough range for this browser engine and can be off by a factor of two.
+            The run computes in the background: Gating and the other views stay usable, and you can
+            close this form; the run keeps going in the Runs list.
           </p>
         </div>
       )}
@@ -421,14 +441,17 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
 function OptionInput({
   field,
   value,
+  error,
   onChange,
 }: {
   field: OptionField
   value: number | string | boolean | undefined
+  error?: string | undefined
   onChange: (v: number | string | boolean | undefined) => void
 }) {
   const id = useId()
   const help = `${id}-help`
+  const errId = `${id}-err`
   if (field.kind === 'bool') {
     return (
       <div className="fs-an-field">
@@ -483,9 +506,16 @@ function OptionInput({
         step={field.step}
         aria-describedby={help}
         placeholder={field.default === undefined ? 'auto' : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-errormessage={error ? errId : undefined}
         value={value === undefined ? '' : String(value)}
         onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
       />
+      {error && (
+        <small id={errId} className="fs-an-fielderr" role="alert">
+          {error}
+        </small>
+      )}
       <small id={help} className="fs-hint">
         {field.help}
       </small>

@@ -21,3 +21,25 @@ export const exportStateAtom = atom<ExportState>({
   total: 0,
   error: null,
 })
+
+const stored = <T>(key: string, fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : (JSON.parse(v) as T)
+  } catch {
+    return fallback
+  }
+}
+export const store = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // storage unavailable: the preference lasts for this session only
+  }
+}
+export const PNG_DPI_KEY = 'fs.layout.pngDpi'
+export const PDF_AUTHOR_KEY = 'fs.layout.pdfAuthor'
+/** Resolution of PNG exports (pixels per inch, written into the file). */
+export const pngDpiAtom = atom<number>(stored(PNG_DPI_KEY, 300))
+/** Author written into exported PDFs. */
+export const pdfAuthorAtom = atom<string>(stored(PDF_AUTHOR_KEY, ''))

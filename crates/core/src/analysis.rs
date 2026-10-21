@@ -1,38 +1,12 @@
-//! Dimensionality reduction and clustering over gated, optionally downsampled events from one or more
-//! samples. Results become derived columns on each sample so every view can gate and plot them.
+//! Derived-column helpers plus QC and CyTOF steps. Results become derived columns on each sample so
+//! every view can gate and plot them (analysis runs live in `runjob`).
 
-use std::collections::HashMap;
-
-use flowstate_algos_cluster as cl;
-use flowstate_algos_dr as dr;
 use flowstate_fcs::{ParamKind, ParamMeta};
 use flowstate_frame::ColumnMeta;
-use flowstate_gating::DimSource;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rpc::{DimT, GateT, ParamInfo, RpcError, RpcOut, Session, Source, param_info};
-
-#[derive(Deserialize)]
-pub(crate) struct Input {
-    sample: String,
-    #[serde(default)]
-    gates: Vec<GateT>,
-    population: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct RunReq {
-    kind: String,
-    name: String,
-    inputs: Vec<Input>,
-    params: Vec<DimT>,
-    max_events_per_sample: Option<usize>,
-    #[serde(default)]
-    seed: u64,
-    #[serde(default)]
-    options: Value,
-}
+use crate::rpc::{ParamInfo, RpcError, RpcOut, Session, param_info};
 
 #[derive(Deserialize)]
 pub(crate) struct SampleReq {
@@ -45,304 +19,15 @@ pub(crate) struct DropReq {
     names: Vec<String>,
 }
 
-fn opt_f(o: &Value, k: &str, d: f64) -> f64 {
-    o.get(k).and_then(Value::as_f64).unwrap_or(d)
-}
-fn opt_u(o: &Value, k: &str, d: usize) -> usize {
-    o.get(k).and_then(Value::as_u64).map_or(d, |v| v as usize)
-}
-
 fn err(e: impl std::fmt::Display) -> RpcError {
     RpcError::new("analysis", e.to_string())
 }
 
-/// Squared distance from a row to each centre; returns the nearest centre index.
-fn nearest(row: &[f32], centers: &[f32], d: usize) -> u32 {
-    let mut best = (0u32, f32::INFINITY);
-    for (c, ctr) in centers.chunks_exact(d).enumerate() {
-        let dist: f32 = row.iter().zip(ctr).map(|(a, b)| (a - b) * (a - b)).sum();
-        if dist < best.1 {
-            best = (c as u32, dist);
-        }
-    }
-    best.0
-}
-
-struct Chunk {
-    sample: String,
-    /// event indices (file order) included in the fit
-    rows: Vec<u32>,
-    /// all finite members of the population, for assign-all clustering
-    all: Vec<u32>,
-    n_total: usize,
-    /// `all.len() * d` features for every finite population member
-    all_feat: Vec<f32>,
-}
-
-pub(crate) fn run(sess: &mut Session, req: RunReq) -> Result<RpcOut, RpcError> {
-    let d = req.params.len();
-    if d == 0 {
-        return Err(err("choose at least one parameter"));
-    }
-    let max = req.max_events_per_sample.unwrap_or(usize::MAX);
-    let mut chunks: Vec<Chunk> = Vec::new();
-    let mut feats: Vec<f32> = Vec::new();
-
-    for (ci, input) in req.inputs.iter().enumerate() {
-        let s = sess.sample(&input.sample)?;
-        let sets = Session::sets(s, &input.gates)?;
-        let mask = Session::mask(&sets, &input.population)?;
-        let cols = {
-            let mut src = Source {
-                data: &s.data,
-                caches: &mut s.caches,
-            };
-            let mut v = Vec::with_capacity(d);
-            for dim in &req.params {
-                v.push(src.column(dim).map_err(|e| RpcError::new("column", e))?);
-            }
-            v
-        };
-        let n = s.data.frame.n_events();
-        let members: Vec<u32> = match mask {
-            Some(m) => m.iter_ones().map(|i| i as u32).collect(),
-            None => (0..n as u32).collect(),
-        };
-        let finite: Vec<u32> = members
-            .into_iter()
-            .filter(|&i| cols.iter().all(|c| c[i as usize].is_finite()))
-            .collect();
-        let mut all_feat = Vec::with_capacity(finite.len() * d);
-        for &i in &finite {
-            for c in &cols {
-                all_feat.push(c[i as usize]);
-            }
-        }
-        let pick: Vec<u32> = if finite.len() > max {
-            flowstate_stats::subsample_indices(finite.len(), max, req.seed ^ (ci as u64 + 1))
-        } else {
-            (0..finite.len() as u32).collect()
-        };
-        let mut rows = Vec::with_capacity(pick.len());
-        for &p in &pick {
-            rows.push(finite[p as usize]);
-            let base = p as usize * d;
-            feats.extend_from_slice(&all_feat[base..base + d]);
-        }
-        chunks.push(Chunk {
-            sample: input.sample.clone(),
-            rows,
-            all: finite,
-            n_total: n,
-            all_feat,
-        });
-    }
-
-    let n: usize = chunks.iter().map(|c| c.rows.len()).sum();
-    if n < 10 {
-        return Err(err("need at least 10 events to run an analysis"));
-    }
-    let o = &req.options;
-    let mut ok = |_p: f32| true;
-    let mut extra = serde_json::Map::new();
-    // outputs: (column suffix, values per fitted event) and, optionally, values for all members
-    let mut columns: Vec<(String, Vec<f32>)> = Vec::new();
-    let mut all_labels: Option<Vec<Vec<f32>>> = None; // per chunk, for assign-all clustering
-    let mut labels_for_summary: Option<Vec<u32>> = None;
-
-    match req.kind.as_str() {
-        "pca" => {
-            let ncomp = opt_u(o, "components", 2).clamp(1, d);
-            let p = dr::pca(&feats, n, d, ncomp).map_err(err)?;
-            for c in 0..ncomp {
-                columns.push((
-                    format!("{}_{}", req.name, c + 1),
-                    (0..n).map(|i| p.scores[i * ncomp + c]).collect(),
-                ));
-            }
-            extra.insert("explained_variance".into(), json!(p.explained_variance));
-        }
-        "tsne" => {
-            let mut p = dr::TsneParams {
-                seed: req.seed,
-                ..Default::default()
-            };
-            p.perplexity = opt_f(o, "perplexity", p.perplexity);
-            p.n_iter = opt_u(o, "iterations", p.n_iter);
-            if o.get("schedule").and_then(Value::as_str) == Some("opt_sne") {
-                p.schedule = dr::Schedule::OptSne;
-            }
-            let xy = dr::tsne(&feats, n, d, &p, &mut ok).map_err(err)?;
-            columns.push((
-                format!("{}_1", req.name),
-                (0..n).map(|i| xy[i * 2]).collect(),
-            ));
-            columns.push((
-                format!("{}_2", req.name),
-                (0..n).map(|i| xy[i * 2 + 1]).collect(),
-            ));
-        }
-        "umap" => {
-            let mut p = dr::UmapParams {
-                seed: req.seed,
-                ..Default::default()
-            };
-            p.n_neighbors = opt_u(o, "n_neighbors", p.n_neighbors);
-            p.min_dist = opt_f(o, "min_dist", p.min_dist);
-            if let Some(e) = o.get("epochs").and_then(Value::as_u64) {
-                p.n_epochs = Some(e as usize);
-            }
-            let xy = dr::umap(&feats, n, d, &p, &mut ok).map_err(err)?;
-            columns.push((
-                format!("{}_1", req.name),
-                (0..n).map(|i| xy[i * 2]).collect(),
-            ));
-            columns.push((
-                format!("{}_2", req.name),
-                (0..n).map(|i| xy[i * 2 + 1]).collect(),
-            ));
-        }
-        "kmeans" => {
-            let k = opt_u(o, "k", 8);
-            let km = cl::kmeans_full(&feats, n, d, k, req.seed, 100, &mut ok).map_err(err)?;
-            columns.push((
-                req.name.clone(),
-                km.labels.iter().map(|&l| (l + 1) as f32).collect(),
-            ));
-            labels_for_summary = Some(km.labels.clone());
-            all_labels = Some(
-                chunks
-                    .iter()
-                    .map(|c| {
-                        c.all_feat
-                            .chunks_exact(d)
-                            .map(|row| (nearest(row, &km.centers, d) + 1) as f32)
-                            .collect()
-                    })
-                    .collect(),
-            );
-        }
-        "flowsom" => {
-            let params = cl::FlowSomParams {
-                xdim: opt_u(o, "xdim", 10),
-                ydim: opt_u(o, "ydim", 10),
-                rlen: opt_u(o, "rlen", 10),
-                ..Default::default()
-            };
-            let som = cl::flowsom(&feats, n, d, &params, req.seed, &mut ok).map_err(err)?;
-            let k = opt_u(o, "metaclusters", 10).min(som.n_nodes()).max(1);
-            let meta = if o.get("consensus").and_then(Value::as_bool).unwrap_or(false) {
-                som.metacluster_consensus(k, 50, req.seed, &mut ok)
-                    .map_err(err)?
-            } else {
-                som.metacluster(k).map_err(err)?
-            };
-            columns.push((
-                format!("{}_node", req.name),
-                som.assignments.iter().map(|&a| (a + 1) as f32).collect(),
-            ));
-            let event_meta = som.event_labels(&meta);
-            columns.push((
-                req.name.clone(),
-                event_meta.iter().map(|&l| (l + 1) as f32).collect(),
-            ));
-            labels_for_summary = Some(event_meta);
-            // map every population member (not just the fitted subsample) to its nearest node
-            let node_cols = chunks
-                .iter()
-                .map(|c| {
-                    c.all_feat
-                        .chunks_exact(d)
-                        .map(|row| nearest(row, &som.codes, d))
-                        .collect::<Vec<u32>>()
-                })
-                .collect::<Vec<_>>();
-            all_labels = Some(
-                node_cols
-                    .iter()
-                    .map(|v| v.iter().map(|&nd| (meta[nd as usize] + 1) as f32).collect())
-                    .collect(),
-            );
-            extra.insert(
-                "flowsom".into(),
-                json!({
-                    "xdim": som.xdim, "ydim": som.ydim,
-                    "layout": som.layout, "node_counts": som.counts, "node_meta": meta,
-                    "edges": som.mst.iter().map(|e| json!([e.a, e.b, e.weight])).collect::<Vec<_>>(),
-                }),
-            );
-        }
-        "phenograph" => {
-            let p = cl::PhenoGraphParams {
-                k: opt_u(o, "k", 30),
-                resolution: opt_f(o, "resolution", 1.0),
-            };
-            let r = cl::phenograph(&feats, n, d, &p, req.seed, &mut ok).map_err(err)?;
-            columns.push((
-                req.name.clone(),
-                r.labels.iter().map(|&l| (l + 1) as f32).collect(),
-            ));
-            extra.insert("modularity".into(), json!(r.modularity));
-            labels_for_summary = Some(r.labels);
-        }
-        other => return Err(err(format!("unknown analysis kind {other:?}"))),
-    }
-
-    // write derived columns back per sample (NaN where an event was not part of the fit)
-    let mut written: Vec<Value> = Vec::new();
-    let mut new_params: HashMap<String, Vec<ParamInfo>> = HashMap::new();
-    let mut offset = 0usize;
-    for (ci, ch) in chunks.iter().enumerate() {
-        let s = sess.sample(&ch.sample)?;
-        for (suffix, vals) in &columns {
-            let mut full = vec![f32::NAN; ch.n_total];
-            if suffix == &req.name && all_labels.is_some() {
-                if let Some(al) = &all_labels {
-                    for (j, &ev) in ch.all.iter().enumerate() {
-                        full[ev as usize] = al[ci][j];
-                    }
-                }
-            } else {
-                for (j, &ev) in ch.rows.iter().enumerate() {
-                    full[ev as usize] = vals[offset + j];
-                }
-            }
-            set_column(s, suffix, full)?;
-            written.push(json!({ "sample": ch.sample, "name": suffix }));
-        }
-        let infos: Vec<ParamInfo> = columns
-            .iter()
-            .filter_map(|(name, _)| {
-                s.data
-                    .params
-                    .iter()
-                    .find(|p| &p.name == name)
-                    .map(|p| param_info(&s.data, p))
-            })
-            .collect();
-        new_params.insert(ch.sample.clone(), infos);
-        s.caches.clear_derived();
-        offset += ch.rows.len();
-    }
-
-    if let Some(labels) = labels_for_summary {
-        let sum = cl::cluster_medians(&feats, n, d, &labels).map_err(err)?;
-        let mem = cl::mem_scores(&feats, n, d, &labels).map_err(err)?;
-        extra.insert(
-            "clusters".into(),
-            json!({
-                "n": sum.n_clusters, "counts": sum.counts, "medians": sum.medians,
-                "mem": mem.scores, "d": d,
-            }),
-        );
-    }
-    extra.insert("columns".into(), json!(written));
-    extra.insert("n_used".into(), json!(n));
-    extra.insert("new_params".into(), json!(new_params));
-    RpcOut::json(&Value::Object(extra))
-}
-
-fn set_column(s: &mut crate::rpc::Sample, name: &str, data: Vec<f32>) -> Result<(), RpcError> {
+pub(crate) fn set_column(
+    s: &mut crate::rpc::Sample,
+    name: &str,
+    data: Vec<f32>,
+) -> Result<(), RpcError> {
     let frame = &mut s.data.frame;
     let max = data
         .iter()
@@ -634,6 +319,7 @@ pub(crate) fn debarcode(sess: &mut Session, req: DebarcodeReq) -> Result<RpcOut,
         "counts": res.counts, "yields": res.yields,
         "sep_cutoff": res.sep_cutoff, "mahal_cutoff": res.mahal_cutoff,
         "n_barcodes": key.rows.len(),
+        "quality": res.quality,
     }))
 }
 
@@ -653,8 +339,23 @@ pub(crate) fn gaussian_filter(sess: &mut Session, req: GaussReq) -> Result<RpcOu
         Some(v) => {
             serde_json::from_value(v).map_err(|e| RpcError::new("bad_request", e.to_string()))?
         }
-        None => cy::auto_gaussian_filter(&s.data.frame, req.n_mad.unwrap_or(4.0)),
+        None => {
+            let missing = cy::missing_gaussian_params(&s.data.frame);
+            if !missing.is_empty() {
+                return Err(RpcError::new(
+                    "missing_channels",
+                    cy::missing_gaussian_message(&missing),
+                ));
+            }
+            cy::auto_gaussian_filter(&s.data.frame, req.n_mad.unwrap_or(4.0))
+        }
     };
+    if filter == cy::GaussianFilter::default() {
+        return Err(RpcError::new(
+            "bad_request",
+            "Set at least one bound for the Gaussian filter.",
+        ));
+    }
     let mask = cy::gaussian_filter(&s.data.frame, &filter).map_err(err)?;
     let keep: Vec<f32> = (0..s.data.frame.n_events())
         .map(|i| if mask.get(i) { 1.0 } else { 0.0 })

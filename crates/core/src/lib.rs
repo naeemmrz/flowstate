@@ -7,6 +7,7 @@ pub mod analysis;
 pub mod job;
 pub mod rng;
 pub mod rpc;
+pub mod runjob;
 
 pub use flowstate_compensation as compensation;
 pub use flowstate_fcs as fcs;

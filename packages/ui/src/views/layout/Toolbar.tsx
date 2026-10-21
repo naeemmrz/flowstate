@@ -26,7 +26,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
-import type { RenderEnv } from '../../export'
+import { PNG_DPIS, type RenderEnv } from '../../export'
 import {
   applyPageToAllSamples,
   cancelExport,
@@ -35,7 +35,14 @@ import {
   runExport,
   zOrder,
 } from './actions'
-import { exportStateAtom, layoutSelectionAtom, zoomAtom } from './atoms'
+import {
+  exportStateAtom,
+  layoutSelectionAtom,
+  PNG_DPI_KEY,
+  pngDpiAtom,
+  store,
+  zoomAtom,
+} from './atoms'
 import { type AlignMode, align, distribute } from './geometry'
 import { samplesWithoutPage } from './items'
 
@@ -94,6 +101,7 @@ export function LayoutToolbar({
   const [zoom, setZoom] = useAtom(zoomAtom)
   const [exp, setExp] = useAtom(exportStateAtom)
   const [menu, setMenu] = useState(false)
+  const [dpi, setDpi] = useAtom(pngDpiAtom)
   const idx = sampleIds.indexOf(iter)
   const dims = pageDims(layout.page)
   const sel = layout.items.filter((i) => selection.includes(i.id))
@@ -131,7 +139,7 @@ export function LayoutToolbar({
           aria-label="Sample"
           title={
             pinned
-              ? 'Sample shown on this page (opens that sample’s page when it has one)'
+              ? 'Sample shown on this page; another sample opens its own page (made from this one if it has none)'
               : 'Sample this page is drawn for (the page repeats for every sample)'
           }
           value={iter}
@@ -346,6 +354,24 @@ export function LayoutToolbar({
                 {e.label}
               </button>
             ))}
+            <label className="fs-lay-menu-opt">
+              PNG resolution
+              <select
+                value={dpi}
+                aria-label="PNG resolution"
+                onChange={(e) => {
+                  const v = Number(e.target.value)
+                  setDpi(v)
+                  store(PNG_DPI_KEY, v)
+                }}
+              >
+                {PNG_DPIS.map((d) => (
+                  <option key={d} value={d}>
+                    {d} dpi
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         )}
       </div>

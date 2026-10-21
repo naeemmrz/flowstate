@@ -1,5 +1,5 @@
 import type { Engine } from '@flowstate/engine'
-import type { Dim, Gate, Hist1D, Hist2D, Tick } from '@flowstate/schemas'
+import type { Dim, Gate, Hist1D, Hist2D, PointsResult, Tick } from '@flowstate/schemas'
 import { useEffect, useRef, useState } from 'react'
 
 export type PlotKindLite = 'density' | 'contour' | 'dot' | 'histogram'
@@ -27,14 +27,75 @@ export interface PlotData {
   total: number
   hist2d: Hist2D | null
   hist1d: Hist1D | null
+  /** Scale values the x / y transforms clamp out-of-range raw values to ([low, high], null = no clamp). */
+  clampX: Clamp
+  clampY: Clamp
 }
+
+export type Clamp = [number | null, number | null]
+const NO_CLAMP: Clamp = [null, null]
 
 export const axesKeyOf = (r: Pick<PlotRequest, 'x' | 'y' | 'kind' | 'xr' | 'yr'>): string =>
   JSON.stringify([r.x, r.y, r.kind, r.xr, r.yr])
 
+// ---------- result cache ----------
+// Event subsamples do not depend on the axis ranges or plot kind, so zooming, switching density /
+// dot and coming back to an axis or sample reuse them instead of asking the engine again.
+
+const CACHE_BYTES = 192 * 1024 * 1024
+const cache = new Map<string, { value: unknown; bytes: number }>()
+let cacheBytes = 0
+
+function cached<T>(key: string, bytes: (v: T) => number, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key)
+  if (hit) {
+    cache.delete(key)
+    cache.set(key, hit)
+    return Promise.resolve(hit.value as T)
+  }
+  return load().then((value) => {
+    const b = bytes(value)
+    if (b <= CACHE_BYTES / 4) {
+      cache.set(key, { value, bytes: b })
+      cacheBytes += b
+      for (const [k, e] of cache) {
+        if (cacheBytes <= CACHE_BYTES) break
+        cache.delete(k)
+        cacheBytes -= e.bytes
+      }
+    }
+    return value
+  })
+}
+
+/** Drop every cached result (tests; samples reloaded under the same engine id). */
+export function clearPlotCache(): void {
+  cache.clear()
+  cacheBytes = 0
+}
+
+const clampCache = new Map<string, Promise<Clamp>>()
+/** Scale values a transform clamps very low / very high raw values to (log: its floor maps to 0). */
+export function clampOf(engine: Engine, dim: Dim): Promise<Clamp> {
+  const k = JSON.stringify(dim.transform)
+  let p = clampCache.get(k)
+  if (!p) {
+    p = engine
+      .convert(dim.transform, [-1e12, -1e15, 1e12, 1e15], false)
+      .then(([a, b, c, d]): Clamp => {
+        const same = (u: number | undefined, v: number | undefined) =>
+          u !== undefined && v !== undefined && Number.isFinite(u) && u === v ? u : null
+        return [same(a, b), same(c, d)]
+      })
+      .catch(() => NO_CLAMP)
+    clampCache.set(k, p)
+  }
+  return p
+}
+
 /**
  * Three-tier plot data: a quick event subsample first, then the full density raster. Newer
- * requests win; responses to superseded requests are dropped.
+ * requests win; responses to superseded requests are dropped. Results are cached (LRU).
  */
 export function usePlotData(req: PlotRequest | null): {
   data: PlotData | null
@@ -70,45 +131,77 @@ export function usePlotData(req: PlotRequest | null): {
     const mine = ++seq.current
     setBusy(true)
     const axesKey = axesKeyOf(r)
+    const base = [r.engineId, r.compVersion, r.gates, r.population]
     const timer = setTimeout(async () => {
       const alive = () => mine === seq.current
       try {
+        const clampX = await clampOf(r.engine, r.x)
+        const clampY = r.y ? await clampOf(r.engine, r.y) : NO_CLAMP
         if (r.kind === 'histogram' || r.y === null) {
-          const h = await r.engine.hist1d({
-            sample: r.engineId,
-            x: r.x,
-            range: r.xr,
-            bins: r.bins[0],
-            gates: r.gates,
-            population: r.population,
-          })
-          if (alive()) setData({ axesKey, points: null, total: h.count, hist2d: null, hist1d: h })
-        } else {
-          const pts = await r.engine.points({
-            sample: r.engineId,
-            x: r.x,
-            y: r.y,
-            gates: r.gates,
-            population: r.population,
-            // Dot and density plots draw events (density colours each by its bin); contours only preview them.
-            max_points: r.kind === 'contour' ? 25000 : r.maxPoints,
-            seed: 42,
-          })
-          if (!alive()) return
-          setData({ axesKey, points: pts.data, total: pts.total, hist2d: null, hist1d: null })
-          if (r.kind !== 'dot') {
-            const h = await r.engine.hist2d({
-              sample: r.engineId,
-              x: r.x,
-              y: r.y,
-              x_range: r.xr,
-              y_range: r.yr,
-              bins: r.bins,
-              gates: r.gates,
-              population: r.population,
+          const h = await cached(
+            JSON.stringify(['h1', ...base, r.x, r.xr, r.bins[0]]),
+            (v: Hist1D) => v.data.byteLength,
+            () =>
+              r.engine.hist1d({
+                sample: r.engineId,
+                x: r.x,
+                range: r.xr,
+                bins: r.bins[0],
+                gates: r.gates,
+                population: r.population,
+              }),
+          )
+          if (alive())
+            setData({
+              axesKey,
+              points: null,
+              total: h.count,
+              hist2d: null,
+              hist1d: h,
+              clampX,
+              clampY: NO_CLAMP,
             })
-            if (alive())
-              setData({ axesKey, points: pts.data, total: h.count, hist2d: h, hist1d: null })
+        } else {
+          const y = r.y
+          // Dot and density plots draw events (density colours each by its bin); contours only preview them.
+          const cap = r.kind === 'contour' ? 25000 : r.maxPoints
+          const pts = await cached(
+            JSON.stringify(['pts', ...base, r.x, y, cap]),
+            (v: PointsResult) => v.data.byteLength,
+            () =>
+              r.engine.points({
+                sample: r.engineId,
+                x: r.x,
+                y,
+                gates: r.gates,
+                population: r.population,
+                max_points: cap,
+                seed: 42,
+              }),
+          )
+          if (!alive()) return
+          const quick = { axesKey, points: pts.data, hist1d: null, clampX, clampY }
+          if (r.kind === 'dot') {
+            setData({ ...quick, total: pts.total, hist2d: null })
+          } else {
+            const k2 = JSON.stringify(['h2', ...base, r.x, y, r.xr, r.yr, r.bins])
+            if (!cache.has(k2)) setData({ ...quick, total: pts.total, hist2d: null })
+            const h = await cached(
+              k2,
+              (v: Hist2D) => v.data.byteLength,
+              () =>
+                r.engine.hist2d({
+                  sample: r.engineId,
+                  x: r.x,
+                  y,
+                  x_range: r.xr,
+                  y_range: r.yr,
+                  bins: r.bins,
+                  gates: r.gates,
+                  population: r.population,
+                }),
+            )
+            if (alive()) setData({ ...quick, total: h.count, hist2d: h })
           }
         }
         if (alive()) setError(null)

@@ -1,84 +1,241 @@
 import type { CompSpec, ParamInfo } from '@flowstate/schemas'
 
-export type ParseResult = { ok: true; spec: CompSpec } | { ok: false; error: string }
+/** How the numbers of a pasted/imported matrix are written: percent (diagonal 100) or fraction (diagonal 1). */
+export type Units = 'percent' | 'fraction'
+
+export type ParseResult =
+  | {
+      ok: true
+      spec: CompSpec
+      /** Units the values were read in. */
+      units: Units
+      /** Units the heuristic (or a `# ... percent` comment) suggests. */
+      guessed: Units
+      /** No detector names in the text: `spec.detectors` came from `opts.detectors`. */
+      headerless: boolean
+    }
+  | { ok: false; error: string }
 
 const clean = (s: string) =>
   s
     .trim()
     .replace(/^["']|["']$/g, '')
     .trim()
+/** Tab, then semicolon (decimal-comma CSV), then comma, then runs of spaces; trailing empty cells dropped. */
 const splitRow = (line: string): string[] => {
-  const t = line.includes('\t') ? '\t' : line.includes(',') ? ',' : line.includes(';') ? ';' : null
-  return (t ? line.split(t) : line.trim().split(/\s+/)).map(clean)
+  const t = line.includes('\t') ? '\t' : line.includes(';') ? ';' : line.includes(',') ? ',' : null
+  const cells = (t ? line.split(t) : line.trim().split(/\s+/)).map(clean)
+  while (cells.length > 1 && cells[cells.length - 1] === '') cells.pop()
+  return cells
 }
-const isNum = (s: string) => s !== '' && Number.isFinite(Number(s.replace('%', '')))
-const num = (s: string) => Number(s.replace('%', ''))
+
+const NUM = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i
+/** A number as people type it: "0,5" is 0.5, a trailing % is ignored. Letters are not numbers. */
+export function parseNumber(s: string): number | null {
+  const t = s.trim().replace(/\s*%$/, '')
+  if (!NUM.test(t)) return null
+  const n = Number(t.replace(',', '.'))
+  return Number.isFinite(n) ? n : null
+}
+const isNum = (s: string) => parseNumber(s) !== null
+
+/** Percent when the diagonal is ~100 or any value is clearly above 1; fraction otherwise. */
+export function guessUnits(values: number[], n: number): Units {
+  const diag = Array.from({ length: n }, (_, i) => values[i * n + i] ?? 0)
+  if (diag.every((d) => Math.abs(d - 1) < 1e-6)) return 'fraction'
+  if (diag.every((d) => Math.abs(d - 100) < 1e-6)) return 'percent'
+  return values.some((v) => Math.abs(v) > 2) ? 'percent' : 'fraction'
+}
+
+interface RawMatrix {
+  detectors: string[] | null
+  values: number[]
+  declared: Units | null
+}
+
+const attr = (attrs: string, name: string): string | null => {
+  const m = new RegExp(`(?:^|\\s)(?:[\\w.-]+:)?${name}\\s*=\\s*"([^"]*)"`).exec(attrs)
+  return m ? (m[1] as string) : null
+}
+
+/** FlowJo .mtx (`<spillover>` rows of `<coefficient parameter= value=>`) or Gating-ML `spectrumMatrix`. */
+function parseXml(text: string): RawMatrix | string {
+  const rows = [
+    ...text.matchAll(/<(?:[\w.-]+:)?spillover\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?spillover>/g),
+  ]
+  const coef = (body: string) =>
+    [...body.matchAll(/<(?:[\w.-]+:)?coefficient\b([^>]*?)\/?>/g)].map((m) => m[1] as string)
+  if (rows.length > 0) {
+    const detectors = rows.map((r) => attr(r[1] as string, 'parameter') ?? '')
+    if (detectors.some((d) => !d)) return 'A <spillover> row has no parameter name'
+    const n = detectors.length
+    const values = new Array<number>(n * n).fill(0)
+    for (const [i, r] of rows.entries()) {
+      for (const a of coef(r[2] as string)) {
+        const p = attr(a, 'parameter')
+        const v = parseNumber(attr(a, 'value') ?? '')
+        const j = p ? detectors.indexOf(p) : -1
+        if (j < 0)
+          return `Coefficient for "${p ?? '?'}" in row ${detectors[i]} is not a matrix detector`
+        if (v === null) return `Coefficient ${detectors[i]} → ${p} is not a number`
+        values[i * n + j] = v
+      }
+    }
+    return { detectors, values, declared: null }
+  }
+  const spec = /<(?:[\w.-]+:)?spectrumMatrix\b[\s\S]*?<\/(?:[\w.-]+:)?spectrumMatrix>/.exec(text)
+  if (spec) {
+    const block = (tag: string) =>
+      new RegExp(`<(?:[\\w.-]+:)?${tag}\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?${tag}>`).exec(
+        spec[0],
+      )?.[1] ?? ''
+    const names = (b: string) =>
+      [...b.matchAll(/<(?:[\w.-]+:)?fcs-dimension\b([^>]*?)\/?>/g)].map(
+        (m) => attr(m[1] as string, 'name') ?? '',
+      )
+    const detectors = names(block('detectors'))
+    const spectra = [
+      ...spec[0].matchAll(/<(?:[\w.-]+:)?spectrum\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?spectrum>/g),
+    ]
+    const n = detectors.length
+    if (n === 0 || spectra.length !== n)
+      return `spectrumMatrix has ${spectra.length} spectra for ${n} detectors; only square matrices can be used`
+    const values: number[] = []
+    for (const s of spectra) {
+      const vs = coef(s[1] as string).map((a) => parseNumber(attr(a, 'value') ?? ''))
+      if (vs.length !== n || vs.some((v) => v === null))
+        return 'A spectrum row has the wrong number of coefficients'
+      values.push(...(vs as number[]))
+    }
+    return { detectors, values, declared: null }
+  }
+  return 'This XML has no spillover values (expected FlowJo .mtx <spillover>/<coefficient> elements or a Gating-ML spectrumMatrix)'
+}
+
+function parseTable(text: string): RawMatrix | string {
+  const all = text.replace(/^﻿/, '').split(/\r?\n/)
+  const comments = all.filter((l) => l.trim().startsWith('#')).join(' ')
+  const declared: Units | null = /\bpercent\b/i.test(comments)
+    ? 'percent'
+    : /\bfraction/i.test(comments)
+      ? 'fraction'
+      : null
+  let lines = all.map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  // FlowJo 9 text .mtx starts with name/prefix/suffix lines that lack the table's delimiter.
+  const last = lines[lines.length - 1] ?? ''
+  const delim = ['\t', ';', ','].find((d) => last.includes(d))
+  if (delim)
+    while (lines.length > 1 && !(lines[0] as string).includes(delim)) lines = lines.slice(1)
+  const rows = lines.map(splitRow)
+  if (rows.length === 0) return 'Nothing to read: paste a matrix with one row per detector'
+  const first = rows[0] as string[]
+  const hasHeader =
+    first.slice(1).some((c) => !isNum(c)) || (first.length === 1 && !isNum(first[0] ?? ''))
+  const body = hasHeader ? rows.slice(1) : rows
+  const n = body.length
+  if (n === 0) return 'Found a header row but no rows of values'
+  const labelled = body.some((r) => !isNum(r[0] ?? ''))
+  const values: number[] = []
+  const labels: string[] = []
+  for (const [r, row] of body.entries()) {
+    const label = labelled ? (row[0] ?? '') : ''
+    const cells = labelled ? row.slice(1) : row
+    const where = `Row ${r + 1}${label ? ` (${label})` : ''}`
+    if (cells.length !== n)
+      return `${where} has ${cells.length} value${cells.length === 1 ? '' : 's'}, but a matrix with ${n} rows needs ${n} per row`
+    for (const [c, cell] of cells.entries()) {
+      const v = parseNumber(cell)
+      if (v === null) return `${where}, column ${c + 1}: "${cell}" is not a number`
+      values.push(v)
+    }
+    labels.push(label)
+  }
+  let detectors: string[] | null = null
+  if (hasHeader) {
+    let h = first
+    // A corner cell above the row labels (any text), or an empty / generic one without them.
+    const corner = h[0] ?? ''
+    if (
+      h.length === n + 1 &&
+      (labelled ||
+        corner === '' ||
+        /^(source|detector|spill\w*|matrix|name|channel|fluor\w*|param\w*|comp\w*)$/i.test(corner))
+    )
+      h = h.slice(1)
+    if (h.length !== n)
+      return `The header names ${h.length} detectors but there ${n === 1 ? 'is 1 row' : `are ${n} rows`} of values`
+    detectors = h
+    // Rows labelled in another order than the header are put back in header order.
+    if (
+      labelled &&
+      labels.join('\u0000') !== h.join('\u0000') &&
+      new Set(labels).size === n &&
+      labels.every((l) => h.includes(l))
+    ) {
+      const out = new Array<number>(n * n)
+      for (const [r, l] of labels.entries()) {
+        const to = h.indexOf(l)
+        for (let c = 0; c < n; c++) out[to * n + c] = values[r * n + c] as number
+      }
+      values.splice(0, values.length, ...out)
+    }
+  } else if (labelled) detectors = labels
+  return { detectors, values, declared }
+}
 
 /**
- * Parse a spillover matrix from CSV/TSV/whitespace text (also FlowJo `.mtx` paste).
- * Header row = detector names (an extra leading cell is allowed), then N rows of N numbers,
- * optionally preceded by a row label. Matrices written in percent (diagonal ~100) are scaled to 1.
+ * Parse a spillover matrix from CSV/TSV/whitespace text, FlowJo .mtx (text or XML) or Gating-ML.
+ * A header of detector names (with or without a corner cell), row labels, or neither (a bare square
+ * block, mapped to `opts.detectors`). Values are read in `opts.units`, else the guessed units.
  */
-export function parseMatrixText(text: string): ParseResult {
-  const lines = text
-    .replace(/^﻿/, '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#') && !/^<\/?matrix/i.test(l))
-  if (lines.length < 2)
-    return { ok: false, error: 'Need a header row of detector names and one row per detector' }
-  let header = splitRow(lines[0] as string)
-  const body = lines.slice(1).map(splitRow)
-  const n = body.length
-  const widths = new Set(body.map((r) => r.length))
-  if (widths.size !== 1) return { ok: false, error: 'Rows have different numbers of columns' }
-  const w = body[0]?.length ?? 0
-  const labelled = w === n + 1
-  if (!labelled && w !== n)
-    return { ok: false, error: `Expected ${n} or ${n + 1} columns per row, found ${w}` }
-  if (header.length === n + 1) {
-    const corner = header[0] ?? ''
-    if (
-      corner !== '' &&
-      !/^(source|detector|spillover|matrix|name|channel|fluorochrome|parameter|comp\w*)$|[\\/]/i.test(
-        corner,
-      )
-    )
+export function parseMatrixText(
+  text: string,
+  opts: { units?: Units | undefined; detectors?: string[] | undefined } = {},
+): ParseResult {
+  const raw = /<\?xml|<(?:[\w.-]+:)?(spillover|spectrumMatrix|gatingML)\b/i.test(text)
+    ? parseXml(text)
+    : parseTable(text)
+  if (typeof raw === 'string') return { ok: false, error: raw }
+  const n = Math.round(Math.sqrt(raw.values.length))
+  let headerless = false
+  let detectors = raw.detectors
+  if (!detectors) {
+    const d = opts.detectors ?? []
+    if (d.length === 0)
+      return { ok: false, error: `A ${n}×${n} block without detector names: add a header row` }
+    if (d.length !== n)
       return {
         ok: false,
-        error: `Header has ${header.length} detector names but there are ${n} rows`,
+        error: `A ${n}×${n} block without detector names, but the samples have ${d.length} fluorescence detectors; add a header row of detector names`,
       }
-    header = header.slice(1)
+    detectors = d
+    headerless = true
   }
-  if (header.length !== n)
-    return {
-      ok: false,
-      error: `Header has ${header.length} detector names but there are ${n} rows`,
-    }
-  if (new Set(header).size !== n) return { ok: false, error: 'Detector names must be unique' }
-  const values: number[] = []
-  for (const [r, row] of body.entries()) {
-    for (const [c, cell] of (labelled ? row.slice(1) : row).entries()) {
-      if (!isNum(cell))
-        return { ok: false, error: `Row ${r + 1}, column ${c + 1}: "${cell}" is not a number` }
-      values.push(num(cell))
-    }
+  if (new Set(detectors).size !== n) {
+    const dup = detectors.find((d, i) => detectors.indexOf(d) !== i)
+    return { ok: false, error: `Detector "${dup}" is named twice; detector names must be unique` }
   }
-  const diag = Array.from({ length: n }, (_, i) => values[i * n + i] as number)
-  if (diag.every((d) => Math.abs(d - 100) < 1e-6))
-    for (let i = 0; i < values.length; i++) values[i] = (values[i] as number) / 100
-  return { ok: true, spec: { detectors: header, values } }
+  const guessed = raw.declared ?? guessUnits(raw.values, n)
+  const units = opts.units ?? guessed
+  const values = units === 'percent' ? raw.values.map((v) => v / 100) : raw.values
+  return { ok: true, spec: { detectors, values }, units, guessed, headerless }
 }
 
+/** CSV in the units the editor shows (percent), with a comment saying so; `parseMatrixText` reads it back. */
 export function serializeMatrixCsv(spec: CompSpec): string {
   const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
   const n = spec.detectors.length
-  const rows = [['', ...spec.detectors].map(q).join(',')]
+  const rows = [
+    '# FlowState spillover matrix; values in percent (diagonal = 100); rows = fluorochrome, columns = detector',
+    ['', ...spec.detectors].map(q).join(','),
+  ]
   for (let i = 0; i < n; i++) {
     rows.push(
       [
         q(spec.detectors[i] ?? ''),
-        ...spec.values.slice(i * n, (i + 1) * n).map((v) => String(v)),
+        ...spec.values
+          .slice(i * n, (i + 1) * n)
+          .map((v) => String(Number((v * 100).toPrecision(12)))),
       ].join(','),
     )
   }
@@ -234,4 +391,65 @@ export function detectorNames(params: ParamInfo[]): string[] {
   return (
     colour.length > 0 ? colour : params.filter((p) => p.kind !== 'scatter' && p.kind !== 'time')
   ).map((p) => p.name)
+}
+
+/** A typed matrix cell (in percent): the value as a fraction, or why it cannot be used. */
+export function parseCellInput(
+  text: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (text.trim() === '') return { ok: false, error: 'Enter a number' }
+  const v = parseNumber(text)
+  if (v === null) return { ok: false, error: `"${text.trim()}" is not a number` }
+  return { ok: true, value: v / 100 }
+}
+
+/** Spillover outside 0–100 % is possible (negative after unmixing, >100 for dim primaries) but usually a typo. */
+export const isUnusual = (fraction: number) => fraction < 0 || fraction > 1
+
+/**
+ * The editable cell reached from (row, col) by an arrow key or Enter, over the shown detectors,
+ * skipping the diagonal; null at the edge.
+ */
+export function moveCell(
+  shown: number[],
+  row: number,
+  col: number,
+  key: string,
+): { row: number; col: number } | null {
+  const step = {
+    ArrowUp: [-1, 0],
+    ArrowDown: [1, 0],
+    Enter: [1, 0],
+    ArrowLeft: [0, -1],
+    ArrowRight: [0, 1],
+  }[key] as [number, number] | undefined
+  if (!step) return null
+  let ri = shown.indexOf(row)
+  let ci = shown.indexOf(col)
+  if (ri < 0 || ci < 0) return null
+  for (;;) {
+    ri += step[0]
+    ci += step[1]
+    const r = shown[ri]
+    const c = shown[ci]
+    if (r === undefined || c === undefined) return null
+    if (r !== c) return { row: r, col: c }
+  }
+}
+
+/** Why a matrix must not be applied to data (null when it can be): the engine would refuse to invert it. */
+export function applyBlockReason(spec: CompSpec, engineError?: string | null): string | null {
+  const v = validateSpillover(spec)
+  if (!v.ok) return `${v.error}; fix it before applying`
+  if (engineError) return `The engine cannot use this matrix: ${engineError}`
+  return null
+}
+
+/** Fluorescence detectors of the samples that a matrix does not cover (they stay uncompensated). */
+export function uncoveredDetectors(spec: CompSpec, params: ParamInfo[]): string[] {
+  const have = new Set(spec.detectors)
+  // Acquisition matrices usually list Area channels only; Height/Width channels are then not expected.
+  const kind = (d: string) => /-(A|H|W)$/.exec(d)?.[1] ?? ''
+  const kinds = new Set(spec.detectors.map(kind))
+  return detectorNames(params).filter((d) => !have.has(d) && kinds.has(kind(d)))
 }

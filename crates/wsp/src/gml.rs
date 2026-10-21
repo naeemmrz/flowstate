@@ -45,6 +45,8 @@ struct Ctx {
     xforms: HashMap<String, Xform>,
     matrices: HashMap<String, Matrix>,
     used_matrix: Option<String>,
+    /// Scale each parameter is gated on, from explicit `transformation-ref`s (first use wins).
+    transforms: BTreeMap<String, TransformSpec>,
 }
 
 fn dim_name(n: Node<'_, '_>) -> Result<String, String> {
@@ -141,7 +143,22 @@ impl Ctx {
                 }
             }
         }
-        let axis = self.axis(attr(d, "transformation-ref"), w)?;
+        let tref = attr(d, "transformation-ref");
+        let axis = self.axis(tref, w)?;
+        if tref.is_some() {
+            match self.transforms.get(&param) {
+                None => {
+                    self.transforms.insert(param.clone(), axis.spec.clone());
+                }
+                Some(t) if *t != axis.spec => w.once(
+                    format!("xform:{param}"),
+                    format!(
+                        "{param} is gated on different scales in different gates; the sample shows the first one"
+                    ),
+                ),
+                _ => {}
+            }
+        }
         Ok(Resolved {
             param,
             axis,
@@ -460,43 +477,38 @@ fn convert_gate(
                 _ => BoolOp::Not,
             };
             let mut operands = Vec::new();
+            let mut negate = Vec::new();
             let mut deps = deps_parent();
-            for (k, r) in children(op_el, "gateReference").enumerate() {
+            for r in children(op_el, "gateReference") {
                 let rid = attr(r, "ref")
                     .ok_or_else(|| "gateReference without ref".to_string())?
                     .to_string();
                 deps.push(rid.clone());
-                if attr(r, "use-as-complement").is_some_and(|v| v == "true" || v == "1") {
-                    let helper = format!("{id}.not{k}");
-                    out.push(Pending {
-                        gate: Gate {
-                            id: helper.clone(),
-                            name: format!("not {rid}"),
-                            parent: None,
-                            dims: Vec::new(),
-                            shape: Shape::Boolean {
-                                op: BoolOp::Not,
-                                operands: vec![rid.clone()],
-                            },
-                        },
-                        deps: vec![rid],
-                    });
-                    deps.push(helper.clone());
-                    operands.push(helper);
-                } else {
-                    operands.push(rid);
-                }
+                negate.push(attr(r, "use-as-complement").is_some_and(|v| v == "true" || v == "1"));
+                operands.push(rid);
             }
             if operands.is_empty() {
                 return Err("boolean gate without references".to_string());
             }
+            // Complements fold into the expression; no helper populations.
+            let (op, negate) = match op {
+                // not(complement of X) is X itself
+                BoolOp::Not if negate.first() == Some(&true) => (BoolOp::And, Vec::new()),
+                BoolOp::Not => (BoolOp::Not, Vec::new()),
+                _ if negate.iter().any(|n| *n) => (op, negate),
+                _ => (op, Vec::new()),
+            };
             out.push(Pending {
                 gate: Gate {
                     id: id.clone(),
                     name: id,
                     parent,
                     dims: Vec::new(),
-                    shape: Shape::Boolean { op, operands },
+                    shape: Shape::Boolean {
+                        op,
+                        operands,
+                        negate,
+                    },
                 },
                 deps,
             });
@@ -522,6 +534,7 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         xforms: parse_transforms(root),
         matrices: parse_matrices(root, &mut w),
         used_matrix: None,
+        transforms: BTreeMap::new(),
     };
 
     const GATE_TAGS: &[&str] = &[
@@ -614,7 +627,7 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         keywords: BTreeMap::new(),
         groups: Vec::new(),
         compensation,
-        transforms: BTreeMap::new(),
+        transforms: ctx.transforms,
         gates,
         expected_total: None,
         counts: BTreeMap::new(),

@@ -4,14 +4,29 @@ import {
   gatesForSample,
   importBundle,
   newWorkspace,
+  publishRefs,
+  saveAutosave,
+  setFcsRefSource,
+  sweepFcs,
   toEngineGates,
   useWorkspace,
 } from '@flowstate/state'
-import { openDB } from 'idb'
 import { getDefaultStore } from 'jotai'
 import { commands } from '../commands/registry'
-import { removeSampleFromEngine, useRuntime } from '../runtime'
-import { selectedGroupAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../shell/atoms'
+import {
+  pendingFcsKeys,
+  registerProjectOpener,
+  removeSampleFromEngine,
+  useRuntime,
+} from '../runtime'
+import {
+  selectedGateAtom,
+  selectedGroupAtom,
+  selectedPopAtom,
+  selectedSampleAtom,
+  toastAtom,
+} from '../shell/atoms'
+import { autosaveRestored } from '../shell/useAutosave'
 import { runImport } from '../views/workspace/importFlow'
 import { importReportAtom } from '../views/workspace/state'
 import { askUnsaved, recentOpenAtom, savePromptAtom } from './dialogs'
@@ -54,6 +69,16 @@ function clearProjectUi() {
   store.set(savePromptAtom, false)
 }
 
+/** The project was replaced: give it its autosave slot now (a quick reload must bring it back), then free unused data. */
+async function afterReplace() {
+  try {
+    await saveAutosave(useWorkspace.getState().doc)
+    await purgeUnusedData()
+  } catch {
+    // IndexedDB unavailable: nothing stored to free.
+  }
+}
+
 /** Before replacing the open project: offer to save unsaved changes. False = stay. */
 export async function confirmReplace(): Promise<boolean> {
   const { doc } = useWorkspace.getState()
@@ -64,13 +89,20 @@ export async function confirmReplace(): Promise<boolean> {
   return choice === 'discard' || saveProject()
 }
 
+/** Bring the outgoing project's autosave slot up to date, so it stops holding data it no longer uses. */
+async function flushAutosave() {
+  await saveAutosave(useWorkspace.getState().doc).catch(() => undefined)
+}
+
 export async function newProject() {
   if (!(await confirmReplace())) return
+  await flushAutosave()
   await unloadAll()
   useWorkspace.getState().reset(newWorkspace())
   startProject(useWorkspace.getState().doc, null)
   clearProjectUi()
   toast('New project')
+  await afterReplace()
 }
 
 /** Open a project (asks which when `src` is omitted), after offering to save the current one. */
@@ -86,12 +118,14 @@ export async function openProject(src?: OpenSource): Promise<boolean> {
   if (!picked) return false
   try {
     const doc = await importBundle(await readSource(picked))
+    await flushAutosave()
     await unloadAll()
     useWorkspace.getState().reset(doc)
     startProject(useWorkspace.getState().doc, picked.file)
     clearProjectUi()
     void rememberRecent(picked.file)
     toast(`Opened ${picked.file.name}`)
+    void afterReplace()
     return true
   } catch (e) {
     toast(`Could not open ${picked.file.name}: ${message(e)}`)
@@ -163,9 +197,12 @@ export async function exportPopulation(format: 'fcs' | 'csv') {
   const sample = sampleId ? doc.samples[sampleId] : undefined
   const eid = sampleId ? engineIds[sampleId] : undefined
   if (!engine || !sample || !eid) return toast('Select a loaded sample to export')
-  const pop = store.get(selectedPopAtom)
   const group = doc.groups[sample.groupId]
+  // The gate selected in the tree wins over the population drilled into (as for the stats).
+  const gate = store.get(selectedGateAtom)
+  const pop = gate && group?.gates[gate] ? gate : store.get(selectedPopAtom)
   const popName = pop ? (group?.gates[pop]?.name ?? 'population') : 'all events'
+  const fileName = `${safeFileName(`${sample.name} - ${popName}`)}.${format}`
   try {
     const bytes = await engine.exportEvents({
       sample: eid,
@@ -173,8 +210,9 @@ export async function exportPopulation(format: 'fcs' | 'csv') {
       population: pop,
       format,
       compensated: sample.compensationId !== null,
+      file_name: fileName,
     })
-    downloadBytes(`${safeFileName(`${sample.name} - ${popName}`)}.${format}`, bytes)
+    downloadBytes(fileName, bytes)
     toast(`Exported ${popName} as ${format.toUpperCase()}`)
   } catch (e) {
     toast(`Export failed: ${message(e)}`)
@@ -186,18 +224,45 @@ export async function importFcsDialog() {
   if (files.length > 0) store.set(importReportAtom, await runImport(files))
 }
 
-/** Delete stored FCS bytes that no sample references any more (removal keeps bytes so undo works). */
-export async function purgeUnusedData(): Promise<number> {
-  const db = await openDB('flowstate', 1)
-  const used = new Set(Object.values(useWorkspace.getState().doc.samples).map((s) => s.fcsKey))
-  let n = 0
-  for (const key of await db.getAllKeys('fcs')) {
-    if (!used.has(String(key))) {
-      await db.delete('fcs', key)
-      n++
-    }
-  }
-  return n
+/**
+ * Delete stored FCS files (all chunks) that no sample references any more. Removal keeps the
+ * bytes so undo works; this runs on start, on New/Open project and from the command palette.
+ */
+export function purgeUnusedData(): Promise<number> {
+  return sweepFcs()
+}
+
+/** `fcsKey`s inside a patch value (a sample, the samples map or a whole document). */
+function patchKeys(v: unknown, out: Set<string>, depth = 0) {
+  if (typeof v !== 'object' || v === null || depth > 3) return
+  const k = (v as { fcsKey?: unknown }).fcsKey
+  if (typeof k === 'string') return void out.add(k)
+  for (const x of Object.values(v)) patchKeys(x, out, depth + 1)
+}
+
+/** Every FCS key this tab may still need: samples, undo/redo history and imports in progress. */
+function referencedKeys(): Set<string> {
+  const { doc, history } = useWorkspace.getState()
+  const keys = new Set(Object.values(doc.samples).map((s) => s.fcsKey))
+  for (const e of [...history.past, ...history.future])
+    for (const p of [...e.patches, ...e.inversePatches]) patchKeys(p.value, keys)
+  for (const k of pendingFcsKeys) keys.add(k)
+  return keys
+}
+
+/** Keep this tab's references published so sweeps in other tabs leave its data alone. */
+function shareRefs() {
+  setFcsRefSource(referencedKeys)
+  const publish = () => void publishRefs().catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  useWorkspace.subscribe((s, prev) => {
+    if (s.doc.samples === prev.doc.samples && s.history === prev.history) return
+    clearTimeout(timer)
+    timer = setTimeout(publish, 300)
+  })
+  setInterval(publish, 20_000)
+  window.addEventListener('pageshow', (e) => e.persisted && publish())
+  publish()
 }
 
 let registered = false
@@ -205,6 +270,10 @@ let registered = false
 export function ensureProjectCommands() {
   if (registered) return
   registered = true
+  registerProjectOpener((file) => openProject({ file: { name: file.name }, data: file }))
+  shareRefs()
+  // Bytes left by samples removed in an earlier session, or by an import cut short by a reload.
+  void autosaveRestored.then(purgeUnusedData).catch(() => undefined)
   commands.registerAll([
     { id: 'project.new', title: 'New project', group: 'Workspace', run: () => newProject() },
     {

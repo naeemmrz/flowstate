@@ -10,6 +10,7 @@ import {
   insertVertex,
   labelAnchor,
   type Mapper,
+  nudgeLabels,
   type Pt,
   type QuadPart,
   quadSplit,
@@ -33,7 +34,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { type GateTool, labelOffsetsAtom } from './atoms'
-import { fmtPct } from './lib'
+import { fmtPct, NAME_MAX } from './lib'
 
 const MIN_DRAG_PX = 5
 
@@ -49,6 +50,8 @@ type Gesture =
     }
   | { kind: 'draw'; tool: 'rect' | 'ellipse' | 'range'; p0: Pt }
   | { kind: 'label'; gateId: string; start: [number, number]; fromPx: Pt }
+  /** Magnetic and quadrant gates are made on release, so the name box opened after it keeps focus. */
+  | { kind: 'click'; tool: 'magnetic' | 'quadrant'; at: Pt }
 
 export interface GateLayerProps {
   m: Mapper
@@ -239,15 +242,10 @@ export function GateLayer(props: GateLayerProps) {
       gesture.current = { kind: 'move', gateId: gate.id, hit: h, start, from: val, key }
       return
     }
-    if (tool === 'magnetic') {
+    if (tool === 'magnetic' || tool === 'quadrant') {
       if (props.histogram) return
-      const shape = props.magnetic(val)
-      setMagnet(null)
-      if (shape) props.onCreate(shape, e.shiftKey)
-      return
-    }
-    if (tool === 'quadrant') {
-      if (!props.histogram) props.onCreateQuad(val[0], val[1], e.shiftKey)
+      target.setPointerCapture(e.pointerId)
+      gesture.current = { kind: 'click', tool, at: val }
       return
     }
     if (tool === 'polygon') {
@@ -336,6 +334,16 @@ export function GateLayer(props: GateLayerProps) {
       cancelAnimationFrame(raf.current)
       flush()
     }
+    if (g.kind === 'click') {
+      if (g.tool === 'quadrant') {
+        props.onCreateQuad(g.at[0], g.at[1], e.shiftKey)
+        return
+      }
+      const shape = props.magnetic(g.at)
+      setMagnet(null)
+      if (shape) props.onCreate(shape, e.shiftKey)
+      return
+    }
     if (g.kind === 'draw') {
       const [px, py] = local(e)
       const p1 = m.toVal([px, py])
@@ -381,9 +389,19 @@ export function GateLayer(props: GateLayerProps) {
 
   // ---------- rendering ----------
   const labelOf = (g: GateDoc) => `${g.name}  ${fmtPct(props.counts?.[g.id], props.parentCount)}`
+  // Labels that would overlap are pushed apart vertically (hand-placed labels stay where they are).
+  const nudge = nudgeLabels(
+    gates.flatMap((g) => {
+      const a = labelAnchor(g.shape, m)
+      if (!a || offsets[g.id]) return []
+      return [{ id: g.id, x: a[0], y: a[1] - 4, w: labelOf(g).length * 6.6 + 4, h: 14 }]
+    }),
+    m.box.y + 10,
+    m.box.y + m.box.h - 2,
+  )
   const label = (g: GateDoc, anchor: Pt | null) => {
     if (!anchor) return null
-    const off = offsets[g.id] ?? [0, 0]
+    const off = offsets[g.id] ?? [0, nudge[g.id] ?? 0]
     const x = anchor[0] + off[0]
     const y = anchor[1] + off[1]
     return (
@@ -654,6 +672,8 @@ export function GateLayer(props: GateLayerProps) {
             // biome-ignore lint/a11y/noAutofocus: inline rename starts focused by design
             autoFocus
             aria-label="Gate name"
+            key={renamingGate.id}
+            maxLength={NAME_MAX}
             defaultValue={renamingGate.name}
             style={{
               left: renameAnchor[0] + (offsets[renamingGate.id]?.[0] ?? 0),
@@ -664,6 +684,15 @@ export function GateLayer(props: GateLayerProps) {
               e.stopPropagation()
               if (e.key === 'Enter') props.onRename(renamingGate.id, e.currentTarget.value)
               if (e.key === 'Escape') props.onRename(renamingGate.id, null)
+              if (e.key === 'Tab' && renamingGate.quadId) {
+                // Quadrants are named one after another.
+                e.preventDefault()
+                const quad = gates.filter((g) => g.quadId === renamingGate.quadId)
+                const i = quad.findIndex((g) => g.id === renamingGate.id)
+                const next = quad[(i + (e.shiftKey ? quad.length - 1 : 1)) % quad.length]
+                props.onRename(renamingGate.id, e.currentTarget.value)
+                if (next && next.id !== renamingGate.id) props.onStartRename(next.id)
+              }
             }}
             onBlur={(e) => props.onRename(renamingGate.id, e.currentTarget.value)}
           />,

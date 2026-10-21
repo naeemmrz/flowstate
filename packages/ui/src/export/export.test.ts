@@ -1,4 +1,5 @@
 import type { Engine } from '@flowstate/engine'
+import { makeMapper } from '@flowstate/plot-engine'
 import type { ParamInfo } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
@@ -13,10 +14,19 @@ import {
 import { describe, expect, it } from 'vitest'
 import { colorMapFn, colorMapLut } from './colormaps'
 import { clearRenderCache, type RenderEnv } from './data'
+import { crc32, pngDpi, withPngDpi } from './png'
 import type { Rasterizer } from './raster'
 import { renderPage } from './render'
 import { labelTspans } from './svgText'
-import { overlayTileSvg, plotTileSvg, wrapText } from './tile'
+import {
+  gateLabelSvg,
+  gatesSvg,
+  overlayTileSvg,
+  placeGateLabels,
+  plotTileSvg,
+  textHeight,
+  wrapText,
+} from './tile'
 
 const param = (
   index: number,
@@ -423,5 +433,166 @@ describe('plot style options', () => {
     expect(seen[0]).toEqual({ shape: 'square', size: 2 * env.scale })
     expect(seen[1]?.shape).toBe('circle')
     expect(seen[1]?.sizeMul).toBeCloseTo(1.4 / 0.7)
+  })
+})
+
+describe('text items', () => {
+  it('wrapped text needs more height; long words are split, not overflowing', () => {
+    const one = textHeight('Title', 400, 14)
+    const three = textHeight(
+      'Donor: panel_donor1 | group All Samples | Layout 1 | 2026-10-20',
+      200,
+      14,
+    )
+    expect(three).toBeGreaterThan(one * 2)
+    expect(wrapText('x'.repeat(50), 100, 10).every((l) => l.length * 10 * 0.53 <= 100)).toBe(true)
+  })
+})
+
+describe('overlay normalised to mode', () => {
+  const style = newLayout('l', 'L', DEFAULT_GROUP_ID).style
+  // A pile in the first bin (events below the log axis minimum) and a small on-scale peak.
+  const bins = new Float32Array(64)
+  bins[0] = 5000
+  for (let i = 20; i < 40; i++) bins[i] = 100 - Math.abs(30 - i) * 8
+  const ys = (svg: string) =>
+    [
+      ...(/<path d="([^"]+)" fill="none" stroke="#000000"/.exec(svg)?.[1] ?? '').matchAll(
+        /L[\d.]+ ([\d.]+)/g,
+      ),
+    ].map((m) => Number(m[1]))
+  const tile = (clampedLow: boolean) =>
+    overlayTileSvg({
+      w: 300,
+      h: 200,
+      style,
+      title: null,
+      x: { range: [0, 1], ticks: [], label: 'CD3' },
+      series: [{ color: '#000000', label: 'A', bins, clamp: { clampedLow } }],
+    })
+  it('ignores the clamped edge pile when finding the mode', () => {
+    const top = Math.min(...ys(tile(true)))
+    const naive = Math.min(...ys(tile(false)).slice(5))
+    // With the pile left out the on-scale peak reaches (almost) the top of the box.
+    expect(top).toBeLessThan(naive - 50)
+  })
+})
+
+describe('gate labels', () => {
+  const style = { ...newLayout('l', 'L', DEFAULT_GROUP_ID).style, gateLabelFont: 14 }
+  const m = makeMapper({ x: 40, y: 20, w: 160, h: 120 }, [0, 100], [0, 100])
+  const quads = (['UL', 'UR', 'LR', 'LL'] as const).map((q, i) => ({
+    id: q,
+    name: q,
+    shape: {
+      kind: 'rect' as const,
+      x: (q.endsWith('L') ? [null, 50] : [50, null]) as [number | null, number | null],
+      y: (q.startsWith('U') ? [50, null] : [null, 50]) as [number | null, number | null],
+    },
+    text: `Quadrant ${i + 1}  12.5%`,
+  }))
+  it('keeps quadrant labels in their corners, inside the frame, at a large font', () => {
+    const placed = placeGateLabels(m, quads, 14)
+    const left = (l: (typeof placed)[number]) =>
+      l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - l.w : l.x - l.w / 2
+    for (const l of placed) {
+      expect(left(l)).toBeGreaterThanOrEqual(40)
+      expect(left(l) + l.w).toBeLessThanOrEqual(200 + 0.01)
+      expect(l.y).toBeGreaterThan(20 + 14 * 0.7)
+      expect(l.y).toBeLessThanOrEqual(140)
+    }
+    const ul = placed.find((l) => l.id === 'UL')
+    const lr = placed.find((l) => l.id === 'LR')
+    expect(ul?.anchor).toBe('start')
+    expect(lr?.anchor).toBe('end')
+    expect(ul && lr && ul.y < lr.y).toBe(true)
+  })
+  const real = (w: number) => {
+    const mm = makeMapper({ x: 40, y: 20, w, h: 120 }, [0, 100], [0, 100])
+    const names = { UL: 'Q1 (UL)', UR: 'Q2 (UR)', LR: 'Q3 (LR)', LL: 'Q4 (LL)' }
+    const pct = { UL: '0%', UR: '10.0%', LR: '7.57%', LL: '82.4%' }
+    const gs = quads.map((q) => {
+      const k = q.id as keyof typeof names
+      return { ...q, name: names[k], text: `${names[k]}  ${pct[k]}` }
+    })
+    return { mm, placed: placeGateLabels(mm, gs, 14) }
+  }
+  const rowsApart = (placed: ReturnType<typeof placeGateLabels>) => {
+    for (const [l, r] of [
+      ['UL', 'UR'],
+      ['LL', 'LR'],
+    ] as const) {
+      const a = placed.find((p) => p.id === l)
+      const b = placed.find((p) => p.id === r)
+      if (!a || !b) throw new Error('label missing')
+      // The two corner labels of a row never overprint (unless nudged onto other lines).
+      const sameLines = Math.abs(a.y - b.y) < Math.max(a.font, b.font) * a.lines.length
+      if (sameLines) expect(a.x + a.w).toBeLessThan(b.x - b.w)
+    }
+  }
+  it('a narrow plot shrinks a crowded quadrant row, then splits it, never overprinting', () => {
+    const wide = real(300)
+    expect(wide.placed.every((l) => l.font === 14 && l.lines.length === 1)).toBe(true)
+    const narrow = real(160)
+    rowsApart(narrow.placed)
+    const ll = narrow.placed.find((l) => l.id === 'LL')
+    expect(ll?.font).toBeGreaterThanOrEqual(14 * 0.7 - 1e-9)
+    expect(ll?.font).toBeLessThan(14)
+    // Narrower still: two lines (name / percentage) at the floor size.
+    const two = real(110)
+    rowsApart(two.placed)
+    expect(two.placed.find((l) => l.id === 'LL')?.lines).toEqual(['Q4 (LL)', '82.4%'])
+    // Tiny: the percentage alone, the full label kept as a tooltip in the SVG.
+    const tiny = real(70)
+    const t = tiny.placed.find((l) => l.id === 'LL')
+    expect(t?.lines).toEqual(['82.4%'])
+    expect(t && gateLabelSvg(t)).toContain('<title>Q4 (LL)  82.4%</title>')
+  })
+  it('clamps labels of gates at the edge inside the frame and nudges overlapping ones apart', () => {
+    const edge = [
+      {
+        id: 'a',
+        name: 'a',
+        shape: {
+          kind: 'rect' as const,
+          x: [0, 10] as [number, number],
+          y: [90, 100] as [number, number],
+        },
+        text: 'Edge gate 50%',
+      },
+      {
+        id: 'b',
+        name: 'b',
+        shape: {
+          kind: 'rect' as const,
+          x: [2, 12] as [number, number],
+          y: [88, 100] as [number, number],
+        },
+        text: 'Other gate 40%',
+      },
+    ]
+    const [a, b] = placeGateLabels(m, edge, 10)
+    expect(a && a.x - a.w / 2).toBeGreaterThanOrEqual(40)
+    expect(a?.y).toBeGreaterThan(20)
+    expect(a && b && Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(10)
+    expect(gatesSvg(m, edge, { ...style, gateLabelFont: 10 })).toContain('Edge gate 50%')
+  })
+})
+
+describe('PNG resolution', () => {
+  // Smallest valid PNG: signature, IHDR, IEND.
+  const png = Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ])
+  it('writes a pHYs chunk with the chosen dpi, replacing an old one', () => {
+    const at300 = withPngDpi(png, 300)
+    expect(pngDpi(at300)).toBe(300)
+    expect(at300.length).toBe(png.length + 21)
+    const at600 = withPngDpi(at300, 600)
+    expect(pngDpi(at600)).toBe(600)
+    expect(at600.length).toBe(at300.length)
+    expect(crc32(new TextEncoder().encode('IEND'))).toBe(0xae426082)
+    expect(withPngDpi(new Uint8Array([1, 2, 3]), 300)).toEqual(new Uint8Array([1, 2, 3]))
   })
 })

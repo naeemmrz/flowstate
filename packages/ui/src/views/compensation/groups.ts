@@ -101,6 +101,27 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
   return [...acq, ...own]
 }
 
+/** What each sample of a group uses, by tree label, with how many samples use it. */
+export function groupUsage(
+  doc: WorkspaceDoc,
+  samples: SampleDoc[],
+  entries: GroupEntry[],
+): { label: string; count: number }[] {
+  const out = new Map<string, number>()
+  for (const s of samples) {
+    const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
+    let label = 'No compensation'
+    if (c) {
+      const e = isAcqDoc(c)
+        ? entries.find((x) => x.kind === 'acq' && specKey(x.spec) === specKey(c.spec))
+        : entries.find((x) => x.docId === c.id)
+      label = e?.label ?? c.name
+    }
+    out.set(label, (out.get(label) ?? 0) + 1)
+  }
+  return [...out].map(([label, count]) => ({ label, count }))
+}
+
 /** An existing acquisition-origin matrix equal to `spec`, so switching back to acquisition reuses it. */
 export const findAcquisitionDoc = (doc: WorkspaceDoc, spec: CompSpec): CompDoc | undefined =>
   Object.values(doc.compensations).find(
@@ -149,12 +170,21 @@ export function deleteFallback(
   return { fallback, add }
 }
 
+const ymd = (now: Date) =>
+  `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+
 /** `YYYYMMDD_edited`, with `_2`, `_3`, ... when that name is taken. */
 export function editedName(existing: string[], now = new Date()): string {
-  const d = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  const base = `${d}_edited`
+  const base = `${ymd(now)}_edited`
   if (!existing.includes(base)) return base
   for (let i = 2; ; i++) if (!existing.includes(`${base}_${i}`)) return `${base}_${i}`
+}
+
+/** `From controls YYYYMMDD`, with ` (2)`, ` (3)`, ... when that name is taken. */
+export function controlsName(existing: string[], now = new Date()): string {
+  const base = `From controls ${ymd(now)}`
+  if (!existing.includes(base)) return base
+  for (let i = 2; ; i++) if (!existing.includes(`${base} (${i})`)) return `${base} (${i})`
 }
 
 /** Header label for a detector: name plus its marker/fluorophore ($PnS) when the files carry one. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { migrate } from './persist'
+import { autosaveOverflow, fcsKeyOf, migrate } from './persist'
 
 describe('migrate', () => {
   it('fills fields added after the first v2 documents', () => {
@@ -29,5 +29,29 @@ describe('migrate', () => {
   })
   it('unknown documents start fresh', () => {
     expect(migrate({ schemaVersion: 1 }).layoutOrder).toEqual([])
+  })
+})
+
+describe('fcsKeyOf', () => {
+  it('maps chunk keys and manifests to their file key', () => {
+    expect(fcsKeyOf('abc/0')).toBe('abc')
+    expect(fcsKeyOf('abc/12')).toBe('abc')
+    expect(fcsKeyOf('abc')).toBe('abc')
+  })
+})
+
+describe('autosaveOverflow', () => {
+  const e = (docId: string, savedAt: number, samples = 1) => ({
+    docId,
+    name: docId,
+    savedAt,
+    samples,
+  })
+  it('keeps at most five slots, dropping empty projects first, then the oldest', () => {
+    const index = [e('now', 9), e('a', 8), e('b', 7, 0), e('c', 6), e('d', 5), e('f', 4)]
+    expect(autosaveOverflow(index, 'now').map((x) => x.docId)).toEqual(['b'])
+    const full = [e('now', 9), e('a', 8), e('c', 6), e('d', 5), e('f', 4), e('g', 3)]
+    expect(autosaveOverflow(full, 'now').map((x) => x.docId)).toEqual(['g'])
+    expect(autosaveOverflow(index.slice(0, 5), 'now')).toEqual([])
   })
 })

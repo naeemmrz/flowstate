@@ -1,11 +1,13 @@
+import type { Engine } from '@flowstate/engine'
 import { gateColor, OKABE_ITO } from '@flowstate/plot-engine'
-import type { Shape } from '@flowstate/schemas'
+import type { Dim, Shape } from '@flowstate/schemas'
 import { descendants, populationPath, useWorkspace } from '@flowstate/state'
-import { useAtom } from 'jotai'
-import { Trash2, Undo2 } from 'lucide-react'
+import { useAtom, useSetAtom } from 'jotai'
+import { Trash2, Undo2, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useGateCounts } from '../../runtime'
-import { selectedGateAtom, selectedPopAtom, selectedSampleAtom } from '../../shell/atoms'
+import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
+import { useEngine } from '../../shell/EngineProvider'
 import { confirmDelete } from '../../shell/settings'
 import {
   DOT_SIZE_RANGE,
@@ -14,24 +16,80 @@ import {
   pointShapeAtom,
   renamingGateAtom,
 } from './atoms'
-import { fmtCount, fmtPct, TRANSFORM_LABELS } from './lib'
+import { checkName, fmtCount, fmtPct, NAME_MAX, sig4, TRANSFORM_LABELS } from './lib'
 
+/** Scale-space numbers of a shape per axis, in a fixed order (nulls are open bounds). */
+function scaleValues(shape: Shape): { x: (number | null)[]; y: (number | null)[] } {
+  switch (shape.kind) {
+    case 'rect':
+      return { x: [...shape.x], y: [...shape.y] }
+    case 'range':
+      return { x: [...shape.x], y: [] }
+    case 'ellipse':
+      return { x: [shape.cx], y: [shape.cy] }
+    case 'polygon':
+      return { x: shape.points.map((p) => p[0]), y: shape.points.map((p) => p[1]) }
+    case 'boolean':
+      return { x: [], y: [] }
+  }
+}
+
+const geomKey = (shape: Shape, dims: Dim[]) => JSON.stringify([shape, dims])
+
+/** The shape's coordinates in data values (inverse of each axis transform). */
+function useRawGeometry(
+  engine: Engine | null,
+  shape: Shape | null,
+  dims: Dim[],
+): { key: string; x: (number | null)[]; y: (number | null)[] } | null {
+  const [state, setState] = useState<{
+    key: string
+    x: (number | null)[]
+    y: (number | null)[]
+  } | null>(null)
+  const key = shape ? geomKey(shape, dims) : ''
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes shape and dims
+  useEffect(() => {
+    if (!engine || !shape) return
+    let live = true
+    const v = scaleValues(shape)
+    const conv = async (vals: (number | null)[], d: Dim | undefined) => {
+      const nums = vals.filter((x): x is number => x !== null)
+      if (!d || nums.length === 0) return vals
+      const out = await engine.convert(d.transform, nums, true)
+      let i = 0
+      return vals.map((x) => (x === null ? null : (out[i++] ?? null)))
+    }
+    void Promise.all([conv(v.x, dims[0]), conv(v.y, dims[1])])
+      .then(([x, y]) => live && setState({ key, x, y }))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [engine, key])
+  return state
+}
+
+const shown = (v: number | null | undefined) => (v === null || v === undefined ? '' : sig4(v))
+
+/** Number field showing 4 significant digits; commits only when the text was edited. */
 function Num({
   label,
   value,
   onCommit,
 }: {
   label: string
-  value: number | null
+  value: number | null | undefined
   onCommit: (v: number | null) => void
 }) {
-  const [t, setT] = useState(value === null ? '' : String(value))
-  useEffect(() => setT(value === null ? '' : String(value)), [value])
+  const [t, setT] = useState(shown(value))
+  useEffect(() => setT(shown(value)), [value])
   const commit = () => {
+    if (t === shown(value)) return
     if (t.trim() === '') return onCommit(null)
     const n = Number(t)
-    if (Number.isFinite(n) && n !== value) onCommit(n)
-    else setT(value === null ? '' : String(value))
+    if (Number.isFinite(n)) onCommit(n)
+    else setT(shown(value))
   }
   return (
     <label className="fs-g-field">
@@ -40,7 +98,7 @@ function Num({
         type="text"
         inputMode="decimal"
         value={t}
-        placeholder={value === null ? 'open' : ''}
+        placeholder={value === null ? 'open' : value === undefined ? '…' : ''}
         onChange={(e) => setT(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -66,6 +124,11 @@ function GateProps() {
   const group = sample ? doc.groups[sample.groupId] : undefined
   const counts = useGateCounts(sampleId)
   const gate = group && selGate ? group.gates[selGate] : undefined
+  const engine = useEngine()
+  const setToast = useSetAtom(toastAtom)
+  const effShape =
+    gate && sample && group ? (group.tailored[sample.id]?.[gate.id] ?? gate.shape) : null
+  const rawGeom = useRawGeometry(engine, effShape, gate?.dims ?? [])
 
   if (!sample || !group) return <p className="fs-hint">Import a sample to start gating.</p>
   if (!gate) {
@@ -89,6 +152,18 @@ function GateProps() {
 
   const tailoredShape = group.tailored[sample.id]?.[gate.id]
   const shape: Shape = tailoredShape ?? gate.shape
+  const raw = rawGeom && rawGeom.key === geomKey(shape, gate.dims) ? rawGeom : null
+  /** Data value typed for one axis -> scale value stored in the shape (null bounds stay open). */
+  const toScale = async (axis: 0 | 1, v: number | null): Promise<number | null> => {
+    const d = gate.dims[axis]
+    if (v === null || !d || !engine) return v
+    const [s0] = await engine.convert(d.transform, [v], false)
+    if (s0 === undefined || !Number.isFinite(s0)) {
+      setToast({ id: Date.now(), text: `${sig4(v)} cannot be shown on the ${d.param} scale` })
+      return null
+    }
+    return s0
+  }
   const parentCount = gate.parent ? counts.data?.counts[gate.parent] : counts.data?.total
   const count = counts.data?.counts[gate.id]
 
@@ -107,6 +182,8 @@ function GateProps() {
   }
   const patch = (p: { name?: string; color?: string }) =>
     dispatch({ type: 'updateGate', groupId: group.id, gateId: gate.id, patch: p })
+  const xName = gate.dims[0]?.param ?? 'X'
+  const yName = gate.dims[1]?.param ?? 'Y'
 
   const fields = () => {
     switch (shape.kind) {
@@ -114,24 +191,24 @@ function GateProps() {
         return (
           <>
             <Num
-              label="X min"
-              value={shape.x[0]}
-              onCommit={(v) => setShape({ ...shape, x: [v, shape.x[1]] })}
+              label={`${xName} min`}
+              value={raw?.x[0]}
+              onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
             />
             <Num
-              label="X max"
-              value={shape.x[1]}
-              onCommit={(v) => setShape({ ...shape, x: [shape.x[0], v] })}
+              label={`${xName} max`}
+              value={raw?.x[1]}
+              onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
             />
             <Num
-              label="Y min"
-              value={shape.y[0]}
-              onCommit={(v) => setShape({ ...shape, y: [v, shape.y[1]] })}
+              label={`${yName} min`}
+              value={raw?.y[0]}
+              onCommit={async (v) => setShape({ ...shape, y: [await toScale(1, v), shape.y[1]] })}
             />
             <Num
-              label="Y max"
-              value={shape.y[1]}
-              onCommit={(v) => setShape({ ...shape, y: [shape.y[0], v] })}
+              label={`${yName} max`}
+              value={raw?.y[1]}
+              onCommit={async (v) => setShape({ ...shape, y: [shape.y[0], await toScale(1, v)] })}
             />
           </>
         )
@@ -139,14 +216,14 @@ function GateProps() {
         return (
           <>
             <Num
-              label="Min"
-              value={shape.x[0]}
-              onCommit={(v) => setShape({ ...shape, x: [v, shape.x[1]] })}
+              label={`${xName} min`}
+              value={raw?.x[0]}
+              onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
             />
             <Num
-              label="Max"
-              value={shape.x[1]}
-              onCommit={(v) => setShape({ ...shape, x: [shape.x[0], v] })}
+              label={`${xName} max`}
+              value={raw?.x[1]}
+              onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
             />
           </>
         )
@@ -154,22 +231,28 @@ function GateProps() {
         return (
           <>
             <Num
-              label="Centre X"
-              value={shape.cx}
-              onCommit={(v) => v !== null && setShape({ ...shape, cx: v })}
+              label={`Centre ${xName}`}
+              value={raw?.x[0]}
+              onCommit={async (v) => {
+                const c = await toScale(0, v)
+                if (c !== null) setShape({ ...shape, cx: c })
+              }}
             />
             <Num
-              label="Centre Y"
-              value={shape.cy}
-              onCommit={(v) => v !== null && setShape({ ...shape, cy: v })}
+              label={`Centre ${yName}`}
+              value={raw?.y[0]}
+              onCommit={async (v) => {
+                const c = await toScale(1, v)
+                if (c !== null) setShape({ ...shape, cy: c })
+              }}
             />
             <Num
-              label="Radius A"
+              label="Radius A (scale)"
               value={shape.a}
               onCommit={(v) => v !== null && v > 0 && setShape({ ...shape, a: v })}
             />
             <Num
-              label="Radius B"
+              label="Radius B (scale)"
               value={shape.b}
               onCommit={(v) => v !== null && v > 0 && setShape({ ...shape, b: v })}
             />
@@ -184,30 +267,32 @@ function GateProps() {
         return (
           <details className="fs-g-verts">
             <summary>{shape.points.length} vertices</summary>
-            {shape.points.map((p, i) => (
+            {shape.points.map((_, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: vertices are positional
               <div className="fs-g-vert" key={i}>
                 <Num
-                  label={`#${i + 1} x`}
-                  value={p[0]}
-                  onCommit={(v) =>
-                    v !== null &&
-                    setShape({
-                      kind: 'polygon',
-                      points: shape.points.map((q, j) => (j === i ? [v, q[1]] : q)),
-                    })
-                  }
+                  label={`#${i + 1} ${xName}`}
+                  value={raw?.x[i]}
+                  onCommit={async (v) => {
+                    const c = await toScale(0, v)
+                    if (c !== null)
+                      setShape({
+                        kind: 'polygon',
+                        points: shape.points.map((q, j) => (j === i ? [c, q[1]] : q)),
+                      })
+                  }}
                 />
                 <Num
-                  label="y"
-                  value={p[1]}
-                  onCommit={(v) =>
-                    v !== null &&
-                    setShape({
-                      kind: 'polygon',
-                      points: shape.points.map((q, j) => (j === i ? [q[0], v] : q)),
-                    })
-                  }
+                  label={yName}
+                  value={raw?.y[i]}
+                  onCommit={async (v) => {
+                    const c = await toScale(1, v)
+                    if (c !== null)
+                      setShape({
+                        kind: 'polygon',
+                        points: shape.points.map((q, j) => (j === i ? [q[0], c] : q)),
+                      })
+                  }}
                 />
               </div>
             ))}
@@ -229,11 +314,14 @@ function GateProps() {
         <input
           defaultValue={gate.name}
           key={gate.id + gate.name}
-          onBlur={(e) =>
-            e.currentTarget.value.trim() &&
-            e.currentTarget.value !== gate.name &&
-            patch({ name: e.currentTarget.value.trim() })
-          }
+          maxLength={NAME_MAX}
+          onBlur={(e) => {
+            if (e.currentTarget.value === gate.name) return
+            const r = checkName(group.gates, gate.id, e.currentTarget.value)
+            if (r.message) setToast({ id: Date.now(), text: r.message })
+            if (r.name === null) e.currentTarget.value = gate.name
+            else if (r.name !== gate.name) patch({ name: r.name })
+          }}
           onKeyDown={(e) => {
             e.stopPropagation()
             if (e.key === 'Enter') e.currentTarget.blur()
@@ -276,7 +364,7 @@ function GateProps() {
           </div>
         ))}
       </dl>
-      <div className="fs-panel-subheader">Geometry (scale units)</div>
+      <div className="fs-panel-subheader">Geometry (data values)</div>
       <div className="fs-g-fields">{fields()}</div>
       <label className="fs-g-check">
         <input
@@ -291,6 +379,30 @@ function GateProps() {
           <span>
             <span className="fs-g-tailored" /> Tailored for {sample.name}
           </span>
+          <button
+            type="button"
+            className="fs-g-textbtn"
+            title="Every sample in the group uses this sample’s version of the gate"
+            onClick={() => {
+              const key = `promote-${gate.id}-${Date.now()}`
+              dispatch(
+                { type: 'updateGate', groupId: group.id, gateId: gate.id, patch: { shape } },
+                key,
+              )
+              dispatch(
+                {
+                  type: 'tailorGate',
+                  groupId: group.id,
+                  sampleId: sample.id,
+                  gateId: gate.id,
+                  shape: null,
+                },
+                key,
+              )
+            }}
+          >
+            <Users size={12} /> Apply this version to group
+          </button>
           <button
             type="button"
             className="fs-g-textbtn"
@@ -319,6 +431,11 @@ function GateProps() {
             if (!confirmDelete(`gate "${gate.name}"`)) return
             const gone = new Set([gate.id, ...descendants(group.gates, gate.id)])
             dispatch({ type: 'removeGate', groupId: group.id, gateId: gate.id })
+            const n = gone.size - 1
+            setToast({
+              id: Date.now(),
+              text: `Deleted ${gate.name}${n > 0 ? ` and ${n} child gate${n === 1 ? '' : 's'}` : ''} · Ctrl+Z to undo`,
+            })
             setSelGate(null)
             if (selPop && gone.has(selPop)) setSelPop(gate.parent)
           }}

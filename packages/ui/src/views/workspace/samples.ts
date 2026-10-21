@@ -92,3 +92,46 @@ export function tagNames(samples: SampleDoc[]): string[] {
   for (const s of samples) for (const k of Object.keys(s.tags)) set.add(k)
   return [...set].sort()
 }
+
+/** `name`, or `name 2`, `name 3`… when it is already taken (case-insensitive). */
+export function uniqueName(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((t) => t.toLowerCase()))
+  if (!used.has(name.toLowerCase())) return name
+  for (let i = 2; ; i++) if (!used.has(`${name} ${i}`.toLowerCase())) return `${name} ${i}`
+}
+
+/** Keywords most people want as columns, offered first in the picker. */
+export const COMMON_KEYWORDS = [
+  '$DATE',
+  '$CYT',
+  '$OP',
+  'TUBE NAME',
+  'EXPERIMENT NAME',
+  '$FIL',
+  '$TOT',
+]
+const isParamKeyword = (k: string) => /^\$?P\d+[A-Z]+$/i.test(k)
+
+/**
+ * Keyword names for the column picker, filtered by `query`: the common ones first (in
+ * `COMMON_KEYWORDS` order), then the rest alphabetically, then the per-parameter `$PnX` ones.
+ */
+export function keywordPickerSections(
+  names: string[],
+  query = '',
+): { label: string; names: string[] }[] {
+  const q = query.trim().toLowerCase()
+  const hits = names.filter((n) => !q || n.toLowerCase().includes(q))
+  const upper = new Map(hits.map((n) => [n.toUpperCase(), n]))
+  const common = COMMON_KEYWORDS.flatMap((c) => {
+    const n = upper.get(c)
+    return n ? [n] : []
+  })
+  const rest = hits.filter((n) => !common.includes(n))
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+  return [
+    { label: 'Common', names: common },
+    { label: 'Keywords', names: rest.filter((n) => !isParamKeyword(n)).sort(byName) },
+    { label: 'Parameter keywords ($PnX)', names: rest.filter(isParamKeyword).sort(byName) },
+  ].filter((s) => s.names.length > 0)
+}

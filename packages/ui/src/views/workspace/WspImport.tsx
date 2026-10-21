@@ -6,7 +6,11 @@ import { downloadBlob } from '../../export/download'
 import { ensureLoaded, importFiles, syncCompensation, useRuntime } from '../../runtime'
 import { viewAtom } from '../../shell/atoms'
 import {
+  checkPair,
   compareCounts,
+  type DuplicateMode,
+  describeCheck,
+  type ImportPlan,
   matchAll,
   type Pair,
   planImport,
@@ -15,7 +19,17 @@ import {
 } from '../../wsp/convert'
 import { sniffFormat } from '../../wsp/sniff'
 import type { ImportedWorkspace } from '../../wsp/types'
+import '../../wsp/wsp.css'
 import { wspImportAtom } from './wspState'
+
+/** Engine messages in the words of the person importing. */
+export function friendlyError(msg: string): string {
+  const det = /detector "(.+?)" is not a column of the frame/.exec(msg)
+  if (det) return `The sample has no parameter "${det[1]}", which the compensation matrix needs.`
+  const par = /unknown parameter "(.+?)"/.exec(msg)
+  if (par) return `The sample has no parameter "${par[1]}", which a gate needs.`
+  return msg
+}
 
 /** Read a .wsp / Gating-ML file, ask the engine to parse it and open the inline review panel. */
 export async function openWorkspaceFile(
@@ -45,7 +59,7 @@ export async function openWorkspaceFile(
     set({
       stage: 'error',
       fileName: file.name,
-      message: e instanceof Error ? e.message : String(e),
+      message: friendlyError(e instanceof Error ? e.message : String(e)),
     })
   }
 }
@@ -86,6 +100,98 @@ export function WspImportPanel() {
 
   if (st.stage === 'done') {
     const count = (s: VerifyRow['status']) => st.rows.filter((r) => r.status === s).length
+    const issues = (
+      <>
+        {st.warnings.length > 0 && (
+          <Issues
+            title={`${st.warnings.length} warning${st.warnings.length === 1 ? '' : 's'} from the importer`}
+            items={st.warnings}
+          />
+        )}
+        {st.notes.length > 0 && (
+          <Issues title={`${st.notes.length} not imported or approximated`} items={st.notes} />
+        )}
+      </>
+    )
+    const actions = (
+      <>
+        <button type="button" className="fsx-btn" onClick={() => setView('gating')}>
+          Open Gating
+        </button>
+        <button type="button" className="fsx-btn" onClick={close}>
+          Close
+        </button>
+      </>
+    )
+    if (st.template) {
+      const c = st.created
+      const nGates = c?.gates.length ?? 0
+      const groups = [...new Set(c?.gates.map((g) => g.groupName) ?? [])]
+      const sampleNames = new Map(docSamples.map((d) => [d.id, d.name]))
+      return (
+        <section className="fsx-wsp" aria-label="Gating-ML import summary">
+          <header className="fsx-wsp-head">
+            <h3>Applied {st.fileName}</h3>
+            <span className="fsx-spacer" />
+            {actions}
+          </header>
+          <p className="fsx-wsp-summary" data-testid="wsp-summary">
+            <span className="fsx-chip fsx-chip-ok">
+              {nGates} gate{nGates === 1 ? '' : 's'} created
+            </span>{' '}
+            {groups.length > 0 && (
+              <span className="fsx-chip">
+                in {groups.length === 1 ? 'group' : 'groups'} {groups.join(', ')}
+              </span>
+            )}{' '}
+            {(c?.transforms.length ?? 0) > 0 && (
+              <span className="fsx-chip">{c?.transforms.length} sample scales set</span>
+            )}{' '}
+            {count('skipped') > 0 && (
+              <span className="fsx-chip fsx-chip-warn">{count('skipped')} not evaluated</span>
+            )}
+          </p>
+          {issues}
+          <div className="fsx-wsp-table-wrap">
+            {c && (c.transforms.length > 0 || c.compensations.length > 0) && (
+              <ul className="fsx-wsp-created" aria-label="Created settings">
+                {c.compensations.map((n) => (
+                  <li key={n}>Compensation matrix “{n}” added and assigned</li>
+                ))}
+                {c.transforms.map((t) => (
+                  <li key={`${t.sampleId}|${t.param}`}>
+                    {sampleNames.get(t.sampleId) ?? t.sampleId}: {t.param} shown on a {t.spec.type}{' '}
+                    scale
+                  </li>
+                ))}
+              </ul>
+            )}
+            <table className="fsx-ws-table" aria-label="Created populations">
+              <thead>
+                <tr>
+                  <th>Sample</th>
+                  <th>Population</th>
+                  <th className="fsx-r">Events</th>
+                </tr>
+              </thead>
+              <tbody>
+                {st.rows.map((r) => (
+                  <tr key={`${r.sampleName}|${r.population}`}>
+                    <td>{r.sampleName}</td>
+                    <td>{r.population}</td>
+                    <td className="fsx-r fs-num">
+                      {r.status === 'skipped'
+                        ? `not evaluated (${r.note})`
+                        : (r.flowstate?.toLocaleString() ?? '–')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )
+    }
     const sorted = [...st.rows].sort(
       (a, b) => rank(a.status) - rank(b.status) || a.sampleName.localeCompare(b.sampleName),
     )
@@ -106,12 +212,7 @@ export function WspImportPanel() {
           >
             <Download size={14} /> Export verification CSV
           </button>
-          <button type="button" className="fsx-btn" onClick={() => setView('gating')}>
-            Open Gating
-          </button>
-          <button type="button" className="fsx-btn" onClick={close}>
-            Close
-          </button>
+          {actions}
         </header>
         <p className="fsx-wsp-summary" data-testid="wsp-summary">
           <span className="fsx-chip fsx-chip-ok">{count('exact')} exact</span>{' '}
@@ -120,10 +221,14 @@ export function WspImportPanel() {
             {count('fail')} differ
           </span>{' '}
           <span className="fsx-chip">{count('unknown')} without a FlowJo count</span>
+          {count('skipped') > 0 && (
+            <>
+              {' '}
+              <span className="fsx-chip fsx-chip-warn">{count('skipped')} not evaluated</span>
+            </>
+          )}
         </p>
-        {st.warnings.length + st.notes.length > 0 && (
-          <Issues title="Not imported or approximated" items={[...st.notes, ...st.warnings]} />
-        )}
+        {issues}
         <div className="fsx-wsp-table-wrap">
           <table className="fsx-ws-table" aria-label="Verification">
             <thead>
@@ -143,11 +248,11 @@ export function WspImportPanel() {
                   <td>{r.sampleName}</td>
                   <td>{r.population}</td>
                   <td className="fsx-r fs-num">{r.flowjo?.toLocaleString() ?? '–'}</td>
-                  <td className="fsx-r fs-num">{r.flowstate.toLocaleString()}</td>
+                  <td className="fsx-r fs-num">{r.flowstate?.toLocaleString() ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.diff ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.pct === null ? '–' : r.pct.toFixed(3)}</td>
                   <td>
-                    <StatusChip status={r.status} />
+                    <StatusChip status={r.status} note={r.note} />
                   </td>
                 </tr>
               ))}
@@ -162,6 +267,53 @@ export function WspImportPanel() {
   const isTemplate = imp.format === 'gating-ml'
   const nGates = imp.samples.reduce((n, s) => Math.max(n, s.gates.length), 0)
   const mappedCount = isTemplate ? st.applyTo.length : st.mapping.filter(Boolean).length
+  const skipMissing = st.skipMissing ?? []
+  const dupMode: DuplicateMode = st.duplicates ?? 'skip'
+  const pairs: Pair[] = isTemplate
+    ? st.applyTo.flatMap((id) =>
+        imp.samples[0] ? [{ imported: imp.samples[0], docSampleId: id }] : [],
+      )
+    : imp.samples.flatMap((s, i) => {
+        const id = st.mapping[i]
+        return id ? [{ imported: s, docSampleId: id }] : []
+      })
+  const problems = new Map(
+    pairs.flatMap((p) => {
+      const text = describeCheck(checkPair(p, doc.samples[p.docSampleId]))
+      return text ? [[p.docSampleId, text] as const] : []
+    }),
+  )
+  const unresolved = [...problems.keys()].filter((id) => !skipMissing.includes(id))
+  let previewId = 0
+  const preview = planImport(imp, pairs, doc, () => `preview-${previewId++}`, {
+    duplicates: 'skip',
+  })
+  const dupGroups = [...new Set(preview.duplicates.map((d) => d.groupName))]
+  const canImport = mappedCount > 0 && !!engine && unresolved.length === 0
+  const setSkip = (id: string, on: boolean) =>
+    setSt({
+      ...st,
+      skipMissing: on ? [...skipMissing, id] : skipMissing.filter((x) => x !== id),
+    })
+  const problemFor = (id: string | null) => {
+    const text = id ? problems.get(id) : undefined
+    if (!id || !text) return null
+    return (
+      <span className="fsx-wsp-problem">
+        <span className="fsx-chip fsx-chip-bad" data-testid="wsp-missing">
+          {text}
+        </span>{' '}
+        <label className="fsx-wsp-skip">
+          <input
+            type="checkbox"
+            checked={skipMissing.includes(id)}
+            onChange={(e) => setSkip(id, e.target.checked)}
+          />{' '}
+          Import anyway, skipping those gates
+        </label>
+      </span>
+    )
+  }
 
   const rematch = () => {
     const matches = matchAll(imp, docSamples)
@@ -190,21 +342,17 @@ export function WspImportPanel() {
   }
 
   const confirm = async () => {
-    if (!engine) return
-    const pairs: Pair[] = isTemplate
-      ? st.applyTo.flatMap((id) =>
-          imp.samples[0] ? [{ imported: imp.samples[0], docSampleId: id }] : [],
-        )
-      : imp.samples.flatMap((s, i) => {
-          const id = st.mapping[i]
-          return id ? [{ imported: s, docSampleId: id }] : []
-        })
+    if (!engine || !canImport) return
     setSt({ stage: 'running', fileName: st.fileName })
+    const key = `wsp-import-${Date.now()}`
+    let dispatched = false
     try {
       const ws = useWorkspace.getState()
-      const plan = planImport(imp, pairs, ws.doc)
-      const key = `wsp-import-${Date.now()}`
-      for (const c of plan.commands) useWorkspace.getState().dispatch(c, key)
+      const plan: ImportPlan = planImport(imp, pairs, ws.doc, undefined, { duplicates: dupMode })
+      for (const c of plan.commands) {
+        dispatched = true
+        useWorkspace.getState().dispatch(c, key)
+      }
       const rows: VerifyRow[] = []
       for (const t of plan.verify) {
         await ensureLoaded(t.docSampleId)
@@ -213,7 +361,7 @@ export function WspImportPanel() {
         if (!eid) continue
         const gates = toEngineGates(gatesForSample(useWorkspace.getState().doc, t.docSampleId))
         const ev = await engine.evaluate(eid, gates)
-        if (t.expectedTotal !== null) {
+        if (t.expectedTotal !== null || isTemplate) {
           rows.push({
             sampleName: t.sampleName,
             population: '(all events)',
@@ -223,6 +371,19 @@ export function WspImportPanel() {
           })
         }
         for (const p of t.populations) {
+          if (p.gateId === null) {
+            rows.push({
+              sampleName: t.sampleName,
+              population: p.path,
+              flowjo: p.expected,
+              flowstate: null,
+              diff: null,
+              pct: null,
+              status: 'skipped',
+              note: p.skipped ?? 'not imported',
+            })
+            continue
+          }
           const fs = ev.counts[p.gateId] ?? 0
           rows.push({
             sampleName: t.sampleName,
@@ -239,12 +400,17 @@ export function WspImportPanel() {
         rows,
         notes: plan.notes,
         warnings: imp.warnings,
+        template: isTemplate,
+        created: plan.created,
       })
     } catch (e) {
+      // never leave a half-imported tree behind
+      const w = useWorkspace.getState()
+      if (dispatched && w.history.past.at(-1)?.coalesce === key) w.undo()
       setSt({
         stage: 'error',
         fileName: st.fileName,
-        message: e instanceof Error ? e.message : String(e),
+        message: `Nothing was imported. ${friendlyError(e instanceof Error ? e.message : String(e))}`,
       })
     }
   }
@@ -253,12 +419,19 @@ export function WspImportPanel() {
     <section className="fsx-wsp" aria-label="FlowJo import review">
       <header className="fsx-wsp-head">
         <h3>
-          {isTemplate ? 'Gating-ML' : 'FlowJo workspace'} “{imp.workspace_name || st.fileName}”
+          {isTemplate
+            ? `Gating-ML file “${st.fileName}”`
+            : `FlowJo workspace “${imp.workspace_name || st.fileName}”`}
         </h3>
         <span className="fsx-muted">
           {imp.flowjo_version ? `FlowJo ${imp.flowjo_version} · ` : ''}
-          {imp.samples.length} sample{imp.samples.length === 1 ? '' : 's'}
-          {imp.groups.length > 0 ? ` · ${imp.groups.length} groups` : ''} · up to {nGates} gates
+          {isTemplate
+            ? `${nGates} gate${nGates === 1 ? '' : 's'}`
+            : `${imp.samples.length} sample${imp.samples.length === 1 ? '' : 's'}${
+                imp.groups.length > 0
+                  ? ` · ${imp.groups.length} group${imp.groups.length === 1 ? '' : 's'}`
+                  : ''
+              } · up to ${nGates} gate${nGates === 1 ? '' : 's'}`}
         </span>
         <span className="fsx-spacer" />
         <button type="button" className="fsx-btn" onClick={close}>
@@ -267,7 +440,12 @@ export function WspImportPanel() {
         <button
           type="button"
           className="fsx-btn fsx-btn-primary"
-          disabled={mappedCount === 0 || !engine}
+          disabled={!canImport}
+          title={
+            unresolved.length > 0
+              ? 'Some samples lack parameters the gates need: choose to skip those gates first'
+              : undefined
+          }
           onClick={() => void confirm()}
         >
           Import into {mappedCount} sample{mappedCount === 1 ? '' : 's'}
@@ -281,10 +459,48 @@ export function WspImportPanel() {
         />
       )}
 
+      {unresolved.length > 0 && (
+        <p className="fsx-error" role="alert" data-testid="wsp-blocked">
+          {unresolved.length} sample{unresolved.length === 1 ? ' lacks' : 's lack'} parameters these
+          gates need. Map {unresolved.length === 1 ? 'it' : 'them'} to the right FCS file, or import
+          anyway and skip the gates that cannot be evaluated.
+        </p>
+      )}
+
+      {preview.duplicates.length > 0 && (
+        <fieldset className="fsx-wsp-dup" data-testid="wsp-duplicates">
+          <legend>
+            {preview.duplicates.length} population
+            {preview.duplicates.length === 1 ? '' : 's'} already exist in{' '}
+            {dupGroups.length === 1 ? 'group' : 'groups'} {dupGroups.join(', ')} (same name and
+            parent)
+          </legend>
+          {(
+            [
+              ['replace', 'Replace', 'remove the existing gates (and their sub-populations) first'],
+              ['keep', 'Keep both', 'add the imported gates with a numbered name'],
+              ['skip', 'Skip', 'keep the existing gates; add only what is new'],
+            ] as const
+          ).map(([v, label, hint]) => (
+            <label key={v}>
+              <input
+                type="radio"
+                name="wsp-dup"
+                value={v}
+                checked={dupMode === v}
+                onChange={() => setSt({ ...st, duplicates: v })}
+              />{' '}
+              {label} <span className="fsx-muted">— {hint}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
       {isTemplate ? (
         <div className="fsx-wsp-table-wrap">
           <p className="fsx-muted">
-            A Gating-ML file holds a gate template. Choose the samples it applies to.
+            A Gating-ML file holds a gate template. Choose the samples it applies to; the gates are
+            added to each sample's current group.
           </p>
           <ul className="fsx-wsp-list">
             {docSamples.map((s) => (
@@ -303,7 +519,8 @@ export function WspImportPanel() {
                     }
                   />{' '}
                   {s.name}
-                </label>
+                </label>{' '}
+                {st.applyTo.includes(s.id) && problemFor(s.id)}
               </li>
             ))}
           </ul>
@@ -353,7 +570,8 @@ export function WspImportPanel() {
                     )}
                     {!st.mapping[i] && (
                       <span className="fsx-chip fsx-chip-warn">needs FCS file</span>
-                    )}
+                    )}{' '}
+                    {problemFor(st.mapping[i] ?? null)}
                   </td>
                 </tr>
               ))}
@@ -385,9 +603,12 @@ export function WspImportPanel() {
   )
 }
 
-const rank = (s: VerifyRow['status']) => ({ fail: 0, unknown: 1, within: 2, exact: 3 })[s]
+const rank = (s: VerifyRow['status']) =>
+  ({ fail: 0, skipped: 1, unknown: 2, within: 3, exact: 4 })[s]
 
-function StatusChip({ status }: { status: VerifyRow['status'] }) {
+function StatusChip({ status, note }: { status: VerifyRow['status']; note?: string | undefined }) {
+  if (status === 'skipped')
+    return <span className="fsx-chip fsx-chip-warn">not evaluated ({note})</span>
   if (status === 'exact')
     return (
       <span className="fsx-chip fsx-chip-ok">
@@ -411,7 +632,7 @@ function StatusChip({ status }: { status: VerifyRow['status'] }) {
 
 function Issues({ title, items }: { title: string; items: string[] }) {
   return (
-    <details className="fsx-wsp-issues" open={items.length <= 6}>
+    <details className="fsx-wsp-issues" open>
       <summary>
         <AlertTriangle size={14} /> {title}
       </summary>

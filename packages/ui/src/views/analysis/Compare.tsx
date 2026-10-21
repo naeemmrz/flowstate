@@ -1,18 +1,28 @@
 import { useWorkspace } from '@flowstate/state'
+import { Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { downloadBlob } from '../../export/download'
 import { useRuntime } from '../../runtime'
 import { useEngine } from '../../shell/EngineProvider'
-import { categoricalColor, frequencies } from './lib'
+import { categoricalColor, frequencies, middleEllipsis } from './lib'
+import { abundanceCsv } from './results'
 
-/** Stacked bars of cluster frequency per sample, from a histogram of the cluster column. */
+const NAME_CHARS = 22
+
+/** Stacked bars and a table of cluster counts and frequency per sample, from a histogram of the cluster column. */
 export function Compare({
   column,
+  runName,
+  unit = 'Cluster',
   n,
   sampleIds,
   selected,
   onSelect,
 }: {
   column: string
+  runName: string
+  /** `Cluster` or `Metacluster`. */
+  unit?: string
   n: number
   sampleIds: string[]
   selected: number | null
@@ -23,6 +33,7 @@ export function Compare({
   const engineIds = useRuntime((s) => s.engineIds)
   const [counts, setCounts] = useState<number[][] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [showTable, setShowTable] = useState(false)
   const key = JSON.stringify([column, n, sampleIds.map((s) => engineIds[s])])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes the inputs
@@ -60,10 +71,36 @@ export function Compare({
   }, [engine, key])
 
   const freq = counts ? frequencies(counts) : null
+  const names = sampleIds.map((id) => doc.samples[id]?.name ?? id)
+  const exportCsv = () => {
+    if (!counts) return
+    const csv = abundanceCsv(names, counts, (id) => `${unit} ${id}`)
+    const file = `${runName.replace(/[^\w.-]+/g, '_')}_abundance.csv`
+    downloadBlob(file, new Blob([csv], { type: 'text/csv' }))
+  }
   return (
     <section className="fs-an-section" aria-label="Compare samples">
       <header className="fs-an-sechead">
-        <h3>Cluster frequency by sample</h3>
+        <h3>{unit} frequency by sample</h3>
+        <div className="fs-an-inline">
+          <label className="fs-an-check">
+            <input
+              type="checkbox"
+              checked={showTable}
+              onChange={(e) => setShowTable(e.target.checked)}
+            />
+            <span>Table</span>
+          </label>
+          <button
+            type="button"
+            className="fs-an-btn"
+            disabled={!counts}
+            onClick={exportCsv}
+            title="Counts and % of each sample, one row per sample and cluster"
+          >
+            <Download size={14} /> Export CSV
+          </button>
+        </div>
       </header>
       {error && (
         <p className="fs-an-error" role="alert">
@@ -74,8 +111,8 @@ export function Compare({
         <ul className="fs-an-stacks" data-testid="compare-samples">
           {sampleIds.map((id, si) => (
             <li key={id} className="fs-an-stackrow">
-              <span className="fs-an-ellipsis fs-an-stacklabel" title={doc.samples[id]?.name}>
-                {doc.samples[id]?.name}
+              <span className="fs-an-stacklabel" title={names[si]}>
+                {middleEllipsis(names[si] ?? '', NAME_CHARS)}
               </span>
               <span
                 className="fs-an-stack"
@@ -95,8 +132,8 @@ export function Compare({
                         background: categoricalColor(ci),
                         opacity: selected === null || selected === cid ? 1 : 0.25,
                       }}
-                      title={`Cluster ${cid}: ${(f * 100).toFixed(1)}% (${(counts?.[si]?.[ci] ?? 0).toLocaleString()} events)`}
-                      aria-label={`Cluster ${cid}: ${(f * 100).toFixed(1)} percent`}
+                      title={`${names[si]}, ${unit} ${cid}: ${(f * 100).toFixed(1)}% (${(counts?.[si]?.[ci] ?? 0).toLocaleString()} events)`}
+                      aria-label={`${unit} ${cid}: ${(f * 100).toFixed(1)} percent`}
                       onClick={() => onSelect(selected === cid ? null : cid)}
                     />
                   )
@@ -105,6 +142,49 @@ export function Compare({
             </li>
           ))}
         </ul>
+      )}
+      {freq && counts && showTable && (
+        <div className="fs-an-scroll fs-an-abund-wrap">
+          <table className="fs-an-table fs-an-abund" data-testid="abundance-table">
+            <caption className="fs-sr">{`${unit} counts and percentages per sample`}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sample</th>
+                {Array.from({ length: n }, (_, ci) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
+                  <th key={ci} scope="col" className="fs-num">
+                    <span className="fs-an-dot" style={{ background: categoricalColor(ci) }} />
+                    {ci + 1}
+                  </th>
+                ))}
+                <th scope="col" className="fs-num">
+                  Total
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sampleIds.map((id, si) => {
+                const row = counts[si] ?? []
+                const total = row.reduce((a, b) => a + b, 0)
+                return (
+                  <tr key={id}>
+                    <th scope="row" className="fs-an-abund-name" title={names[si]}>
+                      {names[si]}
+                    </th>
+                    {row.map((c, ci) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
+                      <td key={ci} className="fs-num">
+                        {c.toLocaleString()}
+                        <span className="fs-an-muted">{` ${((freq[si]?.[ci] ?? 0) * 100).toFixed(1)}%`}</span>
+                      </td>
+                    ))}
+                    <td className="fs-num">{total.toLocaleString()}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
       {!freq && !error && <p className="fs-hint">Counting events…</p>}
     </section>

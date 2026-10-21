@@ -1,10 +1,12 @@
-import type { Gate, Shape } from '@flowstate/schemas'
+import type { Gate, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   type Command,
   type CompDoc,
   DEFAULT_GROUP_ID,
+  descendants,
   type GateDoc,
   newId,
+  populationPath,
   type SampleDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
@@ -20,23 +22,107 @@ export interface VerifyTarget {
   docSampleId: string
   sampleName: string
   expectedTotal: number | null
-  populations: { gateId: string; path: string; expected: number | null }[]
+  /** `gateId` is null for a population that was not imported; `skipped` says why. */
+  populations: { gateId: string | null; path: string; expected: number | null; skipped?: string }[]
 }
+
+/** What to do with imported gates whose name and parent already exist in the target group. */
+export type DuplicateMode = 'replace' | 'keep' | 'skip'
 
 export interface ImportPlan {
   commands: Command[]
   verify: VerifyTarget[]
   /** Things that could not be represented; shown to the user, never dropped silently. */
   notes: string[]
+  /** Populations that already existed in their target group (by name and parent). */
+  duplicates: { groupName: string; path: string }[]
+  /** What the plan creates, for the summary screen. */
+  created: {
+    groups: string[]
+    gates: { groupName: string; path: string; kind: string; params: string[] }[]
+    transforms: { sampleId: string; param: string; spec: TransformSpec }[]
+    compensations: string[]
+  }
+}
+
+export interface PlanOptions {
+  duplicates?: DuplicateMode
+}
+
+/** Parameters a mapped sample lacks, and the imported gates that therefore cannot be evaluated on it. */
+export interface PairCheck {
+  docSampleId: string
+  /** Every missing parameter (gate dimensions and compensation detectors), sorted. */
+  missing: string[]
+  /** Compensation detectors the sample lacks (the matrix cannot be applied). */
+  compMissing: string[]
+  /** Imported gate id -> the missing parameters that stop it from being evaluated. */
+  blocked: Map<string, string[]>
 }
 
 const stable = (v: unknown): string => JSON.stringify(v)
+const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort()
 
 /** FlowJo's catch-all group; every sample is in it, so it never decides where a sample goes. */
 const isAll = (name: string) => /^all samples$/i.test(name.trim())
 
 export function groupNameOf(s: ImportedSample): string | null {
   return s.groups.find((g) => !isAll(g)) ?? null
+}
+
+/** A FlowJo count: 0 is a real count; absent or negative (FlowJo's -1) means unknown. */
+export function flowjoCount(v: number | null | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
+}
+
+/**
+ * Check an imported sample against the document sample it is mapped to, before anything is dispatched.
+ * A gate is blocked when one of its dimensions is not a parameter of the sample, when it gates a
+ * compensated detector but the matrix needs a detector the sample lacks, or when its parent or a
+ * boolean operand is blocked.
+ */
+export function checkPair(p: Pair, sample: SampleDoc | undefined): PairCheck {
+  const have = new Set((sample?.params ?? []).map((q) => q.name))
+  const comp = p.imported.compensation
+  const compMissing = comp ? uniq(comp.detectors.filter((d) => !have.has(d))) : []
+  const compDet = new Set(compMissing.length > 0 && comp ? comp.detectors : [])
+  const blocked = new Map<string, string[]>()
+  const gates = p.imported.gates
+  for (const g of gates) {
+    const own = g.gate.dims.map((d) => d.param).filter((x) => !have.has(x))
+    if (g.gate.dims.some((d) => compDet.has(d.param))) own.push(...compMissing)
+    if (own.length > 0) blocked.set(g.gate.id, uniq(own))
+  }
+  // parents and boolean operands may come later in the list: propagate to a fixed point
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const g of gates) {
+      const deps = [
+        ...(g.gate.parent ? [g.gate.parent] : []),
+        ...(g.gate.shape.kind === 'boolean' ? g.gate.shape.operands : []),
+      ]
+      const why = deps.flatMap((d) => blocked.get(d) ?? [])
+      if (why.length === 0) continue
+      const prev = blocked.get(g.gate.id) ?? []
+      const next = uniq([...prev, ...why])
+      if (next.length !== prev.length) {
+        blocked.set(g.gate.id, next)
+        changed = true
+      }
+    }
+  }
+  const missing = uniq([...[...blocked.values()].flat(), ...compMissing])
+  return { docSampleId: p.docSampleId, missing, compMissing, blocked }
+}
+
+/** "missing parameters: FL4-H, FL5-H (3 gates affected)" */
+export function describeCheck(c: PairCheck): string | null {
+  if (c.missing.length === 0) return null
+  const n = c.blocked.size
+  const what = `missing parameter${c.missing.length === 1 ? '' : 's'}: ${c.missing.join(', ')}`
+  const parts = [n > 0 ? `${n} gate${n === 1 ? '' : 's'} affected` : null]
+  if (c.compMissing.length > 0) parts.push('compensation cannot be applied')
+  return `${what} (${parts.filter(Boolean).join('; ')})`
 }
 
 function remapShape(shape: Shape, map: (oldId: string) => string | undefined): Shape | null {
@@ -56,22 +142,36 @@ function remapShape(shape: Shape, map: (oldId: string) => string | undefined): S
  * FlowJo keeps a complete population tree per sample. FlowState keeps one gate tree per group and
  * per-sample overrides, so: the first sample of each group defines the group gates; other samples are
  * aligned to them by population path; where a sample's geometry differs it becomes a tailored gate.
- * Gate ids are remapped to fresh ids everywhere (parents, boolean operands).
+ * Gate ids are remapped to fresh ids everywhere (parents, boolean operands). FlowJo samples go to the
+ * group of the same name; Gating-ML templates and ungrouped samples stay in their current group.
+ * Gates a sample cannot evaluate (missing parameters, see `checkPair`) are left out of its group.
  */
 export function planImport(
   imp: ImportedWorkspace,
   pairs: Pair[],
   doc: WorkspaceDoc,
   makeId: () => string = newId,
+  opts: PlanOptions = {},
 ): ImportPlan {
+  const mode = opts.duplicates ?? 'keep'
   const commands: Command[] = []
   const notes: string[] = []
   const verify: VerifyTarget[] = []
+  const duplicates: ImportPlan['duplicates'] = []
+  const created: ImportPlan['created'] = {
+    groups: [],
+    gates: [],
+    transforms: [],
+    compensations: [],
+  }
+  const template = imp.format === 'gating-ml'
+  const checks = new Map(pairs.map((p) => [p, checkPair(p, doc.samples[p.docSampleId])]))
+  const sampleName = (p: Pair) => doc.samples[p.docSampleId]?.name ?? p.imported.name
 
   // 1. groups
-  const groupKey = (p: Pair) =>
-    groupNameOf(p.imported) ?? (imp.format === 'gating-ml' ? imp.workspace_name : null)
+  const groupKey = (p: Pair) => (template ? null : groupNameOf(p.imported))
   const groupIds = new Map<string, string>()
+  const groupNames = new Map<string, string>(Object.values(doc.groups).map((g) => [g.id, g.name]))
   const existingByName = new Map(Object.values(doc.groups).map((g) => [g.name, g.id]))
   for (const p of pairs) {
     const name = groupKey(p)
@@ -79,18 +179,17 @@ export function planImport(
     const existing = existingByName.get(name)
     if (existing && existing !== DEFAULT_GROUP_ID) {
       groupIds.set(name, existing)
-      notes.push(
-        `Group "${name}" already exists; its gates were left unchanged and the new gates were added.`,
-      )
     } else {
       const id = makeId()
       groupIds.set(name, id)
+      groupNames.set(id, name)
       commands.push({ type: 'addGroup', id, name })
+      created.groups.push(name)
     }
   }
   const targetGroup = (p: Pair): string => {
     const n = groupKey(p)
-    return (n && groupIds.get(n)) || DEFAULT_GROUP_ID
+    return (n && groupIds.get(n)) || doc.samples[p.docSampleId]?.groupId || DEFAULT_GROUP_ID
   }
 
   // 2. move samples into their groups
@@ -100,42 +199,113 @@ export function planImport(
     byGroup.set(gid, [...(byGroup.get(gid) ?? []), p])
   }
   for (const [gid, members] of byGroup) {
-    if (gid !== DEFAULT_GROUP_ID) {
+    const moving = members.filter((m) => doc.samples[m.docSampleId]?.groupId !== gid)
+    if (moving.length > 0)
       commands.push({
         type: 'moveSamples',
-        sampleIds: members.map((m) => m.docSampleId),
+        sampleIds: moving.map((m) => m.docSampleId),
         groupId: gid,
       })
-    }
   }
 
   // 3. gates per group, aligned by population path
   for (const [gid, members] of byGroup) {
     const base = members[0]
     if (!base) continue
+    const groupName = groupNames.get(gid) ?? gid
+    const existing = doc.groups[gid]
+
+    // populations some member cannot evaluate are left out of the whole group
+    const blockedPaths = new Map<string, string>()
+    for (const m of members) {
+      const c = checks.get(m)
+      if (!c || c.blocked.size === 0) continue
+      const lost: string[] = []
+      for (const g of m.imported.gates) {
+        const why = c.blocked.get(g.gate.id)
+        if (!why) continue
+        lost.push(g.path)
+        if (!blockedPaths.has(g.path)) blockedPaths.set(g.path, `missing ${why.join(', ')}`)
+      }
+      notes.push(
+        `Sample "${sampleName(m)}" has no ${c.missing.join(', ')}: ${lost.length} gate${lost.length === 1 ? '' : 's'} not imported into "${groupName}" (${lost.join(', ')}).`,
+      )
+    }
+
+    const existingPaths = new Map<string, string>()
+    if (existing)
+      for (const id of existing.gateOrder)
+        if (existing.gates[id]) existingPaths.set(populationPath(existing.gates, id), id)
+
     const pathToNew = new Map<string, string>()
     const baseOldToNew = new Map<string, string>()
-    const gates: GateDoc[] = []
     for (const g of base.imported.gates) {
+      if (blockedPaths.has(g.path)) continue
       const id = makeId()
       pathToNew.set(g.path, id)
       baseOldToNew.set(g.gate.id, id)
     }
+    /** new id -> id of the existing gate it was merged into ("skip" duplicates) */
+    const alias = new Map<string, string>()
+    const resolve = (id: string) => alias.get(id) ?? id
+    const docPath = new Map<string, string>()
+    const removed = new Set<string>()
+    const usedPaths = new Set(existingPaths.keys())
+    const gates: GateDoc[] = []
     for (const g of base.imported.gates) {
-      const id = pathToNew.get(g.path) as string
-      const shape = remapShape(g.gate.shape, (o) => baseOldToNew.get(o))
+      const id = pathToNew.get(g.path)
+      if (!id) continue
+      const shape = remapShape(g.gate.shape, (o) => {
+        const n = baseOldToNew.get(o)
+        return n && resolve(n)
+      })
       if (!shape) {
         notes.push(
           `Gate "${g.path}" refers to a population that could not be resolved and was skipped.`,
         )
+        pathToNew.delete(g.path)
         continue
       }
-      const parent = g.gate.parent ? (baseOldToNew.get(g.gate.parent) ?? null) : null
-      if (g.gate.parent && !parent) {
+      const newParent = g.gate.parent ? baseOldToNew.get(g.gate.parent) : undefined
+      if (g.gate.parent && (!newParent || !pathToNew.has(pathOf(base.imported, g.gate.parent)))) {
         notes.push(`Gate "${g.path}" has an unresolved parent and was skipped.`)
+        pathToNew.delete(g.path)
         continue
       }
-      gates.push({ id, name: g.gate.name, parent, dims: g.gate.dims, shape })
+      const parent = newParent ? resolve(newParent) : null
+      const parentPath = newParent ? (docPath.get(newParent) ?? '') : ''
+      let name = g.gate.name
+      let path = `${parentPath}/${name}`
+      const clash = existingPaths.get(path)
+      if (clash && !removed.has(clash)) {
+        duplicates.push({ groupName, path })
+        if (mode === 'skip') {
+          alias.set(id, clash)
+          docPath.set(id, path)
+          continue
+        }
+        if (mode === 'replace') {
+          if (existing) {
+            commands.push({ type: 'removeGate', groupId: gid, gateId: clash })
+            removed.add(clash)
+            for (const d of descendants(existing.gates, clash)) removed.add(d)
+          }
+        } else {
+          for (let k = 2; usedPaths.has(path); k++) {
+            name = `${g.gate.name} (${k})`
+            path = `${parentPath}/${name}`
+          }
+        }
+      }
+      usedPaths.add(path)
+      docPath.set(id, path)
+      gates.push({ id, name, parent, dims: g.gate.dims, shape })
+      created.gates.push({
+        groupName,
+        path: path.slice(1),
+        kind: shape.kind === 'boolean' ? `${shape.op} gate` : `${shape.kind} gate`,
+        params: g.gate.dims.map((d) => d.param),
+      })
     }
     if (gates.length > 0) commands.push({ type: 'addGates', groupId: gid, gates })
     const kept = new Set(gates.map((g) => g.id))
@@ -145,8 +315,8 @@ export function planImport(
       const oldToNew = new Map<string, string>()
       for (const g of m.imported.gates) {
         const id = pathToNew.get(g.path)
-        if (id) oldToNew.set(g.gate.id, id)
-        else
+        if (id) oldToNew.set(g.gate.id, resolve(id))
+        else if (!blockedPaths.has(g.path))
           notes.push(
             `Population "${g.path}" exists only in sample "${m.imported.name}" and was not imported (group gates are shared).`,
           )
@@ -176,12 +346,13 @@ export function planImport(
       }
     }
 
-    // plot views: show each population's first child with that child's axes
+    // plot views: show each population's first child with that child's axes (never replace a view)
     const seenParents = new Set<string>()
     for (const g of gates) {
       const key = g.parent ?? 'root'
       if (seenParents.has(key) || g.dims.length === 0) continue
       seenParents.add(key)
+      if (existing?.views[key] && !removed.has(key)) continue
       const [x, y] = g.dims
       if (!x) continue
       commands.push({
@@ -200,47 +371,73 @@ export function planImport(
 
     // verification targets (FlowJo expected counts by path)
     for (const m of members) {
-      const populations = m.imported.gates
-        .filter((g) => pathToNew.has(g.path) && kept.has(pathToNew.get(g.path) as string))
-        .map((g) => ({
-          gateId: pathToNew.get(g.path) as string,
-          path: g.path,
-          expected: m.imported.counts[g.gate.id] ?? g.expected_count ?? null,
-        }))
+      const populations: VerifyTarget['populations'] = []
+      for (const g of m.imported.gates) {
+        const expected = flowjoCount(m.imported.counts[g.gate.id] ?? g.expected_count)
+        const skipped = blockedPaths.get(g.path)
+        if (skipped) {
+          populations.push({ gateId: null, path: g.path, expected, skipped })
+          continue
+        }
+        const id = pathToNew.get(g.path)
+        if (id && (kept.has(id) || alias.has(id)))
+          populations.push({ gateId: resolve(id), path: g.path, expected })
+      }
       verify.push({
         docSampleId: m.docSampleId,
-        sampleName: m.imported.name,
-        expectedTotal: m.imported.expected_total,
+        sampleName: template ? sampleName(m) : m.imported.name,
+        expectedTotal: flowjoCount(m.imported.expected_total),
         populations,
       })
     }
   }
 
-  // 4. compensation (identical matrices are shared) and per-sample transforms
-  const compByKey = new Map<string, string>()
+  // 4. compensation (identical matrices are shared, also with matrices already in the document)
+  const compByKey = new Map<string, string>(
+    Object.values(doc.compensations).map((c) => [stable([c.spec.detectors, c.spec.values]), c.id]),
+  )
   for (const p of pairs) {
     const c = p.imported.compensation
+    const check = checks.get(p)
     if (c && c.detectors.length > 0) {
-      const key = stable([c.detectors, c.values])
-      let id = compByKey.get(key)
-      if (!id) {
-        id = makeId()
-        compByKey.set(key, id)
-        const comp: CompDoc = {
-          id,
-          name: c.name || `${p.imported.name} (FlowJo)`,
-          spec: { detectors: c.detectors, values: c.values },
-          origin: 'import',
+      if (check && check.compMissing.length > 0) {
+        notes.push(
+          `Compensation "${c.name || p.imported.name}" was not applied to "${sampleName(p)}": the sample has no ${check.compMissing.join(', ')}.`,
+        )
+      } else {
+        const key = stable([c.detectors, c.values])
+        let id = compByKey.get(key)
+        if (!id) {
+          id = makeId()
+          compByKey.set(key, id)
+          const comp: CompDoc = {
+            id,
+            name: c.name || `${p.imported.name} (FlowJo)`,
+            spec: { detectors: c.detectors, values: c.values },
+            origin: 'import',
+          }
+          commands.push({ type: 'addCompensation', comp })
+          created.compensations.push(comp.name)
         }
-        commands.push({ type: 'addCompensation', comp })
+        commands.push({
+          type: 'assignCompensation',
+          sampleIds: [p.docSampleId],
+          compensationId: id,
+        })
       }
-      commands.push({ type: 'assignCompensation', sampleIds: [p.docSampleId], compensationId: id })
     }
+    const have = new Set((doc.samples[p.docSampleId]?.params ?? []).map((q) => q.name))
     for (const [param, spec] of Object.entries(p.imported.transforms)) {
+      if (!have.has(param)) continue
       commands.push({ type: 'setSampleTransform', sampleId: p.docSampleId, param, spec })
+      created.transforms.push({ sampleId: p.docSampleId, param, spec })
     }
   }
-  return { commands, verify, notes }
+  return { commands, verify, notes, duplicates, created }
+}
+
+function pathOf(s: ImportedSample, gateId: string): string {
+  return s.gates.find((g) => g.gate.id === gateId)?.path ?? ''
 }
 
 export type Match = { docSampleId: string; reason: string } | null
@@ -286,10 +483,12 @@ export interface VerifyRow {
   sampleName: string
   population: string
   flowjo: number | null
-  flowstate: number
+  /** null when the population was not evaluated (see `note`) */
+  flowstate: number | null
   diff: number | null
   pct: number | null
-  status: 'exact' | 'within' | 'fail' | 'unknown'
+  status: 'exact' | 'within' | 'fail' | 'unknown' | 'skipped'
+  note?: string
 }
 
 /** Pass when the counts are identical, or within 0.01% of FlowJo's count. */
@@ -326,7 +525,7 @@ export function verificationCsv(rows: VerifyRow[]): string {
       r.flowstate,
       r.diff,
       r.pct === null ? null : r.pct.toFixed(4),
-      r.status,
+      r.status === 'skipped' ? `not evaluated (${r.note ?? 'skipped'})` : r.status,
     ]
       .map(esc)
       .join(','),

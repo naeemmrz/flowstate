@@ -14,6 +14,7 @@ import { SampleInfo } from '@flowstate/schemas'
 import type {
   AnalysisRequest,
   AnalysisResult,
+  AnalysisRunOptions,
   AutoCompRequest,
   BeadNormResult,
   DebarcodeRequest,
@@ -98,8 +99,59 @@ export class RpcEngine implements Engine {
   async exportEvents(req: Parameters<Engine['exportEvents']>[0]) {
     return (await this.call('export_events', req)).bin
   }
-  async runAnalysis(req: AnalysisRequest) {
-    return (await this.call<AnalysisResult>('run_analysis', req)).value
+  /**
+   * With a fit-capable transport: prepare features here, fit them off this engine (progress, cancel),
+   * then commit the outputs as derived columns. Otherwise a single in-process `run_analysis`.
+   */
+  async runAnalysis(req: AnalysisRequest, opts: AnalysisRunOptions = {}): Promise<AnalysisResult> {
+    const cancelled = () => new Error('Run cancelled.')
+    if (opts.signal?.aborted) throw cancelled()
+    if (!this.t.fit) return (await this.call<AnalysisResult>('run_analysis', req)).value
+    const prep = await this.call<{ token: number; d: number; scaled: boolean; chunks: unknown[] }>(
+      'analysis_prepare',
+      req,
+    )
+    const { token, d, scaled, chunks } = prep.value
+    let out: { json: string; bin: Uint8Array }
+    try {
+      if (opts.signal?.aborted) throw cancelled()
+      const spec = { kind: req.kind, name: req.name, seed: req.seed, options: req.options }
+      out = await this.t.fit(JSON.stringify({ ...spec, d, chunks }), prep.bin, opts)
+    } catch (e) {
+      await this.t.rpc('analysis_discard', JSON.stringify({ token })).catch(() => undefined)
+      throw e
+    }
+    const { names, ...summary } = JSON.parse(out.json) as { names: string[] } & Omit<
+      AnalysisResult,
+      'columns' | 'new_params'
+    >
+    const commit = await this.call<Pick<AnalysisResult, 'columns' | 'new_params'>>(
+      'analysis_commit',
+      { token, names },
+      out.bin,
+    )
+    return { ...summary, ...commit.value, scaled }
+  }
+  async getColumns(sample: string, names: string[]) {
+    const { value, bin } = await this.call<{ n_events: number }>('get_columns', { sample, names })
+    const all = f32(bin)
+    const n = value.n_events
+    return names.map((_, i) => all.slice(i * n, (i + 1) * n))
+  }
+  async setColumns(sample: string, names: string[], data: Float32Array[]) {
+    const n = data.reduce((a, c) => a + c.length, 0)
+    const buf = new Float32Array(n)
+    let at = 0
+    for (const c of data) {
+      buf.set(c, at)
+      at += c.length
+    }
+    const { value } = await this.call<{ new_params: ParamInfo[] }>(
+      'set_columns',
+      { sample, names },
+      new Uint8Array(buf.buffer),
+    )
+    return value.new_params
   }
   async listParams(sample: string) {
     return (await this.call<{ params: ParamInfo[] }>('list_params', { sample })).value.params

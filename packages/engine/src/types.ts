@@ -24,7 +24,16 @@ export interface Transport {
   readonly kind: 'wasm' | 'tauri' | 'fake'
   rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut>
   engineVersion(): Promise<string>
+  /** Stateless analysis fit off the main engine (see `analysis_fit`); absent = run in-process. */
+  fit?(json: string, bin: Uint8Array, opts: AnalysisRunOptions): Promise<RpcOut>
   dispose(): void
+}
+
+export interface AnalysisRunOptions {
+  /** Fraction done, 0..1. */
+  onProgress?: (fraction: number) => void
+  /** Abort to cancel the run (the fit worker is stopped). */
+  signal?: AbortSignal
 }
 
 export interface AnalysisInput {
@@ -45,7 +54,14 @@ export interface AnalysisRequest {
 export interface AnalysisResult {
   columns: { sample: string; name: string }[]
   n_used: number
+  /** Finite population events the run represents (all inputs); `n_used` of them were fitted. */
+  n_total?: number
+  /** Cluster labels were assigned to all `n_total` events (embeddings stay NaN outside the fit). */
+  propagated?: boolean
+  /** Features were scaled to ~[0, 1] per parameter (linear and transformed parameters mixed). */
+  scaled?: boolean
   new_params: Record<string, ParamInfo[]>
+  /** Fraction (0..1) of the total input variance per computed component. */
   explained_variance?: number[]
   modularity?: number
   flowsom?: {
@@ -94,6 +110,14 @@ export interface DebarcodeResult {
   sep_cutoff: number
   mahal_cutoff: number
   n_barcodes: number
+  /** Whether the channels look like barcode channels (bimodal, clear per-event separation). */
+  quality?: {
+    channel_bimodality: number[]
+    median_separation: number
+    low_separation_fraction: number
+    looks_barcoded: boolean
+    warnings: string[]
+  }
 }
 /** Imported FlowJo workspace / Gating-ML (see docs/engineering/wsp-format.md). */
 export interface WspImport {
@@ -185,8 +209,14 @@ export interface Engine {
     population: string | null
     format: 'fcs' | 'csv'
     compensated: boolean
+    /** Written to `$FIL` of an FCS export (the source name moves to `$ORIGINALFILE`). */
+    file_name?: string
   }): Promise<Uint8Array>
-  runAnalysis(req: AnalysisRequest): Promise<AnalysisResult>
+  runAnalysis(req: AnalysisRequest, opts?: AnalysisRunOptions): Promise<AnalysisResult>
+  /** Raw values of (derived) columns, one `Float32Array(n_events)` per name. */
+  getColumns(sample: string, names: string[]): Promise<Float32Array[]>
+  /** Write cached derived columns back; returns their parameter info. */
+  setColumns(sample: string, names: string[], data: Float32Array[]): Promise<ParamInfo[]>
   listParams(sample: string): Promise<ParamInfo[]>
   dropColumns(sample: string, names: string[]): Promise<void>
   runQc(req: {

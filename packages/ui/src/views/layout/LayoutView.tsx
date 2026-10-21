@@ -5,7 +5,16 @@ import { type CSSProperties, useCallback, useEffect, useRef, useState } from 're
 import { commands } from '../../commands/registry'
 import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { PanelResizer } from '../../shell/PanelResizer'
-import { duplicateItems, nudgeItems, removeItems, runExport, setPageSample } from './actions'
+import {
+  addPageForSample,
+  copyItems,
+  duplicateItems,
+  hasCopiedItems,
+  nudgeItems,
+  pasteItems,
+  removeItems,
+  runExport,
+} from './actions'
 import {
   activeLayoutAtom,
   activePageAtom,
@@ -49,7 +58,7 @@ export function LayoutView() {
   const selSample = useAtomValue(selectedSampleAtom)
   const selPop = useAtomValue(selectedPopAtom)
   const env = useRenderEnv(2)
-  const thumbEnv = useRenderEnv(1)
+  const thumbEnv = useRenderEnv(0.5)
 
   const { layout, doc: full, sampleIds, pinned, repeat, iter, sample } = useActive()
   const [pagesW, setPagesW] = useState(() => readWidth())
@@ -111,19 +120,21 @@ export function LayoutView() {
 
   /**
    * Show another sample. A repeating page just draws it; a pinned page opens the page pinned to
-   * that sample when there is one, otherwise it is re-pinned to it.
+   * that sample, creating one (a copy of this page) when there is none. A pinned page is never
+   * re-pinned from here.
    */
   const showSample = (id: string) => {
-    const { layout: l, full: f, pinned: p } = S.current
+    const { layout: l, full: f, pinned: p, sampleIds: ids } = S.current
     if (!l || !f || !p) {
       setIter(id)
       return
     }
+    if (id === p) return
     const other = f.pages.find((pg) => pg.sample === id)
-    if (other) {
-      if (other.id !== l.pageId) setSelection([])
-      setPageId(other.id)
-    } else if (l.pageId) setPageSample(f, l.pageId, id)
+    const target = other?.id ?? (l.pageId ? addPageForSample(f, l.pageId, p, id, ids) : null)
+    if (!target) return
+    if (target !== l.pageId) setSelection([])
+    setPageId(target)
   }
 
   const S = useRef({ layout, full, selection, iter, env, sampleIds, pinned, showSample })
@@ -131,6 +142,16 @@ export function LayoutView() {
 
   useEffect(() => {
     const need = () => !!S.current.layout && S.current.selection.length > 0
+    // Copy and paste of items leave text fields and selected text to the browser.
+    const free = () => {
+      const a = document.activeElement
+      const typing =
+        a instanceof HTMLElement &&
+        (a.isContentEditable ||
+          /^(TEXTAREA|SELECT)$/.test(a.tagName) ||
+          (a instanceof HTMLInputElement && !/^(checkbox|radio|button|range|color)$/.test(a.type)))
+      return !typing && (window.getSelection?.()?.toString() ?? '') === ''
+    }
     const nudge = (dx: number, dy: number) => () => {
       const { layout: l, selection: sel } = S.current
       if (l) nudgeItems(l, sel, dx, dy)
@@ -158,11 +179,44 @@ export function LayoutView() {
         },
       },
       {
+        id: 'layout.copy',
+        title: 'Copy selected layout items',
+        group: 'Workspace',
+        shortcut: 'mod+c',
+        when: () => need() && free(),
+        run: () => {
+          const { layout: l, selection: sel } = S.current
+          if (l) copyItems(l, sel)
+        },
+      },
+      {
+        id: 'layout.cut',
+        title: 'Cut selected layout items',
+        group: 'Workspace',
+        shortcut: 'mod+x',
+        when: () => need() && free(),
+        run: () => {
+          const { layout: l, selection: sel } = S.current
+          if (l && copyItems(l, sel) > 0) removeItems(l, sel)
+        },
+      },
+      {
+        id: 'layout.paste',
+        title: 'Paste layout items',
+        group: 'Workspace',
+        shortcut: 'mod+v',
+        when: () => !!S.current.layout && hasCopiedItems() && free(),
+        run: () => {
+          const { layout: l } = S.current
+          if (l) setSelection(pasteItems(l))
+        },
+      },
+      {
         id: 'layout.selectAll',
         title: 'Select all layout items',
         group: 'Workspace',
         shortcut: 'mod+a',
-        when: () => !!S.current.layout,
+        when: () => !!S.current.layout && free(),
         run: () => setSelection((S.current.layout?.items ?? []).map((i) => i.id)),
       },
       ...(['delete', 'backspace'] as const).map((k) => ({

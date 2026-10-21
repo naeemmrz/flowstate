@@ -14,7 +14,7 @@ import {
   type TableDoc,
   type WorkspaceDoc,
 } from './document'
-import { descendants } from './selectors'
+import { descendants, populationPath } from './selectors'
 
 enablePatches()
 
@@ -38,7 +38,12 @@ export function rectToPolygon(shape: Shape): Shape | null {
 /** Every mutation of the document is one of these. Serialisable, so the same log is undo, autosave, and later a CRDT op stream. */
 export type Command =
   | { type: 'renameWorkspace'; name: string }
-  | { type: 'addSample'; sample: SampleDoc }
+  | {
+      type: 'addSample'
+      sample: SampleDoc
+      /** Workspace transform defaults for parameters that have none yet (preferred transforms on import). */
+      transformDefaults?: Record<string, TransformSpec>
+    }
   | { type: 'removeSample'; id: string }
   | { type: 'renameSample'; id: string; name: string }
   | { type: 'setSampleTag'; id: string; key: string; value: string | null }
@@ -56,6 +61,8 @@ export type Command =
     }
   | { type: 'removeGate'; groupId: string; gateId: string }
   | { type: 'convertGateToPolygon'; groupId: string; gateId: string }
+  /** Move a gate (with its subtree) under another population; refused when it would make a cycle. */
+  | { type: 'reparentGate'; groupId: string; gateId: string; parent: string | null }
   | { type: 'tailorGate'; groupId: string; sampleId: string; gateId: string; shape: Shape | null }
   | { type: 'setView'; groupId: string; popKey: string; view: PlotView }
   | { type: 'setTransformDefault'; param: string; spec: TransformSpec | null }
@@ -116,6 +123,8 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'addSample':
       doc.samples[cmd.sample.id] = cmd.sample
       doc.sampleOrder.push(cmd.sample.id)
+      for (const [param, spec] of Object.entries(cmd.transformDefaults ?? {}))
+        if (!doc.transformDefaults[param]) doc.transformDefaults[param] = spec
       if (!doc.groups[cmd.sample.groupId]) {
         doc.groups[cmd.sample.groupId] = newGroup(cmd.sample.groupId, 'Group')
         doc.groupOrder.push(cmd.sample.groupId)
@@ -188,6 +197,17 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (cmd.patch.dims !== undefined) gate.dims = cmd.patch.dims
       break
     }
+    case 'reparentGate': {
+      const g = doc.groups[cmd.groupId]
+      const gate = g?.gates[cmd.gateId]
+      if (!g || !gate || gate.parent === cmd.parent) break
+      if (cmd.parent !== null) {
+        if (!g.gates[cmd.parent] || cmd.parent === cmd.gateId) break
+        if (descendants(g.gates, cmd.gateId).includes(cmd.parent)) break
+      }
+      gate.parent = cmd.parent
+      break
+    }
     case 'convertGateToPolygon': {
       const g = doc.groups[cmd.groupId]
       const gate = g?.gates[cmd.gateId]
@@ -214,15 +234,17 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
           for (const d of descendants(g.gates, gate.id)) gone.add(d)
         }
       }
+      // Table columns of removed populations stay, marked missing, so renamed columns are not lost.
+      for (const t of Object.values(doc.tables))
+        for (const c of t.columns)
+          if (c.population !== null && gone.has(c.population) && t.groupId === cmd.groupId)
+            c.missing = populationPath(g.gates, c.population)
       for (const id of gone) {
         delete g.gates[id]
         delete g.views[id]
         for (const t of Object.values(g.tailored)) delete t[id]
       }
       g.gateOrder = g.gateOrder.filter((id) => !gone.has(id))
-      for (const t of Object.values(doc.tables)) {
-        t.columns = t.columns.filter((c) => c.population === null || !gone.has(c.population))
-      }
       break
     }
     case 'tailorGate': {

@@ -11,5 +11,11 @@ export interface ImportReport {
   failed: { name: string; message: string }[]
   skipped: string[]
   duplicates: string[]
+  /** Imported, with a caveat (e.g. spillover matrix left out). */
+  warnings: { name: string; message: string }[]
+  /** `.flowstate` projects among the files, opened instead of imported. */
+  opened: string[]
 }
 export const importReportAtom = atom<ImportReport | null>(null)
+/** What the inspector shows: the last clicked sample, or the last clicked group. */
+export const wsInspectAtom = atom<'sample' | 'group'>('sample')

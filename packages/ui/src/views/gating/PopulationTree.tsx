@@ -1,6 +1,7 @@
 import { gateColor } from '@flowstate/plot-engine'
 import type { GateDoc } from '@flowstate/state'
 import { ChevronRight, Trash2 } from 'lucide-react'
+import type React from 'react'
 import {
   type KeyboardEvent,
   type MouseEvent as RMouseEvent,
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { childrenOf, fmtCount, fmtPct, treeRows } from './lib'
+import { childrenOf, fmtCount, fmtPct, NAME_MAX, treeRows } from './lib'
 
 interface Props {
   gates: GateDoc[]
@@ -29,6 +30,8 @@ interface Props {
   onRename: (id: string, name: string) => void
   onDelete: (id: string) => void
   onContextMenu: (id: string, x: number, y: number) => void
+  /** Move a population under another (null = All events). Only offered when it would not make a cycle. */
+  onReparent: (id: string, parent: string | null) => void
   pending: boolean
 }
 
@@ -39,6 +42,45 @@ export function PopulationTree(p: Props) {
   const [editing, setEditing] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string>(ROOT)
   const rows = useMemo(() => treeRows(p.gates, collapsed), [p.gates, collapsed])
+  const [drag, setDrag] = useState<{ id: string; over: string | null; ok: boolean } | null>(null)
+  /** A gate can move under `target` unless that is itself, one of its descendants or its parent already. */
+  const canDrop = (id: string, target: string): boolean => {
+    const t = target === ROOT ? null : target
+    const g = p.gates.find((x) => x.id === id)
+    if (!g || g.parent === t) return false
+    if (t === null) return true
+    const byParent = new Map<string, string | null>(p.gates.map((x) => [x.id, x.parent]))
+    let cur: string | null | undefined = t
+    const seen = new Set<string>()
+    while (cur && !seen.has(cur)) {
+      if (cur === id) return false
+      seen.add(cur)
+      cur = byParent.get(cur)
+    }
+    return true
+  }
+  const dropProps = (target: string) => ({
+    'data-drop': drag && drag.over === target && drag.ok ? '' : undefined,
+    'data-nodrop': drag && drag.over === target && !drag.ok && drag.id !== target ? '' : undefined,
+    onDragOver: (e: React.DragEvent) => {
+      if (!drag) return
+      const ok = canDrop(drag.id, target)
+      if (ok) {
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+      }
+      if (drag.over !== target || drag.ok !== ok) setDrag({ ...drag, over: target, ok })
+    },
+    onDragLeave: () => {
+      if (drag?.over === target) setDrag({ ...drag, over: null, ok: false })
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault()
+      const d = drag
+      setDrag(null)
+      if (d && canDrop(d.id, target)) p.onReparent(d.id, target === ROOT ? null : target)
+    },
+  })
   const order = useMemo(() => [ROOT, ...rows.map((r) => r.gate.id)], [rows])
   const refs = useRef(new Map<string, HTMLDivElement>())
   const byId = useMemo(() => new Map(p.gates.map((g) => [g.id, g])), [p.gates])
@@ -118,9 +160,11 @@ export function PopulationTree(p: Props) {
         if (focusId === ROOT) p.onSelectRoot()
         else p.onSelectGate(focusId)
         break
+      // Handled here, so the global shortcuts for the same keys must not run as well.
       case 'F2':
         if (g) {
           e.preventDefault()
+          e.stopPropagation()
           setEditing(g.id)
         }
         break
@@ -128,6 +172,7 @@ export function PopulationTree(p: Props) {
       case 'Backspace':
         if (g) {
           e.preventDefault()
+          e.stopPropagation()
           p.onDelete(g.id)
         }
         break
@@ -160,6 +205,7 @@ export function PopulationTree(p: Props) {
           if (el) refs.current.set(ROOT, el)
         }}
         className="fs-g-row fs-g-row-root"
+        {...dropProps(ROOT)}
         data-selected={
           p.multi.length > 0
             ? p.multi.includes(ROOT)
@@ -204,6 +250,14 @@ export function PopulationTree(p: Props) {
             data-viewing={p.viewing === g.id ? '' : undefined}
             data-testid={`tree-${g.name}`}
             style={{ paddingLeft: 8 + depth * 14 }}
+            draggable={editing !== g.id}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', g.name)
+              setDrag({ id: g.id, over: null, ok: false })
+            }}
+            onDragEnd={() => setDrag(null)}
+            {...dropProps(g.id)}
             onClick={(e) => {
               if (multiClick(e, g.id)) return
               setFocusId(g.id)
@@ -238,6 +292,7 @@ export function PopulationTree(p: Props) {
                 className="fs-g-rename-inline"
                 aria-label="Population name"
                 defaultValue={g.name}
+                maxLength={NAME_MAX}
                 onFocus={(e) => e.currentTarget.select()}
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {

@@ -246,3 +246,25 @@
   padding: 0;
   margin: 0;
 }
+.fsq-field-error {
+  margin: -2px 0 4px;
+  color: var(--fs-danger);
+  font-size: 11px;
+}
+.fsq-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--fs-warning);
+  border-radius: var(--fs-radius);
+  background: color-mix(in srgb, var(--fs-warning) 10%, transparent);
+  max-width: 80ch;
+}
+.fsq-confirm ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.fsq-confirm .fsx-toolbar {
+  padding: 0;
+}

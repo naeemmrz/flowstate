@@ -1,6 +1,18 @@
-import { DEFAULT_GROUP_ID, type LayoutItem, newLayout } from '@flowstate/state'
+import {
+  DEFAULT_GROUP_ID,
+  type LayoutItem,
+  newLayout,
+  newWorkspace,
+  reduce,
+} from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
-import { pageForSample, samplesWithoutPage } from './items'
+import {
+  fitTextItems,
+  pageForSample,
+  pageInsertIndex,
+  plotItemFor,
+  samplesWithoutPage,
+} from './items'
 
 const samples = { a: {}, b: {}, c: {}, d: {} }
 const dim = { param: 'FSC-A', transform: { type: 'linear' as const } }
@@ -90,9 +102,116 @@ describe('apply a page to all samples', () => {
     // Following the page's sample stays that way; same population and axes.
     expect(plot).toMatchObject({ kind: 'plot', sample: null, population: 'g1', x_dim: dim })
     expect(label).toMatchObject({ sample: 'b', population: 'g1' })
-    expect(ov?.kind === 'overlay' && ov.series.map((s) => s.sample)).toEqual(['b', 'd'])
+    // An overlay comparing samples keeps its samples (labels stay true).
+    expect(ov?.kind === 'overlay' && ov.series.map((s) => s.sample)).toEqual(['a', 'd'])
     expect(txt).toMatchObject({ text: '{sample}' })
+    // An overlay of one sample's populations moves with the page.
+    const one = pageForSample(
+      {
+        id: 'p',
+        items: [
+          {
+            ...(items[2] as LayoutItem & { kind: 'overlay' }),
+            series: [
+              { sample: 'a', population: null, color: '#000', label: null },
+              { sample: null, population: 'g1', color: '#111', label: null },
+            ],
+          },
+        ],
+      },
+      'a',
+      'b',
+    )
+    const [o1] = one.items
+    expect(o1?.kind === 'overlay' && o1.series.map((s) => s.sample)).toEqual(['b', null])
     // The source items are untouched.
     expect(items[1]).toMatchObject({ sample: 'a' })
+  })
+})
+
+describe('pages for other samples', () => {
+  it('inserts a new pinned page after the pages of earlier samples', () => {
+    const l = newLayout('l', 'F', DEFAULT_GROUP_ID)
+    l.pages = [
+      { id: 'p1', items: [], sample: 'a' },
+      { id: 'p2', items: [], sample: 'c' },
+      { id: 'p3', items: [] },
+    ]
+    const ids = ['a', 'b', 'c', 'd']
+    expect(pageInsertIndex(l, 'b', ids, 0)).toBe(1)
+    expect(pageInsertIndex(l, 'd', ids, 0)).toBe(2)
+    // No earlier sample has a page: right after the current page.
+    expect(pageInsertIndex(l, 'a', ids, 2)).toBe(3)
+  })
+})
+
+describe('text items grow to fit', () => {
+  it('raises the height of wrapped text, using the longest sample name for {sample}', () => {
+    const doc = newWorkspace()
+    for (const [id, name] of [
+      ['s1', 'a'],
+      ['s2', 'a_very_long_sample_name_for_the_title_line_that_wraps'],
+    ])
+      reduce(doc, {
+        type: 'addSample',
+        sample: {
+          id,
+          name,
+          groupId: DEFAULT_GROUP_ID,
+          params: [],
+          keywords: {},
+          tags: {},
+        } as never,
+      })
+    const text = {
+      ...(items[3] as LayoutItem),
+      w: 120,
+      h: 20,
+      text: 'Donor {sample}',
+    } as LayoutItem
+    const [fitted] = fitTextItems([text], doc, { groupId: DEFAULT_GROUP_ID, name: 'L' })
+    expect(fitted?.h).toBeGreaterThan(20)
+    // Never shrinks, and leaves the array alone when everything fits.
+    const tall = { ...text, h: 400 }
+    const same = [tall]
+    expect(fitTextItems(same, doc, { groupId: DEFAULT_GROUP_ID, name: 'L' })).toBe(same)
+  })
+})
+
+describe('plots of dropped populations', () => {
+  it('a leaf population is shown on the axes it was gated on', () => {
+    const doc = newWorkspace()
+    const p = (name: string, index: number) => ({
+      index,
+      name,
+      stain: null,
+      range: 262144,
+      kind: 'fluor' as const,
+    })
+    const sample = {
+      id: 's',
+      name: 's',
+      groupId: DEFAULT_GROUP_ID,
+      params: [p('FSC-A', 1), p('SSC-A', 2), p('CD3', 3), p('CD4', 4)],
+      keywords: {},
+      tags: {},
+      transforms: {},
+    } as never
+    reduce(doc, { type: 'addSample', sample })
+    const d = (param: string) => ({ param, transform: { type: 'linear' as const } })
+    reduce(doc, {
+      type: 'addGate',
+      groupId: DEFAULT_GROUP_ID,
+      gate: {
+        id: 'cd4',
+        name: 'CD4',
+        parent: null,
+        dims: [d('CD3'), d('CD4')],
+        shape: { kind: 'rect', x: [0, 1], y: [0, 1] },
+      },
+    })
+    const it = plotItemFor(doc, doc.samples.s as never, 'cd4', { x: 0, y: 0 })
+    expect(it.x_dim.param).toBe('CD3')
+    expect(it.y_dim?.param).toBe('CD4')
   })
 })

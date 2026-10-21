@@ -43,6 +43,8 @@ export const Shape = z.discriminatedUnion('kind', [
     kind: z.literal('boolean'),
     op: z.enum(['and', 'or', 'not']),
     operands: z.array(z.string()),
+    /** Per-operand complement for 'and'/'or': `negate[i]` uses NOT operands[i]. */
+    negate: z.array(z.boolean()).optional(),
   }),
 ])
 export type Shape = z.infer<typeof Shape>

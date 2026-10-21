@@ -17,6 +17,16 @@ pub(crate) fn median_in_place(v: &mut [f64]) -> Option<f64> {
     }
 }
 
+/// Lower `q`-quantile (nearest rank), reordering the slice. `None` for empty input.
+pub(crate) fn quantile_in_place(v: &mut [f64], q: f64) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    let k = ((v.len() - 1) as f64 * q.clamp(0.0, 1.0)).round() as usize;
+    let (_, x, _) = v.select_nth_unstable_by(k, f64::total_cmp);
+    Some(*x)
+}
+
 pub(crate) fn median(v: &[f64]) -> Option<f64> {
     let mut c = v.to_vec();
     median_in_place(&mut c)

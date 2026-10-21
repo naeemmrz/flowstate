@@ -10,7 +10,7 @@ export async function runImport(
   skipped: string[] = [],
   groupId: string = DEFAULT_GROUP_ID,
 ): Promise<ImportReport> {
-  const { added, failed } = await importFiles(files, groupId)
+  const { added, failed, warnings, opened } = await importFiles(files, groupId)
   const doc = useWorkspace.getState().doc
   const dups = findDuplicates(
     doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : [])),
@@ -21,6 +21,8 @@ export async function runImport(
     failed,
     skipped,
     duplicates: added.filter((id) => dups.has(id)).map((id) => doc.samples[id]?.name ?? id),
+    warnings,
+    opened,
   }
 }
 
@@ -45,11 +47,15 @@ export async function runGroupedImport(
     failed: [],
     skipped: dropped.skipped,
     duplicates: [],
+    warnings: [],
+    opened: [],
   }
   const add = (r: ImportReport) => {
     report.added += r.added
     report.failed.push(...r.failed)
     report.duplicates.push(...r.duplicates)
+    report.warnings.push(...r.warnings)
+    report.opened.push(...r.opened)
   }
   let groupId: string | null = null
   for (const g of dropped.groups) {

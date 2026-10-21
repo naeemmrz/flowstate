@@ -2,6 +2,8 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 const demo = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc.fcs')
+const shots = (name: string) =>
+  path.resolve(import.meta.dirname, '../../../demo/out/shots/ana-qc', name)
 
 test('run QC, read the report, gate good events and see the gate in Gating', async ({ page }) => {
   const errors: string[] = []
@@ -28,8 +30,7 @@ test('run QC, read the report, gate good events and see the gate in Gating', asy
   expect(errors).toEqual([])
 })
 
-test('CyTOF tools fail clearly on a non-CyTOF file and never crash the app', async ({ page }) => {
-  const errors: string[] = []
+async function openQc(page: import('@playwright/test').Page, errors: string[]) {
   page.on('pageerror', (e) => errors.push(String(e)))
   await page.goto('/')
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
@@ -38,12 +39,68 @@ test('CyTOF tools fail clearly on a non-CyTOF file and never crash the app', asy
     timeout: 30_000,
   })
   await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await expect(page.getByRole('main', { name: 'QC & CyTOF' })).toBeVisible()
+}
+
+test('CyTOF tools refuse a non-CyTOF file up front and never crash the app', async ({ page }) => {
+  const errors: string[] = []
+  await openQc(page, errors)
+  const main = page.getByRole('main', { name: 'QC & CyTOF' })
   await page.getByRole('tab', { name: /CyTOF tools/ }).click()
   await expect(page.getByRole('tab', { name: 'Bead normalisation' })).toBeVisible()
-  await page.getByRole('button', { name: /Normalise demo_pbmc/ }).click()
-  await expect(page.getByRole('alert')).toBeVisible({ timeout: 30_000 })
-  // the failed step can be removed and the Gaussian filter section still opens
+  await expect(page.getByRole('button', { name: /Normalise demo_pbmc/ })).toBeDisabled()
+  await expect(main.getByText(/needs the EQ bead channels/)).toHaveCount(1)
+
+  // Gaussian filter: refused with a clear message instead of "kept 100%"
   await page.getByRole('tab', { name: 'Gaussian filter' }).click()
-  await expect(page.getByRole('button', { name: /Filter demo_pbmc/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Filter demo_pbmc/ })).toBeDisabled()
+  await expect(main.getByText(/pulse parameters Event_length, Center/)).toHaveCount(1)
+  await expect(page.getByTestId('gauss-report')).toHaveCount(0)
+
+  // Debarcoding: fluorescence channels ask for confirmation before running
+  await page.getByRole('tab', { name: 'Debarcoding' }).click()
+  const boxes = page.getByRole('group', { name: 'Barcode channels' }).getByRole('checkbox')
+  for (let i = 0; i < 6; i++) await boxes.nth(i).check()
+  await page.getByRole('button', { name: /^Debarcode demo_pbmc/ }).click()
+  const confirm = page.getByRole('alertdialog', { name: 'Check barcode channels' })
+  await expect(confirm).toContainText(/not mass channels|None of the selected channels/)
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  await expect(page.getByTestId('debarcode-report')).toHaveCount(0)
+  await page.screenshot({ path: shots('cytof_debarcode_refused.png') })
+  expect(errors).toEqual([])
+})
+
+test('QC settings are validated inline and the QC tab owns its messages', async ({ page }) => {
+  const errors: string[] = []
+  await openQc(page, errors)
+  await page.getByRole('tab', { name: 'Quality control' }).click()
+  const run = page.getByRole('button', { name: /Run QC on demo_pbmc/ })
+  await expect(run).toBeEnabled()
+  const doublet = page.getByLabel('Doublet z threshold')
+  await doublet.fill('-1')
+  await expect(
+    page.getByText('The doublet threshold must be greater than 0.', { exact: true }),
+  ).toBeVisible()
+  await expect(run).toBeDisabled()
+  await expect(page.getByRole('button', { name: /^QC (group|all)/ })).toBeDisabled()
+  await expect(page.getByText(/doublet_k/)).toHaveCount(0)
+  await page.screenshot({ path: shots('qc_invalid_param.png') })
+  await doublet.fill('3.5')
+  await expect(run).toBeEnabled()
+  await run.click()
+  await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 60_000 })
+  // the report exports as CSV
+  const dl = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CSV' }).click()
+  const file = await dl
+  expect(file.suggestedFilename()).toBe('qc_report.csv')
+  const text = await (await import('node:fs/promises')).readFile(
+    (await file.path()) as string,
+    'utf8',
+  )
+  expect(text.split('\n')[0]).toBe('section,sample,reason,events,percent,start_s,end_s,bin')
+  expect(text).toContain('summary,demo_pbmc')
+  await page.screenshot({ path: shots('qc_report.png'), fullPage: true })
   expect(errors).toEqual([])
 })
