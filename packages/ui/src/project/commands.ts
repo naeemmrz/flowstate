@@ -49,6 +49,7 @@ import {
   savePromptAtom,
 } from './dialogs'
 import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
+import './presets'
 import {
   baseName,
   hasLocation,
@@ -346,7 +347,10 @@ export async function promptFirstSave() {
   store.set(savePromptAtom, true)
 }
 
-export async function exportPopulation(format: 'fcs' | 'csv') {
+export async function exportPopulation(
+  format: 'fcs' | 'csv',
+  opts: { timeAsTicks?: boolean } = {},
+) {
   const { engine, engineIds } = useRuntime.getState()
   const sampleId = store.get(selectedSampleAtom)
   const doc = useWorkspace.getState().doc
@@ -367,6 +371,7 @@ export async function exportPopulation(format: 'fcs' | 'csv') {
       format,
       compensated: sample.compensationId !== null,
       file_name: fileName,
+      ...(opts.timeAsTicks ? { time_as_ticks: true } : {}),
     })
     downloadBytes(fileName, bytes)
     toast(`Exported ${popName} as ${format.toUpperCase()}`)
@@ -494,6 +499,12 @@ export function ensureProjectCommands() {
       title: 'Export selected population as CSV',
       group: 'Workspace',
       run: () => exportPopulation('csv'),
+    },
+    {
+      id: 'project.exportCsvTicks',
+      title: 'Export selected population as CSV (Time as ticks)',
+      group: 'Workspace',
+      run: () => exportPopulation('csv', { timeAsTicks: true }),
     },
     {
       id: 'project.purge',

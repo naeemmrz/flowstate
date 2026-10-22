@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 /// Summary of the selected, finite values. Fields are `None` when undefined (e.g. empty input).
 /// `sd` is the sample standard deviation, `cv` is `100 * sd / mean` (percent), `rcv` is FlowJo's
 /// robust CV `100 * 0.5 * (p84 - p16) / median`, percentiles use linear interpolation (numpy default),
-/// `geomean` uses positive values only, `mode` is the centre of the fullest of 256 equal bins.
+/// `geomean` uses positive values only (`n_pos` of the `count`), `mode` is the centre of the fullest of 256 equal bins.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
     pub count: usize,
@@ -14,6 +14,8 @@ pub struct Summary {
     pub rcv: Option<f64>,
     pub median: Option<f64>,
     pub geomean: Option<f64>,
+    /// Events with a value > 0: the ones `geomean` is taken over.
+    pub n_pos: usize,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub mode: Option<f64>,
@@ -172,6 +174,7 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         rcv,
         median: q[4],
         geomean,
+        n_pos,
         min: Some(lo as f64),
         max: Some(hi as f64),
         mode,

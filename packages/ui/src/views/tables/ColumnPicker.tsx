@@ -95,6 +95,7 @@ export function ColumnPicker(props: {
   const [pops, setPops] = useState<Set<string>>(new Set())
   const [stats, setStats] = useState<Set<string>>(new Set())
   const [params, setParams] = useState<Set<string>>(new Set())
+  const [space, setSpace] = useState<'data' | 'scale'>('data')
   const rows = useMemo(
     () =>
       treeRows(
@@ -125,6 +126,7 @@ export function ColumnPicker(props: {
     order(stats, statItems) as TableColumn['stat'][],
     needsParam ? props.paramNames.filter((p) => params.has(p)) : [],
     props.newId,
+    space === 'scale' ? 'scale' : undefined,
   )
   const blocked = needsParam && params.size === 0
   return (
@@ -144,6 +146,20 @@ export function ColumnPicker(props: {
           disabled={!needsParam}
         />
       </div>
+      {needsParam && (
+        <label className="fsx-tcheck" style={{ marginTop: 8 }}>
+          Space{' '}
+          <select
+            className="fsx-select"
+            aria-label="Space"
+            value={space}
+            onChange={(e) => setSpace(e.target.value as 'data' | 'scale')}
+          >
+            <option value="data">data</option>
+            <option value="scale">scale (as displayed)</option>
+          </select>
+        </label>
+      )}
       <div className="fs-modal-actions">
         <span className="fsx-faint">
           {blocked ? 'Tick at least one parameter' : `${cols.length} new columns`}

@@ -15,6 +15,8 @@ export const axisPickerAtom = atom<'x' | 'y' | null>(null)
 export const labelOffsetsAtom = atom<Record<string, [number, number]>>({})
 /** Most events drawn in a dot plot (default one million); density rasters always bin every event. */
 export const maxPointsAtom = atom(settings().maxEvents)
+/** Stats strip entries computed on the displayed scale (`median|BUV395-A`); absent = data values. */
+export const stripScaleAtom = atom<Record<string, true>>({})
 /** Dot size in CSS pixels for dot plots. */
 export const dotSizeAtom = atom(settings().pointSize)
 /** Marker shape for dot and density plots. */

@@ -31,7 +31,7 @@ test.describe('first hour: onboarding', () => {
     await boot(page)
     const rail = page.getByRole('navigation', { name: 'Primary' })
     await expect(rail).toContainText('Workspace')
-    await expect(rail).toContainText('Compensation')
+    await expect(rail).toContainText('Compensate')
     await expect(rail).toContainText('Help')
     const card = page.getByTestId('getting-started')
     await expect(card).toBeVisible()

@@ -685,6 +685,13 @@ fieldset.fs-lay-swatches {
 .fs-lay-input {
   flex: 1;
   min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius);
+  padding: 3px 6px;
 }
 
 .fs-lay-tplform {

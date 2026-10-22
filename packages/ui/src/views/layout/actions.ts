@@ -61,6 +61,7 @@ import {
   pageInsertIndex,
   plotItemFor,
   samplesWithoutPage,
+  tableMinHeight,
   tidyItems,
 } from './items'
 import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
@@ -175,10 +176,11 @@ export function addItemAuto(layout: LayoutSheet, made: LayoutItem): string {
     return made.id
   }
   if (made.kind !== 'plot' && made.kind !== 'overlay') {
-    // no room: re-tile the plots to leave a strip at the bottom for it
+    // no room: re-tile the plots to leave the foot of the page (a third) for it
     const hasTiles = layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')
     if (hasTiles) {
-      const at = { x: MARGIN, y: Math.max(MARGIN, page.height - MARGIN / 2 - made.h) }
+      const h = made.kind === 'table' ? Math.max(made.h, tableMinHeight(page)) : made.h
+      const at = { x: MARGIN, y: Math.max(MARGIN, page.height - MARGIN - h), h }
       setItems(
         layout,
         tidyItems([...layout.items, { ...made, ...at } as LayoutItem], page, MARGIN, [made.id]),

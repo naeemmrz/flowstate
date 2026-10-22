@@ -10,7 +10,7 @@ pub mod write;
 pub use dataset::{Dataset, Decoder, ParamKind, ParamMeta, Spillover, read};
 pub use header::{Header, Version};
 pub use text::Keywords;
-pub use write::{write_csv, write_fcs};
+pub use write::{format_g9, write_csv, write_csv_with, write_fcs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FcsError {

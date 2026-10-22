@@ -1,4 +1,4 @@
-use flowstate_fcs::{FcsError, ParamKind, read, write_csv, write_fcs};
+use flowstate_fcs::{FcsError, ParamKind, format_g9, read, write_csv, write_csv_with, write_fcs};
 use flowstate_frame::{ColumnMeta, EventFrame};
 use proptest::prelude::*;
 use std::path::PathBuf;
@@ -742,4 +742,61 @@ fn begindata_disagreeing_with_the_header_is_named() {
     f[26..34].copy_from_slice(format!("{:>8}", b + 200).as_bytes());
     let msg = read(&f).unwrap_err().to_string();
     assert!(msg.contains("$BEGINDATA says"), "{msg}");
+}
+
+#[test]
+#[allow(clippy::excessive_precision)] // 95440.3125 is exactly representable in f32; that is the point
+fn csv_values_keep_full_f32_precision() {
+    // %.9g: nine significant digits round-trip every f32 exactly
+    for (v, want) in [
+        (95440.3125_f32, "95440.3125"),
+        (0.1_f32, "0.100000001"),
+        (-1.5e-7_f32, "-1.50000005e-7"),
+        (262144.0_f32, "262144"),
+        (0.0_f32, "0"),
+        (1.0e10_f32, "1e10"),
+        (123456.79_f32, "123456.789"),
+    ] {
+        assert_eq!(format_g9(f64::from(v)), want, "{v}");
+        assert_eq!(format_g9(f64::from(v)).parse::<f32>().unwrap(), v);
+    }
+    // any f32 pattern survives write -> parse
+    let mut bits = 0x3f80_0001_u32;
+    for _ in 0..2000 {
+        bits = bits.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let v = f32::from_bits(bits);
+        if v.is_finite() {
+            assert_eq!(
+                format_g9(f64::from(v)).parse::<f32>().unwrap().to_bits(),
+                v.to_bits()
+            );
+        }
+    }
+}
+
+#[test]
+fn csv_time_in_seconds_or_ticks() {
+    let mut f = EventFrame::new(2);
+    for (name, d) in [
+        ("Time", vec![100.0_f32, 12_345.0]),
+        ("FSC-A", vec![1.0, 2.0]),
+    ] {
+        f.push_column(
+            ColumnMeta {
+                name: name.into(),
+                stain: None,
+                range: Some(262144.0),
+            },
+            d,
+        )
+        .unwrap();
+    }
+    let secs = write_csv_with(&f, Some(("Time", 0.01)));
+    let mut l = secs.lines();
+    assert_eq!(l.next(), Some("Time (s),FSC-A"));
+    assert_eq!(l.next(), Some("1,1"));
+    assert_eq!(l.next(), Some("123.45,2"));
+    let ticks = write_csv(&f);
+    assert_eq!(ticks.lines().next(), Some("Time,FSC-A"));
+    assert_eq!(ticks.lines().nth(2), Some("12345,2"));
 }

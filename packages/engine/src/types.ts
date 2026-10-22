@@ -184,7 +184,8 @@ export interface StatsRequest {
   gates: Gate[]
   populations: (string | null)[]
   params: Dim[]
-  stats: StatName[]
+  /** `geomean_n`: events > 0 (what the geometric mean is taken over); `n_finite`: finite events. */
+  stats: (StatName | 'geomean_n' | 'n_finite')[]
   space: 'raw' | 'scale'
 }
 
@@ -236,6 +237,8 @@ export interface Engine {
     compensated: boolean
     /** Written to `$FIL` of an FCS export (the source name moves to `$ORIGINALFILE`). */
     file_name?: string
+    /** CSV: keep Time in raw ticks (default: seconds, using $TIMESTEP). */
+    time_as_ticks?: boolean
   }): Promise<Uint8Array>
   runAnalysis(req: AnalysisRequest, opts?: AnalysisRunOptions): Promise<AnalysisResult>
   /** Raw values of (derived) columns, one `Float32Array(n_events)` per name. */

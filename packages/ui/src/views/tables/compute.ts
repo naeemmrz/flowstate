@@ -25,6 +25,12 @@ export interface SampleStats {
   results: Record<string, { count: number; params: Record<string, Record<string, number | null>> }>
 }
 
+/** Result key of a parameter's statistics computed on the displayed (transformed) scale. */
+export const SCALE_SUFFIX = '\u0001scale'
+/** Key of a column's parameter in `SampleStats` results: data values, or the displayed scale. */
+export const paramKey = (c: Pick<TableColumn, 'param' | 'space'>): string =>
+  `${c.param ?? ''}${c.space === 'scale' ? SCALE_SUFFIX : ''}`
+
 export const VALUE_STATS: StatName[] = [
   'mean',
   'median',
@@ -51,6 +57,17 @@ export const COLUMN_STATS: { id: TableColumn['stat']; label: string; needsParam:
   { id: 'percent_ancestor', label: '% of ancestor…', needsParam: false },
   ...VALUE_STATS.map((s) => ({ id: s, label: STAT_LABELS(s), needsParam: true })),
 ]
+/** What each statistic is, for tooltips and the statistics help (CV and robust CV are defined here). */
+export const STAT_HELP: Partial<Record<TableColumn['stat'], string>> = {
+  mean: 'Arithmetic mean of the events.',
+  median: 'Middle value (50th percentile, linear interpolation).',
+  geomean:
+    'Geometric mean, exp(mean(ln x)), of the events with a value above 0 only; others are left out.',
+  sd: 'Sample standard deviation (n - 1).',
+  cv: 'CV = 100 x sample SD / |mean|, in percent.',
+  rcv: 'Robust CV (rCV) = 100 x 0.5 x (P84 - P16) / |median|, in percent (FlowJo definition).',
+  mode: 'Centre of the fullest of 256 equal bins between min and max.',
+}
 function STAT_LABELS(s: StatName): string {
   const map: Partial<Record<StatName, string>> = {
     mean: 'Mean',
@@ -134,7 +151,7 @@ export const shortName = (gates: Record<string, GateDoc>, id: string): string =>
   shortNames(gates)[id] ?? gates[id]?.name ?? id
 
 const paramText = (c: TableColumn, pl: ParamLabels) =>
-  c.param ? ` (${pl[c.param] ?? c.param})` : ''
+  c.param ? ` (${pl[c.param] ?? c.param})${c.space === 'scale' ? ' (scale)' : ''}` : ''
 
 /** Name of a deleted column's population: the last part of its saved path. */
 const deletedName = (c: TableColumn) =>
@@ -246,17 +263,24 @@ export function columnLabel(
   return opts.ascii ? asciiText(text) : text
 }
 
+export type NeededStat = StatName | 'geomean_n'
 export interface Needed {
   populations: (string | null)[]
+  /** Parameters and statistics computed on data values. */
   params: string[]
-  stats: StatName[]
+  stats: NeededStat[]
+  /** Same, for columns that chose the displayed (transformed) scale. */
+  scaleParams: string[]
+  scaleStats: NeededStat[]
 }
 
 /** What the engine must compute so every non-meta column can be filled in. */
 export function neededStats(columns: TableColumn[], gates: Record<string, GateDoc>): Needed {
   const pops = new Set<string | null>([null])
   const params = new Set<string>()
-  const stats = new Set<StatName>(['count'])
+  const stats = new Set<NeededStat>(['count'])
+  const sParams = new Set<string>()
+  const sStats = new Set<NeededStat>(['count'])
   for (const c of columns) {
     if (isMetaColumn(c) || isMissingColumn(c, gates) || c.stat === 'formula') continue
     if (c.population !== null && !gates[c.population]) continue
@@ -272,11 +296,19 @@ export function neededStats(columns: TableColumn[], gates: Record<string, GateDo
       if (a === null || gates[a]) pops.add(a)
     }
     if (VALUE_STATS.includes(c.stat as StatName) && c.param) {
-      params.add(c.param)
-      stats.add(c.stat as StatName)
+      const [ps, ss] = c.space === 'scale' ? [sParams, sStats] : [params, stats]
+      ps.add(c.param)
+      ss.add(c.stat as StatName)
+      if (c.stat === 'geomean') ss.add('geomean_n')
     }
   }
-  return { populations: [...pops], params: [...params].sort(), stats: [...stats].sort() }
+  return {
+    populations: [...pops],
+    params: [...params].sort(),
+    stats: [...stats].sort(),
+    scaleParams: [...sParams].sort(),
+    scaleStats: sParams.size > 0 ? [...sStats].sort() : [],
+  }
 }
 
 const popKey = (id: string | null) => id ?? ALL_KEY
@@ -320,8 +352,52 @@ export function cellValue(
     case 'formula':
       return null
     default:
-      return c.param ? (r.results[popKey(c.population)]?.params[c.param]?.[c.stat] ?? null) : null
+      return c.param
+        ? (r.results[popKey(c.population)]?.params[paramKey(c)]?.[c.stat] ?? null)
+        : null
   }
+}
+
+/** Events a geometric-mean cell is taken over (value > 0) of the population's events; null for other columns. */
+export function geomeanShare(
+  c: TableColumn,
+  r: SampleStats | undefined,
+): { n: number; total: number } | null {
+  if (c.stat !== 'geomean' || !c.param || !r) return null
+  const res = r.results[popKey(c.population)]
+  const n = res?.params[paramKey(c)]?.geomean_n
+  return res && typeof n === 'number' ? { n, total: res.count } : null
+}
+
+/** `94.9 %` style share. */
+const sharePct = (n: number, total: number) =>
+  `${total > 0 ? ((100 * n) / total).toFixed(1) : '0.0'} %`
+
+/**
+ * Tooltip of a geometric-mean cell when more than 1 % of the population's events are left out
+ * (they are not above 0), else null.
+ */
+export function geomeanCellNote(c: TableColumn, r: SampleStats | undefined): string | null {
+  const g = geomeanShare(c, r)
+  if (!g || g.total === 0 || (g.total - g.n) / g.total <= 0.01) return null
+  return `Geometric mean of events > 0 only: ${sharePct(g.total - g.n, g.total)} of the events (${(g.total - g.n).toLocaleString()} of ${g.total.toLocaleString()}) are not above 0 and are left out`
+}
+
+/**
+ * "of events > 0 (n = 1,234, 94.9 %)" over the given samples, for one geometric-mean column (header
+ * tooltip) or all of them (table footnote); null when there is no geometric-mean value.
+ */
+export function geomeanBasis(cells: [TableColumn, SampleStats | undefined][]): string | null {
+  let n = 0
+  let total = 0
+  for (const [c, r] of cells) {
+    const g = geomeanShare(c, r)
+    if (g) {
+      n += g.n
+      total += g.total
+    }
+  }
+  return total > 0 ? `of events > 0 (n = ${n.toLocaleString()}, ${sharePct(n, total)})` : null
 }
 
 /** Decimals choices: automatic, or 0-6 fixed. */
@@ -628,6 +704,13 @@ export function tailoredNotes(rows: TableRow[], cols: number[], o: ExportOptions
   return out
 }
 
+/** Footnote on geometric-mean columns: only events above 0 enter it. */
+export function geomeanNotes(columns: TableColumn[], o: ExportOptions = {}): string[] {
+  return columns.some((c) => c.stat === 'geomean')
+    ? [textOf('Geometric mean is of events > 0 only (events at or below 0 are left out).', o)]
+    : []
+}
+
 /** "2nd", "3rd", "11th" … */
 const nth = (n: number) => {
   const t = n % 100
@@ -720,7 +803,11 @@ export function serializeTable(
       return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
     }),
   ])
-  const notes = [...tailoredNotes(rows, [...table.columns.keys()], o), ...subsampleNotes(rows, o)]
+  const notes = [
+    ...tailoredNotes(rows, [...table.columns.keys()], o),
+    ...subsampleNotes(rows, o),
+    ...geomeanNotes(table.columns, o),
+  ]
   return lines([header, ...body, ...(notes.length ? [[], ...notes.map((n) => [n])] : [])], sep)
 }
 
@@ -749,9 +836,12 @@ export function serializeLong(
       'tailored',
       // only when a sample is a subsample: keep every n-th event
       ...(rows.some((r) => r.sample.every) ? ['subsample_every'] : []),
+      // only when a column is computed on the displayed scale
+      ...(table.columns.some((c) => c.space === 'scale') ? ['space'] : []),
     ],
   ]
   const sub = rows.some((r) => r.sample.every)
+  const spaced = table.columns.some((c) => c.space === 'scale')
   for (const r of rows)
     for (const [i, c] of table.columns.entries()) {
       const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
@@ -781,6 +871,8 @@ export function serializeLong(
             (r.tailored?.[i] ?? []).join('; '),
           ]
       if (sub) row.push(r.sample.every ? String(r.sample.every) : '')
+      if (spaced)
+        row.push(c.param && !isMetaColumn(c) ? (c.space === 'scale' ? 'scale' : 'data') : '')
       out.push(row.map((x) => (typeof x === 'string' ? textOf(x, o) : x)))
     }
   return lines(out, ',')
@@ -852,7 +944,14 @@ export function serializePrism(
         ...(groupBy ? [...sets.values()].flatMap((l) => pad(l.map(value), null)) : rows.map(value)),
       ])
     }
-    const notes = [...tailoredNotes(rows, cols, o), ...subsampleNotes(rows, o)]
+    const notes = [
+      ...tailoredNotes(rows, cols, o),
+      ...subsampleNotes(rows, o),
+      ...geomeanNotes(
+        cols.map((i) => table.columns[i] as TableColumn),
+        o,
+      ),
+    ]
     if (notes.length) out.push([], ...notes.map((n) => [n]))
     return { statistic: textOf(statistic, o), csv: lines(out, ',') }
   })
@@ -940,9 +1039,10 @@ export function combinationColumns(
   stats: TableColumn['stat'][],
   params: string[],
   newId: () => string,
+  space?: 'scale',
 ): TableColumn[] {
-  const key = (c: Pick<TableColumn, 'population' | 'stat' | 'param'>) =>
-    `${c.population}|${c.stat}|${c.param}`
+  const key = (c: Pick<TableColumn, 'population' | 'stat' | 'param' | 'space'>) =>
+    `${c.population}|${c.stat}|${c.param}|${c.space ?? ''}`
   const seen = new Set(existing.filter((c) => !isMetaColumn(c)).map(key))
   const out: TableColumn[] = []
   for (const population of pops)
@@ -951,7 +1051,7 @@ export function combinationColumns(
       if (population === null && (stat === 'percent_parent' || stat === 'percent_grandparent'))
         continue
       for (const param of needs ? params : [null]) {
-        const c = { population, stat, param }
+        const c = { population, stat, param, ...(needs && space ? { space } : {}) }
         if (seen.has(key(c))) continue
         seen.add(key(c))
         out.push({ id: newId(), ...c, label: '' })

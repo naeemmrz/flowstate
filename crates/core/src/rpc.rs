@@ -378,6 +378,9 @@ struct ExportReq {
     /// Name of the exported file, written to `$FIL` (the source name goes to `$ORIGINALFILE`).
     #[serde(default)]
     file_name: Option<String>,
+    /// CSV: keep the Time column in raw ticks (default: seconds, using `$TIMESTEP`).
+    #[serde(default)]
+    time_as_ticks: bool,
 }
 #[derive(Deserialize)]
 struct AutoCompReq {
@@ -820,7 +823,24 @@ impl Session {
                 );
                 flowstate_fcs::write_fcs(&frame, &s.data.params, &kw)
             }
-            "csv" => flowstate_fcs::write_csv(&frame).into_bytes(),
+            "csv" => {
+                // Time in seconds (`$TIMESTEP`, default 0.01 s per tick) unless ticks were asked for.
+                let step = s
+                    .data
+                    .keywords
+                    .get("$TIMESTEP")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(0.01);
+                let time = s
+                    .data
+                    .params
+                    .iter()
+                    .find(|p| p.kind == flowstate_fcs::ParamKind::Time)
+                    .map(|p| (p.name.as_str(), step))
+                    .filter(|_| !req.time_as_ticks);
+                flowstate_fcs::write_csv_with(&frame, time).into_bytes()
+            }
             f => {
                 return Err(RpcError::new(
                     "bad_request",
@@ -913,6 +933,9 @@ fn stat_value(sm: &flowstate_stats::Summary, name: &str, count: usize) -> Option
         "mean" => sm.mean,
         "median" => sm.median,
         "geomean" => sm.geomean,
+        // events the geometric mean is taken over (value > 0), and the finite events it could have used
+        "geomean_n" => Some(sm.n_pos as f64),
+        "n_finite" => Some(sm.count as f64),
         "sd" => sm.sd,
         "cv" => sm.cv,
         "rcv" => sm.rcv,

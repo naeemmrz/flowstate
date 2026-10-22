@@ -21,7 +21,7 @@ arbiter when references disagree.
 | T12 | **Ellipse representations.** FlowJo stores two foci + distance; GatingML stores mean/cov/dist². | Convert exactly, in scale space. |
 | T13 | **`$PnN` collisions.** Duplicate names across samples, Cytek raw/unmixed same-name columns. | Identity is `(name, index)` per sample; user-approved alignment on concatenation. |
 | T14 | **Below-log-minimum events** are clamped for display but must still be evaluated for gating in transform space, never dropped. | |
-| T15 | **Boundary inclusion.** FlowJo treats points on a gate boundary as inside. | Polygon/rect/ellipse tests include boundary cases. |
+| T15 | **Boundary rule (Gating-ML 2.0, FlowJo parity is exact with it).** Rectangle, range and quadrant gates are min-inclusive, max-exclusive (`lo <= v < hi`, so adjacent gates and quadrants partition events); polygon and ellipse include their outline. | `boundary_rule_pinned_on_integer_grid` (251-event lattice: rect 34, range 91, polygon 126, ellipse 166, quadrants 60+74+61+56). |
 | T16 | **TEXT delimiter escaping.** A doubled delimiter inside a value is a literal delimiter; an empty value is invalid in 3.0 but common in the wild. | Parse leniently, round-trip verbatim. |
 | T17 | **HEADER offsets of 0** (files > 99,999,999 bytes) mean use `$BEGINDATA/$ENDDATA` from TEXT. | |
 | T18 | **`$PnG` on the Time channel** is meaningless (the `variable_int_example` fixture carries `$P26G=78125`). flowCore/flowio ignore it. | Reader skips gain on Time-kind channels with a warning; `$TIMESTEP` scaling is applied downstream, never in decoding (test `fixture_variable_int_mixed_widths_and_log`). |

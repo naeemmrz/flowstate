@@ -590,3 +590,9 @@
 .fsx-apply-name {
   font-weight: 600;
 }
+
+.fsx-clampnote {
+  margin-top: 2px;
+  color: var(--fs-warning);
+  font-size: 11.5px;
+}

@@ -7,6 +7,7 @@ import {
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { defaultSpecFor } from '../compensation/transforms'
 
 export const ROOT_KEY = 'root'
 export const popKey = (pop: string | null): string => pop ?? ROOT_KEY
@@ -205,6 +206,22 @@ export function parseNumber(text: string, group = GROUP_SEP, decimal = DECIMAL_S
   } else if (decimal !== '.') s = s.replace(decimal, '.')
   return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? Number(s) : Number.NaN
 }
+/** Pasted spreadsheet cells (tab / newline separated): the first one only, and whether others were dropped. */
+export function firstPasted(clip: string): { text: string; multi: boolean } {
+  const t = clip.trim()
+  if (!/[\t\r\n]/.test(t)) return { text: clip, multi: false }
+  return { text: (t.split(/[\t\r\n]+/)[0] ?? '').trim(), multi: true }
+}
+
+/** Whether a typed number changes the stored value (not the 4-digit display); untouched fields never commit. */
+export function numberChanges(
+  touched: boolean,
+  parsed: number | null,
+  stored: number | null | undefined,
+): boolean {
+  if (!touched) return false
+  return parsed !== (stored ?? null)
+}
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
@@ -296,6 +313,32 @@ export function chainGates<G extends Gate>(all: G[], pop: string | null): G[] {
   return all.filter((g) => need.has(g.id))
 }
 
+/**
+ * Gates this sample cannot evaluate: a gate on a parameter it does not have, or below one. Each
+ * maps to the missing parameter names (the engine counts 0 events there).
+ */
+export function gatesMissingParams(
+  gates: readonly GateDoc[],
+  sample: SampleDoc,
+): Map<string, string[]> {
+  const have = new Set(sample.params.map((p) => p.name))
+  const byId = new Map(gates.map((g) => [g.id, g]))
+  const out = new Map<string, string[]>()
+  const visit = (g: GateDoc, seen: Set<string>): string[] => {
+    const known = out.get(g.id)
+    if (known) return known
+    if (seen.has(g.id)) return []
+    seen.add(g.id)
+    const own = g.dims.map((d) => d.param).filter((n) => !have.has(n))
+    const up = g.parent && byId.has(g.parent) ? visit(byId.get(g.parent) as GateDoc, seen) : []
+    const all = [...new Set([...up, ...own])]
+    if (all.length) out.set(g.id, all)
+    return all
+  }
+  for (const g of gates) visit(g, new Set())
+  return out
+}
+
 export const sameTransform = (a: TransformSpec, b: TransformSpec): boolean =>
   JSON.stringify(a) === JSON.stringify(b)
 
@@ -335,7 +378,7 @@ export function defaultTransformFor(
     case 'logicle':
       return { type: 'logicle', t: range, w: 0.5, m: 4.5, a: 0 }
     case 'biex':
-      return { type: 'biex', max_range: range, positive: 4.5, negative: 0, width: -10 }
+      return defaultSpecFor('biex', range)
     case 'asinh':
       return { type: 'asinh', cofactor: p?.kind === 'mass' ? 5 : 150 }
   }

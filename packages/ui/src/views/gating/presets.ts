@@ -10,6 +10,7 @@ import {
   type SampleDoc,
   toEngineGates,
   transformFor,
+  useWorkspace,
   type WorkspaceDoc,
 } from '@flowstate/state'
 import { create } from 'zustand'
@@ -87,18 +88,28 @@ interface PresetStore {
   markUsed: (id: string) => void
 }
 
+/** Remember in the open project that this preset was saved or applied in it (it travels with the file). */
+function track(id: string) {
+  // bookkeeping: no undo step of its own
+  useWorkspace.getState().dispatch({ type: 'trackPresets', ids: [id] }, 'preset-track', {
+    amend: true,
+  })
+}
+
 export const usePresets = create<PresetStore>()(
   persist(
     (set) => ({
       presets: [],
       lastId: null,
-      save: (p) =>
+      save: (p) => {
+        track(p.id)
         set((s) => ({
           lastId: p.id,
           presets: [...s.presets.filter((q) => q.id !== p.id && !sameName(q.name, p.name)), p].sort(
             (a, b) => a.name.localeCompare(b.name),
           ),
-        })),
+        }))
+      },
       remove: (id) =>
         set((s) => ({
           presets: s.presets.filter((p) => p.id !== id),
@@ -111,7 +122,10 @@ export const usePresets = create<PresetStore>()(
             .map((p) => (p.id === id ? { ...p, name: name.trim() } : p))
             .sort((a, b) => a.name.localeCompare(b.name)),
         })),
-      markUsed: (id) => set({ lastId: id }),
+      markUsed: (id) => {
+        track(id)
+        set({ lastId: id })
+      },
     }),
     {
       name: 'flowstate.gatingPresets',
@@ -124,6 +138,50 @@ export const usePresets = create<PresetStore>()(
 
 export const sameName = (a: string, b: string): boolean =>
   a.trim().toLowerCase() === b.trim().toLowerCase()
+
+const isPreset = (x: unknown): x is GatingPreset => {
+  const p = x as Partial<GatingPreset> | null
+  return (
+    !!p &&
+    p.format === PRESET_FORMAT &&
+    typeof p.id === 'string' &&
+    typeof p.name === 'string' &&
+    Array.isArray(p.channels) &&
+    Array.isArray(p.gates) &&
+    typeof p.views === 'object'
+  )
+}
+
+/**
+ * The library with a project's embedded presets merged in: a preset whose id is already there is
+ * skipped; one whose name is taken by a different preset comes in as "<name> (from <project>)".
+ */
+export function mergeProjectPresets(
+  library: GatingPreset[],
+  incoming: unknown,
+  project: string,
+): { presets: GatingPreset[]; added: number } {
+  const out = [...library]
+  let added = 0
+  for (const p of Array.isArray(incoming) ? incoming : []) {
+    if (!isPreset(p) || out.some((q) => q.id === p.id)) continue
+    let name = p.name
+    if (out.some((q) => sameName(q.name, name))) {
+      const base = `${p.name} (from ${project.trim() || 'project'})`
+      name = base
+      for (let i = 2; out.some((q) => sameName(q.name, name)); i++) name = `${base} ${i}`
+    }
+    out.push({ ...p, name })
+    added++
+  }
+  return { presets: out.sort((a, b) => a.name.localeCompare(b.name)), added }
+}
+
+/** Presets this project used (saved or applied), for project.json. */
+export function projectPresets(doc: Pick<WorkspaceDoc, 'presetIds'>): GatingPreset[] {
+  const ids = new Set(doc.presetIds ?? [])
+  return usePresets.getState().presets.filter((p) => ids.has(p.id))
+}
 
 // ---------- saving ----------
 

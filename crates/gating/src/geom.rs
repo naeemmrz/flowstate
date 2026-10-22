@@ -1,4 +1,4 @@
-//! Robust 2-D predicates and point-in-shape tests. All inclusive on the boundary.
+//! Robust 2-D predicates and point-in-shape tests. Polygon and ellipse include their boundary (rect/range/quadrant are min-inclusive, max-exclusive, see lib.rs).
 
 const SPLITTER: f64 = 134_217_729.0; // 2^27 + 1
 

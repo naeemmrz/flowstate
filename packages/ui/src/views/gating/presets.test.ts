@@ -13,6 +13,7 @@ import {
   estimateFactor,
   type GatingPreset,
   matchChannels,
+  mergeProjectPresets,
   missingChannels,
   type PresetChannel,
   parsePreset,
@@ -504,5 +505,41 @@ describe('apply and capture with a document', () => {
       { name: 'CD25+', why: 'its parent Live was left out' },
     ])
     expect(left.channels.find((c) => c.marker === 'Live')?.status).toBe('left-out')
+  })
+})
+
+describe('mergeProjectPresets', () => {
+  const mk = (id: string, name: string): GatingPreset => ({
+    format: 'flowstate-gating-preset',
+    version: 1,
+    id,
+    name,
+    created: '2026-01-01',
+    channels: [],
+    gates: [],
+    views: {},
+  })
+  it('skips the same id, renames a clashing name, adds the rest', () => {
+    const lib = [mk('1', 'T cells'), mk('2', 'B cells')]
+    const r = mergeProjectPresets(
+      lib,
+      [mk('1', 'T cells renamed'), mk('3', 'b cells'), mk('4', 'NK'), { junk: true }, null],
+      'Study A',
+    )
+    expect(r.added).toBe(2)
+    expect(r.presets.map((p) => p.name)).toEqual([
+      'B cells',
+      'b cells (from Study A)',
+      'NK',
+      'T cells',
+    ])
+    expect(r.presets.find((p) => p.id === '1')?.name).toBe('T cells')
+    // merging again changes nothing
+    expect(
+      mergeProjectPresets(r.presets, [mk('3', 'b cells'), mk('4', 'NK')], 'Study A').added,
+    ).toBe(0)
+  })
+  it('ignores a non-list', () => {
+    expect(mergeProjectPresets([mk('1', 'A')], 'x', 'P').added).toBe(0)
   })
 })

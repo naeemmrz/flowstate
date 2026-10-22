@@ -5,7 +5,11 @@ export interface FcsColumn {
   range?: number
 }
 
-export function buildFcs(columns: FcsColumn[], fileName = 'synthetic.fcs'): Buffer {
+export function buildFcs(
+  columns: FcsColumn[],
+  fileName = 'synthetic.fcs',
+  extra: Record<string, string> = {},
+): Buffer {
   const n = columns[0]?.values.length ?? 0
   const kw: Record<string, string> = {
     $BYTEORD: '1,2,3,4',
@@ -15,6 +19,7 @@ export function buildFcs(columns: FcsColumn[], fileName = 'synthetic.fcs'): Buff
     $PAR: String(columns.length),
     $TOT: String(n),
     $FIL: fileName,
+    ...extra,
   }
   columns.forEach((c, i) => {
     const k = i + 1

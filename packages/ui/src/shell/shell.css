@@ -70,7 +70,7 @@
   font-size: 9.5px;
   line-height: 1.1;
   overflow: hidden;
-  text-overflow: clip;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fs-rail-collapse {
@@ -269,6 +269,14 @@
 .fs-toast-action:hover,
 .fs-toast-close:hover {
   background: var(--fs-bg-sunken);
+}
+/* Over a modal dialog the toast moves to the top centre, clear of its footer buttons. */
+body:has(dialog[open]) .fs-toast {
+  left: 50%;
+  bottom: auto;
+  top: 12px;
+  translate: -50% 0;
+  z-index: 10000;
 }
 @keyframes fs-fade {
   from {

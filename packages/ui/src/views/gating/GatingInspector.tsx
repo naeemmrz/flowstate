@@ -1,5 +1,5 @@
 import type { Engine } from '@flowstate/engine'
-import { gateColor, OKABE_ITO } from '@flowstate/plot-engine'
+import { gateColor, OKABE_ITO, quadSplit } from '@flowstate/plot-engine'
 import type { Dim, Shape } from '@flowstate/schemas'
 import { descendants, populationPath, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
@@ -21,10 +21,12 @@ import {
   checkName,
   derivedRange,
   ellipseCrossesAxis,
+  firstPasted,
   fmtCount,
   fmtPct,
   isFar,
   NAME_MAX,
+  numberChanges,
   numberProblem,
   parseNumber,
   sig4,
@@ -105,6 +107,10 @@ const grouped = (v: number | null | undefined) =>
 
 type Span = [number, number]
 
+const BOUNDARY_NOTE =
+  'Min is included, max is excluded (Gating-ML 2.0); polygons and ellipses include their outline.'
+const PASTE_NOTE = 'Used the first value of the pasted text'
+
 /**
  * Number field showing 4 significant digits (with thousands separators while not being edited).
  * Focus shows the plain number, all selected, so typing replaces it. Typed values are read with
@@ -116,6 +122,7 @@ function Num({
   onCommit,
   range,
   other,
+  compact,
 }: {
   label: string
   value: number | null | undefined
@@ -124,12 +131,18 @@ function Num({
   range?: Span | null | undefined
   /** The opposite bound (data value) of a min / max field: min must stay below max. */
   other?: number | null | undefined
+  /** Grid cell of a table (vertex editor): no visible label, `label` is the accessible name. */
+  compact?: boolean
 }) {
   const [t, setT] = useState(shown(value))
   const text = useRef(t)
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  /** Typed into since focus: an untouched field never commits (focus + blur must not round the gate). */
+  const touched = useRef(false)
   const errId = useId()
+  const setToast = useSetAtom(toastAtom)
   const bound = / (max|min)$/.test(label)
   useEffect(() => {
     if (!editing) setT(shown(value))
@@ -141,7 +154,7 @@ function Num({
   /** Commit the typed text; false (with the reason shown) when it is not a usable value. */
   const commit = (): boolean => {
     const cur = text.current
-    if (cur === shown(value)) {
+    if (!touched.current) {
       setError(null)
       return true
     }
@@ -161,19 +174,21 @@ function Num({
       return false
     }
     setError(null)
-    onCommit(parseNumber(cur))
+    // Compared with the stored value, not the 4-digit text: retyping what is displayed still snaps it.
+    if (numberChanges(true, n, value)) onCommit(n)
     return true
   }
   return (
-    <label className="fs-g-field">
-      <span>{label}</span>
+    <label className={compact ? 'fs-g-field fs-g-cell' : 'fs-g-field'}>
+      {compact ? null : <span>{label}</span>}
       <input
         type="text"
         inputMode="decimal"
         className="fs-num"
         value={editing ? t : grouped(value)}
+        aria-label={compact ? label : undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errId : undefined}
+        aria-describedby={error ? errId : note ? `${errId}n` : undefined}
         placeholder={
           value === null
             ? / max$/.test(label)
@@ -190,31 +205,56 @@ function Num({
           const plain = shown(value)
           e.currentTarget.value = plain
           edit(plain)
+          touched.current = false
+          setNote(null)
           setEditing(true)
           e.currentTarget.select()
         }}
         onDoubleClick={(e) => e.currentTarget.select()}
         onChange={(e) => {
+          touched.current = true
+          setNote(null)
           setEditing(true)
           edit(e.target.value)
+        }}
+        onPaste={(e) => {
+          // A pasted spreadsheet row or column: the first cell only, never the cells glued together.
+          const { text: first, multi } = firstPasted(e.clipboardData.getData('text'))
+          if (!multi) return
+          e.preventDefault()
+          touched.current = true
+          setEditing(true)
+          edit(first)
+          e.currentTarget.value = first
+          setNote(PASTE_NOTE)
+          setToast({ id: Date.now(), text: PASTE_NOTE })
         }}
         onBlur={() => {
           // Leaving with an unusable value keeps the old one (the reason stays shown).
           commit()
+          touched.current = false
           edit(shown(value))
           setEditing(false)
+          setNote(null)
         }}
         onKeyDown={(e) => {
+          // Chords (Ctrl+S, Ctrl+Z, Ctrl+K...) belong to the app, even while the field shows an error.
+          if (e.ctrlKey || e.metaKey) return
           e.stopPropagation()
+          if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete')
+            touched.current = true
           if (e.key === 'Enter') {
             e.preventDefault()
             if (commit()) {
+              touched.current = false
               edit(shown(value))
               e.currentTarget.blur()
             } else e.currentTarget.select()
           } else if (e.key === 'Escape') {
             e.preventDefault()
+            touched.current = false
             setError(null)
+            setNote(null)
             edit(shown(value))
             e.currentTarget.value = shown(value)
             e.currentTarget.blur()
@@ -224,6 +264,11 @@ function Num({
       {error && (
         <span className="fs-g-fielderr" id={errId} role="alert">
           {error}
+        </span>
+      )}
+      {!error && note && (
+        <span className="fs-g-fieldnote" id={`${errId}n`} role="status">
+          {note}
         </span>
       )}
     </label>
@@ -350,9 +395,67 @@ function GateProps() {
   const xName = gate.dims[0]?.param ?? 'X'
   const yName = gate.dims[1]?.param ?? 'Y'
 
+  const quadOn = shape.kind === 'rect' && !!gate.quadId && quadSplit(shape) !== null
+  /** Move the shared centre of a quadrant: all four gates change in one undo step. */
+  const setQuadCentre = (axis: 0 | 1, sc: number) => {
+    const key = `quadc-${gate.quadId}-${Date.now()}`
+    const tailorOn = !!editSample || !!tailoredShape
+    for (const g of Object.values(group.gates)) {
+      if (g.quadId !== gate.quadId) continue
+      const cur = (tailorOn ? group.tailored[sample.id]?.[g.id] : undefined) ?? g.shape
+      if (cur.kind !== 'rect') continue
+      const mv = (b: [number | null, number | null]): [number | null, number | null] => [
+        b[0] === null ? null : sc,
+        b[1] === null ? null : sc,
+      ]
+      const next: Shape = {
+        ...cur,
+        ...(axis === 0 ? { x: mv(cur.x) } : { y: mv(cur.y) }),
+      }
+      dispatch(
+        tailorOn
+          ? {
+              type: 'tailorGate',
+              groupId: group.id,
+              sampleId: sample.id,
+              gateId: g.id,
+              shape: next,
+            }
+          : { type: 'updateGate', groupId: group.id, gateId: g.id, patch: { shape: next } },
+        key,
+      )
+    }
+  }
   const fields = () => {
     switch (shape.kind) {
       case 'rect':
+        if (quadOn) {
+          const qs = quadSplit(shape)
+          const side = shape.x[0] === null ? 1 : 0
+          const vside = shape.y[0] === null ? 1 : 0
+          return (
+            <>
+              <Num
+                label={`Quadrant centre ${xName}`}
+                range={ext?.raw[0]}
+                value={raw?.x[side]}
+                onCommit={async (v) => {
+                  const c = await toScale(0, v)
+                  if (c !== null && qs) setQuadCentre(0, c)
+                }}
+              />
+              <Num
+                label={`Quadrant centre ${yName}`}
+                range={ext?.raw[1]}
+                value={raw?.y[vside]}
+                onCommit={async (v) => {
+                  const c = await toScale(1, v)
+                  if (c !== null && qs) setQuadCentre(1, c)
+                }}
+              />
+            </>
+          )
+        }
         return (
           <>
             <Num
@@ -446,37 +549,49 @@ function GateProps() {
         return (
           <details className="fs-g-verts">
             <summary>{shape.points.length} vertices</summary>
-            {shape.points.map((_, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: vertices are positional
-              <div className="fs-g-vert" key={i}>
-                <Num
-                  label={`#${i + 1} ${xName}`}
-                  range={ext?.raw[0]}
-                  value={raw?.x[i]}
-                  onCommit={async (v) => {
-                    const c = await toScale(0, v)
-                    if (c !== null)
-                      setShape({
-                        kind: 'polygon',
-                        points: shape.points.map((q, j) => (j === i ? [c, q[1]] : q)),
-                      })
-                  }}
-                />
-                <Num
-                  label={yName}
-                  range={ext?.raw[1]}
-                  value={raw?.y[i]}
-                  onCommit={async (v) => {
-                    const c = await toScale(1, v)
-                    if (c !== null)
-                      setShape({
-                        kind: 'polygon',
-                        points: shape.points.map((q, j) => (j === i ? [q[0], c] : q)),
-                      })
-                  }}
-                />
-              </div>
-            ))}
+            <div className="fs-g-vertgrid">
+              <span aria-hidden="true" />
+              <span className="fs-g-vhead" title={xName}>
+                {xName}
+              </span>
+              <span className="fs-g-vhead" title={yName}>
+                {yName}
+              </span>
+              {shape.points.map((_, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: vertices are positional
+                <div className="fs-g-vert" key={i}>
+                  <span className="fs-g-vidx">{i + 1}</span>
+                  <Num
+                    compact
+                    label={`Vertex ${i + 1} X`}
+                    range={ext?.raw[0]}
+                    value={raw?.x[i]}
+                    onCommit={async (v) => {
+                      const c = await toScale(0, v)
+                      if (c !== null)
+                        setShape({
+                          kind: 'polygon',
+                          points: shape.points.map((q, j) => (j === i ? [c, q[1]] : q)),
+                        })
+                    }}
+                  />
+                  <Num
+                    compact
+                    label={`Vertex ${i + 1} Y`}
+                    range={ext?.raw[1]}
+                    value={raw?.y[i]}
+                    onCommit={async (v) => {
+                      const c = await toScale(1, v)
+                      if (c !== null)
+                        setShape({
+                          kind: 'polygon',
+                          points: shape.points.map((q, j) => (j === i ? [q[0], c] : q)),
+                        })
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
           </details>
         )
       case 'boolean':
@@ -540,7 +655,7 @@ function GateProps() {
         <dt>% total</dt>
         <dd className="fs-num">{fmtPct(count, counts.data?.total)}</dd>
         <dt>Shape</dt>
-        <dd>{SHAPE_NAMES[shape.kind] ?? shape.kind}</dd>
+        <dd>{quadOn ? SHAPE_NAMES.quadrant : (SHAPE_NAMES[shape.kind] ?? shape.kind)}</dd>
         {gate.dims.map((d, i) => (
           <div key={i === 0 ? 'x' : 'y'} className="fs-g-dimrow">
             <dt>{i === 0 ? 'X axis' : 'Y axis'}</dt>
@@ -553,6 +668,16 @@ function GateProps() {
       <div className="fs-panel-subheader">Geometry</div>
       <p className="fs-g-hint">In data values (the parameters' own units).</p>
       <div className="fs-g-fields">{fields()}</div>
+      {shape.kind !== 'boolean' && (
+        <p className="fs-g-hint" data-testid="boundary-note">
+          {BOUNDARY_NOTE}
+        </p>
+      )}
+      {quadOn && (
+        <p className="fs-g-hint" data-testid="quad-note">
+          The centre is shared by all four quadrant gates; changing it moves them together.
+        </p>
+      )}
       {shape.kind === 'polygon' && shape.points.some((p) => isFar(p[0]) || isFar(p[1])) && (
         <p className="fs-g-hint" data-testid="poly-open-note">
           Drawn to the axis limit: the dashed stretches run on beyond the axis, so events off the

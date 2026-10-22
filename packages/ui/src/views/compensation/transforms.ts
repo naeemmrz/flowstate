@@ -37,6 +37,9 @@ export const FIELDS: Record<TransformType, FieldDef[]> = {
 
 export const paramRange = (p: Pick<ParamInfo, 'range'>) => (p.range > 0 ? p.range : 262144)
 
+/** FlowJo's biexponential defaults (4.418540 positive decades, width basis -10, no negative decades): the one source. */
+export const BIEX_DEFAULTS = { positive: 4.41854, negative: 0, width: -10 } as const
+
 export function defaultSpecFor(type: TransformType, range: number): TransformSpec {
   switch (type) {
     case 'linear':
@@ -46,7 +49,7 @@ export function defaultSpecFor(type: TransformType, range: number): TransformSpe
     case 'logicle':
       return { type, t: range, w: 0.5, m: 4.5, a: 0 }
     case 'biex':
-      return { type, max_range: range, positive: 4.41854, negative: 0, width: -10 }
+      return { type, max_range: range, ...BIEX_DEFAULTS }
     case 'asinh':
       return { type, cofactor: 5 }
   }

@@ -77,6 +77,7 @@ import {
   defaultView,
   derivedRange,
   fittedRange,
+  gatesMissingParams,
   gatesOnPlot,
   gridPops,
   isFlatParam,
@@ -247,6 +248,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     () => new Set(Object.keys(group.tailored[sample.id] ?? {})),
     [group.tailored, sample.id],
   )
+
+  const missing = useMemo(() => gatesMissingParams(allGates, sample), [allGates, sample])
 
   const pop = selPop && group.gates[selPop] ? selPop : null
   // Multi-population grid: ids that still exist; fewer than two means the single large plot.
@@ -1313,6 +1316,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           counts={counts.data?.counts}
           total={counts.data?.total}
           tailored={tailored}
+          missing={missing}
           selectedGate={selGate}
           viewing={pop}
           multi={multi}

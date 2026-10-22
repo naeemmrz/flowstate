@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { autosaveOverflow, fcsKeyOf, migrate } from './persist'
+import { apply } from './commands'
+import { newWorkspace } from './document'
+import {
+  autosaveOverflow,
+  exportBundle,
+  fcsKeyOf,
+  migrate,
+  readBundle,
+  registerProjectExtra,
+  storeBundle,
+} from './persist'
 
 describe('migrate', () => {
   it('fills fields added after the first v2 documents', () => {
@@ -60,5 +70,28 @@ describe('autosaveOverflow', () => {
   it('never drops the slot of a project open in another tab', () => {
     const full = [e('now', 9), e('a', 8), e('c', 6), e('d', 5), e('f', 4), e('g', 3)]
     expect(autosaveOverflow(full, 'now', new Set(['g'])).map((x) => x.docId)).toEqual(['f'])
+  })
+})
+
+describe('project extras (presets travel in project.json)', () => {
+  it('writes registered extras next to the document and hands them back on open', async () => {
+    const seen: unknown[] = []
+    registerProjectExtra({
+      key: 'testExtra',
+      write: (d) => (d.presetIds?.length ? d.presetIds.map((id) => ({ id })) : undefined),
+      read: (v) => void seen.push(v),
+    })
+    let doc = newWorkspace('P')
+    // nothing tracked: nothing embedded, the document is untouched
+    const plain = readBundle(await exportBundle(doc))
+    expect(plain.projectExtras).toEqual({})
+    doc = apply(doc, { type: 'trackPresets', ids: ['a', 'b', 'a'] }).doc
+    expect(doc.presetIds).toEqual(['a', 'b'])
+    const b = readBundle(await exportBundle(doc))
+    expect(b.projectExtras).toEqual({ testExtra: [{ id: 'a' }, { id: 'b' }] })
+    expect('testExtra' in (b.doc as unknown as Record<string, unknown>)).toBe(false)
+    expect(b.doc.presetIds).toEqual(['a', 'b'])
+    await storeBundle(b)
+    expect(seen).toEqual([[{ id: 'a' }, { id: 'b' }]])
   })
 })

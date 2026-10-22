@@ -122,6 +122,11 @@ fn summary_small_cases() {
     let neg = summary(&[-1.0, -2.0, f32::NAN, f32::INFINITY], None);
     assert_eq!(neg.count, 2);
     assert!(neg.geomean.is_none());
+    assert_eq!(neg.n_pos, 0);
+    // geometric mean over the positive events only; n_pos says how many that is
+    let mix = summary(&[-1.0, 0.0, 2.0, 8.0, f32::NAN], None);
+    assert_eq!((mix.count, mix.n_pos), (4, 2));
+    assert!((mix.geomean.unwrap() - 4.0).abs() < 1e-12);
     let q = quantiles(&mut [10.0, 0.0, 5.0], &[0.0, 0.5, 1.0, 0.25]);
     assert_eq!(q, vec![Some(0.0), Some(5.0), Some(10.0), Some(2.5)]);
 }

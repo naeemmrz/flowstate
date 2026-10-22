@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { autoLogicleW, defaultSpecFor, PRESETS, setField, specIsValid } from './transforms'
+import { defaultTransformFor } from '../gating/lib'
+import {
+  autoLogicleW,
+  BIEX_DEFAULTS,
+  defaultSpecFor,
+  PRESETS,
+  setField,
+  specIsValid,
+} from './transforms'
 
 describe('transform presets', () => {
   it('logicle auto-W follows the Parks rule and clamps', () => {
@@ -40,5 +48,13 @@ describe('transform field validation', () => {
     expect(specError(setField(defaultSpecFor('logicle', 262144), 'w', 3))).toMatch(/W/)
     expect(specError(setField(defaultSpecFor('biex', 262144), 'width', 5))).toMatch(/Width/)
     expect(specError(setField(defaultSpecFor('asinh', 1), 'cofactor', 0))).toMatch(/Cofactor/)
+  })
+})
+
+describe('biexponential defaults', () => {
+  it('one source of truth for the axis popover, the Transforms page and the preferences', () => {
+    expect(BIEX_DEFAULTS).toEqual({ positive: 4.41854, negative: 0, width: -10 })
+    const p = { range: 262144 } as Parameters<typeof defaultTransformFor>[1]
+    expect(defaultTransformFor('biex', p)).toEqual(defaultSpecFor('biex', 262144))
   })
 })

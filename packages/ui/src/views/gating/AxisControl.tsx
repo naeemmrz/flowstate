@@ -1,9 +1,13 @@
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
-import { useAtom } from 'jotai'
+import { useWorkspace } from '@flowstate/state'
+import { useAtom, useAtomValue } from 'jotai'
 import { ChevronDown } from 'lucide-react'
 import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { TransformTag } from '../../design-system/transformTag'
+import { useRuntime } from '../../runtime'
+import { selectedSampleAtom } from '../../shell/atoms'
 import { axisPickerAtom } from './atoms'
+import { useClampedShare } from './clampFraction'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS } from './lib'
 
 interface Props {
@@ -237,6 +241,12 @@ function TransformEditor({
     setLocal({ ...local, [key]: v } as TransformSpec)
   }
   const fields = FIELDS[local.type]
+  const selected = useAtomValue(selectedSampleAtom)
+  const firstSample = useWorkspace((s) => s.doc.sampleOrder[0])
+  const sampleId = selected ?? firstSample
+  const engineId = useRuntime((s) => (sampleId ? s.engineIds[sampleId] : undefined))
+  const compV = useRuntime((s) => (sampleId ? (s.compVersion[sampleId] ?? 0) : 0))
+  const share = useClampedShare(engineId, param, local, compV)
   return (
     <div className={`fs-g-pop fs-g-pop-${axis} fs-g-tf`} role="dialog" aria-label="Axis scale">
       <label className="fs-g-field">
@@ -276,6 +286,11 @@ function TransformEditor({
       {local.type === 'log' && (
         <p className="fs-g-hint fs-g-loghint" data-testid="log-hint">
           Negative values are off-scale on Log; Logicle or Biexponential shows them.{' '}
+          {share?.text && (
+            <strong data-testid="log-clamped">
+              {share.text.replace('of events', `of ${param?.name ?? ''} events`)} here.{' '}
+            </strong>
+          )}
           <button
             type="button"
             className="fs-g-linkbtn"

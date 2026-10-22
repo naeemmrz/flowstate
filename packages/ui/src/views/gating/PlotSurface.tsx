@@ -24,12 +24,15 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { capEdgePiles } from './lib'
+import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
 export const MARGIN = { left: 66, right: 18, top: 14, bottom: 50 }
 
 /** Above this many events, points are written straight into pixels instead of canvas paths. */
 const SPLAT_MIN = 50_000
+/** Above this many events a plot is drawn in time slices (no task over a few tens of ms). */
+const SLICED_MIN = 100_000
 
 /** Packed 0xRRGGBB of a CSS colour as the canvas resolves it; null when it has its own alpha. */
 function packedColor(ctx: CanvasRenderingContext2D, css: string): number | null {
@@ -252,166 +255,233 @@ export function PlotSurface(p: PlotSurfaceProps) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: theme bumps force a repaint
   useEffect(() => {
-    const c = canvas.current
-    const w = wrap.current
-    if (!c || !w || !mapper) return
-    const dpr = window.devicePixelRatio || 1
-    c.width = Math.round(box.w * dpr)
-    c.height = Math.round(box.h * dpr)
-    const ctx = c.getContext('2d')
-    if (!ctx) return
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, box.w, box.h)
-    const d = p.data
-    if (!d || d.axesKey !== axesKey) return
-    const local = makeMapper({ x: 0, y: 0, w: box.w, h: box.h }, mapper.xr, mapper.yr)
-    const ink = cssVar(w, '--fs-fg', '#222')
-    const accent = cssVar(w, '--fs-accent', '#2563eb')
+    // Very large point sets are drawn in time slices; a newer draw (or unmount) cancels the run.
+    const ctl = new Slicer()
+    const draw = () => {
+      const c = canvas.current
+      const w = wrap.current
+      if (!c || !w || !mapper) return
+      const dpr = window.devicePixelRatio || 1
+      c.width = Math.round(box.w * dpr)
+      c.height = Math.round(box.h * dpr)
+      const ctx = c.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, box.w, box.h)
+      const d = p.data
+      if (!d || d.axesKey !== axesKey) return
+      const local = makeMapper({ x: 0, y: 0, w: box.w, h: box.h }, mapper.xr, mapper.yr)
+      const ink = cssVar(w, '--fs-fg', '#222')
+      const accent = cssVar(w, '--fs-accent', '#2563eb')
 
-    // Events a clamping scale piled exactly on an axis edge are counted by the edge marker, not drawn.
-    const [cxl, cxh] = d.clampX
-    const [cyl, cyh] = d.clampY
-    const at = (v: number, c: number | null) => c !== null && Math.abs(v - c) < 1e-6
-    const piled = (vx: number, vy: number) =>
-      (!!edges.x.clampedLow && at(vx, cxl)) ||
-      (!!edges.x.clampedHigh && at(vx, cxh)) ||
-      (!!edges.y.clampedLow && at(vy, cyl)) ||
-      (!!edges.y.clampedHigh && at(vy, cyh))
-    const toPixels = (pts: Float32Array) => {
-      const px: number[] = []
-      for (let i = 0; i + 1 < pts.length; i += 2) {
-        if (piled(pts[i] as number, pts[i + 1] as number)) continue
-        const x = local.px(pts[i] as number)
-        const y = local.py(pts[i + 1] as number)
-        if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
+      // Events a clamping scale piled exactly on an axis edge are counted by the edge marker, not drawn.
+      const [cxl, cxh] = d.clampX
+      const [cyl, cyh] = d.clampY
+      const at = (v: number, c: number | null) => c !== null && Math.abs(v - c) < 1e-6
+      const piled = (vx: number, vy: number) =>
+        (!!edges.x.clampedLow && at(vx, cxl)) ||
+        (!!edges.x.clampedHigh && at(vx, cxh)) ||
+        (!!edges.y.clampedLow && at(vy, cyl)) ||
+        (!!edges.y.clampedHigh && at(vy, cyh))
+      const toPixels = (pts: Float32Array) => {
+        const px: number[] = []
+        for (let i = 0; i + 1 < pts.length; i += 2) {
+          if (piled(pts[i] as number, pts[i + 1] as number)) continue
+          const x = local.px(pts[i] as number)
+          const y = local.py(pts[i + 1] as number)
+          if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
+        }
+        return px
       }
-      return px
-    }
-    const dots = (pts: Float32Array, color: string, size: number, alpha: number) => {
-      const packed = pts.length / 2 > SPLAT_MIN ? packedColor(ctx, color) : null
-      if (packed !== null) {
-        const im = ctx.createImageData(c.width, c.height)
-        splatPoints(im, toPixels(pts), dpr, size, shape, () => packed, alpha)
-        ctx.putImageData(im, 0, 0)
-        return
+      /** `toPixels` for very large sets: the same numbers, converted in slices. */
+      const toPixelsSliced = async (pts: Float32Array): Promise<Float64Array | null> => {
+        const out = new Float64Array(pts.length)
+        let n = 0
+        const STEP = 32_768
+        for (let a = 0; a < pts.length; a += STEP) {
+          for (let i = a, e = Math.min(pts.length - 1, a + STEP); i < e; i += 2) {
+            if (piled(pts[i] as number, pts[i + 1] as number)) continue
+            const x = local.px(pts[i] as number)
+            const y = local.py(pts[i + 1] as number)
+            if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) {
+              out[n++] = x
+              out[n++] = y
+            }
+          }
+          if (!(await ctl.tick())) return null
+        }
+        return out.subarray(0, n)
       }
-      ctx.globalAlpha = alpha
-      ctx.fillStyle = color
-      drawPointMarkers(ctx, toPixels(pts), shape, size)
-      ctx.globalAlpha = 1
-    }
+      const dots = (pts: Float32Array, color: string, size: number, alpha: number) => {
+        const packed = pts.length / 2 > SPLAT_MIN ? packedColor(ctx, color) : null
+        if (packed !== null) {
+          const im = ctx.createImageData(c.width, c.height)
+          if (pts.length / 2 > SLICED_MIN) {
+            void (async () => {
+              const px = await toPixelsSliced(pts)
+              if (
+                !px ||
+                !(await splatPointsSliced(ctl, im, px, dpr, size, shape, () => packed, alpha))
+              )
+                return
+              ctx.putImageData(im, 0, 0)
+            })()
+            return
+          }
+          splatPoints(im, toPixels(pts), dpr, size, shape, () => packed, alpha)
+          ctx.putImageData(im, 0, 0)
+          return
+        }
+        ctx.globalAlpha = alpha
+        ctx.fillStyle = color
+        drawPointMarkers(ctx, toPixels(pts), shape, size)
+        ctx.globalAlpha = 1
+      }
 
-    if (d.hist1d) {
-      const h = d.hist1d
-      const { counts: s, max } = histogramScale(h.data, edges.x, 2)
-      if (max <= 0) return
-      ctx.beginPath()
-      ctx.moveTo(0, box.h)
-      for (let i = 0; i < s.length; i++) {
-        ctx.lineTo(((i + 0.5) / s.length) * box.w, box.h - ((s[i] as number) / max) * box.h * 0.96)
-      }
-      ctx.lineTo(box.w, box.h)
-      ctx.closePath()
-      ctx.globalAlpha = 0.28
-      ctx.fillStyle = accent
-      ctx.fill()
-      ctx.globalAlpha = 1
-      ctx.strokeStyle = accent
-      ctx.lineWidth = 1.5
-      ctx.stroke()
-      return
-    }
-    if (d.hist2d && p.kind === 'density') {
-      const h = d.hist2d
-      // Edge piles take their neighbours' colour (the pile itself is marked by the axis, not painted hot).
-      const sm = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 1)
-      // Colour range from on-scale bins only, so an edge pile does not flatten the populations.
-      const smMax = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 1)
-      const img = densityImage(sm, h.nx, h.ny, smMax, {
-        ramp: 'sqrt',
-        floor: 0.06,
-        lut: densityLut(),
-      })
-      if (d.points && d.points.length / 2 > SPLAT_MIN) {
-        const im = ctx.createImageData(c.width, c.height)
-        splatDensityPoints(
-          im,
-          toPixels(d.points),
-          dpr,
-          box.w,
-          box.h,
-          img,
-          h.nx,
-          h.ny,
-          shape,
-          p.dotSize ?? DOT_SIZE_DEFAULT,
-        )
-        ctx.putImageData(im, 0, 0)
-        return
-      }
-      if (d.points) {
-        // Pseudocolour: every drawn event takes the colour of its bin, in the chosen shape and size.
-        drawDensityPoints(
-          ctx,
-          toPixels(d.points),
-          box.w,
-          box.h,
-          img,
-          h.nx,
-          h.ny,
-          shape,
-          p.dotSize ?? DOT_SIZE_DEFAULT,
-        )
-        return
-      }
-      drawDensityMarkers(
-        ctx,
-        img,
-        h.nx,
-        h.ny,
-        box.w,
-        box.h,
-        shape,
-        (p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT,
-      )
-      return
-    }
-    if (d.hist2d && p.kind === 'contour') {
-      const h = d.hist2d
-      const f = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 2)
-      const max = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 2)
-      const levels = contourLevels(max, 9)
-      ctx.lineWidth = 1
-      levels.forEach((lv, i) => {
-        const segs = contourSegments(f, h.nx, h.ny, lv)
+      if (d.hist1d) {
+        const h = d.hist1d
+        const { counts: s, max } = histogramScale(h.data, edges.x, 2)
+        if (max <= 0) return
         ctx.beginPath()
-        for (let k = 0; k < segs.length; k += 4) {
-          ctx.moveTo(
-            (((segs[k] as number) + 0.5) / h.nx) * box.w,
-            box.h - (((segs[k + 1] as number) + 0.5) / h.ny) * box.h,
-          )
+        ctx.moveTo(0, box.h)
+        for (let i = 0; i < s.length; i++) {
           ctx.lineTo(
-            (((segs[k + 2] as number) + 0.5) / h.nx) * box.w,
-            box.h - (((segs[k + 3] as number) + 0.5) / h.ny) * box.h,
+            ((i + 0.5) / s.length) * box.w,
+            box.h - ((s[i] as number) / max) * box.h * 0.96,
           )
         }
-        ctx.globalAlpha = 0.35 + 0.65 * (i / Math.max(1, levels.length - 1))
-        ctx.strokeStyle = ink
+        ctx.lineTo(box.w, box.h)
+        ctx.closePath()
+        ctx.globalAlpha = 0.28
+        ctx.fillStyle = accent
+        ctx.fill()
+        ctx.globalAlpha = 1
+        ctx.strokeStyle = accent
+        ctx.lineWidth = 1.5
         ctx.stroke()
-      })
-      ctx.globalAlpha = 1
-      return
+        return
+      }
+      if (d.hist2d && p.kind === 'density') {
+        const h = d.hist2d
+        // Edge piles take their neighbours' colour (the pile itself is marked by the axis, not painted hot).
+        const sm = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 1)
+        // Colour range from on-scale bins only, so an edge pile does not flatten the populations.
+        const smMax = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 1)
+        const img = densityImage(sm, h.nx, h.ny, smMax, {
+          ramp: 'sqrt',
+          floor: 0.06,
+          lut: densityLut(),
+        })
+        if (d.points && d.points.length / 2 > SPLAT_MIN) {
+          const im = ctx.createImageData(c.width, c.height)
+          const all = d.points
+          if (all.length / 2 > SLICED_MIN) {
+            void (async () => {
+              const px = await toPixelsSliced(all)
+              if (
+                !px ||
+                !(await splatDensityPointsSliced(
+                  ctl,
+                  im,
+                  px,
+                  dpr,
+                  box.w,
+                  box.h,
+                  img,
+                  h.nx,
+                  h.ny,
+                  shape,
+                  p.dotSize ?? DOT_SIZE_DEFAULT,
+                ))
+              )
+                return
+              ctx.putImageData(im, 0, 0)
+            })()
+            return
+          }
+          splatDensityPoints(
+            im,
+            toPixels(d.points),
+            dpr,
+            box.w,
+            box.h,
+            img,
+            h.nx,
+            h.ny,
+            shape,
+            p.dotSize ?? DOT_SIZE_DEFAULT,
+          )
+          ctx.putImageData(im, 0, 0)
+          return
+        }
+        if (d.points) {
+          // Pseudocolour: every drawn event takes the colour of its bin, in the chosen shape and size.
+          drawDensityPoints(
+            ctx,
+            toPixels(d.points),
+            box.w,
+            box.h,
+            img,
+            h.nx,
+            h.ny,
+            shape,
+            p.dotSize ?? DOT_SIZE_DEFAULT,
+          )
+          return
+        }
+        drawDensityMarkers(
+          ctx,
+          img,
+          h.nx,
+          h.ny,
+          box.w,
+          box.h,
+          shape,
+          (p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT,
+        )
+        return
+      }
+      if (d.hist2d && p.kind === 'contour') {
+        const h = d.hist2d
+        const f = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 2)
+        const max = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 2)
+        const levels = contourLevels(max, 9)
+        ctx.lineWidth = 1
+        levels.forEach((lv, i) => {
+          const segs = contourSegments(f, h.nx, h.ny, lv)
+          ctx.beginPath()
+          for (let k = 0; k < segs.length; k += 4) {
+            ctx.moveTo(
+              (((segs[k] as number) + 0.5) / h.nx) * box.w,
+              box.h - (((segs[k + 1] as number) + 0.5) / h.ny) * box.h,
+            )
+            ctx.lineTo(
+              (((segs[k + 2] as number) + 0.5) / h.nx) * box.w,
+              box.h - (((segs[k + 3] as number) + 0.5) / h.ny) * box.h,
+            )
+          }
+          ctx.globalAlpha = 0.35 + 0.65 * (i / Math.max(1, levels.length - 1))
+          ctx.strokeStyle = ink
+          ctx.stroke()
+        })
+        ctx.globalAlpha = 1
+        return
+      }
+      // Quick tier / dot plots: event subsample.
+      if (d.points) {
+        dots(
+          d.points,
+          p.kind === 'dot' ? cssVar(w, '--fs-plot-dot', ink) : cssVar(w, '--fs-fg-faint', '#999'),
+          p.kind === 'dot'
+            ? (p.dotSize ?? DOT_SIZE_DEFAULT)
+            : 1.4 * ((p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT),
+          p.kind === 'dot' ? 0.55 : 0.5,
+        )
+      }
     }
-    // Quick tier / dot plots: event subsample.
-    if (d.points) {
-      dots(
-        d.points,
-        p.kind === 'dot' ? cssVar(w, '--fs-plot-dot', ink) : cssVar(w, '--fs-fg-faint', '#999'),
-        p.kind === 'dot'
-          ? (p.dotSize ?? DOT_SIZE_DEFAULT)
-          : 1.4 * ((p.dotSize ?? DOT_SIZE_DEFAULT) / DOT_SIZE_DEFAULT),
-        p.kind === 'dot' ? 0.55 : 0.5,
-      )
+    draw()
+    return () => {
+      ctl.cancelled = true
     }
   }, [p.data, p.kind, p.dotSize, shape, cmap, mapper, box, axesKey, theme, edges])
 
@@ -603,7 +673,11 @@ export function PlotSurface(p: PlotSurfaceProps) {
         {p.yControl}
       </div>
       {!ready && !p.error && <div className="fs-g-overlay-msg">Preparing axes…</div>}
-      {p.error && <div className="fs-g-overlay-msg fs-g-error">{p.error}</div>}
+      {p.error && (
+        <div className="fs-g-overlay-msg fs-g-error">
+          {p.error.replace(/unknown parameter "(.+?)"/, 'This sample has no $1 channel')}
+        </div>
+      )}
       {noneNames.length > 0 && (
         <div className="fs-g-overlay-msg" data-testid="no-finite" role="status">
           No finite values in {noneNames.join(' or ')}: every event is NaN or infinite.

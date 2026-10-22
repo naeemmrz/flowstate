@@ -19,7 +19,7 @@ Gate  = {id:string, name:string, parent:string|null, dims:Dim[], shape:Shape}
 Shape =
   {kind:"rect",    x:[number|null,number|null], y:[number|null,number|null]}   null = open end; y absent/ignored for 1-D
 | {kind:"range",   x:[number|null,number|null]}                                 1-D (dims.length==1)
-| {kind:"polygon", points:[[x,y],...]}                                          >=3 vertices, boundary counts as inside
+| {kind:"polygon", points:[[x,y],...]}                                          >=3 vertices, boundary counts as inside (rect/range/quadrant are min-inclusive, max-exclusive; ellipse includes its outline)
 | {kind:"ellipse", cx,cy,a,b:number, angle:number}                              a,b semi-axes (scale space), angle radians CCW
 | {kind:"boolean", op:"and"|"or"|"not", operands:string[]}                      operands are gate ids (any gate), dims ignored
 Quadrant gates are four `rect` gates with open ends. Membership of gate g = membership(parent) AND own test (boolean: parent AND expr).
@@ -43,10 +43,10 @@ CompSpec = {detectors:string[], values:number[]}   n*n row-major spillover; row 
 | `axis_ticks` | `{transform, range:[lo,hi]}` | `{ticks:[...]}` |
 | `convert` | `{transform, values:number[], inverse:boolean}` | `{values:number[]}` raw->scale (or inverse) |
 | `auto_comp` | `{controls:[{sample, detector:string}], unstained:string\|null}` | `CompSpec` (single-stain median/robust-slope method; later) |
-| `export_events` | `{sample, gates, population:string\|null, format:"fcs"\|"csv", compensated:boolean}` | `{}` + bin = file bytes |
+| `export_events` | `{sample, gates, population:string\|null, format:"fcs"\|"csv", compensated:boolean, file_name?, time_as_ticks?:boolean}` | `{}` + bin = file bytes. CSV values are written `%.9g` (lossless for f32); the Time column is in seconds (`$TIMESTEP`, default 0.01) under the header `Time (s)` unless `time_as_ticks` |
 | `parse_wsp` | bin = wsp xml | `WspImport` (later milestone) |
 
-StatName = `count|mean|median|geomean|sd|cv|rcv|min|max|mode|p5|p10|p25|p75|p90|p95|p99`.  `__all__` = all events. `percent` stats are derived in TS from counts.
+StatName = `count|mean|median|geomean|sd|cv|rcv|min|max|mode|p5|p10|p25|p75|p90|p95|p99`.  `__all__` = all events. `percent` stats are derived in TS from counts. Extra names: `geomean_n` = events > 0 (what `geomean` is taken over), `n_finite` = finite events. `cv` = 100 x sample SD / |mean|; `rcv` = 100 x 0.5 x (P84 - P16) / |median|. `space:"scale"` computes on the transformed values of each Dim.
 
 SampleInfo = `{id:string, name:string, n_events:number, params:ParamInfo[], keywords:{[k]:string}, spillover:CompSpec|null, version:string}`
 ParamInfo = `{index:number, name:string, stain:string|null, range:number, kind:"scatter"|"fluor"|"time"|"mass"|"other", min:number, max:number, p01:number, p99:number, log_decoded:boolean}`

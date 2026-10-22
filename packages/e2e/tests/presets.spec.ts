@@ -186,8 +186,9 @@ test('apply dialog: last used preset, root parent, samples lacking channels, ren
   await apply.getByTestId('preset-pick-First').check()
   const lacking = apply.getByTestId('preset-lacking')
   await expect(lacking).toContainText('demo_pbmc_panel2: missing')
-  await apply.getByTestId('preset-apply-confirm').click()
-  await expect(apply.getByRole('alert').last()).toContainText('choose what to do')
+  // "Apply anyway" is the default; moving the lacking samples is an explicit choice.
+  await expect(apply.getByTestId('preset-lack-anyway')).toBeChecked()
+  await expect(apply.getByTestId('preset-lacking')).toContainText('(not gated)')
   await apply.getByTestId('preset-lack-leave').check()
   // Everything stays in view at 1280×720, buttons included.
   const btn = await apply.getByTestId('preset-apply-confirm').boundingBox()
@@ -219,5 +220,47 @@ test('apply dialog: last used preset, root parent, samples lacking channels, ren
   await expect(row.getByRole('button', { name: 'Export' })).toBeInViewport()
   const foot = await apply.getByTestId('preset-apply-confirm').boundingBox()
   expect(foot && foot.y + foot.height).toBeLessThanOrEqual(720)
+  expect(errors).toEqual([])
+})
+
+test('apply anyway (default): samples lacking a channel get 0 events and a warning badge', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.locator('input[type=file]').first().setInputFiles([DEMO, PANEL2])
+  await expect(page.getByText('demo_pbmc_panel2').first()).toBeVisible({ timeout: 30_000 })
+  await page.getByText('demo_pbmc', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  await expect(page.getByTestId('gate-hitarea').first()).toBeVisible({ timeout: 30_000 })
+  await buildTree(page)
+  await page.getByTestId('preset-save-open').click()
+  await page.getByTestId('preset-name').fill('Anyway')
+  await page.getByTestId('preset-save-confirm').click()
+  await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy')
+  await page.getByTestId('preset-apply-open').click()
+  const apply = page.getByTestId('preset-apply')
+  const lacking = apply.getByTestId('preset-lacking')
+  await expect(lacking).toContainText('Apply anyway')
+  await expect(lacking).toContainText('(not gated)')
+  await expect(lacking).toContainText('new one-sample group')
+  await expect(apply.getByTestId('preset-lack-anyway')).toBeChecked()
+  await page.screenshot({ path: '../../demo/out/shots/q5/apply-lacking.png' })
+  await apply.getByTestId('preset-apply-confirm').click()
+  const report = page.getByTestId('preset-report')
+  await expect(report.getByTestId('preset-report-summary')).toContainText('Added 2 gates', {
+    timeout: 30_000,
+  })
+  await expect(report.getByTestId('preset-report-samples')).toContainText('lacks')
+  await report.getByRole('button', { name: 'Done' }).click()
+  // The sample with the other panel keeps its group, and its tree shows the gates marked ⚠ with 0 events.
+  await page.getByText('demo_pbmc_panel2').first().click()
+  await expect(page.getByTestId('missing-badge').first()).toBeVisible({ timeout: 30_000 })
+  await page.screenshot({ path: '../../demo/out/shots/q5/missing-badge.png' })
   expect(errors).toEqual([])
 })

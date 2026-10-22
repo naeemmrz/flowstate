@@ -8,9 +8,12 @@ import {
   columnLabel,
   columnPath,
   columnTitle,
+  combinationColumns,
   fileNumber,
   formatCell,
   formatStat,
+  geomeanBasis,
+  geomeanCellNote,
   isMetaColumn,
   isMissingColumn,
   metaColumn,
@@ -19,6 +22,7 @@ import {
   plainFileName,
   rankKeywords,
   type SampleStats,
+  SCALE_SUFFIX,
   serializeLong,
   serializePrism,
   serializeTable,
@@ -345,5 +349,80 @@ describe('subsampled samples', () => {
     ])
     expect(subsampleNotes([row('B', 2)], { ascii: true })[0]?.startsWith('# Subsample')).toBe(true)
     expect(subsampleNotes([row('A')])).toEqual([])
+  })
+})
+
+describe('statistics space and geometric mean', () => {
+  const gm = col({ population: 'a', stat: 'geomean', param: 'CD3' })
+  const r = (n: number, total = 800): SampleStats => ({
+    results: {
+      __all__: { count: 1000, params: {} },
+      a: {
+        count: total,
+        params: { CD3: { geomean: 10, geomean_n: n }, [`CD3${SCALE_SUFFIX}`]: { median: 0.5 } },
+      },
+    },
+  })
+  it('asks for data and scale values separately, and for the geomean basis', () => {
+    const n = neededStats(
+      [
+        gm,
+        col({ id: 'd', population: 'a', stat: 'median', param: 'CD3', space: 'scale' }),
+        col({ id: 'e', population: 'a', stat: 'mean', param: 'CD4' }),
+      ],
+      gates,
+    )
+    expect(n.params).toEqual(['CD3', 'CD4'])
+    expect(n.stats).toEqual(['count', 'geomean', 'geomean_n', 'mean'])
+    expect(n.scaleParams).toEqual(['CD3'])
+    expect(n.scaleStats).toEqual(['count', 'median'])
+    expect(neededStats([gm], gates).scaleStats).toEqual([])
+  })
+  it('reads scale columns from their own results', () => {
+    const c = col({ population: 'a', stat: 'median', param: 'CD3', space: 'scale' })
+    expect(cellValue(c, r(700), gates)).toBe(0.5)
+    expect(
+      cellValue(col({ population: 'a', stat: 'median', param: 'CD3' }), r(700), gates),
+    ).toBeNull()
+  })
+  it('names the space in headers and exports', () => {
+    const c = col({ population: 'a', stat: 'median', param: 'CD3', space: 'scale' })
+    expect(columnIdentity(c, gates, { CD3: 'CD3' })).toBe('Cells · Median (CD3) (scale)')
+    expect(columnIdentity(col({ population: 'a', stat: 'median', param: 'CD3' }), gates)).toBe(
+      'Cells · Median (CD3)',
+    )
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [c] } as unknown as TableDoc
+    const row = { sample: { name: 'S' }, cells: [0.5] } as unknown as TableRow
+    expect(serializeTable(t, [row], gates).split('\r\n')[0]).toContain('(scale)')
+    expect(serializeLong(t, [row], gates).split('\r\n')[0]).toContain(',space')
+    expect(serializePrism(t, [row], gates)[0]?.statistic).toContain('(scale)')
+  })
+  it('states what the geometric mean is taken over, and flags exclusions above 1 %', () => {
+    // 700 of 800 events are > 0: 12.5 % excluded
+    expect(geomeanCellNote(gm, r(700))).toMatch(/12\.5 % of the events \(100 of 800\)/)
+    expect(geomeanCellNote(gm, r(795))).toBeNull() // 0.6 % excluded
+    expect(geomeanCellNote(col({ stat: 'median', param: 'CD3' }), r(700))).toBeNull()
+    expect(geomeanBasis([[gm, r(759)]])).toBe('of events > 0 (n = 759, 94.9 %)')
+    expect(
+      geomeanBasis([
+        [gm, r(700)],
+        [gm, r(800)],
+      ]),
+    ).toBe('of events > 0 (n = 1,500, 93.8 %)')
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [gm] } as unknown as TableDoc
+    const row = { sample: { name: 'S' }, cells: [10] } as unknown as TableRow
+    expect(serializeTable(t, [row], gates)).toContain('events > 0 only')
+  })
+  it('keeps data and scale columns of the same combination apart', () => {
+    let i = 0
+    const cols = combinationColumns([], ['a'], ['median'], ['CD3'], () => `n${i++}`, 'scale')
+    expect(cols[0]?.space).toBe('scale')
+    expect(combinationColumns(cols, ['a'], ['median'], ['CD3'], () => `m${i++}`, 'scale')).toEqual(
+      [],
+    )
+    expect(combinationColumns(cols, ['a'], ['median'], ['CD3'], () => `m${i++}`)).toHaveLength(1)
+    expect(
+      combinationColumns([], ['a'], ['count'], [], () => 'x', 'scale')[0]?.space,
+    ).toBeUndefined()
   })
 })

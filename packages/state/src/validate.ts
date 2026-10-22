@@ -518,6 +518,8 @@ export function checkDoc(raw: unknown): CheckedDoc {
     stepOrder: order(raw.stepOrder, Object.keys(steps)),
   }
   if ('pdfAuthor' in doc && !isStr(doc.pdfAuthor)) delete doc.pdfAuthor
+  if ('presetIds' in doc)
+    doc.presetIds = Array.isArray(doc.presetIds) ? doc.presetIds.filter(isStr) : []
   if ('tableTemplates' in doc)
     doc.tableTemplates = Object.fromEntries(
       Object.entries(isObj(raw.tableTemplates) ? raw.tableTemplates : {}).filter(

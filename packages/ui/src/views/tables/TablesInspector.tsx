@@ -1,3 +1,4 @@
+import type { StatName } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
   newId,
@@ -19,8 +20,10 @@ import {
   isMissingColumn,
   paramLabelsOf,
   rankKeywords,
+  STAT_HELP,
   templateColumns,
   uniqueTableName,
+  VALUE_STATS,
 } from './compute'
 import { selectedTableAtom, templateModeAtom } from './state'
 import './tables.css'
@@ -283,6 +286,27 @@ export function TablesInspector() {
           </li>
         ))}
       </ul>
+      <details className="fsx-stathelp" data-testid="stats-help">
+        <summary>About the statistics</summary>
+        <dl>
+          {(['mean', 'median', 'geomean', 'sd', 'cv', 'rcv', 'mode'] as const).map((s) => (
+            <div key={s}>
+              <dt>
+                {s === 'rcv' ? 'Robust CV' : s === 'geomean' ? 'Geometric mean' : s.toUpperCase()}
+              </dt>
+              <dd>{STAT_HELP[s]}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>Space</dt>
+            <dd>
+              Data: values in the parameter's own units (compensated). Scale: the values as
+              displayed on its axis (log, logicle, biexponential, arcsinh); the column header then
+              says (scale).
+            </dd>
+          </div>
+        </dl>
+      </details>
       <h3 className="fsx-h">Columns</h3>
       {table.columns.length === 0 && <p className="fsx-faint">No columns yet.</p>}
       <ol className="fsx-tcols" aria-label="Table columns">
@@ -338,6 +362,27 @@ export function TablesInspector() {
                   <Trash2 size={12} />
                 </button>
               </div>
+              {VALUE_STATS.includes(c.stat as StatName) && c.param && (
+                <select
+                  className="fsx-select"
+                  aria-label={`Space of column ${i + 1}`}
+                  title="Data: the parameter's own units. Scale: the values as displayed (transformed)."
+                  value={c.space ?? 'data'}
+                  onChange={(e) =>
+                    update({
+                      ...table,
+                      columns: table.columns.map((x) => {
+                        if (x.id !== c.id) return x
+                        const { space: _, ...rest } = x
+                        return e.target.value === 'scale' ? { ...rest, space: 'scale' } : rest
+                      }),
+                    })
+                  }
+                >
+                  <option value="data">Space: data</option>
+                  <option value="scale">Space: scale (as displayed)</option>
+                </select>
+              )}
               <div className="fsx-tcol-sub" data-testid="table-column-identity">
                 {missing ? `Missing population (${c.missing ?? 'deleted'})` : identity}
               </div>

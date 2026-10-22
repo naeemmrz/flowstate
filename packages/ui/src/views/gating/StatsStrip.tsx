@@ -1,6 +1,8 @@
 import type { Engine } from '@flowstate/engine'
 import type { Dim, Gate } from '@flowstate/schemas'
+import { useAtom } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
+import { stripScaleAtom } from './atoms'
 import { fmtCount, fmtNum, fmtPct } from './lib'
 
 interface Props {
@@ -23,8 +25,9 @@ type Row = { param: string; median: number | null; mean: number | null }
 export function StatsStrip(p: Props) {
   // Stats are kept with the population + axes they were computed for: never shown for another.
   const [got, setGot] = useState<{ key: string; rows: Row[] }>({ key: '', rows: [] })
+  const [scaled, setScaled] = useAtom(stripScaleAtom)
   const seq = useRef(0)
-  const key = JSON.stringify([p.engineId, p.compVersion, p.chain, p.pop, p.dims])
+  const key = JSON.stringify([p.engineId, p.compVersion, p.chain, p.pop, p.dims, scaled])
   const setRows = (rows: Row[]) => setGot({ key, rows })
   // biome-ignore lint/correctness/useExhaustiveDependencies: key encodes the inputs
   useEffect(() => {
@@ -32,23 +35,37 @@ export function StatsStrip(p: Props) {
     const mine = ++seq.current
     const engine = p.engine
     const t = setTimeout(() => {
-      engine
-        .stats({
-          sample: p.engineId as string,
-          gates: p.chain,
-          populations: [p.pop],
-          params: p.dims,
-          stats: ['median', 'mean'],
-          space: 'raw',
-        })
-        .then((r) => {
+      // Data values and (for the entries switched to it) the displayed scale: one request each.
+      const ask = (space: 'raw' | 'scale') => {
+        const want = p.dims.filter((d) =>
+          (['median', 'mean'] as const).some(
+            (s) => !!scaled[`${s}|${d.param}`] === (space === 'scale'),
+          ),
+        )
+        return want.length === 0
+          ? Promise.resolve(null)
+          : engine.stats({
+              sample: p.engineId as string,
+              gates: p.chain,
+              populations: [p.pop],
+              params: want,
+              stats: ['median', 'mean'],
+              space,
+            })
+      }
+      Promise.all([ask('raw'), ask('scale')])
+        .then(([raw, scale]) => {
           if (mine !== seq.current) return
-          const res = r.results[p.pop ?? '__all__']
+          const k = p.pop ?? '__all__'
+          const pick = (s: 'median' | 'mean', param: string) =>
+            ((scaled[`${s}|${param}`] ? scale : raw)?.results[k]?.params[param]?.[s] ?? null) as
+              | number
+              | null
           setRows(
             p.dims.map((d) => ({
               param: d.param,
-              median: res?.params[d.param]?.median ?? null,
-              mean: res?.params[d.param]?.mean ?? null,
+              median: pick('median', d.param),
+              mean: pick('mean', d.param),
             })),
           )
         })
@@ -65,6 +82,28 @@ export function StatsStrip(p: Props) {
       ? p.dims.map((d) => ({ param: d.param, median: null, mean: null }))
       : []
   const num = (v: number | null) => (fresh ? fmtNum(v) : '…')
+  const tag = (s: string, param: string) => (scaled[`${s}|${param}`] ? ' (scale)' : '')
+  /** Switch one entry between data values and the displayed scale. */
+  const spaceBtn = (s: 'median' | 'mean', param: string) => {
+    const on = !!scaled[`${s}|${param}`]
+    return (
+      <button
+        type="button"
+        className="fs-g-spacebtn"
+        data-testid={`stat-space-${s}`}
+        aria-label={`${param} ${s}: ${on ? 'scale (as displayed)' : 'data'}; click to use ${on ? 'data' : 'scale'}`}
+        title={`Space: ${on ? 'scale (as displayed)' : 'data'}. Click for ${on ? 'data values' : 'the displayed (transformed) scale'}.`}
+        onClick={() =>
+          setScaled((o) => {
+            const { [`${s}|${param}`]: was, ...rest } = o
+            return was ? rest : { ...rest, [`${s}|${param}`]: true }
+          })
+        }
+      >
+        {on ? 'scale' : 'data'}
+      </button>
+    )
+  }
   const events = p.count === 1 ? 'event' : 'events'
   const path = p.path.replace(/^\//, '')
   const parts = [
@@ -72,7 +111,10 @@ export function StatsStrip(p: Props) {
     `${fmtCount(p.count)} ${events}`,
     `${fmtPct(p.count, p.parentCount)} of parent`,
     `${fmtPct(p.count, p.total)} of total`,
-    ...rows.map((r) => `${r.param}: median ${num(r.median)} · mean ${num(r.mean)}`),
+    ...rows.map(
+      (r) =>
+        `${r.param}: median ${num(r.median)}${tag('median', r.param)} · mean ${num(r.mean)}${tag('mean', r.param)}`,
+    ),
   ]
   // One line, by priority: the name (cut last), count, % of parent, the medians, % of total, then
   // the means. Whole items that do not fit drop out (the strip wraps into a hidden second line);
@@ -101,7 +143,7 @@ export function StatsStrip(p: Props) {
           data-testid="stat-param"
           aria-busy={!fresh}
         >
-          {r.param}: median <b className="fs-num">{num(r.median)}</b>
+          {r.param}: median <b className="fs-num">{num(r.median)}</b> {spaceBtn('median', r.param)}
         </span>
       ))}
       <span className="fs-g-stat">
@@ -114,7 +156,7 @@ export function StatsStrip(p: Props) {
           data-testid="stat-mean"
           aria-busy={!fresh}
         >
-          {r.param}: mean <b className="fs-num">{num(r.mean)}</b>
+          {r.param}: mean <b className="fs-num">{num(r.mean)}</b> {spaceBtn('mean', r.param)}
         </span>
       ))}
     </div>

@@ -33,6 +33,8 @@ import {
   compileFormula,
   DECIMALS,
   formatCell,
+  geomeanBasis,
+  geomeanCellNote,
   groupViews,
   isMetaColumn,
   isMissingColumn,
@@ -43,6 +45,8 @@ import {
   plainFileName,
   prismGroupKey,
   rankKeywords,
+  type SampleStats,
+  STAT_HELP,
   serializeLong,
   serializePrism,
   serializeTable,
@@ -136,6 +140,17 @@ export function TablesView() {
     [table, samples, stats.data, gates, group?.tailored, sort, views],
   )
   const [picking, setPicking] = useState(false)
+  /** Geometric-mean basis ("of events > 0 (n = …, 94.9 %)") over the samples, per column and overall. */
+  const gmean = useMemo(() => {
+    const cellsOf = (i: number) =>
+      samples.flatMap((s): [TableColumn, SampleStats | undefined][] => {
+        const c = views?.[s.groupId]?.columns[i] ?? table?.columns[i]
+        return c?.stat === 'geomean' ? [[c, stats.data[s.id]]] : []
+      })
+    const per = (table?.columns ?? []).map((_, i) => geomeanBasis(cellsOf(i)))
+    const all = geomeanBasis((table?.columns ?? []).flatMap((_, i) => cellsOf(i)))
+    return { per, all }
+  }, [table, samples, views, stats.data])
 
   const wsGroup = useAtomValue(selectedGroupAtom)
   const wsSample = useAtomValue(selectedSampleAtom)
@@ -531,7 +546,18 @@ export function TablesView() {
                             title={
                               missing
                                 ? `Missing population: ${c.missing ?? 'its gate'} was deleted`
-                                : columnPath(c, gates, pl)
+                                : [
+                                    columnPath(c, gates, pl),
+                                    c.stat !== 'count' ? STAT_HELP[c.stat] : undefined,
+                                    c.stat === 'geomean' && gmean.per[i]
+                                      ? `Geometric mean ${gmean.per[i]}`
+                                      : undefined,
+                                    c.space === 'scale'
+                                      ? 'Computed on the displayed (transformed) scale'
+                                      : undefined,
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n')
                             }
                             onClick={() =>
                               setSort((s) => ({
@@ -589,16 +615,23 @@ export function TablesView() {
                           if (isMissingColumn(c, gates) && !r.group)
                             return <td key={c.id} data-missing aria-label="missing population" />
                           const mine = r.tailored?.[i] ?? []
+                          const cc = views?.[r.sample.groupId]?.columns[i] ?? c
+                          const gnote = geomeanCellNote(cc, stats.data[r.sample.id])
+                          const tip = [
+                            mine.length > 0
+                              ? `Gate tailored for this sample: ${mine.join(', ')}`
+                              : undefined,
+                            gnote ?? undefined,
+                          ]
+                            .filter(Boolean)
+                            .join('\n')
                           return (
                             <td
                               key={c.id}
                               data-meta={isMetaColumn(c)}
                               data-tailored={mine.length > 0 || undefined}
-                              title={
-                                mine.length > 0
-                                  ? `Gate tailored for this sample: ${mine.join(', ')}`
-                                  : undefined
-                              }
+                              data-geomean-excluded={gnote ? true : undefined}
+                              title={tip || undefined}
                             >
                               {isMetaColumn(c)
                                 ? String(v ?? '')
@@ -615,6 +648,11 @@ export function TablesView() {
                     ))}
                   </tbody>
                 </table>
+              )}
+              {gmean.all && (
+                <p className="fsx-tbl-foot fsx-faint" data-testid="table-footnote">
+                  Geometric mean {gmean.all}; events at or below 0 are left out.
+                </p>
               )}
             </section>
           </>
@@ -641,6 +679,7 @@ function AddColumnBar(props: {
   const [stat, setStat] = useState<TableColumn['stat']>('count')
   const [param, setParam] = useState<string>(props.paramNames[0] ?? '')
   const [ancestor, setAncestor] = useState<string>('')
+  const [space, setSpace] = useState<'data' | 'scale'>('data')
   const [formula, setFormula] = useState('A/B')
   const [refs, setRefs] = useState<string[]>([])
   const needsParam = COLUMN_STATS.find((s) => s.id === stat)?.needsParam ?? false
@@ -728,6 +767,18 @@ function AddColumnBar(props: {
           ))}
         </select>
       )}
+      {needsParam && (
+        <select
+          className="fsx-select"
+          aria-label="Space"
+          title="Data: the values in the parameter's own units (compensated). Scale: the values as displayed (log, logicle, biexponential, arcsinh)."
+          value={space}
+          onChange={(e) => setSpace(e.target.value as 'data' | 'scale')}
+        >
+          <option value="data">Space: data</option>
+          <option value="scale">Space: scale (as displayed)</option>
+        </select>
+      )}
       {isFormula && (
         <>
           <input
@@ -801,6 +852,7 @@ function AddColumnBar(props: {
             stat,
             param: needsParam ? param : null,
             label: '',
+            ...(needsParam && space === 'scale' ? { space: 'scale' as const } : {}),
             ...(stat === 'percent_ancestor' ? { ancestor: ancestor || null } : {}),
           })
         }}

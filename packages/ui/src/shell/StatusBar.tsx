@@ -7,6 +7,7 @@ import { projectName, useDirty, useProjectFile } from '../project/fileState'
 import { cancelImport, useRuntime } from '../runtime'
 import { lastAutosaveAtom } from './atoms'
 import { useEngine } from './EngineProvider'
+import { APP_VERSION } from './version'
 
 /** "Autosaved just now / 12 s ago / 3 min ago". */
 export function autosaveText(at: number, now: number): string {
@@ -121,7 +122,8 @@ export function StatusBar() {
             </>
           ) : version ? (
             <>
-              <span className="fs-dot fs-dot-ok" /> {engine.kind} engine v{version}
+              <span className="fs-dot fs-dot-ok" /> {engine.kind} engine v
+              {APP_VERSION === 'dev' ? version : APP_VERSION}
             </>
           ) : (
             <>

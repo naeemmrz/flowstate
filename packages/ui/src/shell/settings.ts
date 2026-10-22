@@ -6,6 +6,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { formatShortcut } from '../commands/registry'
 import { askConfirm } from '../design-system/confirm'
 import { colorMapLut } from '../export/colormaps'
+import { defaultSpecFor } from '../views/compensation/transforms'
 
 export type UiDensity = 'compact' | 'default' | 'comfortable'
 export type FluorTransform = 'logicle' | 'biex' | 'asinh' | 'log'
@@ -112,7 +113,7 @@ function preferred(p: ParamInfo): TransformSpec | null {
     case 'logicle':
       return null
     case 'biex':
-      return { type: 'biex', max_range: range, positive: 4.5, negative: 0, width: -10 }
+      return defaultSpecFor('biex', range)
     case 'asinh':
       return { type: 'asinh', cofactor: 150 }
     case 'log':

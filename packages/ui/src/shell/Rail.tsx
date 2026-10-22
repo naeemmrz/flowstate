@@ -30,7 +30,7 @@ const items: {
   {
     view: 'compensation',
     label: 'Compensation & transforms',
-    short: 'Compensation',
+    short: 'Compensate',
     key: '3',
     Icon: Sigma,
   },

@@ -754,11 +754,40 @@ fieldset.fs-g-swatches {
 .fs-g-danger {
   color: var(--fs-danger);
 }
-.fs-g-vert {
+.fs-g-vertgrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 6px;
+  align-items: center;
   margin: 4px 0;
+}
+.fs-g-vert {
+  display: contents;
+}
+.fs-g-vhead {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
+.fs-g-vidx {
+  color: var(--fs-fg-faint);
+  font-size: 11px;
+  text-align: right;
+}
+.fs-g-field.fs-g-cell {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.fs-g-cell input {
+  width: 100%;
+  text-align: right;
+}
+.fs-g-fieldnote {
+  grid-column: 1 / -1;
+  color: var(--fs-fg-muted);
+  font-size: 11.5px;
 }
 .fs-panel-subheader {
   color: var(--fs-fg-muted);
@@ -1019,6 +1048,12 @@ fieldset.fs-g-swatches {
   font-weight: 700;
   line-height: 1;
 }
+.fs-g-warnbadge {
+  flex: none;
+  color: var(--fs-warning);
+  font-size: 12px;
+  line-height: 1;
+}
 .fs-g-row[data-drop] {
   outline: 2px dashed var(--fs-accent);
   outline-offset: -2px;
@@ -1255,6 +1290,15 @@ fieldset.fs-g-swatches {
   display: grid;
   gap: 4px;
 }
+.fs-preset-warn label {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.fs-preset-warn label input {
+  flex: none;
+  margin-top: 2px;
+}
 .fs-preset-warn p,
 .fs-preset-warn ul {
   margin: 0;
@@ -1482,4 +1526,18 @@ fieldset.fs-g-swatches {
   paint-order: stroke;
   stroke: var(--fs-plot-bg, #fff);
   stroke-width: 3px;
+}
+.fs-g-spacebtn {
+  padding: 0 4px;
+  border: 1px solid var(--fs-border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fs-fg-faint);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.fs-g-spacebtn:hover {
+  color: var(--fs-fg);
 }

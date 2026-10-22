@@ -23,15 +23,18 @@ import {
   ellipseCrossesAxis,
   extendPolygon,
   FAR,
+  firstPasted,
   fitToSpread,
   fittedRange,
   fmtNum,
   fmtPct,
+  gatesMissingParams,
   gatesOnPlot,
   gridPops,
   intoViewOffset,
   mergeSpreads,
   nextGateName,
+  numberChanges,
   numberProblem,
   openAtEdges,
   opensAt,
@@ -687,5 +690,46 @@ describe('quadNames', () => {
       'CD4− CD8−',
     ])
     expect(quadNames('FITC-A', 'PE-A', true)[0]).toBe('Q1: FITC− PE+')
+  })
+})
+
+describe('gatesMissingParams', () => {
+  it('flags gates on a missing parameter and the gates below them', () => {
+    const dim = (param: string) => ({ param, transform: { type: 'linear' as const } })
+    const g = (id: string, parent: string | null, param: string): GateDoc =>
+      ({
+        id,
+        name: id,
+        parent,
+        dims: [dim(param)],
+        shape: { kind: 'range', x: [0, 1] },
+      }) as unknown as GateDoc
+    const sample = { params: [{ name: 'A' }] } as unknown as SampleDoc
+    const m = gatesMissingParams([g('a', null, 'A'), g('b', 'a', 'B'), g('c', 'b', 'A')], sample)
+    expect(m.has('a')).toBe(false)
+    expect(m.get('b')).toEqual(['B'])
+    expect(m.get('c')).toEqual(['B'])
+  })
+})
+
+describe('number field commit rules', () => {
+  it('commits what equals the 4-digit display but not the stored value', () => {
+    // stored 78643.18, shown "78640": retyping 78640 must snap the bound
+    expect(numberChanges(true, 78640, 78643.18279569893)).toBe(true)
+    expect(numberChanges(true, 78643.18279569893, 78643.18279569893)).toBe(false)
+    expect(numberChanges(false, 78640, 78643.18)).toBe(false)
+    expect(numberChanges(true, null, null)).toBe(false)
+    expect(numberChanges(true, null, 5)).toBe(true)
+    expect(numberChanges(true, 5, undefined)).toBe(true)
+  })
+  it('takes the first cell of a pasted spreadsheet row or column', () => {
+    expect(firstPasted('1\t2')).toEqual({ text: '1', multi: true })
+    expect(firstPasted('12\n13\n')).toEqual({ text: '12', multi: true })
+    expect(firstPasted('1\r\n2')).toEqual({ text: '1', multi: true })
+    expect(firstPasted('12,500')).toEqual({ text: '12,500', multi: false })
+  })
+  it('keeps the clear errors for decimal commas', () => {
+    expect(parseNumber('1,5', ',', '.')).toBeNaN()
+    expect(parseNumber('1.234,5', ',', '.')).toBeNaN()
   })
 })

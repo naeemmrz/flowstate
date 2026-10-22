@@ -173,6 +173,88 @@ fn quadrants_on_lattice_edges_partition_exactly() {
     assert_eq!(m["b"].count(), 4 * 11 + 1); // plus the y-NaN event at x = 3
 }
 
+/// Tester grid (integer lattice 0..=10 twice, plus 9 off-lattice events = 251): pins the boundary rule.
+/// Rect, range and quadrants are min-inclusive / max-exclusive (Gating-ML 2.0); polygon and ellipse include their outline.
+#[test]
+fn boundary_rule_pinned_on_integer_grid() {
+    let mut x = Vec::new();
+    let mut y = Vec::new();
+    let ext: [[f32; 2]; 9] = [
+        [-3.0, -4.0],
+        [-5.0, 0.0],
+        [0.0, -5.0],
+        [3.0, -4.0],
+        [-3.0, 4.0],
+        [5.5, 5.5],
+        [2.5, 2.5],
+        [7.5, 2.5],
+        [5.0, 5.000_000_1],
+    ];
+    for _ in 0..2 {
+        for i in 0..11 {
+            for j in 0..11 {
+                x.push(i as f32);
+                y.push(j as f32);
+            }
+        }
+        if x.len() == 121 {
+            for p in ext {
+                x.push(p[0]);
+                y.push(p[1]);
+            }
+        }
+    }
+    assert_eq!(x.len(), 251);
+    let mut s = Src::new(&[("X", x), ("Y", y)]);
+    let poly = gate(
+        "poly",
+        None,
+        &["X", "Y"],
+        Shape::Polygon {
+            points: vec![[5.0, 0.0], [10.0, 5.0], [5.0, 10.0], [0.0, 5.0]],
+        },
+    );
+    let ell = gate(
+        "ell",
+        None,
+        &["X", "Y"],
+        Shape::Ellipse {
+            cx: 5.0,
+            cy: 5.0,
+            a: 5.0,
+            b: 5.0,
+            angle: 0.0,
+        },
+    );
+    let rng = gate(
+        "rng",
+        None,
+        &["X"],
+        Shape::Range {
+            x: [Some(3.0), Some(7.0)],
+        },
+    );
+    let q = |id: &str, x, y| rect(id, None, x, y);
+    let gs = vec![
+        rect("rect", None, [Some(2.0), Some(6.0)], [Some(3.0), Some(7.0)]),
+        rng,
+        poly,
+        ell,
+        q("q1", [None, Some(5.0)], [Some(5.0), None]),
+        q("q2", [Some(5.0), None], [Some(5.0), None]),
+        q("q3", [Some(5.0), None], [None, Some(5.0)]),
+        q("q4", [None, Some(5.0)], [None, Some(5.0)]),
+    ];
+    let m = evaluate(&gs, &mut s).unwrap();
+    let n = |id: &str| m[id].count();
+    assert_eq!(n("rect"), 34);
+    assert_eq!(n("rng"), 91);
+    assert_eq!(n("poly"), 126);
+    assert_eq!(n("ell"), 166);
+    assert_eq!([n("q1"), n("q2"), n("q3"), n("q4")], [60, 74, 61, 56]);
+    assert_eq!(n("q1") + n("q2") + n("q3") + n("q4"), 251);
+}
+
 #[test]
 fn quadrants_partition_non_nan_events() {
     let mut s = grid();

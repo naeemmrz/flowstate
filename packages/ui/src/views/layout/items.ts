@@ -155,7 +155,7 @@ export function tableItemFor(
     x: at.x,
     y: at.y,
     w: 320,
-    h: 24 + 16 * Math.min(8, gates.length + 1),
+    h: 24 + 16 * Math.max(6, Math.min(8, gates.length + 1)),
     sample: null,
     populations: [null, ...gates.slice(0, 8)],
     stats,
@@ -179,6 +179,8 @@ export const labelItemFor = (
   fontSize: 10,
 })
 
+/** Least height of a table added to a full page: a third of the page. */
+export const tableMinHeight = (page: { height: number }) => Math.round(page.height / 3)
 const isTile = (i: LayoutItem) => i.kind === 'plot' || i.kind === 'overlay'
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
@@ -202,7 +204,16 @@ export function tidyItems(
   if (tiles.length === 0) return items
   const others = items.filter((i) => !isTile(i))
   const headers = others.filter((i) => i.y < page.height * 0.25 && !body.includes(i.id))
-  const rest = others.filter((i) => !headers.includes(i))
+  let rest: LayoutItem[] = others.filter((i) => !headers.includes(i))
+  // The lowest table gets at least a third of the page, anchored to the foot (6 rows stay readable).
+  const tables = rest.filter((i) => i.kind === 'table')
+  const anchor = tables.reduce<LayoutItem | null>((m, t) => (!m || t.y > m.y ? t : m), null)
+  const grown = new Map<string, Box>()
+  if (anchor) {
+    const h = Math.min(Math.max(anchor.h, tableMinHeight(page)), page.height - 2 * margin)
+    grown.set(anchor.id, { x: anchor.x, y: page.height - margin - h, w: anchor.w, h })
+    rest = rest.map((i) => (i.id === anchor.id ? ({ ...i, ...grown.get(i.id) } as LayoutItem) : i))
+  }
   const top = Math.max(margin, ...headers.map((i) => i.y + i.h + 12))
   const reserve = rest.length > 0 ? Math.max(...rest.map((i) => i.h)) + 12 : 0
   const area: Box = {
@@ -229,7 +240,7 @@ export function tidyItems(
     placed.push({ ...b, ...at })
   }
   return items.map((i) => {
-    const p = pos[i.id] ?? moved.get(i.id)
+    const p = pos[i.id] ?? moved.get(i.id) ?? grown.get(i.id)
     return p ? ({ ...i, ...p } as LayoutItem) : i
   })
 }

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { EmptyState } from '../../design-system/components'
 import { useRuntime } from '../../runtime'
 import { selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { useClampedShare } from '../gating/clampFraction'
 import { groupLabel } from '../workspace/samples'
 import { parseNumber } from './spillover'
 import {
@@ -93,6 +94,29 @@ function Sparkline({
       aria-label={`${param} histogram`}
       role="img"
     />
+  )
+}
+
+/** "6.0% of events below axis minimum" under a clamping (log) scale: the same share the plot marker shows. */
+function ClampNote({
+  sampleId,
+  param,
+  range,
+  spec,
+}: {
+  sampleId: string
+  param: string
+  range: number
+  spec: TransformSpec
+}) {
+  const eid = useRuntime((s) => s.engineIds[sampleId])
+  const compV = useRuntime((s) => s.compVersion[sampleId] ?? 0)
+  const share = useClampedShare(eid, { name: param, range }, spec, compV)
+  if (!share?.text) return null
+  return (
+    <div className="fsx-clampnote" data-testid={`tf-clamped-${param}`}>
+      {share.text}
+    </div>
   )
 }
 
@@ -390,6 +414,7 @@ export function TransformsPanel() {
                   </td>
                   <td>
                     <Sparkline sampleId={sampleId} param={p.name} range={range} spec={spec} />
+                    <ClampNote sampleId={sampleId} param={p.name} range={range} spec={spec} />
                   </td>
                   <td>
                     {resettable && (

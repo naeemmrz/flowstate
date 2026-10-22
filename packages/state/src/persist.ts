@@ -781,9 +781,29 @@ export function registerBundlePart(p: BundlePart): void {
   bundleParts.set(p.prefix, p)
 }
 
+/**
+ * Something that travels in `project.json` next to the document but is not part of it (gating
+ * presets live in the app's library): `write` gives its value on save (undefined: nothing), `read`
+ * receives it when the project is opened.
+ */
+export interface ProjectExtra {
+  key: string
+  write(doc: WorkspaceDoc): unknown
+  read(value: unknown, doc: WorkspaceDoc): void
+}
+const projectExtras = new Map<string, ProjectExtra>()
+export function registerProjectExtra(e: ProjectExtra): void {
+  projectExtras.set(e.key, e)
+}
+
 /** A bundle is a zip: `project.json` plus every referenced FCS under `fcs/<key>`. */
 export async function exportBundle(doc: WorkspaceDoc, includeFcs = true): Promise<Uint8Array> {
-  const files: Record<string, Uint8Array> = { 'project.json': strToU8(JSON.stringify(doc)) }
+  const body: Record<string, unknown> = { ...doc }
+  for (const e of projectExtras.values()) {
+    const v = e.write(doc)
+    if (v !== undefined) body[e.key] = v
+  }
+  const files: Record<string, Uint8Array> = { 'project.json': strToU8(JSON.stringify(body)) }
   if (includeFcs) {
     for (const s of Object.values(doc.samples)) {
       const bytes = await loadFcs(s.fcsKey)
@@ -802,6 +822,8 @@ export interface Bundle extends CheckedDoc {
   fcs: Record<string, Uint8Array>
   /** Files of registered bundle parts, by full path. */
   extra?: Record<string, Uint8Array>
+  /** Registered `ProjectExtra` values found in project.json, by key (handed over by `storeBundle`). */
+  projectExtras?: Record<string, unknown>
 }
 
 /**
@@ -827,6 +849,14 @@ export function readBundle(bytes: Uint8Array): Bundle {
     throw new ProjectError('This project is damaged: project.json is not valid JSON.', 'damaged')
   }
   const checked = checkDoc(raw)
+  const projectValues: Record<string, unknown> = {}
+  for (const k of projectExtras.keys()) {
+    const d = checked.doc as unknown as Record<string, unknown>
+    if (k in d) {
+      projectValues[k] = d[k]
+      delete d[k]
+    }
+  }
   checked.doc = migratePaths(checked.doc)
   // only the data its samples use
   const keys = new Set(Object.values(checked.doc.samples).map((s) => s.fcsKey))
@@ -836,7 +866,7 @@ export function readBundle(bytes: Uint8Array): Bundle {
     if (path.startsWith('fcs/') && keys.has(path.slice(4))) fcs[path.slice(4)] = data
     else if ([...bundleParts.keys()].some((p) => path.startsWith(p))) extra[path] = data
   }
-  return { ...checked, fcs, extra }
+  return { ...checked, fcs, extra, projectExtras: projectValues }
 }
 
 /** Store a checked bundle's FCS files (then its registered parts). */
@@ -847,6 +877,13 @@ export async function storeBundle(b: Bundle): Promise<void> {
     for (const [path, data] of Object.entries(b.extra ?? {}))
       if (path.startsWith(p.prefix)) mine[path.slice(p.prefix.length)] = data
     if (Object.keys(mine).length) await p.store(mine, b.doc).catch(() => {})
+  }
+  for (const [k, v] of Object.entries(b.projectExtras ?? {})) {
+    try {
+      projectExtras.get(k)?.read(v, b.doc)
+    } catch {
+      // a damaged extra never blocks opening the project
+    }
   }
 }
 

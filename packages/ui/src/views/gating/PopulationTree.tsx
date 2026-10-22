@@ -17,6 +17,8 @@ interface Props {
   counts: Record<string, number> | undefined
   total: number | undefined
   tailored: ReadonlySet<string>
+  /** Gates on a parameter this sample lacks, with the names (they count 0 events here). */
+  missing?: ReadonlyMap<string, string[]>
   /** Gate highlighted in the tree / on the plot. */
   selectedGate: string | null
   /** Population whose events the plot shows (null = all events). */
@@ -329,6 +331,17 @@ export function PopulationTree(p: Props) {
             ) : (
               <span className="fs-g-rowname" data-tip={g.name.length > 24 ? g.name : undefined}>
                 {g.name}
+              </span>
+            )}
+            {p.missing?.has(g.id) && (
+              <span
+                className="fs-g-warnbadge"
+                role="img"
+                data-testid="missing-badge"
+                data-tip={`This sample has no ${p.missing.get(g.id)?.join(', ')}: 0 events in this gate`}
+                aria-label={`needs ${p.missing.get(g.id)?.join(', ')}, which this sample lacks`}
+              >
+                ⚠
               </span>
             )}
             {p.tailored.has(g.id) && (

@@ -43,6 +43,8 @@ export function rectToPolygon(shape: Shape): Shape | null {
 export type Command =
   | { type: 'renameWorkspace'; name: string }
   | { type: 'setPdfAuthor'; author: string }
+  /** Remember gating presets used in this project (they are saved with it). */
+  | { type: 'trackPresets'; ids: string[] }
   | {
       type: 'addSample'
       sample: SampleDoc
@@ -146,6 +148,12 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'setPdfAuthor':
       doc.pdfAuthor = cmd.author
       break
+    case 'trackPresets': {
+      const have = new Set(doc.presetIds ?? [])
+      const add = [...new Set(cmd.ids)].filter((id) => !have.has(id))
+      if (add.length > 0) doc.presetIds = [...(doc.presetIds ?? []), ...add]
+      break
+    }
     case 'addSample':
       doc.samples[cmd.sample.id] = cmd.sample
       doc.sampleOrder.push(cmd.sample.id)

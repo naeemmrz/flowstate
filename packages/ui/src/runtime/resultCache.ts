@@ -145,17 +145,17 @@ export async function saveRun(
     let bytes = 0
     for (const s of samples) {
       const parts: number[] = []
-      const tx = d.transaction('cols', 'readwrite')
-      s.columns.forEach((col, c) => {
+      for (const [c, col] of s.columns.entries()) {
         const n = Math.max(1, Math.ceil(col.length / PART))
         parts.push(n)
         for (let p = 0; p < n; p++) {
           const slice = col.slice(p * PART, (p + 1) * PART)
           bytes += slice.byteLength
-          void tx.store.put(slice.buffer, partKey(stepId, s.sampleId, c, p))
+          // one transaction per part, with a breath between: each copy into the store is a task of its own
+          await d.put('cols', slice.buffer, partKey(stepId, s.sampleId, c, p))
+          await new Promise<void>((r) => setTimeout(r, 0))
         }
-      })
-      await tx.done
+      }
       meta.push({ sampleId: s.sampleId, nEvents: s.columns[0]?.length ?? 0, parts })
     }
     const entry: RunEntry = {

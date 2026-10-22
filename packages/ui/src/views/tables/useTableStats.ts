@@ -7,7 +7,7 @@ import {
 } from '@flowstate/state'
 import { useEffect, useMemo, useState } from 'react'
 import { ensureLoaded, useRuntime } from '../../runtime'
-import { type GroupView, type Needed, neededStats, type SampleStats } from './compute'
+import { type GroupView, type Needed, neededStats, type SampleStats, SCALE_SUFFIX } from './compute'
 
 const cache = new Map<string, SampleStats>()
 
@@ -52,9 +52,33 @@ export function useTableStats(
       const n = needed.byGroup[doc.samples[id]?.groupId ?? ''] ?? needed.home
       if (!eid || !n) return []
       const gates = toEngineGates(gatesForSample(doc, id))
-      const params = n.params.map((p) => ({ param: p, transform: transformFor(doc, id, p) }))
-      const key = JSON.stringify([eid, compVersion[id] ?? 0, gates, params, n.populations, n.stats])
-      return [{ id, eid, gates, params, key, populations: n.populations, stats: n.stats }]
+      const dims = (ps: string[]) =>
+        ps.map((p) => ({ param: p, transform: transformFor(doc, id, p) }))
+      const params = dims(n.params)
+      const scaleParams = dims(n.scaleParams)
+      const key = JSON.stringify([
+        eid,
+        compVersion[id] ?? 0,
+        gates,
+        params,
+        n.populations,
+        n.stats,
+        scaleParams,
+        n.scaleStats,
+      ])
+      return [
+        {
+          id,
+          eid,
+          gates,
+          params,
+          key,
+          populations: n.populations,
+          stats: n.stats,
+          scaleParams,
+          scaleStats: n.scaleStats,
+        },
+      ]
     })
   }, [table, needed, sampleIds, engineIds, compVersion, doc])
 
@@ -96,6 +120,22 @@ export function useTableStats(
             stats: j.stats,
             space: 'raw',
           })
+          if (j.scaleParams.length > 0) {
+            // Columns on the displayed scale: the same populations, parameters as transformed values.
+            const sc = await engine.stats({
+              sample: j.eid,
+              gates: j.gates,
+              populations: j.populations,
+              params: j.scaleParams,
+              stats: j.scaleStats,
+              space: 'scale',
+            })
+            for (const [pop, v] of Object.entries(sc.results)) {
+              const into = r.results[pop]
+              if (!into) continue
+              for (const [p, m] of Object.entries(v.params)) into.params[p + SCALE_SUFFIX] = m
+            }
+          }
           cache.set(j.key, r)
           if (cache.size > 500) cache.delete(cache.keys().next().value as string)
           done++

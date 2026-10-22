@@ -317,6 +317,11 @@ describe('placement and grid', () => {
     const out = tidyItems([...grid, t], page, 36, ['t'])
     expect(noOverlap(out)).toBe(true)
     expect(inside(out)).toBe(true)
+    // ... of at least a third of the page, and Tidy keeps it that way
+    const placed = out.find((i) => i.id === 't') as LayoutItem
+    expect(placed.h).toBeGreaterThanOrEqual(Math.round(page.height / 3))
+    const again = tidyItems(out, page).find((i) => i.id === 't') as LayoutItem
+    expect(again.h).toBeGreaterThanOrEqual(Math.round(page.height / 3))
   })
 
   it('templates scale to the page and append after existing items', () => {

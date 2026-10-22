@@ -125,6 +125,8 @@ export interface TableColumn {
   population: string | null
   stat: TableStat
   param: string | null
+  /** Value statistics: `scale` = of the values as displayed (transformed); absent = data values. */
+  space?: 'scale'
   label: string
   /** Path of the population when its gate was deleted; the column stays with empty cells. */
   missing?: string
@@ -444,6 +446,8 @@ export interface WorkspaceDoc {
   stepOrder: string[]
   /** Author written into exported PDFs; unset uses this browser's last-used name. */
   pdfAuthor?: string
+  /** Gating presets saved or applied in this project; their bodies travel in project.json. */
+  presetIds?: string[]
 }
 
 export function newGroup(id: string, name: string): GroupDoc {

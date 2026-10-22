@@ -291,7 +291,7 @@ const sampleText = (s: SampleReport): string => {
   }
 }
 
-type Lack = 'tailored' | 'leave' | null
+type Lack = 'anyway' | 'tailored' | 'leave'
 
 /** "Apply gating preset…": pick a preset, match its markers to channels here, add its gates. */
 export function ApplyPresetDialog({
@@ -330,7 +330,7 @@ export function ApplyPresetDialog({
   const [leftOut, setLeftOut] = useState<Set<string>>(new Set())
   const [parent, setParent] = useState<string | null>(initialParent)
   const [adjust, setAdjust] = useState(true)
-  const [lack, setLack] = useState<Lack>(null)
+  const [lack, setLack] = useState<Lack>('anyway')
   const [err, setErr] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -346,7 +346,7 @@ export function ApplyPresetDialog({
     setChosen(p?.id ?? null)
     setMapping(p ? matchChannels(p.channels, sample.params) : {})
     setLeftOut(new Set())
-    setLack(null)
+    setLack('anyway')
     setErr(null)
     setInfo(null)
   }
@@ -477,14 +477,12 @@ export function ApplyPresetDialog({
         `Choose a channel for ${unset.map((c) => c.marker).join(', ')}, or leave ${unset.length === 1 ? 'it' : 'them'} out.`,
       )
     if (twice.length) return setErr(`${twice.join(', ')} is chosen for two markers.`)
-    if (lacking.length && !lack)
-      return setErr('Some samples of the group lack a channel: choose what to do with them below.')
     setBusy(true)
     setErr(null)
     try {
       const only = lacking.length > 0 && lack === 'tailored'
       const plan: AppliedPreset['plan'] =
-        lacking.length > 0
+        lacking.length > 0 && lack !== 'anyway'
           ? lack === 'tailored'
             ? { group: { id: newId(), name: sample.name }, move: [sample.id] }
             : {
@@ -531,6 +529,8 @@ export function ApplyPresetDialog({
             ...(comp.length ? { detail: comp.join(' ') } : {}),
           }
         const missing = names.get(s.id)
+        if (missing && lack === 'anyway')
+          return { id: s.id, name: s.name, status: 'lacks', detail: missing.join(', ') }
         if (missing)
           return {
             id: s.id,
@@ -843,7 +843,7 @@ export function ApplyPresetDialog({
                               if (t === LEAVE_OUT) lo.add(c.param)
                               else lo.delete(c.param)
                               setLeftOut(lo)
-                              setLack(null)
+                              setLack('anyway')
                               setMapping({
                                 ...mapping,
                                 [c.param]: t && t !== LEAVE_OUT ? t : null,
@@ -930,11 +930,12 @@ export function ApplyPresetDialog({
                     <input
                       type="radio"
                       name="lack"
-                      checked={lack === 'tailored'}
-                      data-testid="preset-lack-tailored"
-                      onChange={() => setLack('tailored')}
+                      checked={lack === 'anyway'}
+                      data-testid="preset-lack-anyway"
+                      onChange={() => setLack('anyway')}
                     />{' '}
-                    Apply only to this sample (tailored): {sample.name} gets its own group
+                    Apply anyway: those samples get 0 events in gates that need the missing
+                    channels, marked ⚠ in the tree
                   </label>
                   <label>
                     <input
@@ -944,7 +945,19 @@ export function ApplyPresetDialog({
                       data-testid="preset-lack-leave"
                       onChange={() => setLack('leave')}
                     />{' '}
-                    Leave out those samples: they move to a separate group
+                    Move {lacking.length === 1 ? '1 sample' : `${lacking.length} samples`} to a new
+                    group “{group.name} (not gated)”: their tables and layouts will follow that
+                    group
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="lack"
+                      checked={lack === 'tailored'}
+                      data-testid="preset-lack-tailored"
+                      onChange={() => setLack('tailored')}
+                    />{' '}
+                    Add the gates only for {sample.name} (new one-sample group)
                   </label>
                 </fieldset>
               )}

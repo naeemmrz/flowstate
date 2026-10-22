@@ -257,7 +257,7 @@ export function Sidebar({
               <input
                 className="fs-lay-input"
                 aria-label="Template name"
-                placeholder="Template name"
+                placeholder="Name…"
                 value={tplName}
                 onChange={(e) => setTplName(e.target.value)}
               />

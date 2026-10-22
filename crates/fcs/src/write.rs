@@ -169,14 +169,59 @@ pub fn write_fcs(frame: &EventFrame, params: &[ParamMeta], keywords: &Keywords) 
     out
 }
 
-/// CSV with one header row of `$PnN` names and one row per event.
+/// `%.9g`: nine significant digits (enough to round-trip any f32), trailing zeros dropped, plain
+/// notation for 1e-4 <= |x| < 1e9 and `1.5e-7` style otherwise. NaN and infinities as Rust prints them.
+pub fn format_g9(x: f64) -> String {
+    if !x.is_finite() {
+        return x.to_string();
+    }
+    if x == 0.0 {
+        return "0".into();
+    }
+    let sci = format!("{:.8e}", x.abs());
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let mut d: String = mant.chars().filter(|c| *c != '.').collect();
+    while d.len() > 1 && d.ends_with('0') {
+        d.pop();
+    }
+    let sign = if x < 0.0 { "-" } else { "" };
+    let body = if (-4..=8).contains(&exp) {
+        if exp >= 0 {
+            let int_len = exp as usize + 1;
+            if d.len() <= int_len {
+                format!("{d}{}", "0".repeat(int_len - d.len()))
+            } else {
+                format!("{}.{}", &d[..int_len], &d[int_len..])
+            }
+        } else {
+            format!("0.{}{d}", "0".repeat((-exp - 1) as usize))
+        }
+    } else if d.len() == 1 {
+        format!("{d}e{exp}")
+    } else {
+        format!("{}.{}e{exp}", &d[..1], &d[1..])
+    };
+    format!("{sign}{body}")
+}
+
+/// CSV with one header row of `$PnN` names and one row per event; values keep full f32 precision.
 pub fn write_csv(frame: &EventFrame) -> String {
+    write_csv_with(frame, None)
+}
+
+/// As [`write_csv`]; `time` = (name of the Time column, seconds per tick) writes that column in
+/// seconds under the header `<name> (s)`.
+pub fn write_csv_with(frame: &EventFrame, time: Option<(&str, f64)>) -> String {
     let mut s = String::new();
     let names: Vec<String> = frame
         .columns()
         .iter()
         .map(|c| {
-            let n = &c.meta.name;
+            let n = &match time {
+                Some((t, _)) if t == c.meta.name => format!("{} (s)", c.meta.name),
+                _ => c.meta.name.clone(),
+            };
             if n.contains([',', '"', '\n']) {
                 format!("\"{}\"", n.replace('"', "\"\""))
             } else {
@@ -191,7 +236,11 @@ pub fn write_csv(frame: &EventFrame) -> String {
             if j > 0 {
                 s.push(',');
             }
-            s.push_str(&c.data[i].to_string());
+            let v = f64::from(c.data[i]);
+            match time {
+                Some((t, step)) if t == c.meta.name => s.push_str(&format_g9(v * step)),
+                _ => s.push_str(&format_g9(v)),
+            }
         }
         s.push('\n');
     }
