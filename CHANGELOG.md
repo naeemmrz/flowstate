@@ -17,7 +17,7 @@ Gating and analysis
 - A file with 0 events warns on import ("<name>: 0 events"), shows a warning badge in the sample table, and Gating says "This sample has no events".
 - Advanced analysis: "Events in total" accepts what is typed ("20,000") and a total is shared out so small samples leave their share to the others; Run stays in view in a sticky footer and a one-line hint says why it is disabled ("Tick at least one marker.").
 - The axis transform tag replaces the small scale icon on gating axes; plots label events piled off a log axis ("6.0% below axis") with a hint to try Logicle.
-- Clipboard failures in Tables, the cluster heatmap and run errors save a file with a plain message. Labels: "Combine populations… (AND / OR / NOT)", "Keyword column (FCS header value)", "Free-text label per sample" on Tag column.
+- Clipboard failures in Tables, the cluster heatmap and run errors save a file with a plain message. Labels: "Combine populations… (AND / OR / NOT)", "Keyword column" with the tooltip "Show a value from the FCS file header as a column", "Free-text label per sample" on Tag column.
 
 Gating presets
 - "Save gating strategy…" under the population tree saves the gates as a named preset (for example "Tregs"), kept in the app so it can be used in any project. Each channel is saved with the marker it measures (named from the file's stain names, editable).
