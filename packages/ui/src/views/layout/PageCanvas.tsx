@@ -19,6 +19,7 @@ import type { RenderEnv } from '../../export'
 import { useEngine } from '../../shell/EngineProvider'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
+  addItemAuto,
   copyItems,
   duplicateItems,
   hasCopiedItems,
@@ -321,7 +322,13 @@ export function PageCanvas({
       ...plotItemFor(doc, sample, pop, { x, y }),
       ...plotTileSize(pageDims(layout.page), layout.items),
     }
-    setItems(layout, [...layout.items, item])
+    // dropped on free space it stays where it fell; onto other items it goes to the first free slot
+    const hits = layout.items.some(
+      (i) =>
+        item.x < i.x + i.w && item.x + item.w > i.x && item.y < i.y + i.h && item.y + item.h > i.y,
+    )
+    if (hits) addItemAuto(layout, item)
+    else setItems(layout, [...layout.items, item])
     setSelection([item.id])
   }
 

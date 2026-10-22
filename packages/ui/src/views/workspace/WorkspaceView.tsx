@@ -6,7 +6,16 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { FileUp, FolderInput, FolderPlus, ListFilter, Plus, Trash2, X } from 'lucide-react'
+import {
+  FileUp,
+  FolderInput,
+  FolderPlus,
+  ListFilter,
+  Plus,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import {
   type DragEvent,
   Fragment,
@@ -53,7 +62,9 @@ import {
   wsInspectAtom,
   wsSelectionAtom,
 } from './state'
+import { WarningList } from './WarningList'
 import { openWorkspaceFile, WspImportPanel } from './WspImport'
+import { summarisePerSample } from './warnings'
 import { wspImportAtom } from './wspState'
 import './workspace.css'
 import { confirmDelete } from '../../shell/settings'
@@ -434,7 +445,7 @@ export function WorkspaceView() {
               type="button"
               className="fsx-btn"
               disabled={empty}
-              data-tip={empty ? 'Import samples first' : 'Add a column of your own labels'}
+              data-tip={empty ? 'Import samples first' : 'Free-text label per sample'}
               onClick={() => setAddingTag(true)}
             >
               <Plus size={14} /> Tag column
@@ -792,7 +803,19 @@ function SampleRow(props: {
           </>
         )}
       </td>
-      <td className="fsx-r">{s.nEvents.toLocaleString()}</td>
+      <td className="fsx-r">
+        {s.nEvents === 0 ? (
+          <span
+            className="fsx-chip fsx-chip-warn"
+            data-testid="zero-events"
+            title="This file has no events; there is nothing to gate"
+          >
+            <TriangleAlert size={12} aria-hidden="true" /> 0 events
+          </span>
+        ) : (
+          s.nEvents.toLocaleString()
+        )}
+      </td>
       <td className="fsx-r">{s.params.length}</td>
       <td>{s.keywords.$CYT ?? ''}</td>
       {props.showGroup && (
@@ -1163,13 +1186,9 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
         </ul>
       )}
       {report.warnings.length > 0 && (
-        <ul style={{ color: 'var(--fs-warning)' }} aria-label="Import warnings">
-          {report.warnings.map((w) => (
-            <li key={`${w.name}-${w.message}`}>
-              {w.name}: {w.message}
-            </li>
-          ))}
-        </ul>
+        <div style={{ color: 'var(--fs-warning)' }}>
+          <WarningList items={summarisePerSample(report.warnings)} label="Import warnings" />
+        </div>
       )}
       {(report.workspaces?.length ?? 0) > 0 && (
         <ul className="fsx-muted" aria-label="Workspaces">

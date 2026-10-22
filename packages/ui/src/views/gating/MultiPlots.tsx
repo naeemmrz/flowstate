@@ -21,6 +21,7 @@ import {
   fittedRange,
   fmtCount,
   gatesOnPlot,
+  isFlatParam,
   popKey,
   resolveView,
   zoomKey,
@@ -87,7 +88,8 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         : (stored ?? { ...resolveView(doc, s.sample, s.group, s.seedPop) }),
     [stored, doc, s.sample, s.group, s.seedPop, s.ownViews, pop],
   )
-  const isHist = view.kind === 'histogram' || view.y === null
+  const oneDim = s.sample.params.filter((p) => p.kind !== 'time').length < 2
+  const isHist = oneDim || view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, s.sample, pop).y ?? view.x
   const paramRange = (name: string) => s.sample.params.find((p) => p.name === name)?.range ?? 262144
   const [zooms, setZooms] = useAtom(zoomAtom)
@@ -206,6 +208,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         label={`${title} plot`}
         onBox={onBox}
         dotSize={s.dotSize}
+        flat={{ x: isFlatParam(s.sample, view.x), y: !isHist && isFlatParam(s.sample, yDim) }}
         xControl={
           <AxisControl
             axis="x"

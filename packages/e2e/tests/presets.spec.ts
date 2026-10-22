@@ -26,16 +26,8 @@ const treeCount = async (page: Page, name: string) => {
   return Number(text.replace(/[^0-9]/g, ''))
 }
 
-test('save a gating strategy, export it, apply it to another panel at other voltages', async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(120_000)
-  const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(String(e)))
-  await load(page, DEMO, 'demo_pbmc')
-
-  // Lymphocytes on FSC-A × SSC-A, then CD3+ inside them (typed in data units).
+/** Lymphocytes on FSC-A × SSC-A, then CD3+ inside them (typed in data units). */
+async function buildTree(page: Page) {
   await page.getByTestId('tool-rect').click()
   const a = await at(page, 0.27, 0.1)
   const b = await at(page, 0.52, 0.26)
@@ -67,8 +59,19 @@ test('save a gating strategy, export it, apply it to another panel at other volt
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('tree-Gate 2').first()).toBeVisible()
   await expect.poll(() => treeCount(page, 'Gate 2'), { timeout: 15_000 }).toBeGreaterThan(10_000)
-  const lym = await treeCount(page, 'Gate 1')
-  const cd3 = await treeCount(page, 'Gate 2')
+  return { lym: await treeCount(page, 'Gate 1'), cd3: await treeCount(page, 'Gate 2') }
+}
+
+test('save a gating strategy, export it, apply it to another panel at other voltages', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await load(page, DEMO, 'demo_pbmc')
+
+  const { lym, cd3 } = await buildTree(page)
 
   // Save it: the dialog names each channel's marker from the file's stain names.
   await page.getByTestId('preset-save-open').click()
@@ -136,5 +139,85 @@ test('save a gating strategy, export it, apply it to another panel at other volt
   await p2.keyboard.press('ControlOrMeta+z')
   await expect(p2.getByTestId('tree-Gate 1')).toHaveCount(0)
   await ctx.close()
+  expect(errors).toEqual([])
+})
+
+test('apply dialog: last used preset, root parent, samples lacking channels, rename, update, small screen', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  // Both panels in one group: the second has other detectors, so it lacks the first one's channels.
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.locator('input[type=file]').first().setInputFiles([DEMO, PANEL2])
+  await expect(page.getByText('demo_pbmc_panel2').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('demo_pbmc', { exact: true }).first()).toBeVisible()
+  await page.getByText('demo_pbmc', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  await expect(page.getByTestId('gate-hitarea').first()).toBeVisible({ timeout: 30_000 })
+  await buildTree(page)
+
+  const saveAs = async (name: string) => {
+    await page.getByTestId('preset-save-open').click()
+    const save = page.getByTestId('preset-save')
+    await save.getByTestId('preset-name').fill(name)
+    await save.getByTestId('preset-save-confirm').click()
+    await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy')
+  }
+  await saveAs('First')
+  await saveAs('Second')
+
+  // The preset saved last is preselected; Add under starts at All events although a gate is selected.
+  await page.getByTestId('preset-apply-open').click()
+  const apply = page.getByTestId('preset-apply')
+  await expect(apply.getByTestId('preset-pick-Second')).toBeChecked()
+  await expect(apply.getByTestId('preset-parent')).toHaveValue('')
+
+  // Rename inline.
+  await apply.getByTestId('preset-rename-Second').click()
+  await apply.getByTestId('preset-rename-input').fill('Renamed')
+  await page.keyboard.press('Enter')
+  await expect(apply.getByTestId('preset-pick-Renamed')).toBeChecked()
+
+  // Samples of the group that lack a mapped channel are listed, and a choice is required.
+  await apply.getByTestId('preset-pick-First').check()
+  const lacking = apply.getByTestId('preset-lacking')
+  await expect(lacking).toContainText('demo_pbmc_panel2: missing')
+  await apply.getByTestId('preset-apply-confirm').click()
+  await expect(apply.getByRole('alert').last()).toContainText('choose what to do')
+  await apply.getByTestId('preset-lack-leave').check()
+  // Everything stays in view at 1280×720, buttons included.
+  const btn = await apply.getByTestId('preset-apply-confirm').boundingBox()
+  expect(btn && btn.y + btn.height).toBeLessThanOrEqual(720)
+  await apply.getByTestId('preset-apply-confirm').click()
+  const report = page.getByTestId('preset-report')
+  await expect(report.getByTestId('preset-report-summary')).toContainText('Added 2 gates', {
+    timeout: 30_000,
+  })
+  await expect(report.getByRole('columnheader', { name: 'Result' }).first()).toBeVisible()
+  await expect(report.getByTestId('preset-report-samples')).toContainText('lacks')
+  await expect(report.getByTestId('preset-report-samples')).toContainText('moved to')
+  await report.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByTestId('toast')).toHaveCount(0)
+
+  // The preset applied last comes first next time; update it from the current tree.
+  await page.getByTestId('preset-apply-open').click()
+  await expect(apply.getByTestId('preset-pick-First')).toBeChecked()
+  await apply.getByTestId('preset-update').click()
+  await page.getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(apply.getByTestId('preset-info')).toContainText('Updated “First”')
+  await apply.getByRole('button', { name: 'Cancel' }).click()
+
+  // A very long name is cut short, and Export / Delete stay reachable.
+  await saveAs('N'.repeat(180))
+  await page.getByTestId('preset-apply-open').click()
+  const row = apply.locator('li', { hasText: 'NNNNNNNN' })
+  await expect(row.getByRole('button', { name: 'Delete' })).toBeInViewport()
+  await expect(row.getByRole('button', { name: 'Export' })).toBeInViewport()
+  const foot = await apply.getByTestId('preset-apply-confirm').boundingBox()
+  expect(foot && foot.y + foot.height).toBeLessThanOrEqual(720)
   expect(errors).toEqual([])
 })

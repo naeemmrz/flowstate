@@ -17,6 +17,7 @@ export function downloadBytes(
   data: Uint8Array | string,
   mime = 'application/octet-stream',
 ) {
+  name = safeFullName(name)
   if (inTauri()) {
     void nativeSave(name, data)
     return
@@ -56,4 +57,6 @@ export function pickFiles(accept: string, multiple = false): Promise<File[]> {
 /** Excel opens UTF-8 CSV correctly only with a BOM. */
 export const withBom = (csv: string) => `﻿${csv}`
 
-export const safeFileName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'export'
+import { safeFullName } from '../export/filename'
+
+export { safeFileName } from '../export/filename'

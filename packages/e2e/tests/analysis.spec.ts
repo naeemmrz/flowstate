@@ -92,7 +92,7 @@ test.describe('advanced analysis', () => {
     await somResults.getByRole('button', { name: 'Make gates from clusters' }).click()
     await expect(somResults.getByText(/\d gates added/)).toBeVisible()
     await page.getByRole('button', { name: 'Gating', exact: true }).click()
-    await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 1')).toBeVisible({
+    await expect(page.getByTestId(/^tree-(MC1|Metacluster 1)( |$)/)).toBeVisible({
       timeout: 15_000,
     })
     await expect(page.getByTestId('tree-Selection 1')).toBeVisible()

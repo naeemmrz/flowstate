@@ -6,13 +6,17 @@ import {
   reduce,
 } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
+import { cropSheet } from '../../export/crop'
+import { freeSlot } from './geometry'
 import {
   fitTextItems,
+  itemsFromTemplate,
   pageForSample,
   pageInsertIndex,
   plotItemFor,
   plotTileSize,
   samplesWithoutPage,
+  tidyItems,
 } from './items'
 
 const samples = { a: {}, b: {}, c: {}, d: {} }
@@ -224,5 +228,122 @@ describe('plot size', () => {
     expect(first.w).toBe(Math.round(842 * 0.4))
     expect(first.h).toBeLessThanOrEqual(595 - 120)
     expect(plotTileSize(page, items).w).toBe(220)
+  })
+})
+
+describe('placement and grid', () => {
+  const page = { width: 842, height: 595 }
+  const tile = (id: string, x = 0, y = 0): LayoutItem =>
+    ({
+      id,
+      kind: 'plot',
+      x,
+      y,
+      w: 220,
+      h: 200,
+      sample: null,
+      population: null,
+      x_dim: dim,
+      y_dim: dim,
+      plotKind: 'dot',
+      xRange: null,
+      yRange: null,
+      title: null,
+    }) as LayoutItem
+  const table = (id: string, x: number, y: number): LayoutItem =>
+    ({
+      id,
+      kind: 'table',
+      x,
+      y,
+      w: 320,
+      h: 100,
+      sample: null,
+      populations: [null],
+      stats: ['count'],
+      param: null,
+      fontSize: 8,
+    }) as LayoutItem
+  const hit = (a: LayoutItem, b: LayoutItem) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+  const noOverlap = (xs: LayoutItem[]) =>
+    xs.every((a, i) => xs.slice(i + 1).every((b) => !hit(a, b)))
+  const inside = (xs: LayoutItem[]) =>
+    xs.every((i) => i.x >= 0 && i.y >= 0 && i.x + i.w <= page.width && i.y + i.h <= page.height)
+
+  it('freeSlot fills a page left to right, top to bottom, without overlap', () => {
+    const placed: LayoutItem[] = []
+    for (let n = 0; n < 4; n++) {
+      const slot = freeSlot(placed, 220, 200, page, 36)
+      expect(slot).not.toBeNull()
+      placed.push(tile(`p${n}`, slot?.x, slot?.y))
+    }
+    expect(noOverlap(placed)).toBe(true)
+    expect(inside(placed)).toBe(true)
+    // first row runs left to right before the second starts
+    expect(placed[0]?.y).toBe(placed[1]?.y)
+    expect(placed[1]?.x).toBeGreaterThan(placed[0]?.x ?? 0)
+  })
+
+  it('tidyItems tiles plots into a non-overlapping grid and clears tables out of the way', () => {
+    const stacked = [tile('a'), tile('b'), tile('c'), tile('d'), table('t', 10, 10)]
+    const out = tidyItems(stacked, page)
+    expect(out.map((i) => i.id)).toEqual(['a', 'b', 'c', 'd', 't'])
+    expect(noOverlap(out)).toBe(true)
+    expect(inside(out)).toBe(true)
+    const [a, b, c] = out
+    expect(a?.y).toBe(b?.y)
+    expect((c?.y ?? 0) > (a?.y ?? 0) || (c?.x ?? 0) > (b?.x ?? 0)).toBe(true)
+  })
+
+  it('tidyItems keeps heading items and leaves a page without plots alone', () => {
+    const head = { ...table('h', 36, 20), h: 30 }
+    const out = tidyItems([head, tile('a'), tile('b')], page)
+    expect(out[0]).toEqual(head)
+    expect(out.slice(1).every((i) => i.y >= 62)).toBe(true)
+    const only = [head]
+    expect(tidyItems(only, page)).toBe(only)
+  })
+
+  it('a 2x2 grid with a table fits the page', () => {
+    const out = tidyItems([tile('a'), tile('b'), tile('c'), tile('d'), table('t', 0, 0)], page)
+    expect(noOverlap(out)).toBe(true)
+    expect(inside(out)).toBe(true)
+  })
+
+  it('a table added to a full page gets a strip of its own', () => {
+    const grid = tidyItems([tile('a'), tile('b'), tile('c'), tile('d'), tile('e')], page)
+    const t = { ...table('t', 36, 500), h: 40 }
+    const out = tidyItems([...grid, t], page, 36, ['t'])
+    expect(noOverlap(out)).toBe(true)
+    expect(inside(out)).toBe(true)
+  })
+
+  it('templates scale to the page and append after existing items', () => {
+    const tpl = { page: { width: 400, height: 300 }, items: [tile('x', 0, 0), tile('y', 230, 0)] }
+    const replaced = itemsFromTemplate(tpl, [tile('e', 36, 36)], page, 'replace')
+    expect(replaced).toHaveLength(2)
+    expect(replaced[0]?.id).not.toBe('x')
+    expect(replaced[1]?.x).toBe(Math.round((230 * page.width) / 400))
+    const existing = [tile('e', 36, 36)]
+    const appended = itemsFromTemplate({ ...tpl, page }, existing, page, 'append')
+    expect(appended.every((i) => !hit(i, existing[0] as LayoutItem))).toBe(true)
+  })
+})
+
+describe('crop to content', () => {
+  it('crops the page to the item bounds plus a margin', () => {
+    const sheet = {
+      ...newLayout('l', 'L', 'g'),
+      pageId: 'p',
+      items: [{ id: 'a', kind: 'text', x: 100, y: 80, w: 200, h: 50 }],
+    } as unknown as Parameters<typeof cropSheet>[0]
+    const c = cropSheet(sheet, 10)
+    expect(c.page.width).toBe(220)
+    expect(c.page.height).toBe(70)
+    expect(c.page.size).toBe('custom')
+    expect(c.items[0]?.x).toBe(10)
+    expect(c.items[0]?.y).toBe(10)
+    expect(cropSheet({ ...sheet, items: [] })).toEqual({ ...sheet, items: [] })
   })
 })

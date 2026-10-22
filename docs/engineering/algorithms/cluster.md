@@ -6,7 +6,7 @@ byte-identical across runs and between wasm and native. NaN/inf input is rejecte
 
 | Algorithm | Entry point | Provenance | Differences from the reference |
 |---|---|---|---|
-| k-means | `kmeans`, `kmeans_full` | Lloyd + k-means++ (Arthur & Vassilvitskii 2007) | 5 restarts, lowest inertia wins (sklearn `n_init`); `k > n` clamps to `n`; empty clusters re-seeded on the farthest point |
+| k-means | `kmeans`, `kmeans_full` | Lloyd + k-means++ (Arthur & Vassilvitskii 2007) | 5 restarts up to 50k events, 1 above (sklearn `n_init=auto`), lowest inertia wins; stops when ≤0.1% of events change cluster; `k > n` clamps to `n`; empty clusters re-seeded on the farthest point |
 | FlowSOM | `flowsom` | Van Gassen et al. 2015, R package `FlowSOM` | see below |
 | Metaclustering | `FlowSom::metacluster`, `metacluster_consensus` | average-linkage HAC; ConsensusClusterPlus (Wilkerson & Hayes 2010) | consensus uses 0.9 subsampling of nodes, HAC on `1 - consensus`; no PAC/CDF plots |
 | PhenoGraph | `phenograph`, `phenograph_from_knn` | Levine et al. 2015, `Rphenograph` | see below |

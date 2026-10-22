@@ -21,6 +21,14 @@ export interface PlotView {
   kind: PlotKind
   xRange: [number, number] | null
   yRange: [number, number] | null
+  /** Histogram overlay: more traces (other samples or populations) drawn on the same axes. */
+  overlay?: PlotOverlay
+}
+
+/** Extra histogram traces of the Gating view; the plotted population is always the first trace. */
+export interface PlotOverlay {
+  series: OverlaySeries[]
+  norm?: HistNorm | null
 }
 
 export interface GateDoc extends Gate {
@@ -134,6 +142,14 @@ export interface TableTemplate {
   id: string
   name: string
   columns: TableColumn[]
+}
+/** Items of a layout page saved under a name, applied to any layout; populations resolve by path. */
+export interface LayoutTemplate {
+  id: string
+  name: string
+  /** Page geometry the items were placed on. */
+  page: { width: number; height: number }
+  items: LayoutItem[]
 }
 export interface TableDoc {
   id: string
@@ -420,6 +436,8 @@ export interface WorkspaceDoc {
   tableOrder: string[]
   /** Saved table column sets (unset in older documents). */
   tableTemplates?: Record<string, TableTemplate>
+  /** Saved layout pages (unset in older documents). */
+  layoutTemplates?: Record<string, LayoutTemplate>
   layouts: Record<string, LayoutDoc>
   layoutOrder: string[]
   steps: Record<string, StepDoc>

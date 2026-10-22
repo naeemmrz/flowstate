@@ -97,6 +97,9 @@ test.describe('gating', () => {
     expect(errors).toEqual([])
   })
 
+  // Phenotype names from the axis markers (CD3 x, CD4 y), clockwise from upper-left.
+  const QUADS = ['CD3− CD4+', 'CD3+ CD4+', 'CD3+ CD4−', 'CD3− CD4−']
+
   test('polygon gate, drill into the population, quadrant gate creates four populations', async ({
     page,
   }) => {
@@ -124,14 +127,12 @@ test.describe('gating', () => {
     await page.getByTestId('tool-quadrant').click()
     const c = await at(page, 0.5, 0.5)
     await page.mouse.click(c.x, c.y)
-    for (const q of ['Q1 (UL)', 'Q2 (UR)', 'Q3 (LR)', 'Q4 (LL)']) {
+    for (const q of QUADS) {
       await expect(page.getByTestId(`tree-${q}`)).toBeVisible()
     }
     // The four quadrants partition the parent (events exactly on the split aside).
     const parent = await treeCount(page, 'Gate 1')
-    const sum = (
-      await Promise.all(['Q1 (UL)', 'Q2 (UR)', 'Q3 (LR)', 'Q4 (LL)'].map((q) => treeCount(page, q)))
-    ).reduce((x, y) => x + y, 0)
+    const sum = (await Promise.all(QUADS.map((q) => treeCount(page, q)))).reduce((x, y) => x + y, 0)
     expect(Math.abs(sum - parent)).toBeLessThanOrEqual(5)
   })
 
@@ -202,7 +203,7 @@ test.describe('gating', () => {
       .getByRole('dialog', { name: 'Axis scale' })
       .getByRole('combobox')
       .selectOption('asinh')
-    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Asinh/)).toBeVisible()
     await page.waitForTimeout(800)
     await page.keyboard.press('Escape')
     await expect
@@ -416,7 +417,7 @@ test.describe('gating', () => {
     await expect(dlg.getByTestId('log-hint')).toContainText('Negative values are off-scale on Log')
     await dlg.getByRole('combobox').selectOption('asinh')
     await dlg.getByLabel(/Use as default for CD3/).check()
-    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Asinh/)).toBeVisible()
     await page.waitForTimeout(600)
     await page.keyboard.press('Escape')
     expect(await treeCount(page, 'Gate 2')).toBeGreaterThan(before * 0.98)
@@ -427,7 +428,7 @@ test.describe('gating', () => {
     await page.keyboard.press('x')
     await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
     await page.keyboard.press('Enter')
-    await expect(plot(page).getByLabel(/^X axis scale: Arcsinh/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^X axis scale: Asinh/)).toBeVisible()
   })
 
   test('log histogram: the off-scale pile is a marker, not the peak; Logicle switch', async ({

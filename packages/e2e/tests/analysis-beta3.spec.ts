@@ -29,7 +29,8 @@ async function undo(page: Page) {
   await page.keyboard.press('Enter')
 }
 
-const clusterGates = (page: Page) => page.locator('[data-testid^="tree-k-means 1 · Cluster"]')
+/** Cluster gates are named by phenotype ("C3 CD4+ …") or "Cluster 3" when no marker stands out. */
+const clusterGates = (page: Page) => page.getByTestId(/^tree-C(luster )?\d+( |$)/)
 
 test.describe('analysis beta round 3', () => {
   test('re-run keeps cluster gates and one undo restores the previous run', async ({ page }) => {
@@ -62,7 +63,7 @@ test.describe('analysis beta round 3', () => {
     await page.getByRole('button', { name: 'Re-run k-means 1' }).click()
     const dialog = page.getByTestId('run-delete-confirm')
     await expect(dialog).toContainText('its gates are kept')
-    await expect(dialog).toContainText('k-means 1 · Cluster 1')
+    await expect(dialog).toContainText(/C(luster )?1[ \n]/)
     await page.getByRole('button', { name: 'Re-run', exact: true }).click()
     await expect(history.getByText('Done')).toBeVisible({ timeout: 120_000 })
     await expect(history.locator('tbody tr')).toHaveCount(1)

@@ -11,6 +11,7 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Copy, Download, ListPlus, PanelLeftClose, PanelLeftOpen, Plus, Table2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
+import { copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
@@ -19,7 +20,6 @@ import {
   leftWidthsAtom,
   selectedGroupAtom,
   selectedSampleAtom,
-  toastAtom,
   viewAtom,
 } from '../../shell/atoms'
 import { ColumnPicker } from './ColumnPicker'
@@ -77,7 +77,6 @@ export function TablesView() {
     dir: 'asc',
   })
   const [copied, setCopied] = useState(false)
-  const setToast = useSetAtom(toastAtom)
   const setView = useSetAtom(viewAtom)
   /** A table was just created: move focus to it once it is on screen. */
   const focusNew = useRef(false)
@@ -236,22 +235,9 @@ export function TablesView() {
   const copyTsv = async () => {
     if (!table) return
     const tsv = serializeTable(table, rows, gates, '\t', pl)
-    try {
-      if (!navigator.clipboard) throw new Error('no clipboard')
-      await navigator.clipboard.writeText(tsv)
-    } catch {
-      // permission denied or no clipboard API: offer the same text as a file
-      const name = `${safeFileName(table.name || 'table')}.tsv`
-      setToast({
-        id: Date.now(),
-        text: "Couldn't copy: the browser blocked clipboard access.",
-        action: {
-          label: 'Download .tsv',
-          run: () => downloadBytes(name, withBom(tsv), 'text/tab-separated-values;charset=utf-8'),
-        },
-      })
-      return
-    }
+    // a refusal saves the same text as a file, with a plain toast
+    const ok = await copyTextOrSave(tsv, { fileName: `${safeFileName(table.name || 'table')}.tsv` })
+    if (!ok) return
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }

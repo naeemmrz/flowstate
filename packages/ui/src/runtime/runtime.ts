@@ -651,6 +651,7 @@ async function importOne(
     await saveFcs(id, file)
     for (const w of info.warnings ?? [])
       if (shownReaderNote(w)) warnings.push({ name: file.name, message: w })
+    if (info.n_events === 0) warnings.push({ name: file.name, message: '0 events' })
     const names = new Set(info.params.map((p) => p.name))
     const unknown = info.spillover?.detectors.find((d) => !names.has(d))
     const spillover = unknown === undefined ? info.spillover : null

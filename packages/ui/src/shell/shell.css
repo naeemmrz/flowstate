@@ -2,7 +2,7 @@
   display: grid;
   /* minmax(0, …): a tall view scrolls inside the stage instead of stretching the window
      (which clipped the bottom of the rail and hid the plots' scrollbars). */
-  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-columns: var(--fs-rail-w, 52px) minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr) 26px;
   grid-template-areas: "rail stage inspector" "status status status";
   height: 100%;
@@ -46,6 +46,35 @@
   transition:
     background var(--fs-motion),
     color var(--fs-motion);
+}
+.fs-rail[data-labels] {
+  padding: 6px 2px;
+}
+.fs-rail[data-labels] ul {
+  width: 100%;
+}
+.fs-rail[data-labels] .fs-rail-btn {
+  width: 100%;
+  height: auto;
+  min-height: 42px;
+  padding: 4px 0 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font: inherit;
+}
+.fs-rail-label {
+  max-width: 100%;
+  font-size: 9.5px;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.fs-rail-collapse {
+  color: var(--fs-fg-faint);
 }
 .fs-rail-btn:hover {
   background: var(--fs-bg-sunken);
@@ -950,4 +979,102 @@
   max-width: none;
   box-shadow: var(--fs-shadow);
   background: var(--fs-bg);
+}
+
+/* Getting started card (empty workspace) */
+.fs-gs {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  width: 290px;
+  max-width: calc(100% - 32px);
+  padding: 10px 12px 8px;
+  background: var(--fs-bg);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+  font-size: 12.5px;
+}
+.fs-gs header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.fs-gs h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.fs-gs-x {
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--fs-radius);
+}
+.fs-gs-x:hover {
+  color: var(--fs-fg);
+  background: var(--fs-bg-sunken);
+}
+.fs-gs ol {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fs-gs li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.fs-gs-num {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fs-accent-soft);
+  color: var(--fs-accent);
+  font-size: 10px;
+  align-self: flex-start;
+  margin-top: 1px;
+}
+.fs-gs li[data-done] .fs-gs-num {
+  background: var(--fs-success);
+  color: var(--fs-accent-fg);
+}
+.fs-gs-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--fs-accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fs-gs footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  border-top: 1px solid var(--fs-border);
+  padding-top: 6px;
+}
+.fs-gs footer .fs-gs-link {
+  white-space: nowrap;
+}
+.fs-gs-hint {
+  flex-basis: 100%;
+  color: var(--fs-fg-faint);
+  font-size: 11px;
+}
+
+.fs-status-autosave {
+  color: var(--fs-fg-faint);
+  margin-right: 12px;
 }

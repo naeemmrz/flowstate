@@ -1,6 +1,7 @@
 import { newWorkspace, type TableColumn, type TableDoc, type WorkspaceDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
+  appendTemplateColumns,
   buildRows,
   cellValue,
   columnIdentity,
@@ -225,6 +226,26 @@ describe('column picker and templates', () => {
     // 3 pops × 2 params medians (−1 existing) + 3 counts + 2 % parent (none for all events)
     expect(cols).toHaveLength(5 + 3 + 2)
     expect(cols[0]).toMatchObject({ population: 'c4', stat: 'median', param: 'CD38' })
+  })
+
+  it('append keeps the existing columns first and numbers clashing headers', () => {
+    const have = [col({ id: 'a', stat: 'count' }), col({ id: 'b', stat: 'count', label: 'Total' })]
+    const tpl = [col({ id: 'x', stat: 'count' }), col({ id: 'y', stat: 'count', label: 'Total' })]
+    const once = appendTemplateColumns(have, tpl, {})
+    expect(once.map((c) => c.id)).toEqual(['a', 'b', 'x', 'y'])
+    const heads = once.map((c) => c.label || columnIdentity(c, {}, {}))
+    expect(once[3]?.label).toBe('Total (2)')
+    expect(once[2]?.label).toMatch(/\(2\)$/)
+    expect(new Set(once.map((c) => c.label || columnIdentity(c, {}, {}))).size).toBe(4)
+    // applying it again keeps numbering without reusing a name
+    const twice = appendTemplateColumns(
+      once,
+      tpl.map((c) => ({ ...c, id: `${c.id}2` })),
+      {},
+    )
+    expect(twice).toHaveLength(6)
+    expect(twice[5]?.label).toBe('Total (3)')
+    expect(heads).toHaveLength(4)
   })
 
   it('a template applies to another group by path, with new ids and formula refs', () => {

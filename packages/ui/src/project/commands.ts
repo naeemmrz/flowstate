@@ -259,10 +259,30 @@ export async function downloadRaw(raw: unknown, name: string): Promise<void> {
 export const openPath = (path: string) => openProject({ file: { name: baseName(path), path } })
 
 /**
+ * Ask where to save. A picker the browser refuses (no gesture, blocked, headless) is the same as
+ * no picker: undefined, so the project is downloaded instead. Null only when the user cancelled.
+ */
+async function pickTarget(
+  suggested: string,
+  cur: ProjectFile | null,
+  auto: boolean,
+): Promise<ProjectFile | null | undefined> {
+  const t0 = Date.now()
+  try {
+    const chosen = await chooseSaveTarget(suggested, cur)
+    // a picker that "cancels" before anyone could have seen it never opened (headless)
+    return chosen === null && !auto && !inTauri() && Date.now() - t0 < 250 ? undefined : chosen
+  } catch (e) {
+    if (inTauri() || auto) throw e
+    return undefined
+  }
+}
+
+/**
  * Save to the project's file; the first time, or with `as`, ask where. Browsers without the
  * File System Access API download instead. Resolves true once the project is on disk.
  */
-export async function saveProject(as = false): Promise<boolean> {
+export async function saveProject(as = false, auto = false): Promise<boolean> {
   const doc = useWorkspace.getState().doc
   const cur = useProjectFile.getState().file
   const suggested = cur?.name ?? `${safeFileName(doc.name)}${BUNDLE_EXT}`
@@ -271,8 +291,11 @@ export async function saveProject(as = false): Promise<boolean> {
     let target: ProjectFile | undefined =
       cur && hasLocation(cur) && !as && (await canWrite(cur)) ? cur : undefined
     if (!target) {
-      const chosen = await chooseSaveTarget(suggested, cur)
-      if (chosen === null) return false
+      const chosen = await pickTarget(suggested, cur, auto)
+      if (chosen === null) {
+        if (!auto) toast('Nothing saved')
+        return false
+      }
       target = chosen
     }
     // files still importing would be left out: save once the import has finished
@@ -288,7 +311,7 @@ export async function saveProject(as = false): Promise<boolean> {
     markSaved(saved, file)
     store.set(savePromptAtom, false)
     void rememberRecent(file)
-    toast(`Saved ${file.name}`)
+    toast(target ? `Saved ${file.name}` : `Saved a copy to Downloads (${file.name})`)
     return true
   } catch (e) {
     toast(`Save failed: ${message(e)}`)
@@ -317,7 +340,7 @@ export async function promptFirstSave() {
     .userActivation
   // The browser picker needs a fresh user gesture; otherwise offer a button instead of forcing a download.
   if (inTauri() || (hasFsAccess() && activation?.isActive)) {
-    if (await saveProject(true)) return
+    if (await saveProject(true, true)) return
     if (inTauri()) return
   }
   store.set(savePromptAtom, true)

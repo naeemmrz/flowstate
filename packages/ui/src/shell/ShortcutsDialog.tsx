@@ -1,7 +1,9 @@
-import { atom, useAtom } from 'jotai'
+import { atom, useAtom, useSetAtom } from 'jotai'
 import { useMemo } from 'react'
 import { type CommandDef, commands, formatShortcut } from '../commands/registry'
 import { Modal } from '../design-system/components'
+import { guideDismissedAtom, guideReopenedAtom, viewAtom } from './atoms'
+import { openUserGuide } from './help'
 
 export const shortcutsOpenAtom = atom(false)
 
@@ -127,6 +129,9 @@ export function shortcutRows(list: CommandDef[]): ShortcutRow[] {
 
 export function ShortcutsDialog() {
   const [open, setOpen] = useAtom(shortcutsOpenAtom)
+  const setDismissed = useSetAtom(guideDismissedAtom)
+  const setReopened = useSetAtom(guideReopenedAtom)
+  const setView = useSetAtom(viewAtom)
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read the registry each time it opens
   const groups = useMemo(() => {
     const out = new Map<string, ShortcutRow[]>()
@@ -136,6 +141,26 @@ export function ShortcutsDialog() {
   if (!open) return null
   return (
     <Modal title="Keyboard shortcuts" onClose={() => setOpen(false)} wide>
+      <p className="fs-set-hint fs-keys-note" data-testid="help-links">
+        <button type="button" className="fs-gs-link" onClick={openUserGuide}>
+          User guide
+        </button>
+        {' · '}
+        <button
+          type="button"
+          className="fs-gs-link"
+          data-testid="help-getting-started"
+          onClick={() => {
+            setDismissed(false)
+            setReopened(true)
+            setView('workspace')
+            setOpen(false)
+          }}
+        >
+          Show the getting started card
+        </button>
+        {' · '}Command palette: Ctrl+K
+      </p>
       <div className="fs-keys" data-testid="shortcuts-sheet">
         <div className="fs-keys-cols">
           {groups.map(([group, rows]) => (

@@ -17,6 +17,7 @@ import {
   type View,
   viewAtom,
 } from './atoms'
+import { GettingStarted } from './GettingStarted'
 import { useInspectorAvailable } from './Inspector'
 import { PanelResizer } from './PanelResizer'
 import { SettingsView } from './SettingsView'
@@ -134,6 +135,7 @@ export function Stage() {
         }
       >
         <Body view={view} />
+        <GettingStarted />
         {!narrow && leftW !== undefined && dflt !== undefined && (
           <PanelResizer
             side="left"

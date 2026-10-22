@@ -25,6 +25,8 @@ import { sniffFormat } from '../../wsp/sniff'
 import type { ImportedWorkspace } from '../../wsp/types'
 import '../../wsp/wsp.css'
 import { wsColumnsAtom } from './state'
+import { WarningList } from './WarningList'
+import { shorten, summariseImporter, type WarningItem } from './warnings'
 import { wspImportAtom } from './wspState'
 
 /** `reasons` entry of a mapping the user picked. */
@@ -122,7 +124,11 @@ export function WspImportPanel() {
           />
         )}
         {st.notes.length > 0 && (
-          <Issues title={`${st.notes.length} not imported or approximated`} items={st.notes} />
+          <Issues
+            title={`${st.notes.length} not imported or approximated`}
+            items={st.notes}
+            summarise={(l) => l.map((n) => ({ summary: shorten(n), raw: [n] }))}
+          />
         )}
       </>
     )
@@ -792,18 +798,23 @@ function GroupsCell({ s }: { s: ImportedWorkspace['samples'][number] }) {
   )
 }
 
-function Issues({ title, items, open = true }: { title: string; items: string[]; open?: boolean }) {
+function Issues({
+  title,
+  items,
+  open = true,
+  summarise = summariseImporter,
+}: {
+  title: string
+  items: string[]
+  open?: boolean
+  summarise?: (items: string[]) => WarningItem[]
+}) {
   return (
     <details className="fsx-wsp-issues" open={open}>
       <summary>
         <AlertTriangle size={14} /> {title}
       </summary>
-      <ul>
-        {items.map((w, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: warnings can repeat verbatim
-          <li key={i}>{w}</li>
-        ))}
-      </ul>
+      <WarningList items={summarise(items)} />
     </details>
   )
 }

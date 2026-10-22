@@ -167,3 +167,21 @@ body {
 input[type="range"] {
   accent-color: var(--fs-accent);
 }
+
+/* Transform tag on an axis label */
+.fs-xtag {
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border: 1px solid var(--fs-border);
+  border-radius: 999px;
+  background: var(--fs-bg-sunken);
+  color: var(--fs-fg-muted);
+  cursor: pointer;
+}
+.fs-xtag:hover,
+.fs-xtag[aria-expanded="true"] {
+  color: var(--fs-accent);
+  border-color: var(--fs-accent);
+}

@@ -38,6 +38,7 @@ import {
   outsideView,
   parseNumber,
   pasteInto,
+  quadNames,
   resolveView,
   sidesOfHit,
   sig4,
@@ -674,5 +675,17 @@ describe('open-ended gates', () => {
     const e = { kind: 'ellipse' as const, cx: 95, cy: 50, a: 10, b: 5, angle: 0 }
     expect(ellipseCrossesAxis(e, full)).toBe(true)
     expect(ellipseCrossesAxis({ ...e, cx: 50 }, full)).toBe(false)
+  })
+})
+
+describe('quadNames', () => {
+  it('names quadrants by phenotype, stain first, "-A" stripped', () => {
+    expect(quadNames({ name: 'CD4-A', stain: null }, { name: 'B710-A', stain: 'CD8' })).toEqual([
+      'CD4− CD8+',
+      'CD4+ CD8+',
+      'CD4+ CD8−',
+      'CD4− CD8−',
+    ])
+    expect(quadNames('FITC-A', 'PE-A', true)[0]).toBe('Q1: FITC− PE+')
   })
 })

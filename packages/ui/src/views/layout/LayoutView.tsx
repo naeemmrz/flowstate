@@ -1,5 +1,5 @@
 import { type LayoutDoc, pageDims, scopeSamples, useWorkspace } from '@flowstate/state'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { FilePlus2, LayoutTemplate } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
@@ -8,6 +8,8 @@ import { selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms
 import { PanelResizer } from '../../shell/PanelResizer'
 import {
   addPageForSample,
+  addPlotGrid,
+  arrangeItems,
   copyItems,
   duplicateItems,
   hasCopiedItems,
@@ -190,6 +192,32 @@ export function LayoutView() {
       },
     })
     return commands.registerAll([
+      {
+        id: 'layout.arrange',
+        title: 'Layout: tidy the plots into a grid',
+        group: 'Layout',
+        when: () => !!S.current.layout,
+        run: () => {
+          const { layout: l } = S.current
+          if (l) arrangeItems(l)
+        },
+      },
+      {
+        id: 'layout.addGrid',
+        title: 'Layout: add 2x2 plots of the selected population',
+        group: 'Layout',
+        when: () => !!S.current.layout,
+        run: () => {
+          const { layout: l, iter: i } = S.current
+          const d = useWorkspace.getState().doc
+          const smp = i ? d.samples[i] : undefined
+          const pop = getDefaultStore().get(selectedPopAtom)
+          if (l && smp)
+            setSelection(
+              addPlotGrid(l, d, smp, pop && d.groups[l.groupId]?.gates[pop] ? pop : null),
+            )
+        },
+      },
       {
         id: 'layout.duplicate',
         title: 'Duplicate selected layout items',

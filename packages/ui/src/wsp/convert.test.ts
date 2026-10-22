@@ -1,4 +1,10 @@
-import { DEFAULT_GROUP_ID, newWorkspace, reduce, type SampleDoc } from '@flowstate/state'
+import {
+  DEFAULT_GROUP_ID,
+  type GateDoc,
+  newWorkspace,
+  reduce,
+  type SampleDoc,
+} from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
   checkPair,
@@ -8,6 +14,7 @@ import {
   FLOWJO_GROUPS_TAG,
   flowjoCount,
   groupNameOf,
+  groupQuadrants,
   identityMismatch,
   matchAll,
   planImport,
@@ -316,5 +323,80 @@ describe('identityMismatch', () => {
     expect(identityMismatch(q, docSample({ $date: '16-SEP-2017' }))).toEqual([
       '$DATE 16-SEP-2017 here, 15-SEP-2017 in the workspace',
     ])
+  })
+})
+
+describe('FlowJo quadrants', () => {
+  const quad = (xs: number, ys: number, parent: string | null = null): GateDoc[] => {
+    const mk = (
+      id: string,
+      x: [number | null, number | null],
+      y: [number | null, number | null],
+    ): GateDoc => ({
+      id,
+      name: id,
+      parent,
+      dims,
+      shape: { kind: 'rect' as const, x, y },
+    })
+    return [
+      mk('q1', [null, xs], [ys, null]),
+      mk('q2', [xs, null], [ys, null]),
+      mk('q3', [xs, null], [null, ys]),
+      mk('q4', [null, xs], [null, ys]),
+    ]
+  }
+  it('four rectangles with one centre become one quadrant gate', () => {
+    const gates = quad(5, 7)
+    let n = 0
+    groupQuadrants(gates, () => `quad${++n}`)
+    expect(gates.map((g) => g.quadId)).toEqual(['quad1', 'quad1', 'quad1', 'quad1'])
+  })
+  it('leaves rectangles with different centres, a lone quadrant and ordinary rects alone', () => {
+    const mixed = [...quad(5, 7).slice(0, 3), ...quad(6, 7).slice(3)]
+    groupQuadrants(mixed)
+    expect(mixed.every((g) => !g.quadId)).toBe(true)
+    const lone = quad(5, 7).slice(0, 1)
+    groupQuadrants(lone)
+    expect(lone[0]?.quadId).toBeUndefined()
+    const plain = [
+      {
+        id: 'r',
+        name: 'r',
+        parent: null,
+        dims,
+        shape: {
+          kind: 'rect' as const,
+          x: [1, 2] as [number, number],
+          y: [1, 2] as [number, number],
+        },
+      },
+    ]
+    groupQuadrants(plain)
+    expect(plain[0] && 'quadId' in plain[0]).toBe(false)
+  })
+  it('two quadrants under different parents are separate quadrant gates', () => {
+    const gates = [...quad(5, 7, 'a'), ...quad(5, 7, 'b').map((g) => ({ ...g, id: `${g.id}b` }))]
+    groupQuadrants(gates)
+    const ids = new Set(gates.map((g) => g.quadId))
+    expect(ids.size).toBe(2)
+  })
+  it('planImport marks the group gates of a quadrant import', () => {
+    const d = doc()
+    const s: ImportedSample = {
+      ...sample('A', 0, ['All Samples'], 'a'),
+      gates: quad(5, 7).map((g) => ({
+        gate: g,
+        path: g.name,
+        owning_group: null,
+        expected_count: null,
+      })),
+    }
+    const plan = planImport(imp([s]), [{ imported: s, docSampleId: 'd1' }], d)
+    for (const c of plan.commands) reduce(d, c)
+    const g = Object.values(d.groups).find((x) => x.gateOrder.length === 4)
+    const ids = new Set(g?.gateOrder.map((id) => g.gates[id]?.quadId))
+    expect(ids.size).toBe(1)
+    expect([...ids][0]).toBeTruthy()
   })
 })

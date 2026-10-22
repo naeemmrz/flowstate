@@ -20,6 +20,7 @@ import {
   specFromStep,
   stepKind,
 } from './lib'
+import { RunError } from './RunError'
 import { RunProgress } from './RunProgress'
 import type { Run } from './useRuns'
 
@@ -201,16 +202,18 @@ export function History({ runs }: { runs: Run[] }) {
           </tbody>
         </table>
       )}
-      {runs.some((r) => r.status === 'error') && (
-        <p className="fs-an-error" role="alert">
-          {engineMessage(runs.find((r) => r.status === 'error')?.error ?? 'A run failed.')}
-        </p>
-      )}
-      {error && (
-        <p className="fs-an-error" role="alert">
-          {error}
-        </p>
-      )}
+      {(() => {
+        const failed = runs.find((r) => r.status === 'error')
+        return failed ? (
+          <RunError
+            message={`${failed.step.name} failed: ${engineMessage(failed.error ?? 'A run failed.')}`}
+            retryLabel={`Retry ${failed.step.name}`}
+            busy={busy !== null}
+            onRetry={() => void rerun(failed)}
+          />
+        ) : null
+      })()}
+      {error && <RunError message={error} />}
       {confirm && (
         <ConfirmDelete
           run={confirm.run}

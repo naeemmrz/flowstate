@@ -14,7 +14,7 @@ import { getDefaultStore } from 'jotai'
 import { useEffect, useRef } from 'react'
 import { heldProjectAtom } from '../project/dialogs'
 import { type ProjectFile, useProjectFile } from '../project/fileState'
-import { toastAtom } from './atoms'
+import { lastAutosaveAtom, toastAtom } from './atoms'
 import { settings } from './settings'
 
 /** The autosaved session's file and whether it had unsaved changes. */
@@ -82,6 +82,8 @@ export function useAutosave(): void {
             savedDoc: meta && !meta.dirty ? doc : null,
             prompted: true,
           })
+          if (doc.sampleOrder.length > 0)
+            getDefaultStore().set(toastAtom, { id: Date.now(), text: 'Restored your last session' })
         }
       } catch {
         // IndexedDB unavailable (private window): run without persistence.
@@ -104,6 +106,7 @@ export function useAutosave(): void {
       void saveAutosave(doc, meta.path)
         .then(() => {
           if (!pending) clearPendingAutosave(doc.id)
+          getDefaultStore().set(lastAutosaveAtom, Date.now())
         })
         .catch(() => undefined)
       void putStored(autosaveFileKey(doc.id), meta).catch(() => undefined)

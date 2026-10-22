@@ -1,6 +1,7 @@
 import type { TableColumn, TableDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
+  asciiText,
   buildRows,
   cellValue,
   columnIdentity,
@@ -254,6 +255,13 @@ describe('file numbers and shapes', () => {
     expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25.00,25.00\r\nCells,80.00,80.00\r\n')
     expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
     expect(plainFileName('% of parent')).toBe('pct_of_parent')
+  })
+})
+
+describe('superscripts in text files', () => {
+  it('asciiText keeps the exponent readable and spaces do not creep in', () => {
+    expect(asciiText('CD3 10³')).toBe('CD3 10^3')
+    expect(asciiText('x 10 ⁻²')).toBe('x 10^-2')
   })
 })
 

@@ -1208,8 +1208,74 @@ fieldset.fs-g-swatches {
 /* gating presets: save / apply dialogs */
 .fs-preset {
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 10px;
   min-width: min(560px, 100%);
+  max-height: calc(100vh - 112px);
+}
+/* scrolling body with a footer that stays in view (fits 1280x720) */
+.fs-preset-body {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+.fs-preset-foot {
+  margin-top: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--fs-border);
+  background: var(--fs-bg-elev);
+}
+.fs-preset p.fs-g-warnhint {
+  color: var(--fs-warning);
+}
+.fs-preset-ell {
+  max-width: 24ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fs-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.fs-preset-left {
+  margin: 0;
+  padding-left: 16px;
+}
+.fs-preset-warn {
+  border: 1px solid var(--fs-warning);
+  border-radius: var(--fs-radius);
+  margin: 0;
+  padding: 6px 8px;
+  display: grid;
+  gap: 4px;
+}
+.fs-preset-warn p,
+.fs-preset-warn ul {
+  margin: 0;
+}
+.fs-preset-warn ul {
+  padding-left: 16px;
+}
+.fs-preset-warn legend {
+  padding: 0 4px;
+  font-weight: 500;
+}
+.fs-preset-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 4px;
+  background: var(--fs-bg);
+  color: var(--fs-fg);
+  font: inherit;
 }
 .fs-preset .fs-hint {
   margin: 0;
@@ -1267,9 +1333,11 @@ fieldset.fs-g-swatches {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   max-height: 220px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
 }
@@ -1295,9 +1363,123 @@ fieldset.fs-g-swatches {
 }
 .fs-preset-title {
   font-weight: 500;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-preset-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-preset-list .fs-g-textbtn {
+  flex: none;
 }
 .fs-preset-check {
   display: flex;
   gap: 8px;
   align-items: flex-start;
+}
+
+/* loading placeholder */
+.fs-g-loading {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 0;
+}
+.fs-g-skeleton {
+  width: min(100%, 360px);
+  aspect-ratio: 1;
+  max-height: 60%;
+  border-radius: var(--fs-radius);
+  border: 1px solid var(--fs-border);
+  background: linear-gradient(
+    100deg,
+    var(--fs-bg-sunk, var(--fs-bg)) 30%,
+    var(--fs-bg-elev) 50%,
+    var(--fs-bg-sunk, var(--fs-bg)) 70%
+  );
+  background-size: 300% 100%;
+  animation: fs-g-shimmer 1.4s linear infinite;
+}
+@keyframes fs-g-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fs-g-skeleton {
+    animation: none;
+  }
+}
+.fs-g-loadtext {
+  margin: 0;
+  color: var(--fs-fg-muted);
+}
+.fs-g-loadaxes {
+  display: flex;
+  gap: 12px;
+}
+.fs-g-loadaxes .fs-g-axisbtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* overlay menu and plot */
+.fs-g-ovmenu {
+  right: auto;
+  left: 0;
+  max-height: 60vh;
+  overflow: auto;
+}
+.fs-g-menuhead {
+  padding: 6px 8px 2px;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.fs-g-ovdot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 1px solid var(--fs-border);
+  border-radius: 50%;
+}
+.fs-g-plotbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 0;
+  background: var(--fs-bg-elev);
+}
+.fs-g-ovplot {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: var(--fs-plot-bg, #fff);
+}
+.fs-g-ovplot svg {
+  position: absolute;
+  inset: 0;
+}
+
+.fs-g-clamp {
+  fill: var(--fs-fg-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--fs-plot-bg, #fff);
+  stroke-width: 3px;
 }

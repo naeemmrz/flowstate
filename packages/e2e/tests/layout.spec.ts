@@ -142,6 +142,8 @@ test.describe('layout editor', () => {
   test('create from the gating plot, show the gate, export SVG, PNG and PDF', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
+    // this test checks the whole-page PNG size (the default crops to the content)
+    await page.addInitScript(() => localStorage.setItem('fs.layout.pngArea', '"page"'))
     await loadDemo(page)
     await drawGate(page)
     await openLayout(page)
@@ -518,7 +520,7 @@ test.describe('layout editor', () => {
       // Two small plots near the top left, so both stay on screen at any zoom.
       for (const [i, x, y] of [
         [0, 100, 100],
-        [1, 250, 220],
+        [1, 200, 220],
       ] as const) {
         await items.nth(i).click()
         for (const [k, v] of [

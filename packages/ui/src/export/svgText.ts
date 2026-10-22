@@ -74,6 +74,22 @@ export function unicodeSuperscripts(svg: string): string {
   )
 }
 
+/**
+ * Text for the clipboard and files: no whitespace (spaces, no-break spaces, zero-width marks)
+ * between a number and its superscript exponent, so "10 ³" or "10\u00a0³" copies as "10³".
+ */
+export function tightSuperscripts(s: string): string {
+  return s.replace(
+    /([0-9A-Za-z)\]⁰¹²³⁴⁵⁶⁷⁸⁹⁻])[\s\u00a0\u200b\u2009\u202f]+(?=[⁰¹²³⁴⁵⁶⁷⁸⁹⁻])/g,
+    '$1',
+  )
+}
+
+/** Superscript digits and minus to caret form for ASCII-only text: "10³" becomes "10^3". */
+export function asciiSuperscripts(s: string): string {
+  return s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (run) => `^${[...run].map((c) => SUP[c] ?? c).join('')}`)
+}
+
 /** Round to two decimals and drop trailing zeros so SVG stays compact and snapshot-stable. */
 export const n2 = (v: number): string => {
   const r = Math.round(v * 100) / 100

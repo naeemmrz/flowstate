@@ -47,3 +47,8 @@ export const PDF_AUTHOR_KEY = 'fs.layout.pdfAuthor'
 export const pngDpiAtom = atom<number>(stored(PNG_DPI_KEY, 300))
 /** Author written into exported PDFs. */
 export const pdfAuthorAtom = atom<string>(stored(PDF_AUTHOR_KEY, ''))
+export const PNG_AREA_KEY = 'fs.layout.pngArea'
+/** What a PNG covers: the content plus a margin (default) or the whole page. */
+export const pngAreaAtom = atom<'content' | 'page'>(
+  stored<string>(PNG_AREA_KEY, 'content') === 'page' ? 'page' : 'content',
+)

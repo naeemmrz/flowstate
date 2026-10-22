@@ -86,11 +86,10 @@ test.describe('analysis results', () => {
     await page.screenshot({ path: `${SHOTS}flowsom_results_1280.png`, fullPage: true })
 
     await page.getByRole('button', { name: 'Gating', exact: true }).click()
-    await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 1')).toHaveCount(1, {
-      timeout: 15_000,
-    })
-    await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 6')).toHaveCount(1)
-    await expect(page.getByTestId('tree-FlowSOM 1 · Metacluster 5')).toHaveCount(0)
+    const mc = (k: number) => page.getByTestId(new RegExp(`^tree-(MC${k}|Metacluster ${k})( |$)`))
+    await expect(mc(1)).toHaveCount(1, { timeout: 15_000 })
+    await expect(mc(6)).toHaveCount(1)
+    await expect(mc(5)).toHaveCount(0)
     expect(errors).toEqual([])
   })
 

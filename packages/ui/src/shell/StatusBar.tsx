@@ -1,11 +1,38 @@
 import { useWorkspace } from '@flowstate/state'
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
 import { saveProject } from '../project/commands'
 import { savePromptAtom } from '../project/dialogs'
 import { projectName, useDirty, useProjectFile } from '../project/fileState'
 import { cancelImport, useRuntime } from '../runtime'
+import { lastAutosaveAtom } from './atoms'
 import { useEngine } from './EngineProvider'
+
+/** "Autosaved just now / 12 s ago / 3 min ago". */
+export function autosaveText(at: number, now: number): string {
+  const s = Math.max(0, Math.round((now - at) / 1000))
+  if (s < 5) return 'Autosaved just now'
+  if (s < 60) return `Autosaved ${s} s ago`
+  if (s < 3600) return `Autosaved ${Math.round(s / 60)} min ago`
+  return `Autosaved ${Math.round(s / 3600)} h ago`
+}
+
+function AutosaveStatus() {
+  const at = useAtomValue(lastAutosaveAtom)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (at === null) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(t)
+  }, [at])
+  if (at === null) return null
+  return (
+    <span className="fs-status-autosave" data-testid="autosave-status">
+      {autosaveText(at, now)}
+    </span>
+  )
+}
 
 export function StatusBar() {
   const engine = useEngine()
@@ -84,6 +111,7 @@ export function StatusBar() {
         {`${nEvents.toLocaleString()} event${nEvents === 1 ? '' : 's'}`}
       </span>
       <span className="fs-status-spacer" />
+      <AutosaveStatus />
       <span data-testid="engine-status" className="fs-status-engine">
         {engine ? (
           failure ? (

@@ -1,4 +1,5 @@
 import { type Command, undo, useWorkspace } from '@flowstate/state'
+import { useRuntime } from '../runtime'
 import { busyOperation } from '../runtime/steps'
 
 const LABELS: Partial<Record<Command['type'], string>> = {
@@ -73,7 +74,10 @@ export async function undoWithFeedback(
   const wait = waitMessage()
   if (wait) return wait
   const entry = useWorkspace.getState().history.past.at(-1)
-  if (!entry) return 'Nothing to undo'
+  if (!entry)
+    return useRuntime.getState().importing > 0
+      ? 'An import is still running: its samples can be undone once they appear'
+      : 'Nothing to undo'
   const removed = samplesRemovedByUndo()
   if (removed.length > 0) {
     const n = removed.length

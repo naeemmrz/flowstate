@@ -28,10 +28,12 @@ import { Heatmap } from './Heatmap'
 import {
   addMerge,
   clusterGates,
+  clusterPhenotypes,
   clusterSummary,
   engineMessage,
   kindMeta,
   populationOptions,
+  shortMarker,
   similarPairs,
   specFromStep,
   stepKind,
@@ -180,6 +182,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     if (!summary || !clusterColumn || !group) return
     // the chosen parent, found by path in every group the run covers
     const path = parentId ? gatePath(group.gates, parentId) : []
+    const phenotypes = clusterPhenotypes(summary, markerLabels.map(shortMarker))
     const key = `cluster-gates-${newId()}`
     const label = only ? `Gate ${unitWord} ${only.join(', ')}` : 'Make gates from clusters'
     const missing: string[] = []
@@ -201,6 +204,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
         existing: Object.values(g.gates),
         makeId: newId,
         unit: kind === 'flowsom' ? 'Metacluster' : 'Cluster',
+        phenotypes,
         stepId: run.step.id,
         ...(only ? { only } : { skip: [...tiny, ...mergedAway] }),
       })

@@ -224,8 +224,24 @@
 .fs-an-formfoot {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   flex-wrap: wrap;
+  /* Run stays in view however long the form is */
+  position: sticky;
+  bottom: -14px;
+  z-index: 3;
+  margin: 0 -14px -14px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fs-border);
+  border-radius: 0 0 var(--fs-radius-lg) var(--fs-radius-lg);
+  background: var(--fs-bg);
+}
+.fs-an-runhint {
+  flex-basis: 100%;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fs-an-rowbtns {
   display: flex;
@@ -1057,4 +1073,23 @@
   display: flex;
   min-height: var(--fs-row);
   font-weight: 500;
+}
+
+/* failed run: full text, Retry and Copy */
+.fs-an-runerror {
+  flex-direction: column;
+  gap: 8px;
+}
+.fs-an-errtext {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font: inherit;
+  max-height: 180px;
+  overflow: auto;
+}
+.fs-an-errbtns {
+  display: flex;
+  gap: 8px;
 }

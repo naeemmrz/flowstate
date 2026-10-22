@@ -66,6 +66,13 @@ export const REMOTE_COMMANDS: Remote[] = [
     viewKey: 'delete',
   },
   {
+    id: 'gating.overlay',
+    title: 'Gating: overlay samples',
+    group: 'Gating',
+    view: 'gating',
+    unavailable: NEED_SAMPLES,
+  },
+  {
     id: 'gating.boolean',
     title: 'Combine populations (AND / OR / NOT)…',
     group: 'Gating',

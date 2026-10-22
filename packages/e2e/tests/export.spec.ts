@@ -43,6 +43,7 @@ const pngWidth = (b64: string) => Buffer.from(b64, 'base64').readUInt32BE(16)
 test.describe('export quality', () => {
   test('PDF and SVG embed their fonts, rasters are at least 300 ppi', async ({ page }) => {
     test.setTimeout(120_000)
+    await page.addInitScript(() => localStorage.setItem('fs.layout.pngArea', '"page"'))
     await loadDemo(page)
     await openLayout(page)
 

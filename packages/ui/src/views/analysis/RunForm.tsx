@@ -4,7 +4,7 @@ import { gatePath, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { runAnalysis } from '../../runtime/steps'
+import { deleteRun, runAnalysis } from '../../runtime/steps'
 import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
 import { launcherKindAtom, runSelectedAtom, runTimingsAtom } from './atoms'
 import {
@@ -26,10 +26,12 @@ import {
   type OptionValues,
   optionErrors,
   optionWarnings,
+  parseEventCount,
   parseSeed,
   perSampleCap,
   populationAt,
   populationOptions,
+  runHint,
   seedError,
   sharedPopulations,
   transformLabel,
@@ -37,6 +39,7 @@ import {
   uniqueName,
   validateForm,
 } from './lib'
+import { RunError } from './RunError'
 import { RunProgress } from './RunProgress'
 import { useRuns } from './useRuns'
 
@@ -83,6 +86,8 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const lacking = chosen.filter((id) => popOf(id) === undefined)
   const [allEvents, setAllEvents] = useState(false)
   const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
+  // the box keeps what was typed ("20,000"); the number follows it on every keystroke
+  const [capText, setCapText] = useState(String(meta.defaultMax))
   const [seedText, setSeedText] = useState('')
   const seed = parseSeed(seedText)
   const [options, setOptions] = useState<OptionValues>(() => defaultOptions(kind))
@@ -95,6 +100,9 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const [error, setError] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
   const [stepId, setStepId] = useState<string | null>(null)
+  // The step of a failed run stays in the Runs list; the form keeps its settings and Retry replaces it.
+  const [failedId, setFailedId] = useState<string | null>(null)
+  const lastStep = useRef<string | null>(null)
   const started = useRef(0)
 
   // Parameters common to every chosen sample.
@@ -138,15 +146,23 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
 
   const totalEvents = chosen.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
   const capError = allEvents ? undefined : maxEventsError(kind, maxEvents)
-  const cap = capError ? 0 : perSampleCap(kind, maxEvents, chosen.length)
+  const sizes = chosen.map((id) => doc.samples[id]?.nEvents ?? 0)
+  const cap = capError ? 0 : perSampleCap(kind, maxEvents, chosen.length, sizes)
   const fitEvents = allEvents
     ? totalEvents
     : chosen.reduce((n, id) => n + Math.min(cap, doc.samples[id]?.nEvents ?? 0), 0)
   const takenNames = useMemo(
-    () => new Set<string>([...runs.map((r) => r.step.name), ...derivedNames]),
-    [runs, derivedNames],
+    () =>
+      new Set<string>([
+        ...runs.filter((r) => r.step.id !== failedId).map((r) => r.step.name),
+        ...derivedNames,
+      ]),
+    [runs, derivedNames, failedId],
   )
-  const runNames = useMemo(() => runs.map((r) => r.step.name), [runs])
+  const runNames = useMemo(
+    () => runs.filter((r) => r.step.id !== failedId).map((r) => r.step.name),
+    [runs, failedId],
+  )
   const paramNames = useMemo(() => {
     const s = new Set<string>()
     for (const id of chosen) for (const p of doc.samples[id]?.params ?? []) s.add(p.name)
@@ -250,16 +266,26 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const run = async () => {
     setError(null)
     if (problems.length) return setError(problems[0] ?? 'Check the form.')
+    if (failedId) {
+      if (useWorkspace.getState().doc.steps[failedId]) deleteRun(failedId)
+      setFailedId(null)
+    }
     setRunning(true)
     started.current = Date.now()
+    lastStep.current = null
     try {
-      const id = await runAnalysis(buildSpec(form), setStepId)
+      const id = await runAnalysis(buildSpec(form, sizes), (sid) => {
+        lastStep.current = sid
+        setStepId(sid)
+      })
       const took = Date.now() - started.current
       setTimings((t) => ({ ...t, [id]: took }))
       setRun(id)
       setLauncher(null)
     } catch (e) {
       setError(engineMessage(e instanceof Error ? e.message : String(e)))
+      const sid = lastStep.current
+      if (sid && useWorkspace.getState().doc.steps[sid]) setFailedId(sid)
     } finally {
       setRunning(false)
       setStepId(null)
@@ -503,17 +529,17 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
             <div className="fs-an-inline">
               <input
                 className="fs-an-input fs-num"
-                type="number"
-                min={100}
-                step={100}
+                type="text"
+                inputMode="numeric"
                 aria-label={meta.capTotal ? 'Events in total' : 'Events per sample'}
                 aria-invalid={capError ? true : undefined}
                 aria-errormessage={capError ? 'an-cap-err' : undefined}
                 disabled={allEvents}
-                value={Number.isFinite(maxEvents) ? maxEvents : ''}
-                onChange={(e) =>
-                  setMaxEvents(e.target.value === '' ? Number.NaN : Number(e.target.value))
-                }
+                value={capText}
+                onChange={(e) => {
+                  setCapText(e.target.value)
+                  setMaxEvents(parseEventCount(e.target.value))
+                }}
               />
               <label className="fs-an-check">
                 <input
@@ -605,6 +631,11 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           {params.length} parameter{params.length === 1 ? '' : 's'} · {fitEvents.toLocaleString()}{' '}
           events · est. {formatRange(eta)}
         </span>
+        {!running && problems.length > 0 && (
+          <p className="fs-hint fs-an-runhint" role="note" data-testid="run-hint">
+            {runHint(form, problems)}
+          </p>
+        )}
       </div>
 
       {running && stepId && (
@@ -616,20 +647,13 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           </p>
         </div>
       )}
-      {!running && problems.length > 0 && (
-        <p className="fs-hint" role="note">
-          {problems[0]}
-        </p>
-      )}
       {error &&
         (error === 'Run cancelled.' ? (
           <p className="fs-hint fs-an-cancelled" role="status">
             {error}
           </p>
         ) : (
-          <p className="fs-an-error" role="alert">
-            {error}
-          </p>
+          <RunError message={error} onRetry={() => void run()} busy={running} />
         ))}
     </form>
   )

@@ -4,7 +4,6 @@ import {
   gateColor,
   gridFromPoints,
   magneticPolygon,
-  QUAD_NAMES,
   quadShapes,
   scaleShape,
 } from '@flowstate/plot-engine'
@@ -15,6 +14,7 @@ import {
   type GroupDoc,
   gatesForSample,
   newId,
+  type PlotOverlay,
   type PlotView,
   populationPath,
   type SampleDoc,
@@ -79,9 +79,12 @@ import {
   fittedRange,
   gatesOnPlot,
   gridPops,
+  isFlatParam,
   nextGateName,
+  paramLabel,
   pasteInto,
   popKey,
+  quadNames,
   resolveView,
   sameDim,
   sameTransform,
@@ -89,6 +92,7 @@ import {
 } from './lib'
 import { MultiPlots } from './MultiPlots'
 import { NewGateDialog } from './NewGateDialog'
+import { OverlayMenu, OverlayPlot } from './OverlayMenu'
 import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
 import { ApplyPresetDialog, SavePresetDialog } from './PresetDialogs'
@@ -155,6 +159,45 @@ export function GatingView() {
 
 const GROW = 1.08
 
+/** Skeleton of the plot area with the load progress; the axis pickers stay disabled until ready. */
+function LoadingPlot({
+  name,
+  x,
+  y,
+  params,
+  fraction,
+  waiting,
+}: {
+  name: string
+  x: Dim
+  y: Dim | null
+  params: ParamInfo[]
+  fraction: number | null
+  waiting: boolean
+}) {
+  const pct = fraction === null ? null : Math.min(100, Math.max(0, Math.round(fraction * 100)))
+  const label = (d: Dim) => {
+    const info = params.find((p) => p.name === d.param)
+    return info ? paramLabel(info) : d.param
+  }
+  return (
+    <div className="fs-g-loading" data-testid="gating-loading" aria-busy="true">
+      <div className="fs-g-skeleton" aria-hidden="true" />
+      <p className="fs-g-loadtext fs-num" role="status" data-testid="gating-loading-text">
+        {waiting ? 'Waiting to load' : 'Loading'} {name}…{pct === null ? '' : ` ${pct}%`}
+      </p>
+      <div className="fs-g-loadaxes">
+        <button type="button" className="fs-g-axisbtn" disabled data-testid="axis-x-loading">
+          X axis: {label(x)}
+        </button>
+        <button type="button" className="fs-g-axisbtn" disabled data-testid="axis-y-loading">
+          {y ? `Y axis: ${label(y)}` : 'Y axis: % of max'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Focus in a text field, or text selected on the page: copy / paste are the browser's then. */
 function typingOrSelecting(): boolean {
   const a = document.activeElement
@@ -187,6 +230,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const [coordsOpen, setCoordsOpen] = useState(false)
   const [presetDialog, setPresetDialog] = useState<'save' | 'apply' | null>(null)
+  /** Population the apply dialog starts under: a gate when opened from its menu, else All events. */
+  const [presetUnder, setPresetUnder] = useState<string | null>(null)
 
   const group = doc.groups[sample.groupId] as GroupDoc
   const engineId = useRuntime((s) => s.engineIds[sample.id])
@@ -194,6 +239,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const runtimeError = useRuntime((s) => s.errors[sample.id])
   const compVersion = useRuntime((s) => s.compVersion[sample.id] ?? 0)
   const counts = useGateCounts(sample.id)
+  const loadInfo = useRuntime((s) => s.loading)
 
   const allGates = useMemo(() => gatesForSample(doc, sample.id), [doc, sample.id])
   const engineGates = useMemo(() => toEngineGates(allGates), [allGates])
@@ -235,7 +281,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }, [allGates, anchor, pop])
   const gridOn = multiOn || layout === 'grid'
   const view = useMemo(() => resolveView(doc, sample, group, pop), [doc, sample, group, pop])
-  const isHist = view.kind === 'histogram' || view.y === null
+  // A file with one plottable parameter (Time aside) can only be shown as a histogram.
+  const oneDim = useMemo(
+    () => sample.params.filter((p) => p.kind !== 'time').length < 2,
+    [sample.params],
+  )
+  const isHist = oneDim || view.kind === 'histogram' || view.y === null
   const yDim: Dim = view.y ?? defaultView(doc, sample, pop).y ?? view.x
   // Zoom and Fit live outside the document (not undo steps), per plot and axes.
   const [zooms, setZooms] = useAtom(zoomAtom)
@@ -294,7 +345,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const bins: [number, number] = [clampBins(box.w / 2), clampBins(box.h / 2)]
 
   const chain = useMemo(() => chainGates(engineGates, pop), [engineGates, pop])
-  const ready = !!engineId && !!xAxis && !!yAxis
+  // While the sample is (re)loading, a placeholder replaces the plot: nothing stale is drawn.
+  const loadingNow = !engineId || status === 'loading'
+  const ready = !loadingNow && !!xAxis && !!yAxis
   const plotKind: PlotKindLite = isHist ? 'histogram' : view.kind
   const { data, busy, error } = usePlotData(
     ready && engineId && xAxis && yAxis
@@ -418,9 +471,11 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const createQuad = (x: number, y: number, sticky: boolean) => {
     const quadId = newId()
     const color = gateColor(Object.keys(group.gates).length)
+    const pi = (d: Dim | null) => sample.params.find((p) => p.name === d?.param)
+    const names = quadNames(pi(view.x) ?? view.x.param, pi(yDim) ?? yDim.param)
     const gates: GateDoc[] = quadShapes(x, y).map((shape, i) => ({
       id: newId(),
-      name: QUAD_NAMES[i] ?? `Q${i + 1}`,
+      name: names[i] ?? `Q${i + 1}`,
       parent: pop,
       dims: [view.x, yDim],
       shape,
@@ -539,14 +594,23 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     )
   }
   const applyPresetGates = (r: AppliedPreset, p: GatingPreset) => {
-    const g = S.current.group
     const key = `preset-${p.id}-${Date.now()}`
-    dispatch({ type: 'addGates', groupId: g.id, gates: r.gates }, key, {
+    // Samples that cannot take the gates go to (or are alone in) a new group made in the same step.
+    if (r.plan) {
+      dispatch({ type: 'addGroup', id: r.plan.group.id, name: r.plan.group.name }, key, {
+        label: `Apply gating preset ${p.name}`,
+      })
+      dispatch({ type: 'moveSamples', sampleIds: r.plan.move, groupId: r.plan.group.id }, key)
+    }
+    const gid =
+      r.plan && r.gates.length && r.plan.move.includes(S.current.sample.id)
+        ? r.plan.group.id
+        : S.current.group.id
+    dispatch({ type: 'addGates', groupId: gid, gates: r.gates }, key, {
       label: `Apply gating preset ${p.name}`,
     })
     for (const [k, view] of Object.entries(r.views))
-      dispatch({ type: 'setView', groupId: g.id, popKey: k, view }, key)
-    say(`Added ${r.gates.length} gate${r.gates.length === 1 ? '' : 's'} from “${p.name}”`)
+      dispatch({ type: 'setView', groupId: gid, popKey: k, view }, key)
   }
   const reparent = (id: string, parent: string | null) => {
     const g = group.gates[id]
@@ -700,6 +764,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         hint: 'Make a boolean gate from this and other populations',
         icon: <Combine size={13} />,
         onSelect: () => setBoolFor([id]),
+      },
+      {
+        label: 'Apply gating preset under this population…',
+        hint: 'Add a saved gating strategy inside this population',
+        icon: <BookOpen size={13} />,
+        onSelect: () => {
+          setPresetUnder(id)
+          setPresetDialog('apply')
+        },
       },
       {
         label: 'Show gating strategy in layout',
@@ -982,6 +1055,23 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }, [mainEl, zoom])
 
   const setKind = (k: PlotKindLite) => setView({ ...view, y: view.y ?? yDim, kind: k })
+  // Histogram overlay: kept in the plot's view; only histograms draw it.
+  const overlayOpen = useRef<(() => void) | null>(null)
+  const setOverlay = (o: PlotOverlay | undefined) => {
+    const { overlay: _old, ...rest } = view
+    setView(o ? { ...rest, overlay: o } : rest)
+  }
+  /** An overlay needs the single large plot: leave the 2x2 grid when one is picked. */
+  const pickOverlay = (o: PlotOverlay | undefined) => {
+    setOverlay(o)
+    if (o) {
+      setMulti([])
+      if (useSettings.getState().gatingLayout === 'grid')
+        useSettings.getState().set({ gatingLayout: 'single' })
+    }
+  }
+  const overlay =
+    isHist && view.overlay && view.overlay.series.length > 0 ? view.overlay : undefined
 
   // ---------- samples ----------
   const flip = useCallback(
@@ -1111,6 +1201,20 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         run: () => actions.current.pasteGates(),
       },
       {
+        id: 'gating.overlay',
+        title: 'Gating: overlay samples',
+        group: 'Gating',
+        run: () => {
+          if (!S.current.isHist) {
+            const v = S.current.view
+            setView({ ...v, y: v.y ?? S.current.yDim, kind: 'histogram' })
+          }
+          setMulti([])
+          useSettings.getState().set({ gatingLayout: 'single' })
+          setTimeout(() => overlayOpen.current?.(), 60)
+        },
+      },
+      {
         id: 'gating.boolean',
         title: 'Combine populations (AND / OR / NOT)…',
         group: 'Gating',
@@ -1147,7 +1251,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         run: () => setCoordsOpen(true),
       },
     ])
-  }, [setTool, setAxisPicker, fitAxes, flip, setRenaming])
+  }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti])
   const actions = useRef({ copyGate, pasteGates, setBoolFor, say })
   actions.current = { copyGate, pasteGates, setBoolFor, say }
   const deleteRef = useRef(deleteGate)
@@ -1239,7 +1343,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 title="Make a boolean gate (AND / OR / NOT) from populations"
                 onClick={() => setBoolFor(selGate ? [selGate] : [])}
               >
-                <Combine size={13} /> Combine populations…
+                <Combine size={13} /> Combine populations… (AND / OR / NOT)
               </button>
             )}
             {allGates.length > 0 && (
@@ -1258,7 +1362,10 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               className="fs-g-textbtn fs-g-boolbtn"
               title="Add the gates of a saved gating strategy, matched to this experiment's channels"
               data-testid="preset-apply-open"
-              onClick={() => setPresetDialog('apply')}
+              onClick={() => {
+                setPresetUnder(null)
+                setPresetDialog('apply')
+              }}
             >
               <BookOpen size={13} /> Apply gating preset…
             </button>
@@ -1287,10 +1394,35 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onShrink={() => selGate && scaleGate(selGate, 1 / GROW)}
           shown={data?.points ? data.points.length / 2 : null}
           populationTotal={data ? data.total : null}
+          oneDim={oneDim}
           layout={layout}
           onLayout={setLayout}
         />
-        {gridOn && engineId ? (
+        {isHist && !loadingNow && sample.nEvents > 0 && (
+          <div className="fs-g-plotbar">
+            <OverlayMenu
+              doc={doc}
+              sample={sample}
+              pop={pop}
+              overlay={view.overlay}
+              onChange={pickOverlay}
+              menuRef={overlayOpen}
+            />
+            {overlay && (
+              <span className="fs-g-dim" data-testid="overlay-note">
+                {overlay.series.length + 1} traces. Clear the overlay to draw or edit gates.
+              </span>
+            )}
+          </div>
+        )}
+        {sample.nEvents === 0 && !loadingNow ? (
+          <div className="fs-g-plotwrap">
+            <div className="fs-empty" data-testid="gating-no-events" role="status">
+              <h2>This sample has no events</h2>
+              <p>{sample.name} was imported with 0 events, so there is nothing to plot or gate.</p>
+            </div>
+          </div>
+        ) : gridOn && engineId && !loadingNow ? (
           <MultiPlots
             pops={multiOn ? multi.map((id) => (id === MULTI_ROOT ? null : id)) : autoPops}
             shared={{
@@ -1334,10 +1466,24 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           />
         ) : (
           <div className="fs-g-plotwrap">
-            {!engineId ? (
-              <div className="fs-empty">
-                <p>{status === 'loading' ? 'Loading sample…' : 'Preparing sample…'}</p>
-              </div>
+            {loadingNow ? (
+              <LoadingPlot
+                name={sample.name}
+                x={view.x}
+                y={isHist ? null : yDim}
+                params={params}
+                fraction={loadInfo?.name === sample.name ? loadInfo.fraction : null}
+                waiting={status !== 'loading'}
+              />
+            ) : overlay ? (
+              <OverlayPlot
+                doc={doc}
+                sample={sample}
+                pop={pop}
+                x={view.x}
+                xRange={xRange}
+                overlay={overlay}
+              />
             ) : (
               <PlotSurface
                 x={view.x}
@@ -1351,6 +1497,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 label={`${path} plot`}
                 onBox={onBox}
                 dotSize={dotSize}
+                flat={{ x: isFlatParam(sample, view.x), y: !isHist && isFlatParam(sample, yDim) }}
                 xControl={
                   <AxisControl
                     axis="x"
@@ -1450,9 +1597,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           doc={doc}
           sample={sample}
           group={group}
-          initialParent={pop && group.gates[pop] ? pop : null}
+          initialParent={presetUnder && group.gates[presetUnder] ? presetUnder : null}
           onApply={applyPresetGates}
-          onClose={() => setPresetDialog(null)}
+          onClose={() => {
+            setPresetDialog(null)
+            setPresetUnder(null)
+          }}
         />
       )}
       {coordsOpen && (

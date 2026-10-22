@@ -568,11 +568,38 @@ export function maxEventsError(kind: AnalysisKind, n: number): string | undefine
   return undefined
 }
 
-/** Engine cap per sample: the total cap is split evenly across the samples. */
-export function perSampleCap(kind: AnalysisKind, maxEvents: number, nSamples: number): number {
-  return kindMeta(kind).capTotal
-    ? Math.max(1, Math.floor(maxEvents / Math.max(1, nSamples)))
-    : Math.floor(maxEvents)
+/** Typed event count: thousands separators and spaces are allowed ("20,000"); NaN when not a number. */
+export function parseEventCount(text: string): number {
+  const t = text.trim().replace(/[\s,_']/g, '')
+  return t === '' || !/^\d+(\.\d+)?$/.test(t) ? Number.NaN : Number(t)
+}
+
+/**
+ * Engine cap per sample. A total cap is split across the samples, and what a small sample cannot
+ * use goes to the others (`sizes`: events each sample holds), so the total is honoured as closely
+ * as one shared cap allows; a per-sample cap is used as typed.
+ */
+export function perSampleCap(
+  kind: AnalysisKind,
+  maxEvents: number,
+  nSamples: number,
+  sizes?: readonly number[],
+): number {
+  if (!kindMeta(kind).capTotal) return Math.floor(maxEvents)
+  const n = Math.max(1, nSamples)
+  const total = Math.floor(maxEvents)
+  if (!sizes || sizes.length !== n) return Math.max(1, Math.floor(total / n))
+  // largest cap c with sum(min(c, size)) <= total
+  let lo = 1
+  let hi = Math.max(1, ...sizes)
+  const used = (c: number) => sizes.reduce((a, z) => a + Math.min(c, z), 0)
+  if (used(hi) <= total) return hi
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (used(mid) <= total) lo = mid
+    else hi = mid - 1
+  }
+  return lo
 }
 
 /** Engine errors that are raw deserialisation messages are replaced by a plain one. */
@@ -625,13 +652,24 @@ export function validateForm(
   return errors
 }
 
-export function buildSpec(f: FormState): AnalysisSpec {
+/** One line saying why Run is disabled (the first problem, in the form's own words). */
+export function runHint(f: FormState, problems: string[]): string {
+  if (problems.length === 0) return ''
+  if (f.inputs.length > 0 && f.params.length === 0) return 'Tick at least one marker.'
+  if (f.inputs.length > 0 && f.kind !== 'pca' && f.params.length < 2)
+    return 'Tick at least two markers.'
+  return problems[0] ?? ''
+}
+
+export function buildSpec(f: FormState, sizes?: readonly number[]): AnalysisSpec {
   return {
     kind: f.kind,
     name: f.name.trim(),
     inputs: f.inputs,
     params: f.params,
-    maxEventsPerSample: f.allEvents ? null : perSampleCap(f.kind, f.maxEvents, f.inputs.length),
+    maxEventsPerSample: f.allEvents
+      ? null
+      : perSampleCap(f.kind, f.maxEvents, f.inputs.length, sizes),
     seed: f.seed,
     options: cleanOptions(f.kind, f.options),
   }
@@ -1107,6 +1145,8 @@ export interface ClusterGateOptions {
   stepId?: string
   /** Cluster ids to leave out (e.g. near-empty metaclusters). */
   skip?: number[]
+  /** Phenotype per cluster (index = id - 1, see `clusterPhenotypes`); empty: the plain `Cluster N`. */
+  phenotypes?: string[]
 }
 
 export interface ClusterGatePlan {
@@ -1128,8 +1168,57 @@ const clusterIdOf = (g: GateDoc, column: string): number | null =>
     : null
 
 /**
- * One range gate per cluster on the cluster column ([id - 0.5, id + 0.5]) named
- * `<run> · Cluster N`. Idempotent: clusters that already have a gate under `parent` are updated.
+ * Marker phenotype of every cluster from its median profile: markers whose cluster median is at
+ * least `z` standard deviations above (+) or below (-) the event-weighted mean over all clusters,
+ * the `pos` highest and `neg` lowest, as `CD4+ CD25+ CD127-`. Empty when no marker stands out.
+ */
+export function clusterPhenotypes(
+  s: Pick<ClusterSummaryView, 'n' | 'd' | 'counts' | 'medians'>,
+  markers: string[],
+  o: { z?: number; pos?: number; neg?: number } = {},
+): string[] {
+  const { z = 1, pos = 3, neg = 2 } = o
+  const { n, d } = s
+  const w = Array.from({ length: n }, (_, i) => Math.max(0, s.counts[i] ?? 0))
+  const total = w.reduce((a, b) => a + b, 0)
+  if (total <= 0 || d !== markers.length) return Array.from({ length: n }, () => '')
+  const mean: number[] = []
+  const sd: number[] = []
+  for (let j = 0; j < d; j++) {
+    let m = 0
+    for (let i = 0; i < n; i++) m += (w[i] as number) * (s.medians[i * d + j] ?? 0)
+    m /= total
+    let v = 0
+    for (let i = 0; i < n; i++) v += (w[i] as number) * ((s.medians[i * d + j] ?? 0) - m) ** 2
+    mean.push(m)
+    sd.push(Math.sqrt(v / total))
+  }
+  return Array.from({ length: n }, (_, i) => {
+    if ((w[i] as number) <= 0) return ''
+    const score = markers.map((name, j) => ({
+      name,
+      z:
+        (sd[j] as number) > 1e-12
+          ? ((s.medians[i * d + j] ?? 0) - (mean[j] as number)) / (sd[j] as number)
+          : 0,
+    }))
+    const up = score
+      .filter((x) => x.z >= z)
+      .sort((a, b) => b.z - a.z)
+      .slice(0, pos)
+    const down = score
+      .filter((x) => x.z <= -z)
+      .sort((a, b) => a.z - b.z)
+      .slice(0, neg)
+    return [...up.map((x) => `${x.name}+`), ...down.map((x) => `${x.name}-`)].join(' ')
+  })
+}
+
+/**
+ * One range gate per cluster on the cluster column ([id - 0.5, id + 0.5]) named by phenotype
+ * (`C3 CD4+ CD25+ CD127-`) or, when no marker stands out, `Cluster N`; names are unique in the
+ * tree (a clash gets the run name in front). Idempotent: clusters that already have a gate under
+ * `parent` are updated.
  */
 export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
   const unit = o.unit ?? 'Cluster'
@@ -1143,12 +1232,14 @@ export function clusterGates(o: ClusterGateOptions): ClusterGatePlan {
     if (c !== null && Number.isInteger(c) && !byId.has(c)) byId.set(c, g)
   }
   const reused = new Set(byId.values())
-  const taken = new Set(sameParent.filter((g) => !reused.has(g)).map((g) => g.name))
+  const taken = new Set(o.existing.filter((g) => !reused.has(g)).map((g) => g.name))
   const skip = new Set(o.skip ?? [])
   const ids = (o.only ?? Array.from({ length: o.n }, (_, i) => i + 1)).filter((i) => !skip.has(i))
   const plan: ClusterGatePlan = { add: [], update: [], ids: [] }
   for (const id of ids) {
-    const base = `${o.runName} · ${unit} ${id}`
+    const ph = o.phenotypes?.[id - 1]
+    const plain = ph ? `${unit === 'Metacluster' ? 'MC' : 'C'}${id} ${ph}` : `${unit} ${id}`
+    const base = taken.has(plain) ? `${o.runName} · ${plain}` : plain
     let name = base
     for (let k = 2; taken.has(name); k++) name = `${base} (${k})`
     taken.add(name)

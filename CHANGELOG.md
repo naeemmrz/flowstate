@@ -2,11 +2,46 @@
 
 ## 0.7.0
 
+First hour
+- The navigation rail shows a label and key beside each icon (collapse it to icons with the button at its foot; remembered). A Help entry opens the shortcut sheet with links to the user guide.
+- An empty workspace shows a "Getting started" card (add data, gating, layout, export), dismissible and reopened from Help or the command palette; returning users do not see it.
+- Saving always answers: "Saved <name>.flowstate", "Saved a copy to Downloads" when the browser cannot write to a chosen file, "Nothing saved" when cancelled. The status bar shows "Autosaved 12 s ago", and a reload says "Restored your last session".
+- Copying a page as PNG falls back to a download with a plain message when the clipboard refuses, instead of the browser's error text.
+- Layout editor: dropped or added plots never land on top of others; "Tidy" arranges plots into a grid, "2x2 plots of the population" adds a population and its children as a grid, and layouts have Save as template / Apply template (Replace or Append). PNG export crops to the content plus a margin ("PNG covers: Whole page" keeps the page).
+- A reusable axis transform tag (Lin, Log, Logicle) for the design system.
+
+Gating and analysis
+- Quadrant gates are named by phenotype ("CD4− CD8+", stain name first, channel name without "-A" otherwise); names you edit are kept when the centre or axes change.
+- Histograms in Gating have an "Overlay…" menu (also "Gating: overlay samples" in the command palette): draw other samples of the group or other populations of the sample on the same axes, with a legend, per-trace colours and a scale (mode, % of events, counts). It uses the layout overlay renderer and is kept in the plot's view.
+- A file with 0 events warns on import ("<name>: 0 events"), shows a warning badge in the sample table, and Gating says "This sample has no events".
+- Advanced analysis: "Events in total" accepts what is typed ("20,000") and a total is shared out so small samples leave their share to the others; Run stays in view in a sticky footer and a one-line hint says why it is disabled ("Tick at least one marker.").
+- The axis transform tag replaces the small scale icon on gating axes; plots label events piled off a log axis ("6.0% below axis") with a hint to try Logicle.
+- Clipboard failures in Tables, the cluster heatmap and run errors save a file with a plain message. Labels: "Combine populations… (AND / OR / NOT)", "Keyword column (FCS header value)", "Free-text label per sample" on Tag column.
+
 Gating presets
 - "Save gating strategy…" under the population tree saves the gates as a named preset (for example "Tregs"), kept in the app so it can be used in any project. Each channel is saved with the marker it measures (named from the file's stain names, editable).
 - "Apply gating preset…" adds a preset's gates to the current group: each marker is matched to a channel of this experiment by stain name (with common aliases such as Live/Dead dyes, IL2RA for CD25), and any match can be changed or left out. Gates are moved to follow voltage or brightness differences, estimated per channel on the current sample, with a report of what moved; one undo removes it all.
 - Presets can be exported to a file and imported, to share them or move them between computers.
+- Brightness matching is trustworthy: the preset stores each channel's population as a histogram of asinh(raw / c) over a fixed wide window, so the estimate does not depend on the axis scale. The factor is found from the bright population of a marker channel and cross-checked against the position of its highest peak; when the two disagree by more than 20%, the shapes match poorly (below 0.8) or the factor is at the ×1/8..×8 limit, the gate is not moved and the report says "unclear: check this gate" with both numbers. Same-panel donors read "already lined up", with no noise factors.
+- Changing an axis from Log to Logicle (or any other scale) and back no longer changes gate counts: bounds at the log scale's floor or top become open, and polygon vertices there go far out.
+- Applying checks every sample of the group: samples lacking a mapped channel are listed with the choice "Apply only to this sample (tailored)" or "Leave out those samples" (moved to a separate group), and the report lists each sample's status. Saving records whether each channel was compensated (and the matrix); applying warns, with a link to Compensation, when this sample differs.
+- Reports say why a channel was not checked ("Live has 0 events here"), use the columns Marker / Channel / Result and "match", and name why gates were left out. "Already lined up" requires a shape match of at least 0.8.
+- The apply dialog preselects the preset saved or used last, adds under All events unless opened from a population's menu, fits a 1280x720 screen with a fixed footer, and shortens long names. Presets can be renamed in the list and updated from the current tree. Saving asks whether to keep the group gates or this sample's edited gates when some are tailored.
+- Importing a damaged preset names the problem ("gate 'Live' refers to a missing parent", "gate 3 has no name", "gate 'CD3' has an invalid shape"); empty or duplicate markers are refused naming the channel, and channels no gate uses are ignored.
 - "New gate from coordinates" no longer creates the gate twice when Enter is pressed while it is being made.
+
+Fixed
+- Analysis: a failed run keeps its settings in the form and shows the full error (selectable, with Copy) and a Retry button; Retry replaces the failed run instead of piling up another.
+- FlowJo import: the warnings panel shows one readable line per kind of problem (or per sample for file notes) with the raw message under Details.
+- A parameter whose values are all NaN or infinite shows "No finite values" on its axis and in the plot instead of a blank frame.
+- A file with one parameter, or one parameter plus Time, opens on a histogram of that parameter; the 2-D plot types and shape tools that cannot apply are hidden. Time is no longer a default axis.
+- Applying a table template offers Replace or Append (append adds the template's columns after the existing ones and numbers clashing names); the last choice is remembered.
+- Cluster gates made from an analysis are named from the cluster's marker profile ("C3 CD4+ CD25+ CD127-"), or "Cluster 3" when no marker stands out; names are unique in the tree.
+- Copying table text with superscripts (10³) no longer inserts a space; ASCII exports write 10^3.
+- Export file names (CSV, PNG, SVG, PDF, FCS, bundles, presets) go through one helper: unsafe characters ("%", "/", "\\", ":", "*", "?", quotes) become "_", runs collapse, edges are trimmed, unicode letters stay.
+- Ctrl+Z while an import is still running says so instead of "Nothing to undo".
+- FlowJo quadrant gates (four rectangles with one centre) import as one quadrant gate with a movable cross; counts still match FlowJo exactly.
+- The gating view shows a placeholder with "Loading <name>… 42%" while a sample is being read, with the axis pickers and toolbar disabled until it is ready.
 
 ## 0.6.2
 

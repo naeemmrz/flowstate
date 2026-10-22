@@ -31,7 +31,8 @@ async function palette(page: Page, command: string) {
   await page.keyboard.press('Enter')
 }
 
-const clusterGates = (page: Page) => page.locator('[data-testid^="tree-k-means 1 · Cluster"]')
+/** Cluster gates are named by phenotype ("C3 CD4+ …") or "Cluster 3" when no marker stands out. */
+const clusterGates = (page: Page) => page.getByTestId(/^tree-C(luster )?\d+( |$)/)
 
 /** Numbers of the tick labels (unicode minus aware). */
 const tickValues = async (page: Page, selector: string) =>
@@ -73,7 +74,7 @@ test.describe('analysis beta round 2', () => {
     await page.getByRole('button', { name: 'Delete k-means 1' }).click()
     const dialog = page.getByTestId('run-delete-confirm')
     await expect(dialog).toContainText('Derived parameters removed')
-    await expect(dialog).toContainText('k-means 1 · Cluster 1')
+    await expect(dialog).toContainText(/C(luster )?1[ \n]/)
     await expect(dialog).toContainText(`${nGates} gate`)
     await page.screenshot({ path: `${SHOTS}delete_confirm.png` })
     // cancel keeps everything

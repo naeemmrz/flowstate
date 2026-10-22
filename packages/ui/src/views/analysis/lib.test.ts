@@ -8,6 +8,7 @@ import {
   cellText,
   cleanOptions,
   clusterGates,
+  clusterPhenotypes,
   defaultOptions,
   defaultRunSamples,
   dendrogramSegments,
@@ -23,11 +24,13 @@ import {
   memLabel,
   minmaxColumns,
   niceTicks,
+  parseEventCount,
   parseSeed,
   perSampleCap,
   populationAt,
   progressStage,
   rdbu,
+  runHint,
   seedError,
   sharedPopulations,
   similarPairs,
@@ -161,7 +164,7 @@ describe('hierarchical ordering', () => {
 describe('cluster gates', () => {
   let n = 0
   const makeId = () => `g${++n}`
-  it('creates one range gate per cluster named after the run', () => {
+  it('creates one range gate per cluster, plain names without a phenotype', () => {
     const { add, update } = clusterGates({
       column: 'FlowSOM 1',
       runName: 'FlowSOM 1',
@@ -172,11 +175,7 @@ describe('cluster gates', () => {
       unit: 'Metacluster',
     })
     expect(update).toEqual([])
-    expect(add.map((g) => g.name)).toEqual([
-      'FlowSOM 1 · Metacluster 1',
-      'FlowSOM 1 · Metacluster 2',
-      'FlowSOM 1 · Metacluster 3',
-    ])
+    expect(add.map((g) => g.name)).toEqual(['Metacluster 1', 'Metacluster 2', 'Metacluster 3'])
     expect(add[1]?.shape).toEqual({ kind: 'range', x: [1.5, 2.5] })
     expect(add[1]?.dims).toEqual([{ param: 'FlowSOM 1', transform: { type: 'linear' } }])
     expect(add.every((g) => g.parent === 'cells')).toBe(true)
@@ -200,7 +199,7 @@ describe('cluster gates', () => {
       makeId,
     })
     expect(again.add).toEqual([])
-    expect(again.update.map((g) => [g.id, g.name])).toEqual([[renamed.id, 'K 2 · Cluster 1']])
+    expect(again.update.map((g) => [g.id, g.name])).toEqual([[renamed.id, 'Cluster 1']])
     expect(again.ids).toEqual(first.ids)
     const one = clusterGates({
       column: 'K 2',
@@ -212,6 +211,83 @@ describe('cluster gates', () => {
       only: [2],
     })
     expect(one.add.map((g) => g.name)).toEqual(['K 2 · Cluster 2'])
+  })
+})
+
+describe('cluster phenotype names', () => {
+  // 4 clusters x 4 markers (CD4, CD25, CD127, CD8): cluster 1 CD4+ CD25+ CD127-, 2 CD8+, 3 flat, 4 empty
+  const markers = ['CD4', 'CD25', 'CD127', 'CD8']
+  const medians = [
+    5,
+    4,
+    0.1,
+    0.2, // C1
+    0.3,
+    0.2,
+    2,
+    5, // C2
+    2,
+    2,
+    1,
+    2, // C3
+    0,
+    0,
+    0,
+    0, // C4 (empty)
+  ]
+  const summary = { n: 4, d: 4, counts: [3000, 3000, 3000, 0], medians }
+  it('names clusters from markers standing out against all events', () => {
+    const p = clusterPhenotypes(summary, markers)
+    expect(p[0]).toMatch(/^CD4\+ CD25\+/)
+    expect(p[0]).toContain('CD127-')
+    expect(p[1]?.startsWith('CD8+')).toBe(true)
+    expect(p[3]).toBe('')
+  })
+  it('gives nothing when no marker stands out (one cluster, identical clusters)', () => {
+    expect(clusterPhenotypes({ n: 1, d: 2, counts: [10], medians: [1, 2] }, ['A', 'B'])).toEqual([
+      '',
+    ])
+    expect(clusterPhenotypes({ n: 2, d: 1, counts: [5, 5], medians: [3, 3] }, ['A'])).toEqual([
+      '',
+      '',
+    ])
+  })
+  it('limits the number of markers named', () => {
+    const wide = {
+      n: 3,
+      d: 6,
+      counts: [1, 1, 1],
+      medians: [9, 9, 9, 9, 0, 0, 0, 0, 0, 0, 9, 9, 0, 0, 0, 0, 0, 0],
+    }
+    const p = clusterPhenotypes(wide, ['A', 'B', 'C', 'D', 'E', 'F'], { z: 0.5 })
+    expect(p[0]?.split(' ').filter((t) => t.endsWith('+')).length).toBeLessThanOrEqual(3)
+  })
+  it('puts the phenotype in the gate name and keeps names unique in the tree', () => {
+    let k = 0
+    const phenotypes = ['CD4+ CD25+ CD127-', '', 'CD8+']
+    const first = clusterGates({
+      column: 'K',
+      runName: 'K',
+      n: 3,
+      parent: null,
+      existing: [],
+      makeId: () => `p${k++}`,
+      phenotypes,
+    })
+    expect(first.add.map((g) => g.name)).toEqual(['C1 CD4+ CD25+ CD127-', 'Cluster 2', 'C3 CD8+'])
+    // another run with the same phenotypes, under another parent: names stay unique in the tree
+    const second = clusterGates({
+      column: 'K2',
+      runName: 'K2',
+      n: 3,
+      parent: 'other',
+      existing: first.add,
+      makeId: () => `q${k++}`,
+      phenotypes,
+    })
+    const all = [...first.add, ...second.add].map((g) => g.name)
+    expect(new Set(all).size).toBe(all.length)
+    expect(second.add[0]?.name).toBe('K2 · C1 CD4+ CD25+ CD127-')
   })
 })
 
@@ -332,13 +408,13 @@ describe('beta round 2 fixes', () => {
       stepId: 'run1',
       skip: [2, 4],
     })
-    expect(plan.add.map((g) => g.name)).toEqual(['FlowSOM 1 · Cluster 1', 'FlowSOM 1 · Cluster 3'])
+    expect(plan.add.map((g) => g.name)).toEqual(['Cluster 1', 'Cluster 3'])
     expect(plan.add.every((g) => g.stepId === 'run1')).toBe(true)
   })
   it('never re-attaches gates of another run with the same name', () => {
     const old: GateDoc = {
       id: 'old',
-      name: 'k 1 · Cluster 1',
+      name: 'Cluster 1',
       parent: null,
       dims: [{ param: 'k 1', transform: { type: 'linear' } }],
       shape: { kind: 'range', x: [0.5, 1.5] },
@@ -354,7 +430,7 @@ describe('beta round 2 fixes', () => {
       stepId: 'run-new',
     })
     expect(plan.ids).toEqual(['new'])
-    expect(plan.add[0]?.name).toBe('k 1 · Cluster 1 (2)')
+    expect(plan.add[0]?.name).toBe('k 1 · Cluster 1')
   })
   it('fits derived parameter axes to their data, negatives included', () => {
     const sample = {
@@ -439,5 +515,43 @@ describe('run form defaults', () => {
     expect(populationAt(doc, 'b', ['Cells', 'CD3+'])).toBe('s2')
     expect(populationAt(doc, 'c', ['Cells', 'CD3+'])).toBeUndefined()
     expect(populationAt(doc, 'c', [])).toBeNull()
+  })
+})
+
+describe('events cap', () => {
+  it('reads what was typed, thousands separators included', () => {
+    expect(parseEventCount('20000')).toBe(20_000)
+    expect(parseEventCount('20,000')).toBe(20_000)
+    expect(parseEventCount(' 20 000 ')).toBe(20_000)
+    expect(parseEventCount('')).toBeNaN()
+    expect(parseEventCount('2e4')).toBeNaN()
+    expect(parseEventCount('-5')).toBeNaN()
+  })
+  it('honours a typed total of 20,000 of 300,000 events exactly', () => {
+    const one = form({ kind: 'umap', maxEvents: parseEventCount('20,000') })
+    expect(buildSpec(one, [300_000]).maxEventsPerSample).toBe(20_000)
+    expect(buildSpec(one).maxEventsPerSample).toBe(20_000)
+    // a per-sample kind uses the number as typed
+    expect(
+      buildSpec(form({ kind: 'kmeans', maxEvents: 20_000, options: defaultOptions('kmeans') }))
+        .maxEventsPerSample,
+    ).toBe(20_000)
+  })
+  it('lets samples with few events leave their share to the others', () => {
+    const sizes = [1_000, 300_000, 300_000]
+    const c = perSampleCap('umap', 20_000, 3, sizes)
+    const used = sizes.reduce((a, z) => a + Math.min(c, z), 0)
+    expect(used).toBeLessThanOrEqual(20_000)
+    expect(used).toBeGreaterThan(19_990)
+    // every sample small enough: all events, cap never below one
+    expect(perSampleCap('umap', 20_000, 2, [100, 200])).toBe(200)
+    expect(perSampleCap('umap', 1, 3, [10, 10, 10])).toBe(1)
+  })
+  it('says why Run is disabled in one line', () => {
+    const none = form({ params: [] })
+    expect(runHint(none, validateForm(none))).toBe('Tick at least one marker.')
+    const one = form({ params: [{ param: 'CD3', transform: { type: 'linear' } }] })
+    expect(runHint(one, validateForm(one))).toBe('Tick at least two markers.')
+    expect(runHint(form(), [])).toBe('')
   })
 })

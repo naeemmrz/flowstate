@@ -5,12 +5,31 @@ import {
   pageDims,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtom, useSetAtom } from 'jotai'
-import { BarChart3, ChartLine, Copy, Network, Plus, Table2, Tag, Trash2, Type } from 'lucide-react'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
+import {
+  BarChart3,
+  ChartLine,
+  Copy,
+  LayoutGrid,
+  Network,
+  Plus,
+  Table2,
+  Tag,
+  Trash2,
+  Type,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { IconButton, PanelHeader } from '../../design-system/components'
+import { selectedPopAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
-import { addItemAuto, createLayout, duplicateLayout } from './actions'
+import {
+  addItemAuto,
+  addPlotGrid,
+  applyLayoutTemplate,
+  createLayout,
+  duplicateLayout,
+  saveLayoutTemplate,
+} from './actions'
 import { activeLayoutAtom, activePageAtom, layoutSelectionAtom, strategyOpenAtom } from './atoms'
 import {
   labelItemFor,
@@ -42,6 +61,9 @@ export function Sidebar({
   const [, setSelection] = useAtom(layoutSelectionAtom)
   const [strategy, setStrategy] = useAtom(strategyOpenAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [tplName, setTplName] = useState('')
+  const [tplMode, setTplMode] = useState<'replace' | 'append'>('replace')
+  const currentPop = useAtomValue(selectedPopAtom)
   const sample = iter ? doc.samples[iter] : undefined
   const group = layout ? doc.groups[layout.groupId] : undefined
   const gates = useMemo(
@@ -129,7 +151,7 @@ export function Sidebar({
           disabled={doc.sampleOrder.length === 0}
           onClick={() => setStrategy((o) => !o)}
         >
-          <Network size={13} /> Gating strategy
+          <Network size={13} /> Gating strategy page
         </button>
         {layout && full && (
           <div className="fs-lay-row">
@@ -209,7 +231,85 @@ export function Sidebar({
               >
                 <Tag size={13} /> Label
               </button>
+              <button
+                type="button"
+                className="fs-lay-btn fs-lay-wide"
+                data-testid="layout-add-grid"
+                title="Add plots of the population selected in Gating and its child populations (up to four), tidied into a grid"
+                onClick={() =>
+                  setSelection(
+                    addPlotGrid(
+                      layout,
+                      doc,
+                      sample,
+                      currentPop && group?.gates[currentPop] ? currentPop : null,
+                    ),
+                  )
+                }
+              >
+                <LayoutGrid size={13} /> 2x2 plots of the population
+              </button>
             </div>
+          </section>
+          <section aria-label="Layout templates">
+            <header className="fs-lay-sec">Templates</header>
+            <div className="fs-lay-tplform">
+              <input
+                className="fs-lay-input"
+                aria-label="Template name"
+                placeholder="Template name"
+                value={tplName}
+                onChange={(e) => setTplName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="fs-lay-btn"
+                data-testid="layout-tpl-save"
+                disabled={!tplName.trim() || layout.items.length === 0}
+                title="Save this page's items under a name, to apply to any layout"
+                onClick={() => {
+                  saveLayoutTemplate(layout, tplName.trim())
+                  setTplName('')
+                }}
+              >
+                Save as template
+              </button>
+            </div>
+            <ul className="fs-lay-list" aria-label="Layout templates">
+              {Object.values(doc.layoutTemplates ?? {}).map((t) => (
+                <li key={t.id} className="fs-lay-tpl">
+                  <span title={`${t.items.length} items`}>{t.name}</span>
+                  {(['replace', 'append'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`fs-lay-btn${tplMode === mode ? ' is-on' : ''}`}
+                      data-testid={`layout-tpl-${mode}`}
+                      aria-label={`Apply template ${t.name}: ${mode === 'replace' ? 'Replace' : 'Append'}`}
+                      title={
+                        mode === 'replace'
+                          ? "Apply template: replace this page's items with the template's"
+                          : 'Apply template: add its items after the ones on this page'
+                      }
+                      onClick={() => {
+                        setTplMode(mode)
+                        setSelection(applyLayoutTemplate(layout, t.id, mode))
+                      }}
+                    >
+                      {mode === 'replace' ? 'Replace' : 'Append'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="fs-lay-iconbtn"
+                    aria-label={`Delete template ${t.name}`}
+                    onClick={() => dispatch({ type: 'removeLayoutTemplate', id: t.id })}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
           <section className="fs-lay-pops">
             <header className="fs-lay-sec">Populations</header>

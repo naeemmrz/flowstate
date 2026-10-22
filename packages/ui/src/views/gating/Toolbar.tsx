@@ -74,6 +74,8 @@ interface Props {
   shown: number | null
   populationTotal: number | null
   /** One large plot, or the 2×2 grid. */
+  /** Only one plottable parameter: histogram and range gates only. */
+  oneDim?: boolean
   layout: 'single' | 'grid'
   onLayout: (v: 'single' | 'grid') => void
 }
@@ -82,24 +84,26 @@ export function Toolbar(p: Props) {
   return (
     <div className="fs-g-toolbar" role="toolbar" aria-label="Gating tools">
       <fieldset className="fs-g-seg" aria-label="Gate tools">
-        {TOOLS.map(({ tool, label, key, Icon }) => (
-          <button
-            type="button"
-            key={tool}
-            className="fs-g-toolbtn"
-            aria-pressed={p.tool === tool}
-            aria-label={label}
-            title={`${label} (${formatShortcut(key)})`}
-            data-testid={`tool-${tool}`}
-            disabled={p.disabled}
-            onClick={() => p.onTool(tool)}
-          >
-            <Icon size={15} />
-          </button>
-        ))}
+        {TOOLS.filter((t) => !p.oneDim || t.tool === 'select' || t.tool === 'range').map(
+          ({ tool, label, key, Icon }) => (
+            <button
+              type="button"
+              key={tool}
+              className="fs-g-toolbtn"
+              aria-pressed={p.tool === tool}
+              aria-label={label}
+              title={`${label} (${formatShortcut(key)})`}
+              data-testid={`tool-${tool}`}
+              disabled={p.disabled}
+              onClick={() => p.onTool(tool)}
+            >
+              <Icon size={15} />
+            </button>
+          ),
+        )}
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot type">
-        {KINDS.map(({ kind, label }) => (
+        {KINDS.filter((k) => !p.oneDim || k.kind === 'histogram').map(({ kind, label }) => (
           <button
             type="button"
             key={kind}

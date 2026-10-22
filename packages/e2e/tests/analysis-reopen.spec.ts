@@ -157,8 +157,8 @@ async function threeGroupProject(browser: Browser): Promise<Buffer> {
   return zip(files)
 }
 
-const treeCount = async (page: Page, name: string) => {
-  const row = page.getByTestId(`tree-${name}`).first()
+const treeCount = async (page: Page, name: string | RegExp) => {
+  const row = page.getByTestId(typeof name === 'string' ? `tree-${name}` : name).first()
   await expect(row).toBeVisible()
   return Number((await row.locator('.fs-g-rowcount').innerText()).replace(/[^0-9]/g, '') || '0')
 }
@@ -241,7 +241,7 @@ test('run form defaults, cluster gates in every group, results saved in the proj
   console.log(`results shown ${Date.now() - t0} ms after opening Analysis`)
   await expect(again.getByTestId('run-restarted')).toHaveCount(0)
   await again.getByRole('button', { name: 'Gating', exact: true }).click()
-  const gate = 'FlowSOM 1 · Metacluster 1'
+  const gate = /^tree-(MC1|Metacluster 1)( |$)/
   await expect.poll(() => treeCount(again, gate), { timeout: 10_000 }).toBeGreaterThan(0)
   const cd3 = await treeCount(again, 'CD3+')
   expect(await treeCount(again, gate)).toBeLessThanOrEqual(cd3)

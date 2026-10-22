@@ -25,6 +25,7 @@ import {
 } from '@flowstate/state'
 import { textHeight } from '../../export/tile'
 import { isIdDim, resolveView } from '../gating/lib'
+import { type Box, bounds, findFreeSlot, freeSlot, gridArrange, MIN_SIZE } from './geometry'
 import { OKABE } from './palette'
 
 export const DEFAULT_TILE = { w: 220, h: 200 }
@@ -177,6 +178,106 @@ export const labelItemFor = (
   population,
   fontSize: 10,
 })
+
+const isTile = (i: LayoutItem) => i.kind === 'plot' || i.kind === 'overlay'
+const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+const boxOf = (i: LayoutItem): Box => ({ x: i.x, y: i.y, w: i.w, h: i.h })
+
+/**
+ * Tidy a page into a grid: plots and overlays are tiled over the page below any heading items (those
+ * in the top quarter); tables, labels and the like stay unless a tile now covers them, in which case
+ * they move to the first free slot. Item order is kept.
+ */
+export function tidyItems(
+  items: LayoutItem[],
+  page: { width: number; height: number },
+  margin = 36,
+  /** Items to treat as body content even when they sit in the top quarter (just added). */
+  body: string[] = [],
+): LayoutItem[] {
+  const tiles = items
+    .filter(isTile)
+    .sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x)
+  if (tiles.length === 0) return items
+  const others = items.filter((i) => !isTile(i))
+  const headers = others.filter((i) => i.y < page.height * 0.25 && !body.includes(i.id))
+  const rest = others.filter((i) => !headers.includes(i))
+  const top = Math.max(margin, ...headers.map((i) => i.y + i.h + 12))
+  const reserve = rest.length > 0 ? Math.max(...rest.map((i) => i.h)) + 12 : 0
+  const area: Box = {
+    x: margin,
+    y: top,
+    w: page.width - 2 * margin,
+    h: Math.max(MIN_SIZE * 2, page.height - margin - top - reserve),
+  }
+  const pos = gridArrange(
+    tiles.map((t) => t.id),
+    area,
+    DEFAULT_TILE,
+  )
+  const placed: Box[] = [...headers.map(boxOf), ...tiles.map((t) => pos[t.id] as Box)]
+  const moved = new Map<string, Box>()
+  for (const o of rest) {
+    const b = boxOf(o)
+    if (!placed.some((p) => overlaps(p, b))) {
+      placed.push(b)
+      continue
+    }
+    const at = findFreeSlot(placed, o.w, o.h, page, margin)
+    moved.set(o.id, { ...b, ...at })
+    placed.push({ ...b, ...at })
+  }
+  return items.map((i) => {
+    const p = pos[i.id] ?? moved.get(i.id)
+    return p ? ({ ...i, ...p } as LayoutItem) : i
+  })
+}
+
+/**
+ * Items of a template put on a page: scaled when the page differs from the one it was made on, new
+ * ids. `replace` keeps their layout; `append` moves the block to the first free slot after the
+ * existing items (below them when there is no room, kept inside the page).
+ */
+export function itemsFromTemplate(
+  tpl: { page: { width: number; height: number }; items: LayoutItem[] },
+  existing: LayoutItem[],
+  page: { width: number; height: number },
+  mode: 'replace' | 'append',
+  margin = 36,
+): LayoutItem[] {
+  const sx = tpl.page.width > 0 ? page.width / tpl.page.width : 1
+  const sy = tpl.page.height > 0 ? page.height / tpl.page.height : 1
+  const same = Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6
+  let out = tpl.items.map((it) => {
+    const c = structuredClone(it)
+    c.id = newId()
+    if (!same) {
+      c.x = Math.round(c.x * sx)
+      c.w = Math.round(c.w * sx)
+      c.y = Math.round(c.y * sy)
+      c.h = Math.round(c.h * sy)
+    }
+    return c
+  })
+  if (mode === 'append' && out.length > 0 && existing.length > 0) {
+    const b = bounds(out.map(boxOf))
+    const boxes = existing.map(boxOf)
+    const slot =
+      freeSlot(boxes, b.w, b.h, page, margin) ??
+      (() => {
+        const bottom = Math.max(...boxes.map((x) => x.y + x.h))
+        return {
+          x: margin,
+          y: Math.max(0, Math.min(bottom + 12, page.height - b.h - margin / 2)),
+        }
+      })()
+    const dx = slot.x - b.x
+    const dy = slot.y - b.y
+    out = out.map((i) => ({ ...i, x: i.x + dx, y: i.y + dy }))
+  }
+  return out
+}
 
 export function cloneItems(items: LayoutItem[], offset = 12): LayoutItem[] {
   return items.map((it) => ({

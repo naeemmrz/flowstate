@@ -665,3 +665,31 @@ fieldset.fs-lay-swatches {
   padding-left: 16px;
   overflow: auto;
 }
+
+.fs-lay-tpl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+}
+.fs-lay-tpl > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-lay-btn.is-on {
+  border-color: var(--fs-accent);
+}
+.fs-lay-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.fs-lay-tplform {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 4px;
+}

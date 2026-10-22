@@ -1,0 +1,27 @@
+# FlowState user guide
+
+FlowState runs in your browser or as a desktop app. Your data stay on your computer.
+
+## A first analysis in four steps
+
+1. **Add data.** In Workspace, drop FCS files (or a folder, a FlowJo workspace, or a `.flowstate` project) onto the page, press "Import FCS files…", or use "Try with sample data".
+2. **Gating.** Pick axes (press X or Y), draw gates with the tools above the plot, and name them. Each gate shows its count and percentage of its parent in the population tree.
+3. **Layout.** In the Layout editor create a page from the current plot, add plots, tables and text, and tidy them into a grid ("Tidy" or "2x2 plots of the population").
+4. **Export.** Layout pages export to PDF, SVG and PNG (PNG is cropped to the content unless you choose "Whole page"). Tables export to CSV, TSV or Prism.
+
+## Saving
+
+- "Save project…" (Ctrl+S) writes a `.flowstate` file. Browsers that cannot write to a chosen file download a copy to your Downloads folder instead, and say so.
+- The project is also autosaved in the browser; the status bar shows when. After a reload the last session is restored.
+
+## Terms
+
+- **Keyword column**: a column showing a value from the FCS file's header (for example `$DATE` or a sample label).
+- **Tag column**: a free-text label you type per sample.
+- **Combine populations**: a new population built from others with AND, OR or NOT.
+- **Gating strategy page**: a layout page plotting every gate on its parent, in hierarchy order.
+- **Axis scale** (Lin, Log, Logicle): how values are laid out along an axis. Use Logicle for compensated fluorescence so negative values stay visible.
+
+## Keyboard
+
+Press `?` for the shortcut sheet and Ctrl+K for the command palette, which lists every action.

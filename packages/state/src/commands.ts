@@ -8,6 +8,7 @@ import {
   type LayoutDoc,
   type LayoutItem,
   type LayoutPageDoc,
+  type LayoutTemplate,
   newGroup,
   type PlotView,
   type SampleDoc,
@@ -111,6 +112,8 @@ export type Command =
   /** Save (or replace, same id) a named set of table columns. */
   | { type: 'saveTableTemplate'; template: TableTemplate }
   | { type: 'removeTableTemplate'; id: string }
+  | { type: 'saveLayoutTemplate'; template: LayoutTemplate }
+  | { type: 'removeLayoutTemplate'; id: string }
   | { type: 'addLayout'; layout: LayoutDoc }
   | { type: 'updateLayout'; id: string; patch: Partial<Omit<LayoutDoc, 'id'>> }
   | { type: 'removeLayout'; id: string }
@@ -390,6 +393,13 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       break
     case 'removeTableTemplate':
       if (doc.tableTemplates) delete doc.tableTemplates[cmd.id]
+      break
+    case 'saveLayoutTemplate':
+      doc.layoutTemplates ??= {}
+      doc.layoutTemplates[cmd.template.id] = cmd.template
+      break
+    case 'removeLayoutTemplate':
+      if (doc.layoutTemplates) delete doc.layoutTemplates[cmd.id]
       break
     case 'addLayout':
       doc.layouts[cmd.layout.id] = cmd.layout

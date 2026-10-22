@@ -78,6 +78,91 @@ export interface PlotSurfaceProps {
   label?: string
   /** Dot size (CSS px) for dot plots. */
   dotSize?: number
+  /** Axes whose parameter has no finite value at all (see `isFlatParam`). */
+  flat?: { x: boolean; y: boolean }
+}
+
+/** Events a plot result actually draws: histogram mass or subsampled points. */
+export function drawnOf(d: PlotData): number {
+  const sum = (a: ArrayLike<number>) => {
+    let s = 0
+    for (let i = 0; i < a.length; i++) s += a[i] as number
+    return s
+  }
+  if (d.hist1d) return sum(d.hist1d.data)
+  if (d.hist2d) return sum(d.hist2d.data)
+  let n = 0
+  const pts = d.points
+  if (pts)
+    for (let i = 0; i + 1 < pts.length; i += 2)
+      if (Number.isFinite((pts[i] as number) + (pts[i + 1] as number))) n++
+  return n
+}
+
+interface ClampMark {
+  key: string
+  x: number
+  y: number
+  anchor: 'start' | 'middle' | 'end'
+  text: string
+  tip: string
+}
+
+/** Short "6.0% below axis" markers next to the pile bars, with a hint when the scale is log. */
+function clampMarks(
+  d: PlotData,
+  e: {
+    low: number
+    high: number
+    piles2d?: { left: number; right: number; bottom: number; top: number }
+  },
+  box: PlotBox,
+  p: Pick<PlotSurfaceProps, 'x' | 'y'>,
+): ClampMark[] {
+  const out: ClampMark[] = []
+  const short = (n: number, side: 'low' | 'high') =>
+    pileLabel(n, d.total, side)
+      .replace(' of events', '')
+      .replace('below axis minimum', 'below axis')
+      .replace('above axis maximum', 'above axis')
+  const hint = (t: { transform: { type: string } } | null) =>
+    t?.transform.type === 'log'
+      ? ' Negative and zero values cannot sit on a log axis: try Logicle.'
+      : ''
+  const add = (
+    key: string,
+    n: number,
+    side: 'low' | 'high',
+    x: number,
+    y: number,
+    anchor: ClampMark['anchor'],
+    axis: string,
+    dim: { transform: { type: string } } | null,
+  ) => {
+    if (n > 0)
+      out.push({
+        key,
+        x,
+        y,
+        anchor,
+        text: short(n, side),
+        tip: `${axis}${pileLabel(n, d.total, side)}.${hint(dim)}`,
+      })
+  }
+  const top = box.y + 13
+  if (d.hist1d) {
+    add('x-low', e.low, 'low', box.x + 9, top, 'start', '', p.x)
+    add('x-high', e.high, 'high', box.x + box.w - 9, top, 'end', '', p.x)
+  } else if (e.piles2d) {
+    const q = e.piles2d
+    // mid-edge positions: the corners hold the quadrant and gate labels
+    const mid = box.y + box.h * 0.25
+    add('x-low', q.left, 'low', box.x + 9, mid, 'start', 'X: ', p.x)
+    add('x-high', q.right, 'high', box.x + box.w - 9, mid, 'end', 'X: ', p.x)
+    add('y-low', q.bottom, 'low', box.x + box.w / 2, box.y + box.h - 8, 'middle', 'Y: ', p.y)
+    add('y-high', q.top, 'high', box.x + box.w / 2, top, 'middle', 'Y: ', p.y)
+  }
+  return out
 }
 
 /** Canvas density/dots/contours/histogram plus SVG axes; gate overlays plug in as children. */
@@ -332,8 +417,17 @@ export function PlotSurface(p: PlotSurfaceProps) {
 
   const xt = p.xAxis
   const yt = p.yAxis
-  const xTicks = mapper && xt ? layoutTicks(xt.ticks, mapper.px, xt.range[0], xt.range[1], 38) : []
-  const yTicks = mapper && yt ? layoutTicks(yt.ticks, mapper.py, yt.range[0], yt.range[1], 22) : []
+  // Nothing finite to draw on an axis: say so instead of leaving a blank frame with made-up ticks.
+  const drawn = useMemo(() => (fresh ? drawnOf(fresh) : -1), [fresh])
+  const none = {
+    x: !!p.flat?.x && drawn === 0 && !p.busy,
+    y: !!p.flat?.y && p.y !== null && drawn === 0 && !p.busy,
+  }
+  const noneNames = [none.x ? p.x.param : '', none.y ? (p.y?.param ?? '') : ''].filter(Boolean)
+  const xTicks =
+    mapper && xt && !none.x ? layoutTicks(xt.ticks, mapper.px, xt.range[0], xt.range[1], 38) : []
+  const yTicks =
+    mapper && yt && !none.y ? layoutTicks(yt.ticks, mapper.py, yt.range[0], yt.range[1], 22) : []
 
   return (
     <figure
@@ -402,6 +496,29 @@ export function PlotSurface(p: PlotSurfaceProps) {
               )}
             </g>
           ))}
+        {none.x && (
+          <text
+            x={box.x + box.w / 2}
+            y={box.y + box.h + 19}
+            textAnchor="middle"
+            className="fs-g-ticklabel"
+            data-testid="no-finite-x"
+          >
+            No finite values
+          </text>
+        )}
+        {none.y && (
+          <text
+            x={box.x - 14}
+            y={box.y + box.h / 2}
+            textAnchor="middle"
+            transform={`rotate(-90 ${box.x - 14} ${box.y + box.h / 2})`}
+            className="fs-g-ticklabel"
+            data-testid="no-finite-y"
+          >
+            No finite values
+          </text>
+        )}
         {mapper && p.children(mapper, host)}
         {mapper && fresh?.hist1d && edges.low > 0 && (
           <rect
@@ -455,6 +572,22 @@ export function PlotSurface(p: PlotSurfaceProps) {
             aria-label={pileLabel(edges.high, fresh.total, 'high')}
           />
         )}
+        {mapper &&
+          fresh &&
+          clampMarks(fresh, edges, box, p).map((c) => (
+            <text
+              key={c.key}
+              x={c.x}
+              y={c.y}
+              textAnchor={c.anchor}
+              className="fs-g-clamp"
+              data-testid={`clamp-${c.key}`}
+              data-tip={c.tip}
+            >
+              {c.text}
+              <title>{c.tip}</title>
+            </text>
+          ))}
       </svg>
       <div className="fs-g-html" ref={setHost} />
       <div
@@ -471,6 +604,11 @@ export function PlotSurface(p: PlotSurfaceProps) {
       </div>
       {!ready && !p.error && <div className="fs-g-overlay-msg">Preparing axes…</div>}
       {p.error && <div className="fs-g-overlay-msg fs-g-error">{p.error}</div>}
+      {noneNames.length > 0 && (
+        <div className="fs-g-overlay-msg" data-testid="no-finite" role="status">
+          No finite values in {noneNames.join(' or ')}: every event is NaN or infinite.
+        </div>
+      )}
       {ready && p.data && p.data.axesKey === axesKey && p.data.total === 0 && !p.busy && (
         <div className="fs-g-overlay-msg">No events in this population</div>
       )}

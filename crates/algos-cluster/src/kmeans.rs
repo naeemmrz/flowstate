@@ -28,6 +28,11 @@ pub fn kmeans(
 
 /// Independent k-means++ restarts; the run with the lowest inertia wins (like scikit-learn `n_init`).
 const RESTARTS: u64 = 5;
+/// Above this many events a single run is used (sklearn `n_init='auto'` logic): restarts matter little
+/// on large data and cost a multiple of the runtime.
+const SINGLE_RUN_ABOVE: usize = 50_000;
+/// Stop Lloyd iterations once at most this fraction of events changed cluster.
+const STOP_FRACTION: f64 = 0.001;
 
 pub fn kmeans_full(
     data: &[f32],
@@ -43,8 +48,9 @@ pub fn kmeans_full(
         return Err(ClusterError::InvalidParam("k must be at least 1".into()));
     }
     let mut best: Option<KMeans> = None;
-    for restart in 0..RESTARTS {
-        let mut sub = |f: f32| progress((restart as f32 + f) / RESTARTS as f32);
+    let restarts = if n > SINGLE_RUN_ABOVE { 1 } else { RESTARTS };
+    for restart in 0..restarts {
+        let mut sub = |f: f32| progress((restart as f32 + f) / restarts as f32);
         let run = lloyd(
             data,
             n,
@@ -108,12 +114,12 @@ fn lloyd(
     }
     let mut centers: Vec<f32> = chosen.iter().flat_map(|&i| row(i).to_vec()).collect();
     let mut labels = vec![u32::MAX; n];
+    let mut dist_to_center = vec![0f32; n];
     let mut iterations = 0;
     for it in 0..max_iter.max(1) {
         iterations = it + 1;
         tick(progress, it as f32 / max_iter.max(1) as f32)?;
         let mut changed = 0usize;
-        let mut dist_to_center = vec![0f32; n];
         for (i, slot) in labels.iter_mut().enumerate() {
             let x = row(i);
             let (mut best, mut bd) = (0usize, f32::INFINITY);
@@ -130,7 +136,7 @@ fn lloyd(
             }
             dist_to_center[i] = bd;
         }
-        if changed == 0 && it > 0 {
+        if it > 0 && (changed as f64) <= STOP_FRACTION * n as f64 {
             break;
         }
         let mut sums = vec![0f64; k * d];

@@ -153,7 +153,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: /^CSV$/ }).click()
   const d = await download
-  expect(d.suggestedFilename()).toBe('Counts and % parent.csv')
+  expect(d.suggestedFilename()).toBe('Counts and _ parent.csv')
   expect(errors).toEqual([])
 })
 
@@ -463,7 +463,7 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   for (const v of (row ?? '').split(',').slice(1, 4))
     expect(v.replace(/[.-]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(5)
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
-  expect(long.name).toBe('Counts and % parent_long.csv')
+  expect(long.name).toBe('Counts and _ parent_long.csv')
   const longLines = long.text.replace(/^﻿/, '').split('\r\n')
   expect(longLines[0]).toBe(
     'sample,population,population_name,statistic,parameter,label,value,tailored',

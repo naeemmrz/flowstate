@@ -12,6 +12,46 @@ export type View =
   | 'settings'
   | 'about'
 export const viewAtom = atom<View>('workspace')
+
+const readFlag = (key: string, dflt: boolean): boolean => {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? dflt : v === '1'
+  } catch {
+    return dflt
+  }
+}
+const writeFlag = (key: string, v: boolean) => {
+  try {
+    localStorage.setItem(key, v ? '1' : '0')
+  } catch {
+    /* storage unavailable */
+  }
+}
+const RAIL_KEY = 'fs.rail.expanded'
+const baseRailExpanded = atom(readFlag(RAIL_KEY, true))
+/** The rail shows a text label beside each icon (remembered). */
+export const railExpandedAtom = atom(
+  (get) => get(baseRailExpanded),
+  (_get, set, v: boolean) => {
+    set(baseRailExpanded, v)
+    writeFlag(RAIL_KEY, v)
+  },
+)
+const GUIDE_KEY = 'fs.gettingStarted.dismissed'
+const baseGuideDismissed = atom(readFlag(GUIDE_KEY, false))
+/** The "Getting started" card was dismissed (remembered; Help reopens it). */
+export const guideDismissedAtom = atom(
+  (get) => get(baseGuideDismissed),
+  (_get, set, v: boolean) => {
+    set(baseGuideDismissed, v)
+    writeFlag(GUIDE_KEY, v)
+  },
+)
+/** The card was reopened from Help: shown even when the project has samples. */
+export const guideReopenedAtom = atom(false)
+/** When the project was last autosaved (ms since epoch), for the status bar. */
+export const lastAutosaveAtom = atom<number | null>(null)
 export const paletteOpenAtom = atom(false)
 export const inspectorOpenAtom = atom(true)
 export const themeAtom = atom<ThemeId>(loadTheme())

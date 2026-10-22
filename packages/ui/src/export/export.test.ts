@@ -19,7 +19,7 @@ import { embedSvgFonts, fontKind, glyphIds, setFontBytes, subsetTtf } from './fo
 import { crc32, pngDpi, withPngDpi } from './png'
 import type { Rasterizer } from './raster'
 import { dedupeImages, renderPage, saturatedEdges } from './render'
-import { labelTspans, unicodeSuperscripts } from './svgText'
+import { asciiSuperscripts, labelTspans, tightSuperscripts, unicodeSuperscripts } from './svgText'
 import {
   gateLabelSvg,
   gatesSvg,
@@ -181,6 +181,13 @@ describe('svg text', () => {
     )
     // Liberation has no ⁰ or ⁻: those stay raised tspans.
     expect(unicodeSuperscripts(labelTspans('10¹⁰', 8))).toContain('<tspan')
+  })
+  it('copies superscripts without a stray space', () => {
+    expect(tightSuperscripts('10 ³')).toBe('10³')
+    expect(tightSuperscripts('CD3 (10\u00a0⁴ \u200b⁵)')).toBe('CD3 (10⁴⁵)')
+    expect(tightSuperscripts('x ² y')).toBe('x² y')
+    expect(tightSuperscripts('plain text 5')).toBe('plain text 5')
+    expect(asciiSuperscripts('10³ and 10⁻²')).toBe('10^3 and 10^-2')
   })
   it('escapes markup', () => {
     expect(labelTspans('a<b & "c"', 8)).toBe('a&lt;b &amp; &quot;c&quot;')

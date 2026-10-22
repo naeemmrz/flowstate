@@ -11,10 +11,11 @@ import {
   type SampleDoc,
   scopeGroups,
   useWorkspace,
+  type WorkspaceDoc,
 } from '@flowstate/state'
 import { getDefaultStore } from 'jotai'
+import { copyImageOrSave } from '../../design-system/clipboard'
 import {
-  copyPngToClipboard,
   downloadBlob,
   ExportCancelled,
   exportPdf,
@@ -26,7 +27,7 @@ import {
   type RenderEnv,
   safeName,
 } from '../../export'
-import { viewAtom } from '../../shell/atoms'
+import { toastAtom, viewAtom } from '../../shell/atoms'
 import {
   activeLayoutAtom,
   activePageAtom,
@@ -34,6 +35,7 @@ import {
   iterSampleAtom,
   layoutSelectionAtom,
   pdfAuthorAtom,
+  pngAreaAtom,
   pngDpiAtom,
 } from './atoms'
 import {
@@ -52,10 +54,14 @@ import {
 import {
   cloneItems,
   DEFAULT_TILE,
+  dimFor,
   fitTextItems,
+  itemsFromTemplate,
   pageForSample,
   pageInsertIndex,
+  plotItemFor,
   samplesWithoutPage,
+  tidyItems,
 } from './items'
 import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
 
@@ -168,30 +174,95 @@ export function addItemAuto(layout: LayoutSheet, made: LayoutItem): string {
     addItem(layout, { ...made, ...slot } as LayoutItem)
     return made.id
   }
-  const isTile = (i: LayoutItem) => i.kind === 'plot' || i.kind === 'overlay'
-  if (!isTile(made)) {
-    addItem(layout, { ...made, ...findFreeSlot(layout.items, made.w, made.h, page, MARGIN) })
+  if (made.kind !== 'plot' && made.kind !== 'overlay') {
+    // no room: re-tile the plots to leave a strip at the bottom for it
+    const hasTiles = layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')
+    if (hasTiles) {
+      const at = { x: MARGIN, y: Math.max(MARGIN, page.height - MARGIN / 2 - made.h) }
+      setItems(
+        layout,
+        tidyItems([...layout.items, { ...made, ...at } as LayoutItem], page, MARGIN, [made.id]),
+      )
+    } else addItem(layout, { ...made, ...findFreeSlot(layout.items, made.w, made.h, page, MARGIN) })
     return made.id
   }
-  const tiles = layout.items
-    .filter(isTile)
-    .sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x)
-  const headers = layout.items.filter((i) => !isTile(i) && i.y < page.height * 0.25)
-  const top = Math.max(MARGIN, ...headers.map((i) => i.y + i.h + 12))
-  const area = {
-    x: MARGIN,
-    y: top,
-    w: page.width - 2 * MARGIN,
-    h: Math.max(MIN_SIZE * 2, page.height - MARGIN - top),
-  }
-  const pos = gridArrange([...tiles.map((t) => t.id), made.id], area, DEFAULT_TILE)
-  setItems(
-    layout,
-    [...layout.items, made].map((it) =>
-      pos[it.id] ? ({ ...it, ...pos[it.id] } as LayoutItem) : it,
-    ),
-  )
+  setItems(layout, tidyItems([...layout.items, made], page, MARGIN))
   return made.id
+}
+
+/** Tidy the page: plots and overlays into a grid below the headings (one undo step). */
+export function arrangeItems(layout: LayoutSheet) {
+  setItems(layout, tidyItems(layout.items, pageDims(layout.page), MARGIN))
+}
+
+/**
+ * Add the plots of a population and of its child populations (a 2x2 grid; padded with the
+ * population on other axis pairs) and tidy the page. Returns the new item ids.
+ */
+export function addPlotGrid(
+  layout: LayoutSheet,
+  doc: WorkspaceDoc,
+  sample: SampleDoc,
+  population: string | null,
+): string[] {
+  const group = doc.groups[sample.groupId]
+  const pops: (string | null)[] = [population]
+  for (const id of group?.gateOrder ?? []) {
+    const g = group?.gates[id]
+    if (g && g.parent === population && pops.length < 4) pops.push(id)
+  }
+  const made: LayoutItem[] = pops.map((p) => ({
+    ...plotItemFor(doc, sample, p, { x: 0, y: 0 }),
+    ...DEFAULT_TILE,
+  }))
+  // fewer than four populations: fill the grid with the same population on the next axis pairs
+  const axes = sample.params.filter((q) => q.kind !== 'time')
+  for (let j = 1; made.length < 4 && axes.length >= 2; j++) {
+    const x = axes[(2 * j) % axes.length]
+    const y = axes[(2 * j + 1) % axes.length]
+    if (!x || !y || x === y || j > 8) break
+    made.push({
+      ...plotItemFor(doc, sample, population, { x: 0, y: 0 }),
+      ...DEFAULT_TILE,
+      x_dim: dimFor(doc, sample.id, x),
+      y_dim: dimFor(doc, sample.id, y),
+      plotKind: 'density',
+      xRange: null,
+      yRange: null,
+    } as LayoutItem)
+  }
+  const page = pageDims(layout.page)
+  setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
+  return made.map((m) => m.id)
+}
+
+/** Save the page's items under a name (the same name replaces that template). */
+export function saveLayoutTemplate(layout: LayoutSheet, name: string) {
+  const { doc } = useWorkspace.getState()
+  const same = Object.values(doc.layoutTemplates ?? {}).find((t) => t.name === name)
+  const { width, height } = pageDims(layout.page)
+  dispatch({
+    type: 'saveLayoutTemplate',
+    template: {
+      id: same?.id ?? newId(),
+      name,
+      page: { width, height },
+      items: structuredClone(layout.items),
+    },
+  })
+}
+
+/** Put a saved template on the page: Replace swaps the page's items, Append adds after them. */
+export function applyLayoutTemplate(
+  layout: LayoutSheet,
+  templateId: string,
+  mode: 'replace' | 'append',
+): string[] {
+  const tpl = useWorkspace.getState().doc.layoutTemplates?.[templateId]
+  if (!tpl) return []
+  const items = itemsFromTemplate(tpl, layout.items, pageDims(layout.page), mode, MARGIN)
+  setItems(layout, mode === 'replace' ? items : [...layout.items, ...items])
+  return items.map((i) => i.id)
 }
 
 export function removeItems(layout: LayoutSheet, ids: string[]) {
@@ -490,6 +561,7 @@ export async function runExport(
   controller = new AbortController()
   const prefs = getDefaultStore()
   const dpi = prefs.get(pngDpiAtom)
+  const area = prefs.get(pngAreaAtom)
   // Density and dot layers inside PDF/SVG are drawn at no less than 300 ppi at the printed size.
   const rasterDpi = Math.max(300, dpi)
   const group = scopeGroups(env.doc, full.groupId, full.scope)
@@ -513,6 +585,8 @@ export async function runExport(
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
   // Pages that draw a note instead of a population (the sample's group lacks it).
   const problems: PageProblem[] = []
+  let copied = true
+  let clipboardNote = ''
   try {
     set({ label: 'Rendering page' })
     const onProgress = (p: { done: number; total: number; label: string }) =>
@@ -520,9 +594,17 @@ export async function runExport(
     if (kind === 'svg')
       downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
     else if (kind === 'png')
-      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi))
-    else if (kind === 'copy') await copyPngToClipboard(await exportPng(env, layout, iter, dpi))
-    else if (kind === 'pdf')
+      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi, area))
+    else if (kind === 'copy') {
+      copied = await copyImageOrSave(await exportPng(env, layout, iter, dpi, area), {
+        fileName: `${one(iter)}.png`,
+        save: downloadBlob,
+        notify: (text) => {
+          clipboardNote = text
+          prefs.set(toastAtom, { id: Date.now(), text })
+        },
+      })
+    } else if (kind === 'pdf')
       downloadBlob(
         `${base}_${sampleName(iter)}.pdf`,
         // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
@@ -559,12 +641,13 @@ export async function runExport(
           signal: controller.signal,
           onProgress,
           dpi,
+          area,
           problems,
         }),
       )
     setState({
       busy: false,
-      label: kind === 'copy' ? 'Copied to clipboard' : 'Export finished',
+      label: kind === 'copy' ? (copied ? 'Copied to clipboard' : clipboardNote) : 'Export finished',
       done: 1,
       total: 1,
       error: null,

@@ -30,6 +30,7 @@ export function KeywordColumnPicker(props: { names: string[]; onPick: (name: str
         type="button"
         className="fsx-btn"
         aria-label="Add keyword column"
+        title="Show a value from the FCS file header as a column"
         aria-expanded={open}
         disabled={props.names.length === 0}
         onClick={() => setOpen((o) => !o)}

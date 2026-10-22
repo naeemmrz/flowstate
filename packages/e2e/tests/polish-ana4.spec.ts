@@ -70,7 +70,7 @@ test('gate names: "/" is replaced and "All events" is reserved', async ({ page }
   await expect(page.getByTestId('tree-All events (2)')).toBeVisible()
 })
 
-test('Copy as TSV with the clipboard blocked says so and offers a download', async ({ page }) => {
+test('Copy as TSV with the clipboard blocked saves a file and says so', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(String(e)))
   await page.addInitScript(() => {
@@ -87,11 +87,9 @@ test('Copy as TSV with the clipboard blocked says so and offers a download', asy
   await rect(page)
   await page.getByRole('button', { name: 'Table editor', exact: true }).click()
   await page.getByRole('button', { name: /Create counts and % parent table/ }).click()
-  await page.getByRole('button', { name: 'Copy as TSV' }).click()
-  const toast = page.getByTestId('toast')
-  await expect(toast).toContainText("Couldn't copy: the browser blocked clipboard access")
   const dl = page.waitForEvent('download')
-  await page.getByTestId('toast-action').click()
+  await page.getByRole('button', { name: 'Copy as TSV' }).click()
   expect((await dl).suggestedFilename()).toMatch(/\.tsv$/)
+  await expect(page.getByTestId('toast')).toContainText('Clipboard not available here; saved')
   expect(errors).toEqual([])
 })

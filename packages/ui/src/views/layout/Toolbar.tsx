@@ -24,6 +24,7 @@ import {
   CopyPlus,
   Download,
   Files,
+  LayoutGrid,
   Network,
   SendToBack,
   ZoomIn,
@@ -35,6 +36,7 @@ import { useMenu } from '../../design-system/components'
 import { PNG_DPIS, type RenderEnv } from '../../export'
 import {
   applyPageToAllSamples,
+  arrangeItems,
   cancelExport,
   copyItems,
   duplicateItems,
@@ -49,7 +51,9 @@ import {
 import {
   exportStateAtom,
   layoutSelectionAtom,
+  PNG_AREA_KEY,
   PNG_DPI_KEY,
+  pngAreaAtom,
   pngDpiAtom,
   store,
   strategyOpenAtom,
@@ -116,6 +120,7 @@ export function LayoutToolbar({
   const [exp, setExp] = useAtom(exportStateAtom)
   const menu = useMenu()
   const [dpi, setDpi] = useAtom(pngDpiAtom)
+  const [area, setArea] = useAtom(pngAreaAtom)
   const idx = sampleIds.indexOf(iter)
   const dims = pageDims(layout.page)
   const sel = layout.items.filter((i) => selection.includes(i.id))
@@ -262,6 +267,17 @@ export function LayoutToolbar({
       </fieldset>
 
       <fieldset className="fs-lay-group" aria-label="Arrange">
+        <button
+          type="button"
+          className="fs-lay-btn"
+          data-testid="layout-arrange"
+          aria-label="Tidy into a grid"
+          title="Tidy the plots into an even grid below the headings; tables stay clear of them"
+          disabled={!layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')}
+          onClick={() => arrangeItems(layout)}
+        >
+          <LayoutGrid size={13} /> <span className="fs-lay-tlabel">Tidy</span>
+        </button>
         {ALIGN.map(({ mode, label, Icon }) => (
           <button
             key={mode}
@@ -395,7 +411,7 @@ export function LayoutToolbar({
         aria-expanded={strategy}
         onClick={() => setStrategy((o) => !o)}
       >
-        <Network size={13} /> <span className="fs-lay-tlabel">Gating strategy</span>
+        <Network size={13} /> <span className="fs-lay-tlabel">Gating strategy page</span>
       </button>
 
       <div className="fs-lay-group fs-lay-export">
@@ -443,6 +459,22 @@ export function LayoutToolbar({
                     {d} dpi
                   </option>
                 ))}
+              </select>
+            </label>
+            <label className="fs-lay-menu-opt">
+              PNG covers
+              <select
+                value={area}
+                aria-label="PNG area"
+                title="Crop PNGs to the content plus a margin, or keep the whole page"
+                onChange={(e) => {
+                  const v = e.target.value === 'page' ? 'page' : 'content'
+                  setArea(v)
+                  store(PNG_AREA_KEY, v)
+                }}
+              >
+                <option value="content">Content only</option>
+                <option value="page">Whole page</option>
               </select>
             </label>
           </div>

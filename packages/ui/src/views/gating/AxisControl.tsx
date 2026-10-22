@@ -1,7 +1,8 @@
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import { useAtom } from 'jotai'
-import { ChevronDown, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { TransformTag } from '../../design-system/transformTag'
 import { axisPickerAtom } from './atoms'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS } from './lib'
 
@@ -81,16 +82,12 @@ export function AxisControl({
         {!fixedLabel && <ChevronDown size={12} aria-hidden />}
       </button>
       {!fixedLabel && (
-        <button
-          type="button"
-          className="fs-g-iconbtn"
-          aria-label={`${axis.toUpperCase()} axis scale: ${TRANSFORM_LABELS[dim.transform.type]}`}
-          title={`Scale: ${TRANSFORM_LABELS[dim.transform.type]}`}
-          aria-expanded={open === 'transform'}
+        <TransformTag
+          axis={axis}
+          spec={dim.transform}
+          open={open === 'transform'}
           onClick={() => setOpen(open === 'transform' ? null : 'transform')}
-        >
-          <SlidersHorizontal size={12} aria-hidden />
-        </button>
+        />
       )}
       {open === 'param' && (
         <ParamPicker

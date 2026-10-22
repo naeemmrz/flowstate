@@ -524,5 +524,11 @@ export function checkDoc(raw: unknown): CheckedDoc {
         ([, t]) => isObj(t) && isStr(t.name) && Array.isArray(t.columns) && t.columns.every(isObj),
       ),
     )
+  if ('layoutTemplates' in doc)
+    doc.layoutTemplates = Object.fromEntries(
+      Object.entries(isObj(raw.layoutTemplates) ? raw.layoutTemplates : {}).filter(
+        ([, t]) => isObj(t) && isStr(t.name) && Array.isArray(t.items) && t.items.every(isObj),
+      ),
+    )
   return { doc: doc as unknown as WorkspaceDoc, notes: notes.list() }
 }

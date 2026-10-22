@@ -14,11 +14,38 @@ export const popKey = (pop: string | null): string => pop ?? ROOT_KEY
 export const paramLabel = (p: Pick<ParamInfo, 'name' | 'stain'>): string =>
   p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name
 
+/** Marker name for phenotype labels: the stain ($PnS) when present, else the channel without "-A". */
+export const markerName = (name: string, stain?: string | null): string =>
+  stain?.trim() || name.replace(/-A$/i, '')
+
+/**
+ * Quadrant names like FlowJo ("CD4− CD8+"), clockwise from upper-left (UL, UR, LR, LL):
+ * x marker then y marker, "+" above / right of the centre, "−" below / left.
+ */
+export function quadNames(
+  x: Pick<ParamInfo, 'name' | 'stain'> | string,
+  y: Pick<ParamInfo, 'name' | 'stain'> | string,
+  prefix = false,
+): string[] {
+  const m = (p: Pick<ParamInfo, 'name' | 'stain'> | string) =>
+    typeof p === 'string' ? markerName(p) : markerName(p.name, p.stain)
+  const [mx, my] = [m(x), m(y)]
+  const signs: [string, string][] = [
+    ['−', '+'],
+    ['+', '+'],
+    ['+', '−'],
+    ['−', '−'],
+  ]
+  return signs.map(([sx, sy], i) => `${prefix ? `Q${i + 1}: ` : ''}${mx}${sx} ${my}${sy}`)
+}
+
 const isFluor = (p: ParamInfo) => p.kind === 'fluor' || p.kind === 'mass'
 
 /** Sensible first axes: scatter for the root population, the first two markers below it. */
 export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | null): PlotView {
-  const ps = sample.params
+  // Time is never a default axis; a file with one other parameter opens on its histogram.
+  const plottable = sample.params.filter((p) => p.kind !== 'time')
+  const ps = plottable.length > 0 ? plottable : sample.params
   const byName = (n: string) => ps.find((p) => p.name.toUpperCase() === n)
   let x: ParamInfo | undefined
   let y: ParamInfo | undefined
@@ -37,6 +64,7 @@ export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | 
     param: p?.name ?? '',
     transform: p ? transformFor(doc, sample.id, p.name) : { type: 'linear' },
   })
+  if (ps.length < 2) return { x: dim(xp), y: null, kind: 'histogram', xRange: null, yRange: null }
   return { x: dim(xp), y: dim(yp), kind: 'density', xRange: null, yRange: null }
 }
 
@@ -399,6 +427,15 @@ export function withAxisValues(shape: Shape, axis: 0 | 1, values: number[]): Sha
     default:
       return shape
   }
+}
+
+/**
+ * A parameter the engine reports as all zero in min, max and both percentiles: its values are all
+ * NaN or infinite (finite zeros would still draw), so it has nothing to plot.
+ */
+export function isFlatParam(sample: SampleDoc, d: Dim | null | undefined): boolean {
+  const p = d ? sample.params.find((q) => q.name === d.param) : undefined
+  return !!p && p.min === 0 && p.max === 0 && p.p01 === 0 && p.p99 === 0
 }
 
 /** Linear axes whose data sit in a small part of the nominal range open fitted to the data instead. */

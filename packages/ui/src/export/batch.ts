@@ -1,7 +1,9 @@
 import { type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
+import { cropSheet, type PngArea } from './crop'
 import type { RenderEnv } from './data'
+import { safeFileName } from './filename'
 import { embedSvgFonts } from './fonts'
 import { type PdfMeta, pagesToPdf } from './pdf'
 import { withPngDpi } from './png'
@@ -17,6 +19,8 @@ export interface BatchOptions {
   signal?: AbortSignal
   /** Resolution of PNG pages and of the raster layers (density, dots) in PDF/SVG, in pixels per inch (default 300). */
   dpi?: number
+  /** PNG pages: crop to the content (plus a margin) or keep the whole page (default). */
+  area?: PngArea
   /** PDF document properties. */
   meta?: PdfMeta
   /** Filled with the pages that could not draw a population (the sample's group lacks it). */
@@ -40,7 +44,7 @@ export const DEFAULT_DPI = 300
 /** Largest PNG edge in pixels (the rasteriser's limit). */
 const MAX_PNG_EDGE = 8000
 
-export const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'page'
+export const safeName = (s: string): string => safeFileName(s, 'page')
 
 /** Render environment for files: raster layers drawn at `dpi` at the printed size (1 pt = 1/72 in). */
 function forFile(env: RenderEnv, dpi = DEFAULT_DPI): RenderEnv {
@@ -101,6 +105,7 @@ async function pagesFor(
   sampleIds: string[],
   opts: BatchOptions,
   label: string,
+  crop = false,
 ): Promise<Rendered[]> {
   const list = asList(sheets)
   const out: Rendered[] = []
@@ -108,7 +113,7 @@ async function pagesFor(
   const order = exportOrder(e.doc.samples, list, sampleIds)
   for (const { pageIndex: p, sampleId: sid } of order) {
     if (opts.signal?.aborted) throw new ExportCancelled()
-    const sheet = list[p] as LayoutSheet
+    const sheet = crop ? cropSheet(list[p] as LayoutSheet) : (list[p] as LayoutSheet)
     await ensureLoaded(sid)
     const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
     opts.onProgress?.({
@@ -156,7 +161,9 @@ export async function exportPng(
   layout: LayoutSheet,
   sampleId: string,
   dpi = DEFAULT_DPI,
+  area: PngArea = 'page',
 ): Promise<Blob> {
+  if (area === 'content') layout = cropSheet(layout)
   const { width, height } = pageDims(layout.page)
   // Raster layers drawn at the page's own resolution: no upscaling when the page is rasterised.
   const at = pageDpi(width, height, dpi)
@@ -194,7 +201,7 @@ export async function exportPngZip(
   sampleIds: string[],
   opts: BatchOptions = {},
 ): Promise<Blob> {
-  const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering')
+  const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering', opts.area === 'content')
   const files: Record<string, Uint8Array> = {}
   const multi = asList(layout).length > 1
   for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {

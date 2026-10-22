@@ -1,3 +1,4 @@
+import { quadSplit } from '@flowstate/plot-engine'
 import type { Gate, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   type Command,
@@ -61,6 +62,35 @@ export interface PairCheck {
 }
 
 const stable = (v: unknown): string => JSON.stringify(v)
+
+/** Corner of a quadrant rect (open ends: UL, UR, LR, LL), or -1. */
+function quadCorner(s: Shape): number {
+  if (s.kind !== 'rect' || !quadSplit(s)) return -1
+  const left = s.x[0] === null
+  const below = s.y[0] === null
+  return left ? (below ? 3 : 0) : below ? 2 : 1
+}
+
+/**
+ * FlowJo writes a quadrant gate as four rectangles. Siblings on the same axes with the same centre
+ * and one rectangle per corner become one quadrant gate (shared `quadId`), as drawn with the
+ * quadrant tool. Anything else (a lone quadrant, a duplicated corner) stays as it is.
+ */
+export function groupQuadrants(gates: GateDoc[], makeId: () => string = newId): void {
+  const sets = new Map<string, GateDoc[]>()
+  for (const g of gates) {
+    const split = quadSplit(g.shape)
+    if (!split || g.quadId || g.dims.length !== 2) continue
+    const key = stable([g.parent, g.dims, split.x, split.y])
+    sets.set(key, [...(sets.get(key) ?? []), g])
+  }
+  for (const set of sets.values()) {
+    const corners = new Set(set.map((g) => quadCorner(g.shape)))
+    if (set.length !== 4 || corners.size !== 4) continue
+    const quadId = makeId()
+    for (const g of set) g.quadId = quadId
+  }
+}
 const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort()
 
 /** FlowJo's catch-all group; every sample is in it, so it never decides where a sample goes. */
@@ -368,6 +398,7 @@ export function planImport(
         params: g.gate.dims.map((d) => d.param),
       })
     }
+    groupQuadrants(gates, makeId)
     if (gates.length > 0) commands.push({ type: 'addGates', groupId: gid, gates })
     const kept = new Set(gates.map((g) => g.id))
 

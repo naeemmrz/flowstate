@@ -9,6 +9,8 @@ import { useProjectFiles } from '../project/useProjectFiles'
 import { useRuntimeSync, useStepSync } from '../runtime'
 import { DuplicatePrompt, MemoryPrompt } from '../views/workspace/MemoryPrompt'
 import {
+  guideDismissedAtom,
+  guideReopenedAtom,
   inspectorOpenAtom,
   inspectorWidthAtom,
   narrowAtom,
@@ -21,8 +23,9 @@ import {
 } from './atoms'
 import { CommandPalette } from './CommandPalette'
 import { FocusKeeper } from './FocusKeeper'
+import { openUserGuide } from './help'
 import { Inspector } from './Inspector'
-import { Rail } from './Rail'
+import { Rail, useRailLabels } from './Rail'
 import { ShortcutsDialog, shortcutsOpenAtom } from './ShortcutsDialog'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
@@ -59,6 +62,9 @@ export function AppShell() {
   const narrow = useAtomValue(narrowAtom)
   const [overlay, setOverlay] = useAtom(overlayAtom)
   const view = useAtomValue(viewAtom)
+  const railLabels = useRailLabels()
+  const setGuideDismissed = useSetAtom(guideDismissedAtom)
+  const setGuideReopened = useSetAtom(guideReopenedAtom)
   useShortcuts()
   useAutosave()
   useProjectFiles()
@@ -213,6 +219,28 @@ export function AppShell() {
         run: () => useSettings.getState().set({ gatingLayout: 'single' }),
       },
       {
+        id: 'help.open',
+        title: 'Help: shortcuts and user guide',
+        group: 'Help',
+        run: () => setShortcuts(true),
+      },
+      {
+        id: 'help.guide',
+        title: 'Help: open the user guide',
+        group: 'Help',
+        run: openUserGuide,
+      },
+      {
+        id: 'help.gettingStarted',
+        title: 'Help: show the getting started card',
+        group: 'Help',
+        run: () => {
+          setGuideDismissed(false)
+          setGuideReopened(true)
+          setView('workspace')
+        },
+      },
+      {
         id: 'help.shortcuts',
         title: 'Keyboard shortcuts',
         group: 'Help',
@@ -246,13 +274,28 @@ export function AppShell() {
       },
       ...remoteCommandDefs(setView, toast),
     ])
-  }, [setPalette, setView, setInspector, setTheme, setToast, setShortcuts, setOverlay])
+  }, [
+    setPalette,
+    setView,
+    setInspector,
+    setTheme,
+    setToast,
+    setShortcuts,
+    setOverlay,
+    setGuideDismissed,
+    setGuideReopened,
+  ])
 
   return (
     <div
       className={narrow ? 'fs-shell fs-narrow' : 'fs-shell'}
       data-overlay={overlay ?? undefined}
-      style={{ '--fs-inspector-w': `${inspectorW}px` } as CSSProperties}
+      style={
+        {
+          '--fs-inspector-w': `${inspectorW}px`,
+          '--fs-rail-w': railLabels ? '76px' : '52px',
+        } as CSSProperties
+      }
     >
       <TooltipLayer />
       <FocusKeeper />

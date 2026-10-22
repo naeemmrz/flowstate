@@ -12,6 +12,7 @@ import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import '../../project/ui.css'
 import {
+  appendTemplateColumns,
   columnIdentity,
   columnPath,
   columnsFromTemplate,
@@ -21,7 +22,7 @@ import {
   templateColumns,
   uniqueTableName,
 } from './compute'
-import { selectedTableAtom } from './state'
+import { selectedTableAtom, templateModeAtom } from './state'
 import './tables.css'
 import { groupLabel } from '../workspace/samples'
 
@@ -65,6 +66,7 @@ export function TablesInspector() {
   )
   const pl = useMemo(() => paramLabelsOf(samples), [samples])
   const [tplName, setTplName] = useState('')
+  const [tplMode, setTplMode] = useAtom(templateModeAtom)
   if (!table) return <p className="fsx-faint">Select a table to edit its columns.</p>
   const gates = doc.groups[table.groupId]?.gates ?? {}
   const update = (t: typeof table) => dispatch({ type: 'updateTable', table: t })
@@ -242,19 +244,34 @@ export function TablesInspector() {
             <span style={{ flex: 1 }} title={`${t.columns.length} columns`}>
               {t.name} <span className="fsx-faint">({t.columns.length})</span>
             </span>
-            <button
-              type="button"
-              className="fsx-btn fsx-btn-ghost"
-              title="Replace this table's columns with the template's"
-              onClick={() =>
-                update({
-                  ...table,
-                  columns: columnsFromTemplate(doc, table.groupId, t.columns, newId),
-                })
-              }
-            >
-              Apply
-            </button>
+            {(['replace', 'append'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={`fsx-btn ${tplMode === mode ? '' : 'fsx-btn-ghost'}`}
+                aria-label={`${mode === 'replace' ? 'Replace with' : 'Append'} template ${t.name}`}
+                aria-pressed={tplMode === mode}
+                data-testid={`tpl-${mode}`}
+                title={
+                  mode === 'replace'
+                    ? "Replace this table's columns with the template's"
+                    : "Add the template's columns after this table's (clashing names are numbered)"
+                }
+                onClick={() => {
+                  const cols = columnsFromTemplate(doc, table.groupId, t.columns, newId)
+                  setTplMode(mode)
+                  update({
+                    ...table,
+                    columns:
+                      mode === 'replace'
+                        ? cols
+                        : appendTemplateColumns(table.columns, cols, gates, pl),
+                  })
+                }}
+              >
+                {mode === 'replace' ? 'Replace' : 'Append'}
+              </button>
+            ))}
             <button
               type="button"
               className="fsx-btn fsx-btn-ghost"

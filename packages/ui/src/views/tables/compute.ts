@@ -15,6 +15,7 @@ import {
   type TableDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { asciiSuperscripts, tightSuperscripts } from '../../export/svgText'
 import { paramLabel } from '../gating/lib'
 
 export const ALL_KEY = '__all__'
@@ -216,7 +217,7 @@ export const exportOptions = (t: TableDoc): ExportOptions => ({
 
 /** ASCII-only text: `·` and dashes become `-`, accents are dropped, anything else becomes `_`. */
 export const asciiText = (s: string) =>
-  s
+  asciiSuperscripts(tightSuperscripts(s))
     .replace(/\s*·\s*/g, ' - ')
     .replace(/[\u2010-\u2015\u2212]/g, '-')
     .replace(/µ|μ/g, 'u')
@@ -676,7 +677,7 @@ export function sortRows(rows: TableRow[], col: number | null, dir: 'asc' | 'des
 
 const csvCell = (v: string | number | null): string => {
   if (v === null) return ''
-  const s = String(v)
+  const s = tightSuperscripts(String(v))
   return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -971,6 +972,32 @@ export function columnsFromTemplate(
 ): TableColumn[] {
   const ids = Object.fromEntries(columns.map((c) => [c.id, newId()]))
   return rebindColumns(doc, home, home, columns, ids)
+}
+
+/**
+ * Existing columns followed by the template's: a template column whose header (its label, else the
+ * name shown for it) is already taken gets a numbered label ("Count (2)") so headers stay unique.
+ */
+export function appendTemplateColumns(
+  existing: TableColumn[],
+  incoming: TableColumn[],
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels = {},
+): TableColumn[] {
+  const taken = new Set(existing.map((c) => columnLabel(c, gates, pl)))
+  const added = incoming.map((c) => {
+    const head = columnLabel(c, gates, pl)
+    if (!taken.has(head)) {
+      taken.add(head)
+      return c
+    }
+    let k = 2
+    while (taken.has(`${head} (${k})`)) k++
+    const label = `${head} (${k})`
+    taken.add(label)
+    return { ...c, label }
+  })
+  return [...existing, ...added]
 }
 
 /** A table's columns as a template (paths kept, deletion marks dropped). */

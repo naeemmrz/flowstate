@@ -279,7 +279,7 @@ test.describe('cross-group comparison', () => {
     await page.locator('#tbl-group').selectOption({ label: 'Stim' })
     await inspector
       .getByRole('list', { name: 'Table templates' })
-      .getByRole('button', { name: 'Apply' })
+      .getByRole('button', { name: /^Replace with template/ })
       .click()
     await expect(second).toContainText('23 columns')
     const table = page.getByRole('table', { name: 'Untitled table' })
