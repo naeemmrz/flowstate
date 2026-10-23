@@ -179,7 +179,7 @@ test.describe('layout', () => {
   }) => {
     await loadDemo(page)
     await rect(page, 0.15, 0.15, 0.5, 0.45, 'Lymphocytes')
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
 
     // Gating strategy: centred, trapped, Escape closes, focus back on the button.
     const opener = page.getByTestId('layout-strategy-side')
@@ -236,7 +236,7 @@ test.describe('at 1920x1080', () => {
     const canvas = await page.locator('canvas.fs-g-canvas').first().boundingBox()
     expect(canvas?.width ?? 0).toBeGreaterThan(300)
     await page.screenshot({ path: `${SHOTS}gating_1920.png` })
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot').first()).toBeVisible()
     await page.waitForTimeout(1500)

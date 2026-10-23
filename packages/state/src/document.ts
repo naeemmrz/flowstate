@@ -192,6 +192,8 @@ export interface ChartDoc {
    * of older files still match); unset = alphabetical, groups not listed go last.
    */
   groupOrder?: string[]
+  /** Sample ids behind each key of `groupOrder` (keywords and tags), so an edited value keeps its place. */
+  groupSamples?: Record<string, string[]>
   /** Bars: mean +/- SD or SEM. */
   error?: 'sd' | 'sem'
   /** Samples drawn as points over boxes, bars and violins (default on). */
@@ -200,7 +202,9 @@ export interface ChartDoc {
   /** Tests between groups, with brackets (default off). */
   stats?: boolean
   test?: 'parametric' | 'nonparametric'
-  adjust?: 'bh' | 'holm' | 'tukey' | 'dunnett'
+  adjust?: 'bh' | 'holm' | 'sidak' | 'tukey' | 'dunnett'
+  /** Two-way ANOVA: second factor, `kw:<keyword>` or `tag:<tag>` (the first is `groupBy`); unpaired parametric tests only. */
+  factor2?: string
   /** `kw:<keyword>` or `tag:<tag>` matching samples across groups for paired tests. */
   pairBy?: string
   /** Paired tests: a key naming several samples is an error (default), or the replicates are averaged per key. */
@@ -215,6 +219,9 @@ export interface ChartDoc {
   fontPt?: number
   /** Resolution of PNG export (default 300). */
   dpi?: 300 | 600
+  /** SVG file: embed the font (default on; off keeps a plain font-family) and draw no background (default: white). */
+  svgEmbedFont?: boolean
+  svgTransparent?: boolean
   /** Bracket text (default stars). */
   bracketText?: 'stars' | 'p' | 'both'
   hideNs?: boolean

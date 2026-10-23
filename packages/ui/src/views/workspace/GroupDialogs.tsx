@@ -14,6 +14,7 @@ import {
   ruleFields,
   ruleMatcher,
 } from './groupRules'
+import { applyTreeMove, planTreeMove } from './groupTree'
 import { groupLabel, uniqueName } from './samples'
 import { wsDialogAtom } from './state'
 
@@ -32,16 +33,24 @@ export function WorkspaceDialogs() {
   )
 }
 
-/** Move samples to another group as one undo step; returns a message for the toast. */
-export function moveSamplesTo(sampleIds: string[], groupId: string): string {
+/**
+ * Move samples to another group as one undo step; returns a message for the toast. A destination
+ * without gates gets a copy of the source tree; with a different tree `mode` decides (default: keep).
+ */
+export function moveSamplesTo(
+  sampleIds: string[],
+  groupId: string,
+  mode: 'keep' | 'replace' = 'keep',
+  key = `move:${Date.now()}`,
+): string {
   const { doc, dispatch } = useWorkspace.getState()
   const ids = sampleIds.filter((id) => doc.samples[id] && doc.samples[id]?.groupId !== groupId)
   const name = groupLabel(doc.groups[groupId]?.name ?? '')
   if (ids.length === 0) return `Already in ${name}`
-  dispatch({ type: 'moveSamples', sampleIds: ids, groupId }, undefined, {
-    label: `Move to ${name}`,
-  })
-  return `Moved ${plural(ids.length, 'sample')} to ${name} · ${formatShortcut('mod+z')} to undo`
+  const plan = planTreeMove(doc, ids, groupId)
+  dispatch({ type: 'moveSamples', sampleIds: ids, groupId }, key, { label: `Move to ${name}` })
+  const gates = applyTreeMove(plan, mode, (c) => dispatch(c, key), name)
+  return `Moved ${plural(ids.length, 'sample')} to ${name}${gates ? ` · ${gates}` : ''} · ${formatShortcut('mod+z')} to undo`
 }
 
 /** "Move to group": number keys or arrows + Enter pick a group; a new group can be named inline. */
@@ -50,6 +59,7 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
   const dispatch = useWorkspace((s) => s.dispatch)
   const setToast = useSetAtom(toastAtom)
   const [newName, setNewName] = useState('')
+  const [ask, setAsk] = useState<string | null>(null)
   const ids = sampleIds.filter((id) => doc.samples[id])
   const from = new Set(ids.map((id) => doc.samples[id]?.groupId))
   const only = from.size === 1 ? [...from][0] : null
@@ -59,7 +69,10 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
     setToast({ id: Date.now(), text })
     onClose()
   }
-  const pick = (gid: string) => done(moveSamplesTo(ids, gid))
+  const pick = (gid: string, mode: 'keep' | 'replace' = 'keep') => {
+    if (!ask && planTreeMove(doc, ids, gid)?.conflict) return setAsk(gid)
+    done(moveSamplesTo(ids, gid, mode))
+  }
   const create = () => {
     const raw = newName.trim()
     if (!raw) return
@@ -70,8 +83,8 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
     const id = newId()
     const key = `move-new:${id}`
     dispatch({ type: 'addGroup', id, name }, key, { label: `New group ${name}` })
-    dispatch({ type: 'moveSamples', sampleIds: ids, groupId: id }, key)
-    done(`Moved ${plural(ids.length, 'sample')} to new group ${name}`)
+    const text = moveSamplesTo(ids, id, 'keep', key).replace(' to ', ' to new group ')
+    done(text.replace(/ · \S+ to undo$/, ''))
   }
   const onKey = (e: KeyboardEvent<HTMLFieldSetElement>) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return
@@ -94,6 +107,38 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
     next?.focus()
   }
   const firstOther = groups.find((g) => g.id !== only)?.id
+  const askPlan = ask ? planTreeMove(doc, ids, ask) : null
+  if (ask && askPlan)
+    return (
+      <Modal title="Gates in the destination group" onClose={onClose} testId="move-dialog">
+        <p data-testid="move-gates-ask">
+          {groupLabel(doc.groups[ask]?.name ?? '')} already has its own gates (
+          {plural(askPlan.dest.gateOrder.length, 'gate')}), different from the{' '}
+          {plural(askPlan.source.gateOrder.length, 'gate')} of {groupLabel(askPlan.source.name)}.
+        </p>
+        <div className="fs-modal-actions">
+          <button type="button" className="fsx-btn" onClick={() => setAsk(null)}>
+            Back
+          </button>
+          <span className="fsx-spacer" />
+          <button
+            type="button"
+            className="fsx-btn"
+            data-autofocus
+            onClick={() => pick(ask, 'keep')}
+          >
+            Keep {groupLabel(askPlan.dest.name)}'s gates
+          </button>
+          <button
+            type="button"
+            className="fsx-btn fsx-btn-primary"
+            onClick={() => pick(ask, 'replace')}
+          >
+            Replace with {groupLabel(askPlan.source.name)}'s gates
+          </button>
+        </div>
+      </Modal>
+    )
   return (
     <Modal
       title={`Move ${ids.length === 1 ? `“${doc.samples[ids[0] as string]?.name}”` : plural(ids.length, 'sample')} to group`}
@@ -219,10 +264,12 @@ function RuleDialog({ groupId, onClose }: { groupId: string | null; onClose: () 
       }
       first ??= id
       dispatch({ type: 'setGroupOptions', id, rule: p.rule }, key, { label })
-      if (p.moves.length)
-        dispatch({ type: 'moveSamples', sampleIds: p.moves.map((s) => s.id), groupId: id }, key, {
-          label,
-        })
+      if (p.moves.length) {
+        const mv = p.moves.map((s) => s.id)
+        const plan = planTreeMove(doc, mv, id)
+        dispatch({ type: 'moveSamples', sampleIds: mv, groupId: id }, key, { label })
+        applyTreeMove(plan, 'keep', (c) => dispatch(c, key), p.name)
+      }
     }
     if (first && !groupId) setGroup(first)
     setToast({

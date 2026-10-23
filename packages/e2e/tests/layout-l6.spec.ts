@@ -31,7 +31,7 @@ test.describe('layout round 6', () => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     await load(page, LONG)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-strategy-side').click()
     const dialog = page.getByTestId('strategy-dialog')
     await expect(dialog).toBeVisible()
@@ -92,7 +92,7 @@ test.describe('layout round 6', () => {
     page,
   }) => {
     await load(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
     // page style defaults

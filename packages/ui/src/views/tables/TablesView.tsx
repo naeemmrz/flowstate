@@ -2,8 +2,10 @@ import {
   type GateDoc,
   newId,
   type SampleDoc,
+  scopeGroups,
   scopeSamples,
   type TableColumn,
+  type TableDoc,
   useWorkspace,
 } from '@flowstate/state'
 import { zipSync } from 'fflate'
@@ -221,6 +223,16 @@ export function TablesView() {
     setSelected(id)
   }
 
+  /** The groups a table's rows come from: the group's name, or how many groups and samples. */
+  const spanText = (t: TableDoc) => {
+    const gs = scopeGroups(doc, t.groupId, t.scope)
+    const n = scopeSamples(doc, t.groupId, t.scope).length
+    const first = groupLabel(doc.groups[gs[0] ?? t.groupId]?.name ?? '?')
+    return gs.length > 1
+      ? `${gs.length} groups · ${n} sample${n === 1 ? '' : 's'}`
+      : `${first} · ${n} sample${n === 1 ? '' : 's'}`
+  }
+
   /** A new chart of the selected table, shown in the Charts tab. */
   const newChart = () => {
     if (!table) return
@@ -383,8 +395,7 @@ export function TablesView() {
               >
                 <span style={{ fontWeight: 500 }}>{t.name}</span>
                 <span className="fsx-muted">
-                  {t.columns.length} column{t.columns.length === 1 ? '' : 's'} ·{' '}
-                  {groupLabel(doc.groups[t.groupId]?.name ?? '?')}
+                  {t.columns.length} column{t.columns.length === 1 ? '' : 's'} · {spanText(t)}
                 </span>
               </div>
             )

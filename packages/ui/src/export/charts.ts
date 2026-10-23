@@ -32,6 +32,8 @@ export interface ChartPoint {
   value: number
   /** Pairing key for paired tests. */
   pair?: string
+  /** Level of the second factor (two-way ANOVA). */
+  level?: string
 }
 export interface ChartGroup {
   /** Stable key: a group's id, or the keyword / tag value. */
@@ -137,6 +139,7 @@ export function seriesAnalysis(spec: ChartDoc, s: ChartSeries): CompareOutcome {
       values: g.points.map((p) => p.value),
       labels: g.points.map((p) => p.label),
       ...(spec.pairBy ? { pairs: g.points.map((p) => p.pair) } : {}),
+      ...(spec.factor2 ? { levels: g.points.map((p) => p.level) } : {}),
     })),
     {
       family: spec.test ?? 'parametric',
@@ -145,6 +148,14 @@ export function seriesAnalysis(spec: ChartDoc, s: ChartSeries): CompareOutcome {
       pairing: spec.pairAverage ? 'average' : 'strict',
       pairName: spec.pairBy ? pairNameOf(spec.pairBy) : 'key',
       ...(control >= 0 ? { control } : {}),
+      ...(spec.factor2
+        ? {
+            twoWay: {
+              nameA: spec.groupBy === 'group' ? 'Group' : pairNameOf(spec.groupBy),
+              nameB: pairNameOf(spec.factor2),
+            },
+          }
+        : {}),
     },
   )
 }
@@ -518,10 +529,13 @@ function panelSvg(
     levels[lv]?.push((it.a << 8) | it.b)
     it.lv = lv
   }
-  const omni = !grouped ? analyses[0]?.rows.find((r) => r.omnibus) : undefined
+  const omni = !grouped
+    ? analyses[0]?.rows.find((r) => r.omnibus && !r.test.startsWith('Two-way'))
+    : undefined
   const step = fs * 2.1
   const topNote = omni ? fs * 1.7 : 0
-  const bracketRoom = placed.length ? levels.length * step + 4 * k : 0
+  // the lowest bracket row stands clear of the top gridline
+  const bracketRoom = placed.length ? levels.length * step + 6.5 * k : 0
 
   // margins
   const maxTick = Math.max(...axis.ticks.map((t) => textW(tickText(t, axis.log), fs)), fs)
@@ -736,7 +750,7 @@ function panelSvg(
         const b = arr[gi + 1]
         if (a && b)
           ls.push(
-            `<line data-pair-line="${esc(key)}" x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${ink}" stroke-opacity="0.45" stroke-width="${n2(0.7 * k)}"/>`,
+            `<line data-pair-line="${esc(key)}" x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${ink}" stroke-opacity="0.55" stroke-width="${n2(0.7 * k)}"/>`,
           )
       }
     // insert before the first group so the dots sit on top of the lines
@@ -783,7 +797,7 @@ function panelSvg(
     )
   }
   for (const it of placed) {
-    const yy = py - 3 * k - it.lv * step
+    const yy = py - 5.5 * k - it.lv * step
     const x1 = cxPos(it.a)
     const x2 = cxPos(it.b)
     const p = bracketP(it.r)

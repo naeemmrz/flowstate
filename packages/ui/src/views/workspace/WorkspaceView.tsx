@@ -957,7 +957,7 @@ function GroupsPane(props: {
     const raw = e.dataTransfer.getData(SAMPLE_DRAG_MIME)
     if (raw) {
       const ids = JSON.parse(raw) as string[]
-      dispatch({ type: 'moveSamples', sampleIds: ids, groupId: gid })
+      props.toast(moveSamplesTo(ids, gid))
     } else {
       const { fcs, skipped } = await collectDroppedFiles(e.dataTransfer)
       props.setGroupId(gid)
@@ -1054,6 +1054,11 @@ function GroupsPane(props: {
               data-tip={`Rule: ${describeRule(doc.groups[gid]?.rule as GroupRule)}; matching files imported later join this group`}
             >
               <ListFilter size={11} />
+            </span>
+          )}
+          {gid && count(gid) === 0 && (doc.groups[gid]?.gateOrder.length ?? 0) > 0 && (
+            <span className="fsx-faint" data-tip="Empty group; its gates are kept">
+              (no samples)
             </span>
           )}
           <span className="fsx-ws-group-count">{count(gid)}</span>

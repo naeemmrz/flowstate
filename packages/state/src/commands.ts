@@ -18,7 +18,15 @@ import {
   type TableTemplate,
   type WorkspaceDoc,
 } from './document'
-import { layoutWithPaths, syncAllPaths, tableWithPaths } from './popref'
+import type { GroupTree } from './groupTree'
+import {
+  findByPath,
+  gatePath,
+  layoutWithPaths,
+  pathText,
+  syncAllPaths,
+  tableWithPaths,
+} from './popref'
 import { descendants, populationPath } from './selectors'
 
 enablePatches()
@@ -61,6 +69,17 @@ export type Command =
   /** Mark a group as compensation controls, or set / clear (null) its rule. */
   | { type: 'setGroupOptions'; id: string; controls?: boolean; rule?: GroupRule | null }
   | { type: 'moveSamples'; sampleIds: string[]; groupId: string }
+  /**
+   * Put a gate tree into a group: replace its gates (table columns follow by name path), or append
+   * to them. `tailored` is merged; `moved` samples lose their per-sample geometry in `from`.
+   */
+  | {
+      type: 'setGroupTree'
+      groupId: string
+      tree: GroupTree
+      replace: boolean
+      from?: { groupId: string; sampleIds: string[] }
+    }
   | { type: 'addGate'; groupId: string; gate: GateDoc; view?: { popKey: string; view: PlotView } }
   | { type: 'addGates'; groupId: string; gates: GateDoc[] }
   | {
@@ -220,6 +239,38 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         if (s && doc.groups[cmd.groupId]) s.groupId = cmd.groupId
       }
       break
+    case 'setGroupTree': {
+      const g = doc.groups[cmd.groupId]
+      if (!g) break
+      const old = g.gates
+      if (cmd.replace) {
+        g.gates = {}
+        g.gateOrder = []
+        g.views = {}
+        for (const id of Object.keys(g.tailored)) delete g.tailored[id]
+      }
+      for (const gate of cmd.tree.gates) {
+        g.gates[gate.id] = gate
+        g.gateOrder.push(gate.id)
+      }
+      for (const [k, v] of Object.entries(cmd.tree.views))
+        if (cmd.replace || !g.views[k]) g.views[k] = v
+      for (const [sid, t] of Object.entries(cmd.tree.tailored))
+        g.tailored[sid] = { ...g.tailored[sid], ...t }
+      if (cmd.replace)
+        for (const t of Object.values(doc.tables))
+          if (t.groupId === cmd.groupId)
+            for (const c of t.columns) {
+              if (c.population === null || g.gates[c.population]) continue
+              const path = gatePath(old, c.population)
+              const to = path.length ? findByPath(g.gates, path, g.gateOrder) : null
+              if (to) c.population = to
+              else c.missing = pathText(path)
+            }
+      const from = cmd.from && doc.groups[cmd.from.groupId]
+      if (from && cmd.from) for (const sid of cmd.from.sampleIds) delete from.tailored[sid]
+      break
+    }
     case 'addGate': {
       const g = doc.groups[cmd.groupId]
       if (!g) break

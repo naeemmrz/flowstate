@@ -12,7 +12,7 @@ async function loadDemo(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 

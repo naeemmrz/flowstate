@@ -50,6 +50,7 @@ import {
   OPEN_SNAP_PX,
   openAtEdges,
   openSides,
+  opensAt,
   outsideView,
   sidesOfHit,
   snapLine,
@@ -59,6 +60,8 @@ import {
 const MIN_DRAG_PX = 5
 /** Band (px) outside the frame where a drawing drag may start or end (the axis margin). */
 const MARGIN_HIT_PX = 22
+/** Same for the polygon tool: the whole plot cell (the svg clips it). */
+const POLY_HIT_PX = 2000
 
 const ALL_SIDES: GateSide[] = ['w', 'e', 's', 'n']
 /** Wording of the hint shown while a side is in the open-ended snap zone. */
@@ -488,6 +491,13 @@ export function GateLayer(props: GateLayerProps) {
       return [{ id, shape }]
     })
 
+  const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(hintTimer.current), [])
+  const clampToBox = (px: number, py: number): Pt => [
+    Math.min(m.box.x + m.box.w, Math.max(m.box.x, px)),
+    Math.min(m.box.y + m.box.h, Math.max(m.box.y, py)),
+  ]
+
   const onPointerDown = (e: RP) => {
     if (e.button !== 0) return
     const [px, py] = local(e)
@@ -575,6 +585,25 @@ export function GateLayer(props: GateLayerProps) {
     }
     if (tool === 'polygon') {
       if (props.histogram) return
+      // A vertex clicked outside the frame lands on its edge (open-ended when that is the full extent).
+      const [cx, cy] = clampToBox(px, py)
+      if (cx !== px || cy !== py) {
+        const v = m.toVal([cx, cy])
+        const sides = ALL_SIDES.filter((sd) =>
+          opensAt(sd, sd === 'w' || sd === 'e' ? v[0] : v[1], m, full),
+        )
+        clearTimeout(hintTimer.current)
+        setSnapping(sides)
+        hintTimer.current = setTimeout(() => setSnapping(null), 2500)
+        const first0 = poly.pts[0]
+        const closing0 =
+          poly.pts.length >= 3 &&
+          first0 &&
+          Math.hypot(m.px(first0[0]) - cx, m.py(first0[1]) - cy) <= 8
+        if (closing0) closePoly(poly.pts, e.shiftKey)
+        else setPoly((st) => ({ pts: [...st.pts, v], hover: v }))
+        return
+      }
       const first = poly.pts[0]
       const closing =
         poly.pts.length >= 3 &&
@@ -595,7 +624,10 @@ export function GateLayer(props: GateLayerProps) {
     const val = m.toVal([px, py])
     const g = gesture.current
     if (!g) {
-      if (tool === 'polygon' && poly.pts.length > 0) setPoly((s) => ({ ...s, hover: val }))
+      if (tool === 'polygon' && poly.pts.length > 0) {
+        const hv = m.toVal(clampToBox(px, py))
+        setPoly((s) => ({ ...s, hover: hv }))
+      }
       if (tool === 'magnetic' && !props.histogram) {
         // Preview the snapped outline under the cursor, at most once per frame.
         cancelAnimationFrame(magnetRaf.current)
@@ -1229,7 +1261,8 @@ export function GateLayer(props: GateLayerProps) {
   }
   const hint = snapping ? openHint(snapping) : null
   const drawTool = tool === 'rect' || tool === 'ellipse' || tool === 'range'
-  const marginHit = drawTool && (!props.histogram || tool === 'range')
+  const marginHit =
+    (drawTool && (!props.histogram || tool === 'range')) || (tool === 'polygon' && !props.histogram)
 
   const renamingGate = props.renamingId ? gates.find((g) => g.id === props.renamingId) : undefined
   const renameAnchor = renamingGate ? labelAnchor(renamingGate.shape, m) : null
@@ -1264,11 +1297,12 @@ export function GateLayer(props: GateLayerProps) {
       </defs>
       {marginHit && (
         // Drags may start in the axis margin: a side drawn from there is open-ended at the full extent.
+        // Polygon clicks anywhere on the plot cell count (a vertex outside the frame goes to its edge).
         <rect
-          x={m.box.x - MARGIN_HIT_PX}
-          y={m.box.y - MARGIN_HIT_PX}
-          width={m.box.w + 2 * MARGIN_HIT_PX}
-          height={m.box.h + 2 * MARGIN_HIT_PX}
+          x={m.box.x - (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
+          y={m.box.y - (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
+          width={m.box.w + 2 * (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
+          height={m.box.h + 2 * (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
           fill="transparent"
           data-testid="gate-hitmargin"
           style={{ cursor: 'crosshair', touchAction: 'none' }}

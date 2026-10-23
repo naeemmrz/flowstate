@@ -188,8 +188,9 @@ describe('column names', () => {
 describe('file numbers and shapes', () => {
   it('counts are exact, other values keep 4 significant digits', () => {
     expect(fileNumber(col({ stat: 'count' }), 123456)).toBe('123456')
-    // Auto decimals: files keep the full (shortest round-trip) value; only the screen rounds
-    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.69500000000001')
+    // Auto decimals: files keep the full value without float noise; only the screen rounds
+    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.695')
+    expect(fileNumber(col({ stat: 'percent_parent' }), 90.45299999999999)).toBe('90.453')
     expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe('0.000123456')
     expect(fileNumber(col({ stat: 'median' }), 149.980942)).toBe('149.980942')
     expect(fileNumber(col({ stat: 'median' }), 1234.5678)).toBe('1234.5678')
@@ -263,6 +264,13 @@ describe('file numbers and shapes', () => {
     expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25,25\r\nCells,80,80\r\n')
     expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
     expect(plainFileName('% of parent')).toBe('pct_of_parent')
+  })
+  it('Prism: honours Decimals and writes no float noise with Auto', () => {
+    const t = { ...table, columns: [col({ id: 'q', population: 'a', stat: 'percent_parent' })] }
+    const r = buildRows(t, samples, { s1: stats, s2: stats }, gates)
+    for (const row of r) row.cells = [90.45299999999999]
+    expect(serializePrism(t, r, gates)[0]?.csv).toContain('Cells,90.453,90.453')
+    expect(serializePrism({ ...t, decimals: 1 }, r, gates)[0]?.csv).toContain('Cells,90.5,90.5')
   })
 })
 

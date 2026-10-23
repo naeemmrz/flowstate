@@ -822,7 +822,7 @@ const csvCell = (v: string | number | null): string => {
 
 /**
  * Value as written to files and the clipboard: `decimals` fixed places when set; with Decimals
- * "Auto" the full-precision (shortest round-trip) number, since the on-screen rounding is for
+ * "Auto" the full-precision number (15 significant digits, no float noise), since the on-screen rounding is for
  * reading only. Counts are whole numbers; text as is; null when missing.
  */
 export function fileNumber(
@@ -833,7 +833,8 @@ export function fileNumber(
   if (typeof v !== 'number') return v
   if ((decimals === null || decimals === undefined) && c.stat !== 'count') {
     if (!Number.isFinite(v)) return null
-    return v === 0 ? '0' : String(v)
+    // 15 significant digits: the double's last digits are arithmetic noise (90.45299999999999)
+    return v === 0 ? '0' : String(Number(v.toPrecision(15)))
   }
   const s = formatStat(v, c.stat, decimals)
   return s === '' ? null : s

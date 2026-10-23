@@ -194,6 +194,11 @@ test('apply dialog: last used preset, root parent, samples lacking channels, ren
   const btn = await apply.getByTestId('preset-apply-confirm').boundingBox()
   expect(btn && btn.y + btn.height).toBeLessThanOrEqual(720)
   await apply.getByTestId('preset-apply-confirm').click()
+  // the gates of the preset are already in this group: keep both sets (see regress8.spec)
+  await page
+    .getByTestId('preset-dupes')
+    .getByRole('button', { name: /^Add as copies/ })
+    .click()
   const report = page.getByTestId('preset-report')
   await expect(report.getByTestId('preset-report-summary')).toContainText('Added 2 gates', {
     timeout: 30_000,
@@ -202,7 +207,8 @@ test('apply dialog: last used preset, root parent, samples lacking channels, ren
   await expect(report.getByTestId('preset-report-samples')).toContainText('lacks')
   await expect(report.getByTestId('preset-report-samples')).toContainText('moved to')
   await report.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByTestId('toast')).toHaveCount(0)
+  // applying leaves no toast of its own (the report was the feedback)
+  await expect(page.getByTestId('toast')).not.toContainText(/Added|Applied/)
 
   // The preset applied last comes first next time; update it from the current tree.
   await page.getByTestId('preset-apply-open').click()
@@ -252,6 +258,11 @@ test('apply anyway (default): samples lacking a channel get 0 events and a warni
   await expect(apply.getByTestId('preset-lack-anyway')).toBeChecked()
   await page.screenshot({ path: '../../demo/out/shots/q5/apply-lacking.png' })
   await apply.getByTestId('preset-apply-confirm').click()
+  // the gates of the preset are already in this group: keep both sets (see regress8.spec)
+  await page
+    .getByTestId('preset-dupes')
+    .getByRole('button', { name: /^Add as copies/ })
+    .click()
   const report = page.getByTestId('preset-report')
   await expect(report.getByTestId('preset-report-summary')).toContainText('Added 2 gates', {
     timeout: 30_000,

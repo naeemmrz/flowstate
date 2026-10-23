@@ -3,10 +3,11 @@
  * comparison adjustment. The numbers come from stats.ts / multcomp.ts; this file decides what is
  * compared and what is left out (and says so). Formulas and references: docs/guide/charts.md.
  */
-import { dunnettP, tukeyUpper } from './multcomp'
+import { dunnettP, dunnettQuantile, tukeyQuantile, tukeyUpper } from './multcomp'
 import {
   adjustBH,
   adjustHolm,
+  adjustSidak,
   anova,
   friedman,
   kruskalWallis,
@@ -17,13 +18,14 @@ import {
   rmAnova,
   type TestResult,
   tTwoSided,
+  twoWayAnova,
   variance,
   welch,
   wilcoxon,
 } from './stats'
 
 export type TestFamily = 'parametric' | 'nonparametric'
-export type Adjust = 'bh' | 'holm' | 'tukey' | 'dunnett'
+export type Adjust = 'bh' | 'holm' | 'sidak' | 'tukey' | 'dunnett'
 /** `strict`: a pair key must name exactly one sample per group; `average`: replicates are averaged per key. */
 export type PairMode = 'strict' | 'average'
 
@@ -36,6 +38,8 @@ export interface CompareGroup {
   pairs?: (string | undefined)[]
   /** Sample names per value, for the list of dropped samples. */
   labels?: string[]
+  /** Level of the second factor per value (two-way ANOVA). */
+  levels?: (string | undefined)[]
 }
 
 export interface CompareOptions {
@@ -47,6 +51,8 @@ export interface CompareOptions {
   pairName?: string
   /** Index (in `groups`) of the control group for Dunnett's test. */
   control?: number
+  /** Two-way ANOVA over the groups (factor A) and the groups' `levels` (factor B); names for the rows. */
+  twoWay?: { nameA: string; nameB: string }
 }
 
 export interface ComparisonRow {
@@ -105,6 +111,7 @@ export interface CompareOutcome {
 export const ADJUST_NAME: Record<Adjust, string> = {
   bh: 'Benjamini-Hochberg',
   holm: 'Holm',
+  sidak: '\u0160id\u00e1k',
   tukey: 'Tukey HSD',
   dunnett: 'Dunnett',
 }
@@ -228,7 +235,7 @@ const hedgesPair = (x: number[], y: number[]): { diff: number; g: number } => {
  * control). Brackets use the chosen family's pairwise rows. Groups with fewer than 2 values are left
  * out, with a note.
  */
-export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}): CompareOutcome {
+function compareOneWay(groups: CompareGroup[], o: CompareOptions): CompareOutcome {
   const family = o.family ?? 'parametric'
   const paired = !!o.paired
   const out: CompareOutcome = { rows: [], notes: [], dropped: [], excluded: [] }
@@ -359,6 +366,13 @@ export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}
     const rows: ComparisonRow[] = []
     const treated = Array.from({ length: k }, (_, i) => i).filter((i) => i !== ctlPos)
     const lambdas = treated.map((i) => Math.sqrt(n(i) / (n(i) + n(ctlPos))))
+    // one critical value per procedure; the CI of a pair is diff +/- crit * SE (Tukey: q / sqrt 2)
+    const crit =
+      mse > 0
+        ? adjust === 'tukey'
+          ? tukeyQuantile(0.05, k, dfe) / Math.SQRT2
+          : dunnettQuantile(0.05, lambdas, dfe)
+        : Number.NaN
     for (const [x0, y0] of list) {
       // Dunnett rows read "control vs group"
       const [x, y] = adjust === 'dunnett' && y0 === ctlPos ? [y0, x0] : [x0, y0]
@@ -385,6 +399,9 @@ export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}
           p: pRaw,
           df: dfe,
           diff: hp.diff,
+          ...(Number.isFinite(crit)
+            ? { ci: [hp.diff - crit * seT, hp.diff + crit * seT] as [number, number] }
+            : {}),
           effect: hp.g,
           effectName: 'Hedges g',
         },
@@ -392,6 +409,7 @@ export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}
         ADJUST_NAME[adjust],
       )
       r.adj = pAdj
+      if (r.ci) r.ciName = adjust === 'tukey' ? 'Tukey' : 'Dunnett'
       rows.push(r)
     }
     out.rows.push(...rows)
@@ -405,16 +423,97 @@ export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}
       row(idx[x] as number, idx[y] as number, n(x), n(y), pairTest(x, y, f), f === family),
     )
     if (k > 2) {
-      const adj = (adjust === 'holm' ? adjustHolm : adjustBH)(part.map((r) => r.p))
+      const adj = (adjust === 'holm' ? adjustHolm : adjust === 'sidak' ? adjustSidak : adjustBH)(
+        part.map((r) => r.p),
+      )
       for (const [i, r] of part.entries()) {
         r.adj = adj[i] as number
-        r.adjustment = ADJUST_NAME[adjust === 'holm' ? 'holm' : 'bh']
+        r.adjustment = ADJUST_NAME[adjust === 'holm' || adjust === 'sidak' ? adjust : 'bh']
       }
     }
     for (const r of part) if (r.bracket) noteOf(r)
     out.rows.push(...part)
   }
   out.notes = [...new Set(out.notes)]
+  return out
+}
+
+/** Two-way ANOVA rows (type II): factor A = the groups, factor B = the `levels` of their values. */
+function twoWayRows(
+  groups: CompareGroup[],
+  names: { nameA: string; nameB: string },
+): {
+  rows: ComparisonRow[]
+  notes: string[]
+} {
+  const notes: string[] = []
+  const levelsB: string[] = []
+  const used = groups.map((g, gi) => ({ g, gi })).filter(({ g }) => g.values.length > 0)
+  let missing = 0
+  for (const { g } of used)
+    for (const [i] of g.values.entries()) {
+      const l = g.levels?.[i]?.trim()
+      if (!l) missing++
+      else if (!levelsB.includes(l)) levelsB.push(l)
+    }
+  if (missing > 0)
+    notes.push(
+      `Two-way ANOVA: ${plural(missing, 'sample')} without a ${names.nameB} value left out`,
+    )
+  const obs = used.flatMap(({ g }, a) =>
+    g.values.flatMap((y, i) => {
+      const l = g.levels?.[i]?.trim()
+      return l ? [{ a, b: levelsB.indexOf(l), y }] : []
+    }),
+  )
+  if (used.length < 2 || levelsB.length < 2) {
+    notes.push(`Two-way ANOVA needs at least 2 groups and 2 ${names.nameB} values`)
+    return { rows: [], notes }
+  }
+  const res = twoWayAnova(obs, used.length, levelsB.length)
+  for (const t of res.notes) notes.push(`Two-way ANOVA: ${t}`)
+  const label = ['A', 'B', 'A x B']
+  const text = [names.nameA, names.nameB, `${names.nameA} x ${names.nameB} interaction`]
+  const rows = res.terms.map((t) => {
+    const i = label.indexOf(t.name)
+    return {
+      a: -1,
+      b: -1,
+      nameA: text[i] as string,
+      nameB: '',
+      nA: res.n,
+      nB: 0,
+      test: 'Two-way ANOVA (type II)',
+      statistic: t.f,
+      p: t.p,
+      adj: t.p,
+      adjustment: '',
+      bracket: false,
+      omnibus: true,
+      df: dfText([t.df, res.dfe]),
+      effect: t.effect,
+      effectName: 'partial eta-squared',
+    } satisfies ComparisonRow
+  })
+  return { rows, notes }
+}
+
+/** Every comparison of a chart's groups (see `compareOneWay`), plus the two-way ANOVA when asked for. */
+export function compareGroupsFull(groups: CompareGroup[], o: CompareOptions = {}): CompareOutcome {
+  const out = compareOneWay(groups, o)
+  if (!o.twoWay) return out
+  if (o.paired) {
+    out.notes.push('Two-way ANOVA is for unpaired groups: not run')
+    return out
+  }
+  if ((o.family ?? 'parametric') !== 'parametric') {
+    out.notes.push('Two-way ANOVA is parametric: switch the test to Welch t / ANOVA')
+    return out
+  }
+  const tw = twoWayRows(groups, o.twoWay)
+  const at = out.rows.findIndex((r) => !r.omnibus)
+  out.rows.splice(at < 0 ? out.rows.length : at, 0, ...tw.rows)
+  out.notes.push(...tw.notes)
   return out
 }
 

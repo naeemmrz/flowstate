@@ -62,16 +62,9 @@ test.describe('toolbars with a 95-character sample name', () => {
     await page.getByRole('textbox', { name: 'Name', exact: true }).first().fill(LONG)
     await page.keyboard.press('Tab')
     await expectToolbarsClear(page)
-    for (const v of [
-      'Gating',
-      'Compensation & transforms',
-      'Table editor',
-      'Layout editor',
-      'Advanced analysis',
-      'QC & CyTOF',
-    ]) {
+    for (const v of ['Gating', 'Compensate', 'Tables', 'Layout', 'Analysis', 'QC']) {
       await view(page, v)
-      if (v === 'Layout editor') await page.getByTestId('layout-create').click()
+      if (v === 'Layout') await page.getByTestId('layout-create').click()
       await page.waitForTimeout(400)
       await expectToolbarsClear(page)
     }
@@ -84,7 +77,7 @@ test.describe('toolbars with a 95-character sample name', () => {
 test('the analysis Run bar is pinned to the bottom of the scrolling view', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await load(page)
-  await view(page, 'Advanced analysis')
+  await view(page, 'Analysis')
   await page.getByRole('button', { name: /^PCA/ }).click()
   const foot = page.locator('.fs-an-formfoot')
   await expect(foot).toBeVisible()

@@ -23,12 +23,19 @@ import {
 } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
-import { COLOR_MAP_LABELS, colorMapLabel, normalizeColorMap } from '../../export'
+import {
+  COLOR_MAP_LABELS,
+  colorMapLabel,
+  normalizeColorMap,
+  tableHeightFor,
+  tableRowHeight,
+} from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { shortName } from '../tables/compute'
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { bounds } from './geometry'
+import { growTable } from './items'
 import { formatLimit, limitError, parseLimit } from './limits'
 import { MAX_SERIES, SERIES_COLORS } from './palette'
 import { useActive } from './useActive'
@@ -648,6 +655,13 @@ function TableEditor({
     : []
   const toggle = <T,>(list: T[], v: T): T[] =>
     list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
+  const setPops = (populations: (string | null)[]) =>
+    patch(growTable(pageDims(layout.page), item, populations))
+  const need = tableHeightFor(item.populations.length, item.fontSize)
+  const hidden = Math.max(
+    0,
+    item.populations.length - (Math.floor((item.h + 1) / tableRowHeight(item.fontSize)) - 1),
+  )
   return (
     <>
       <Field label="Statistics">
@@ -682,7 +696,7 @@ function TableEditor({
             <input
               type="checkbox"
               checked={item.populations.includes(null)}
-              onChange={() => patch({ populations: toggle(item.populations, null) })}
+              onChange={() => setPops(toggle(item.populations, null))}
             />{' '}
             All events
           </label>
@@ -691,7 +705,7 @@ function TableEditor({
               <input
                 type="checkbox"
                 checked={item.populations.includes(g.id)}
-                onChange={() => patch({ populations: toggle(item.populations, g.id) })}
+                onChange={() => setPops(toggle(item.populations, g.id))}
               />{' '}
               {g.name}
             </label>
@@ -704,6 +718,28 @@ function TableEditor({
         min={5}
         onChange={(v) => patch({ fontSize: v })}
       />
+      <Field label="Height">
+        <button
+          type="button"
+          className="fsx-btn"
+          data-testid="layout-table-fit"
+          disabled={Math.abs(need - item.h) < 1}
+          title="Set the height so that every row shows (as far as the page reaches)"
+          onClick={() =>
+            patch({
+              h: Math.min(need, Math.max(item.h, pageDims(layout.page).height - 12 - item.y)),
+            })
+          }
+        >
+          Fit height to rows
+        </button>
+        {hidden > 0 && (
+          <span className="fs-hint" data-testid="layout-table-hidden">
+            {hidden} row{hidden === 1 ? '' : 's'} not shown: fit the height or use a smaller font
+            size.
+          </span>
+        )}
+      </Field>
       <Field label="Decimals">
         <select
           value={item.decimals ?? ''}

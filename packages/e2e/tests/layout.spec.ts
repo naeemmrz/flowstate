@@ -38,7 +38,7 @@ async function drawGate(page: Page) {
 }
 
 async function openLayout(page: Page) {
-  await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Layout', exact: true }).click()
   await page.getByTestId('layout-create').click()
   await expect(page.getByTestId('layout-item-plot')).toBeVisible()
 }
@@ -240,7 +240,7 @@ test.describe('layout editor', () => {
 
   test('iterates samples and exports one PDF page per sample', async ({ page }) => {
     await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
     await expect
@@ -264,13 +264,13 @@ test.describe('layout editor', () => {
 
   test('layouts survive a reload', async ({ page }) => {
     await loadDemo(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
     await page.waitForTimeout(1500) // autosave debounce
     await page.reload()
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible({ timeout: 20_000 })
     await expect
       .poll(async () => (await pageSvg(page).innerHTML()).includes('FSC-A'), { timeout: 30_000 })
@@ -649,7 +649,7 @@ test.describe('layout editor', () => {
       await expect(page.getByTestId(`tree-Gate ${i + 1}`)).toBeVisible()
     }
 
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-strategy-side').click()
     await expect(page.getByTestId('strategy-create')).toContainText('4 plots')
     await page.getByTestId('strategy-create').click()
@@ -764,7 +764,7 @@ test.describe('layout editor: focus, validation and exports', () => {
     test.setTimeout(120_000)
     await loadDemo(page, ['donor_a.fcs', 'donor_b.fcs'])
     await drawGate(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-strategy-side').click()
     const every = page.getByRole('checkbox', { name: /One page per sample \(2\)/ })
     await expect(every).toBeVisible()
@@ -842,7 +842,7 @@ test.describe('layout editor: focus, validation and exports', () => {
     })
     await dropFile(fresh, 'Fig.flowstate', bytes)
     await expect(fresh.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await fresh.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await fresh.getByRole('button', { name: 'Layout', exact: true }).click()
     await expect(fresh.getByLabel('PDF author')).toHaveValue('B3 Flow', { timeout: 20_000 })
     await ctx.close()
   })

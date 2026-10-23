@@ -78,6 +78,19 @@ export function plotBoxOf(w: number, h: number, style: LayoutStyle, hasTitle: bo
   }
 }
 
+/** A title that fits `maxW`: a little smaller first, then cut with an ellipsis (the full text stays as a tooltip). */
+function fitTitle(x: number, y: number, title: string, size: number, maxW: number): string {
+  if (textWidth(title, size, true) <= maxW) return text(x, y, title, size, { bold: true })
+  const small = Math.max(size * 0.85, 5)
+  let t = title
+  if (textWidth(t, small, true) > maxW) {
+    let k = t.length
+    while (k > 1 && textWidth(`${t.slice(0, k)}…`, small, true) > maxW) k--
+    t = `${t.slice(0, k)}…`
+  }
+  return text(x, y, t, small, { bold: true }).replace('>', `><title>${esc(title)}</title>`)
+}
+
 const text = (
   x: number,
   y: number,
@@ -674,7 +687,9 @@ export function plotTileSvg(p: PlotTileSpec): string {
   const m = makeMapper(box, p.x.range, yAxis.range)
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
-    out.push(text(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, { bold: true }))
+    out.push(
+      fitTitle(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, p.w - box.x - 2),
+    )
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
   )
@@ -756,7 +771,9 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   const m = makeMapper(box, p.x.range, yAxis.range)
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
-    out.push(text(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, { bold: true }))
+    out.push(
+      fitTitle(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, p.w - box.x - 2),
+    )
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
   )
@@ -864,9 +881,20 @@ export interface TableSpec {
   rows: { name: string; cells: string[] }[]
 }
 
+/** Row pitch of a layout table. */
+export const tableRowHeight = (fontSize: number): number => fontSize * 1.55
+/** Height at which a layout table shows its header and `rows` rows. */
+export const tableHeightFor = (rows: number, fontSize: number): number =>
+  Math.ceil(tableRowHeight(fontSize) * (rows + 1) + 2)
+
 export function tableSvg(p: TableSpec): string {
   const fs = p.fontSize
-  const rowH = fs * 1.55
+  const rowH = tableRowHeight(fs)
+  // Rows that fit under the header; when not all do, the last line says how many are left out.
+  const fit = Math.max(0, Math.floor((p.h + 1) / rowH) - 1)
+  const keep = p.rows.length > fit ? Math.max(0, fit - 1) : p.rows.length
+  const hidden = p.rows.length - keep
+  const shown = p.rows.slice(0, keep)
   const nameW = p.w * 0.38
   const colW = p.columns.length > 0 ? (p.w - nameW) / p.columns.length : 0
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
@@ -877,7 +905,7 @@ export function tableSvg(p: TableSpec): string {
   out.push(
     `<line x1="0" y1="${n2(rowH)}" x2="${n2(p.w)}" y2="${n2(rowH)}" stroke="${INK}" stroke-width="0.7"/>`,
   )
-  p.rows.forEach((r, ri) => {
+  shown.forEach((r, ri) => {
     const y = rowH * (ri + 1) + rowH * 0.72
     out.push(
       text(
@@ -893,7 +921,17 @@ export function tableSvg(p: TableSpec): string {
       out.push(text(nameW + colW * (i + 1) - 3, y, c, fs, { anchor: 'end' }))
     }
   })
-  const bottom = rowH * (p.rows.length + 1)
+  if (hidden > 0)
+    out.push(
+      text(
+        2,
+        rowH * (keep + 1) + rowH * 0.72,
+        `+${hidden} row${hidden === 1 ? '' : 's'} not shown`,
+        fs,
+        { fill: INK_SOFT },
+      ),
+    )
+  const bottom = rowH * (keep + (hidden > 0 ? 1 : 0) + 1)
   out.push(
     `<line x1="0" y1="${n2(bottom)}" x2="${n2(p.w)}" y2="${n2(bottom)}" stroke="${INK}" stroke-width="0.7"/>`,
   )

@@ -297,7 +297,7 @@ test.describe('cross-group comparison', () => {
     await openBundle(page, await makeBundle(browser))
     // Unstim_D2 selected (not the first sample): the layout editor opens on it
     await page.getByRole('row', { name: /^Select Unstim_D2/ }).click()
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
     await expect(page.getByTestId('layout-sample').locator('option:checked')).toHaveText(
@@ -354,7 +354,7 @@ test.describe('cross-group comparison', () => {
     browser,
   }) => {
     await openBundle(page, await makeBundle(browser))
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-strategy-side').click()
     const dialog = page.getByTestId('strategy-dialog')
     await expect(dialog.getByLabel('Strategy sample')).toHaveValue(/.+/)

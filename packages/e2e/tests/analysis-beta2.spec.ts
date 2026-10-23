@@ -13,7 +13,7 @@ async function load(page: Page, file = DEMO, name = 'demo_pbmc') {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(file)
   await expect(page.getByText(name).first()).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 
@@ -70,7 +70,7 @@ test.describe('analysis beta round 2', () => {
     expect(nGates).toBeGreaterThan(0)
 
     // delete: the dialog lists the derived parameter and the gates
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: 'Delete k-means 1' }).click()
     const dialog = page.getByTestId('run-delete-confirm')
     await expect(dialog).toContainText('Derived parameters removed')
@@ -89,7 +89,7 @@ test.describe('analysis beta round 2', () => {
     // one undo brings back both the run and its gates
     await palette(page, 'Undo')
     await expect(clusterGates(page)).toHaveCount(nGates, { timeout: 15_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await expect(
       page.getByRole('region', { name: 'Run history' }).getByText('k-means 1'),
     ).toBeVisible({ timeout: 30_000 })
@@ -200,7 +200,7 @@ test.describe('analysis beta round 2', () => {
     await page.screenshot({ path: `${SHOTS}gating_umap_gate.png` })
 
     // Layout: a plot of the embedded population opens on the embedding's full range too
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot').first()).toBeVisible()
     const before = await page.getByTestId('layout-item-plot').count()
@@ -284,7 +284,7 @@ test.describe('analysis beta round 2', () => {
     await page.waitForTimeout(3000) // autosave
     await page.reload()
     await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     const history = page.getByRole('region', { name: 'Run history' })
     await expect(history.getByTestId('run-restarted')).toHaveText('Restarted after reload', {
       timeout: 60_000,

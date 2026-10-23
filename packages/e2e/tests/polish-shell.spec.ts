@@ -127,7 +127,7 @@ test('undoing an import asks first, in the app dialog', async ({ page }) => {
 
 test('layout Export menu works with the keyboard', async ({ page }) => {
   await boot(page, true)
-  await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Layout', exact: true }).click()
   await page.getByTestId('layout-create').click()
   await expect(page.getByTestId('layout-item-plot')).toBeVisible({ timeout: 30_000 })
   const btn = page.getByTestId('layout-export')

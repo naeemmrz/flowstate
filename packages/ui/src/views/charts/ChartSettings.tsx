@@ -1,6 +1,6 @@
 import type { ChartDoc, ChartMarker, TableColumn } from '@flowstate/state'
-import { ChevronDown, ChevronRight, Copy, HelpCircle } from 'lucide-react'
-import { type ReactNode, useId } from 'react'
+import { ChevronDown, ChevronRight, Copy } from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
 import {
   bracketRows,
   type ChartData,
@@ -13,7 +13,6 @@ import {
 import { columnTitle, type ParamLabels } from '../tables/compute'
 import { ADJUST_NAME } from './compare'
 import { type GroupInfo, keyTitle, MARKERS, pairName } from './data'
-import { CHART_HELP } from './help'
 
 export type Patch = (changes: { [K in keyof ChartDoc]?: ChartDoc[K] | undefined }) => void
 
@@ -78,6 +77,54 @@ export function Popover(p: {
         </fieldset>
       )}
     </div>
+  )
+}
+
+/** Every keyword of the samples, searchable (the Group by list holds the useful ones). */
+function AllKeywords(p: {
+  keys: string[]
+  pop: string | null
+  setPop: (id: string | null) => void
+  onPick: (k: string) => void
+}) {
+  const [q, setQ] = useState('')
+  const hits = p.keys.filter((k) => k.toLowerCase().includes(q.trim().toLowerCase()))
+  return (
+    <Popover
+      id="allkw"
+      open={p.pop}
+      setOpen={p.setPop}
+      title="Group by any keyword of the files"
+      testId="all-keywords"
+      label="All keywords…"
+    >
+      <legend className="fsx-chart-sr">All keywords</legend>
+      <input
+        className="fsx-input"
+        aria-label="Search keywords"
+        placeholder="Search keywords"
+        value={q}
+        // biome-ignore lint/a11y/noAutofocus: the search field is what the popover is for
+        autoFocus
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <div
+        className="fsx-chart-orow"
+        style={{ flexDirection: 'column', alignItems: 'stretch', maxHeight: 220, overflow: 'auto' }}
+      >
+        {hits.slice(0, 200).map((k) => (
+          <button
+            key={k}
+            type="button"
+            className="fsx-btn fsx-btn-ghost"
+            onClick={() => p.onPick(k)}
+          >
+            {k}
+          </button>
+        ))}
+        {hits.length === 0 && <span className="fsx-faint">No keyword matches</span>}
+      </div>
+    </Popover>
   )
 }
 
@@ -157,7 +204,11 @@ export interface ChartSettingsProps {
   gates: Parameters<typeof columnTitle>[1]
   pl: ParamLabels
   keyOptions: [string, string][]
+  /** Keywords not in `keyOptions` (listed under "All keywords…", with a search). */
+  moreKeys: string[]
   groups: GroupInfo[]
+  /** Sample ids per group key (to keep an edited keyword value in place). */
+  members: Record<string, string[]>
   data: ChartData
   pop: string | null
   setPop: (id: string | null) => void
@@ -184,10 +235,17 @@ export function ChartSettings(p: ChartSettingsProps) {
     const [g] = next.splice(i, 1)
     if (g === undefined) return
     next.splice(i + d, 0, g)
-    patch({ groupOrder: next })
+    const byValue = chart.groupBy.startsWith('kw:') || chart.groupBy.startsWith('tag:')
+    patch({
+      groupOrder: next,
+      ...(byValue
+        ? { groupSamples: Object.fromEntries(next.map((k) => [k, p.members[k] ?? []])) }
+        : {}),
+    })
   }
   const setStyle = (key: string, v: { color?: string; marker?: ChartMarker }) =>
     patch({ groupStyle: { ...chart.groupStyle, [key]: { ...chart.groupStyle?.[key], ...v } } })
+  const design = p.keyOptions.filter(([k]) => k !== 'none' && k !== 'group' && k !== chart.groupBy)
   const palId = PALETTES.find(
     (x) => JSON.stringify(x[2]) === JSON.stringify(chart.palette ?? null),
   )?.[0]
@@ -258,19 +316,7 @@ export function ChartSettings(p: ChartSettingsProps) {
             )
           })}
         </Popover>
-        {multi && (
-          <select
-            className="fsx-select"
-            aria-label="Panels"
-            title="Several columns: one panel each, or side by side on one axis"
-            value={chart.layout ?? 'panels'}
-            onChange={(e) => patch({ layout: e.target.value as 'panels' | 'grouped' })}
-          >
-            <option value="panels">Panel: one per column</option>
-            <option value="grouped">Grouped on one axis</option>
-          </select>
-        )}
-        <label className="fsx-muted" htmlFor="chart-groupby">
+        <label className="fsx-chart-sr" htmlFor="chart-groupby">
           Group by
         </label>
         <select
@@ -288,6 +334,17 @@ export function ChartSettings(p: ChartSettingsProps) {
             </option>
           ))}
         </select>
+        {p.moreKeys.length > 0 && (
+          <AllKeywords
+            keys={p.moreKeys}
+            pop={p.pop}
+            setPop={p.setPop}
+            onPick={(k) => {
+              patch({ groupBy: `kw:${k}` })
+              p.setPop(null)
+            }}
+          />
+        )}
         {groups.length > 1 && (
           <Popover
             id="order"
@@ -327,7 +384,7 @@ export function ChartSettings(p: ChartSettingsProps) {
               type="button"
               className="fsx-btn"
               disabled={!chart.groupOrder}
-              onClick={() => patch({ groupOrder: undefined })}
+              onClick={() => patch({ groupOrder: undefined, groupSamples: undefined })}
             >
               Alphabetical
             </button>
@@ -345,30 +402,6 @@ export function ChartSettings(p: ChartSettingsProps) {
             </option>
           ))}
         </select>
-        {chart.kind === 'bar' && (
-          <select
-            className="fsx-select"
-            aria-label="Error bars"
-            value={chart.error ?? 'sd'}
-            onChange={(e) => patch({ error: e.target.value as 'sd' | 'sem' })}
-          >
-            <option value="sd">± SD</option>
-            <option value="sem">± SEM</option>
-          </select>
-        )}
-        {(chart.kind === 'strip' || chart.kind === 'paired') && (
-          <select
-            className="fsx-select"
-            aria-label="Mean overlay"
-            title="Mean line with SD or SEM whiskers"
-            value={chart.meanError ?? 'none'}
-            onChange={(e) => patch({ meanError: e.target.value as 'none' | 'sd' | 'sem' })}
-          >
-            <option value="none">Mean line</option>
-            <option value="sd">Mean ± SD</option>
-            <option value="sem">Mean ± SEM</option>
-          </select>
-        )}
         {chart.kind !== 'strip' && chart.kind !== 'paired' && (
           <label className="fsx-tcheck" title="Draw every sample over the boxes, bars and violins">
             <input
@@ -443,6 +476,7 @@ export function ChartSettings(p: ChartSettingsProps) {
               >
                 <option value="bh">{ADJUST_NAME.bh}</option>
                 <option value="holm">{ADJUST_NAME.holm}</option>
+                <option value="sidak">{ADJUST_NAME.sidak}</option>
                 <option value="tukey" disabled={family !== 'parametric' || paired}>
                   {ADJUST_NAME.tukey}
                 </option>
@@ -468,24 +502,48 @@ export function ChartSettings(p: ChartSettingsProps) {
             <select
               className="fsx-select"
               aria-label="Pair samples by"
-              title="Paired tests: samples with the same value of this keyword are matched across groups (e.g. donor); it must name exactly one sample per group"
-              value={chart.pairBy ?? ''}
+              title="Design of the comparison. Unpaired: independent groups. Paired by: samples with the same value of this keyword are matched across groups (e.g. donor) and it must name exactly one sample per group. Two-way ANOVA: the groups are factor 1, this keyword is factor 2 (type II sums of squares, interaction reported in the statistics table)"
+              value={chart.pairBy ?? (chart.factor2 ? `2way:${chart.factor2}` : '')}
               onChange={(e) => {
-                const bad = chart.adjust === 'tukey' || chart.adjust === 'dunnett'
-                patch({
-                  pairBy: e.target.value || undefined,
-                  ...(bad && e.target.value ? { adjust: undefined } : {}),
-                })
+                const v = e.target.value
+                if (v.startsWith('2way:')) patch({ factor2: v.slice(5), pairBy: undefined })
+                else {
+                  const bad = chart.adjust === 'tukey' || chart.adjust === 'dunnett'
+                  patch({
+                    pairBy: v || undefined,
+                    factor2: undefined,
+                    ...(bad && v ? { adjust: undefined } : {}),
+                  })
+                }
               }}
             >
               <option value="">Unpaired</option>
-              {p.keyOptions
-                .filter(([k]) => k !== 'none' && k !== 'group' && k !== chart.groupBy)
-                .map(([k]) => (
-                  <option key={k} value={k}>
-                    Paired by: {k.startsWith('tag:') ? `tag ${pairName(k)}` : pairName(k)}
-                  </option>
-                ))}
+              {design.map(([k]) => (
+                <option key={k} value={k}>
+                  Paired by: {k.startsWith('tag:') ? `tag ${pairName(k)}` : pairName(k)}
+                </option>
+              ))}
+              {chart.groupBy !== 'none' && (
+                <optgroup label="Two-way ANOVA">
+                  {chart.factor2 && !p.keyOptions.some(([k]) => k === chart.factor2) && (
+                    <option value={`2way:${chart.factor2}`}>
+                      Two-way with {pairName(chart.factor2)}
+                    </option>
+                  )}
+                  {p.keyOptions
+                    .filter(([k]) => k !== 'none' && k !== chart.groupBy)
+                    .map(([k]) => (
+                      <option key={k} value={`2way:${k}`}>
+                        Two-way with{' '}
+                        {k === 'group'
+                          ? 'Group'
+                          : k.startsWith('tag:')
+                            ? `tag ${pairName(k)}`
+                            : pairName(k)}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
             {paired && (
               <label
@@ -513,17 +571,45 @@ export function ChartSettings(p: ChartSettingsProps) {
             <Copy size={14} />
           </button>
         )}
-        <button
-          type="button"
-          className="fsx-btn fsx-btn-ghost"
-          aria-label="About the chart and its statistics"
-          title={CHART_HELP}
-        >
-          <HelpCircle size={14} />
-        </button>
       </Section>
 
       <Section title="Figure" open={p.open.figure} onToggle={() => p.toggle('figure')}>
+        {multi && (
+          <select
+            className="fsx-select"
+            aria-label="Panels"
+            title="Several columns: one panel each, or side by side on one axis"
+            value={chart.layout ?? 'panels'}
+            onChange={(e) => patch({ layout: e.target.value as 'panels' | 'grouped' })}
+          >
+            <option value="panels">Panel: one per column</option>
+            <option value="grouped">Grouped on one axis</option>
+          </select>
+        )}
+        {chart.kind === 'bar' && (
+          <select
+            className="fsx-select"
+            aria-label="Error bars"
+            value={chart.error ?? 'sd'}
+            onChange={(e) => patch({ error: e.target.value as 'sd' | 'sem' })}
+          >
+            <option value="sd">± SD</option>
+            <option value="sem">± SEM</option>
+          </select>
+        )}
+        {(chart.kind === 'strip' || chart.kind === 'paired') && (
+          <select
+            className="fsx-select"
+            aria-label="Mean overlay"
+            title="Mean line with SD or SEM whiskers"
+            value={chart.meanError ?? 'none'}
+            onChange={(e) => patch({ meanError: e.target.value as 'none' | 'sd' | 'sem' })}
+          >
+            <option value="none">Mean line</option>
+            <option value="sd">Mean ± SD</option>
+            <option value="sem">Mean ± SEM</option>
+          </select>
+        )}
         <select
           className="fsx-select"
           aria-label="Figure size"
@@ -572,6 +658,28 @@ export function ChartSettings(p: ChartSettingsProps) {
           <option value={300}>PNG 300 dpi</option>
           <option value={600}>PNG 600 dpi</option>
         </select>
+        <label
+          className="fsx-tcheck"
+          title="SVG file: carry the font inside the file (Illustrator and Inkscape ignore it and use their own); off writes a plain font-family"
+        >
+          <input
+            type="checkbox"
+            checked={chart.svgEmbedFont !== false}
+            onChange={(e) => patch({ svgEmbedFont: e.target.checked ? undefined : false })}
+          />
+          Embed font (SVG)
+        </label>
+        <label
+          className="fsx-tcheck"
+          title="SVG file: no white background rectangle (the preview, PNG and PDF keep the white paper)"
+        >
+          <input
+            type="checkbox"
+            checked={!!chart.svgTransparent}
+            onChange={(e) => patch({ svgTransparent: e.target.checked || undefined })}
+          />
+          Transparent background (SVG)
+        </label>
         <label className="fsx-tcheck">
           <input
             type="checkbox"

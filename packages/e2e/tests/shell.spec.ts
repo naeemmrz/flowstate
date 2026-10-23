@@ -20,15 +20,7 @@ test('About is reachable from every view at a small window size; settings persis
   await page.goto('/')
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   const nav = page.getByRole('navigation', { name: 'Primary' })
-  for (const view of [
-    'Workspace',
-    'Gating',
-    'Compensation & transforms',
-    'Table editor',
-    'Layout editor',
-    'Advanced analysis',
-    'QC & CyTOF',
-  ]) {
+  for (const view of ['Workspace', 'Gating', 'Compensate', 'Tables', 'Layout', 'Analysis', 'QC']) {
     await nav.getByRole('button', { name: view, exact: true }).click()
     const about = nav.getByRole('button', { name: 'About', exact: true })
     await expect(about).toBeInViewport()

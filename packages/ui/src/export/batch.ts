@@ -5,8 +5,9 @@ import { cropSheet, type PngArea } from './crop'
 import type { RenderEnv } from './data'
 import { safeFileName } from './filename'
 import { embedSvgFonts } from './fonts'
-import { type PdfMeta, pagesToPdf } from './pdf'
+import { createPdf, type PdfMeta } from './pdf'
 import { withPngDpi } from './png'
+import { rawRasterizer } from './raster'
 import { dedupeImages, type RenderedPage, renderPage } from './render'
 
 export interface BatchProgress {
@@ -98,26 +99,25 @@ export function exportOrder(
   return out
 }
 
-/** Render every (page, sample) pair of `exportOrder`. */
-async function pagesFor(
+/** Render the (page, sample) pairs of `exportOrder` one by one. */
+async function* eachPage(
   env: RenderEnv,
   sheets: Sheets,
   sampleIds: string[],
   opts: BatchOptions,
   label: string,
   crop = false,
-): Promise<Rendered[]> {
+): AsyncGenerator<Rendered & { done: number; total: number }> {
   const list = asList(sheets)
-  const out: Rendered[] = []
   const e = forFile(env, opts.dpi)
   const order = exportOrder(e.doc.samples, list, sampleIds)
-  for (const { pageIndex: p, sampleId: sid } of order) {
+  for (const [n, { pageIndex: p, sampleId: sid }] of order.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     const sheet = crop ? cropSheet(list[p] as LayoutSheet) : (list[p] as LayoutSheet)
     await ensureLoaded(sid)
     const pageLabel = list.length > 1 ? ` (page ${p + 1})` : ''
     opts.onProgress?.({
-      done: out.length,
+      done: n,
       total: order.length,
       label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
     })
@@ -128,8 +128,21 @@ async function pagesFor(
         page: p + 1,
         missing: page.missing,
       })
-    out.push({ sampleId: sid, pageIndex: p, page })
+    yield { sampleId: sid, pageIndex: p, page, done: n + 1, total: order.length }
   }
+}
+
+/** Render every (page, sample) pair of `exportOrder`. */
+async function pagesFor(
+  env: RenderEnv,
+  sheets: Sheets,
+  sampleIds: string[],
+  opts: BatchOptions,
+  label: string,
+  crop = false,
+): Promise<Rendered[]> {
+  const out: Rendered[] = []
+  for await (const r of eachPage(env, sheets, sampleIds, opts, label, crop)) out.push(r)
   return out
 }
 
@@ -183,15 +196,32 @@ export async function exportPdf(
   sampleIds: string[],
   opts: BatchOptions = {},
 ): Promise<Blob> {
-  const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering')
-  opts.onProgress?.({ done: 0, total: pages.length, label: 'Building PDF' })
-  const blob = await pagesToPdf(
-    pages.map((p) => p.page),
-    (done) => opts.onProgress?.({ done, total: pages.length, label: 'Building PDF' }),
-    opts.meta,
-  )
-  opts.onProgress?.({ done: pages.length, total: pages.length, label: 'Done' })
-  return blob
+  // Each page goes into the file as soon as it is drawn, its raster layers as raw pixels.
+  const raw = rawRasterizer(env.raster)
+  try {
+    const pdf = await createPdf(opts.meta)
+    let total = 0
+    for await (const r of eachPage(
+      { ...env, raster: raw.raster },
+      layout,
+      sampleIds,
+      opts,
+      'Rendering',
+    )) {
+      total = r.total
+      opts.onProgress?.({
+        done: r.done - 1,
+        total,
+        label: `Adding to the PDF: page ${r.done} of ${total}`,
+      })
+      await pdf.add(r.page)
+    }
+    const blob = pdf.finish()
+    opts.onProgress?.({ done: total, total, label: 'Done' })
+    return blob
+  } finally {
+    raw.release()
+  }
 }
 
 /** A zip with one PNG per sample and layout page. */

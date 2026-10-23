@@ -96,6 +96,27 @@ export function useAutosave(): void {
     })()
     let pending = false
     let lastWrite = 0
+    let lastStash = 0
+    let stashCost = 0
+    let stashTimer: ReturnType<typeof setTimeout> | undefined
+    // Synchronous copy (localStorage) of the newest document, so an edit survives a tab or
+    // browser closed before the IndexedDB write is due or has finished.
+    const stash = () => {
+      clearTimeout(stashTimer)
+      stashTimer = undefined
+      const t = performance.now()
+      stashPendingAutosave(useWorkspace.getState().doc)
+      lastStash = Date.now()
+      stashCost = performance.now() - t
+    }
+    // Every command is stashed in the same tick while that is cheap (a few ms); a drag or typing
+    // run (several commands in one undo step) on a big document at most every 150 ms.
+    const stashSoon = () => {
+      const merged = useWorkspace.getState().history.past.at(-1)?.coalesce
+      if (merged && stashCost > 4 && Date.now() - lastStash < 150)
+        stashTimer ??= setTimeout(stash, 150)
+      else stash()
+    }
     const write = () => {
       clearTimeout(timer)
       timer = undefined
@@ -105,7 +126,11 @@ export function useAutosave(): void {
       const meta = fileMeta()
       void saveAutosave(doc, meta.path)
         .then(() => {
-          if (!pending) clearPendingAutosave(doc.id)
+          if (!pending) {
+            clearTimeout(stashTimer)
+            stashTimer = undefined
+            clearPendingAutosave(doc.id)
+          }
           getDefaultStore().set(lastAutosaveAtom, Date.now())
         })
         .catch(() => undefined)
@@ -116,6 +141,7 @@ export function useAutosave(): void {
     const schedule = () => {
       if (!restored.current) return
       pending = true
+      stashSoon()
       const wait = settings().autosaveMs - (Date.now() - lastWrite)
       if (wait <= 0) write()
       else if (timer === undefined) timer = setTimeout(write, wait)
@@ -123,7 +149,7 @@ export function useAutosave(): void {
     // Leaving the page with an unwritten edit: keep a synchronous copy, then try the normal save.
     const flush = () => {
       if (!pending || !restored.current) return
-      stashPendingAutosave(useWorkspace.getState().doc)
+      stash()
       write()
     }
     const onHide = () => {
@@ -151,6 +177,7 @@ export function useAutosave(): void {
       offDoc()
       offFile()
       clearTimeout(timer)
+      clearTimeout(stashTimer)
       window.removeEventListener('pagehide', flush)
       window.removeEventListener('beforeunload', flush)
       document.removeEventListener('visibilitychange', onHide)

@@ -164,7 +164,7 @@ test.describe('first hour: saving', () => {
 test.describe('first hour: layout editor', () => {
   async function openLayout(page: Page) {
     await loadDemo(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
   }

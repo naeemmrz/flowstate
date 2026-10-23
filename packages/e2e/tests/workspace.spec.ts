@@ -145,7 +145,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   )
   await expect(page.getByRole('img').first()).toBeVisible({ timeout: 20_000 })
 
-  await page.getByRole('button', { name: 'Table editor' }).click()
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await page.getByRole('button', { name: /Create counts/ }).click()
   await expect(page.getByRole('table', { name: /Counts and % parent/ })).toContainText(/\d/, {
     timeout: 30_000,

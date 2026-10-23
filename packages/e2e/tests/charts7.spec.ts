@@ -46,8 +46,8 @@ async function addFiles(page: Page, files: [string, string, string, number][]) {
   )
 }
 
-async function openChart(page: Page, rows: number) {
-  await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+async function openChart(page: Page, rows: number, groups = 2) {
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await page.getByRole('button', { name: 'New blank table' }).click()
   await page.getByRole('button', { name: 'Add column', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
@@ -57,7 +57,7 @@ async function openChart(page: Page, rows: number) {
   await page.getByRole('tab', { name: 'Charts' }).click()
   await page.getByRole('button', { name: 'New chart' }).first().click()
   await page.getByLabel('Group by').selectOption({ label: 'Keyword Condition' })
-  await expect(page.getByTestId('chart-figure').locator('[data-group]')).toHaveCount(2, {
+  await expect(page.getByTestId('chart-figure').locator('[data-group]')).toHaveCount(groups, {
     timeout: 30_000,
   })
 }
@@ -131,8 +131,8 @@ test.describe('charts7: figure quality and statistics traps', () => {
     expect(small).toBe(big)
 
     // visiting the layout editor and coming back changes nothing either
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('tab', { name: 'Charts' }).click()
     await expect(page.getByTestId('chart-figure')).toBeVisible()
     expect(await saveSvg(page)).toBe(big)
@@ -243,7 +243,7 @@ test.describe('charts7: figure quality and statistics traps', () => {
     )
     await boot(page)
     await addFiles(page, three)
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('button', { name: 'New blank table' }).click()
     await page.getByRole('button', { name: 'Add column', exact: true }).click()
     await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
@@ -282,5 +282,119 @@ test.describe('charts7: figure quality and statistics traps', () => {
     await page.screenshot({ path: '../../demo/out/shots/h7/charts-paired3.png' })
     await page.getByLabel('Test').selectOption('nonparametric')
     await expect(stats).toContainText('Friedman')
+  })
+
+  test('two-way ANOVA with a second keyword, Sidak, Shapiro-Wilk and the SVG file options', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000)
+    // Condition x Sex, 3 replicates per cell; the event count is the charted value
+    const cells: [string, string, number[]][] = [
+      ['Ctrl', 'M', [1000, 1040, 980]],
+      ['Ctrl', 'F', [1300, 1350, 1280]],
+      ['Stim', 'M', [2000, 2090, 1950]],
+      ['Stim', 'F', [2600, 2500, 2680]],
+    ]
+    const files = cells.flatMap(([c, sx, ns]) =>
+      ns.map((n, i): [string, string, string, number] => [
+        `${c}_${sx}${i}`.toLowerCase(),
+        c,
+        sx,
+        n,
+      ]),
+    )
+    await boot(page)
+    await page.getByTestId('fcs-input').setInputFiles(
+      files.map(([name, condition, sex, n], k) => ({
+        name: `${name}.fcs`,
+        mimeType: 'application/octet-stream',
+        buffer: buildFcs(
+          [
+            { name: 'FSC-A', values: noise(n, 100000, 20000, k + 1) },
+            { name: 'CD3', values: noise(n, 5000, 1000, k + 11) },
+          ],
+          `${name}.fcs`,
+          { Condition: condition, Sex: sex },
+        ),
+      })),
+    )
+    await expect(page.getByRole('row', { name: /^Select stim_f2/ })).toContainText('ready', {
+      timeout: 60_000,
+    })
+    await openChart(page, files.length)
+    await page.getByLabel('Statistics', { exact: true }).check()
+    await page.getByLabel('Pair samples by').selectOption({ label: 'Two-way with Sex' })
+    const stats = page.getByTestId('chart-stats')
+    await expect(stats).toContainText('Two-way ANOVA (type II)')
+    await expect(stats).toContainText('Condition x Sex interaction')
+    const row = (name: string) =>
+      stats.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) })
+    // balanced 2 x 2, r = 3: the textbook sums of squares (the event count is the value)
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
+    const all = cells.flatMap(([, , v]) => v)
+    const grand = mean(all)
+    const cm = (c: string) => mean(cells.filter((x) => x[0] === c).flatMap((x) => x[2]))
+    const sm = (g: string) => mean(cells.filter((x) => x[1] === g).flatMap((x) => x[2]))
+    const ssA = 6 * ['Ctrl', 'Stim'].reduce((a, c) => a + (cm(c) - grand) ** 2, 0)
+    const ssB = 6 * ['M', 'F'].reduce((a, g) => a + (sm(g) - grand) ** 2, 0)
+    const ssCells = cells.reduce((a, [, , v]) => a + 3 * (mean(v) - grand) ** 2, 0)
+    const sse = cells.reduce((a, [, , v]) => a + v.reduce((q, x) => q + (x - mean(v)) ** 2, 0), 0)
+    const mse = sse / 8
+    const fA = ssA / mse
+    const fAB = (ssCells - ssA - ssB) / mse
+    const fOf = async (name: string) => Number(await row(name).getByRole('cell').nth(5).innerText())
+    expect(Math.abs((await fOf('Condition')) / fA - 1)).toBeLessThan(1e-3)
+    expect(Math.abs((await fOf('Condition x Sex interaction')) / fAB - 1)).toBeLessThan(1e-3)
+    await expect(row('Sex').getByRole('cell').nth(6)).toHaveText('1, 8')
+    await expect(row('Sex').getByRole('cell').nth(11)).toContainText('\u03b7p\u00b2 = ')
+    // Sidak is offered next to the other adjustments (three groups needed: not here)
+    // Shapiro-Wilk per group in the summary
+    await expect(page.getByTestId('chart-summary')).toContainText('Shapiro-Wilk p')
+
+    // SVG file options: font embedded and white paper by default, both can be switched off
+    const dflt = await saveSvg(page)
+    expect(dflt).toContain('@font-face')
+    expect(dflt).toMatch(/<rect width="[\d.]+" height="[\d.]+" fill="#ffffff"\/>/)
+    await openFigure(page)
+    await page.getByLabel('Embed font (SVG)').uncheck()
+    const plain = await saveSvg(page)
+    expect(plain).not.toContain('@font-face')
+    expect(plain).toMatch(/<rect width="[\d.]+" height="[\d.]+" fill="#ffffff"\/>/)
+    await page.getByLabel('Transparent background (SVG)').check()
+    const clear = await saveSvg(page)
+    expect(clear).not.toMatch(/<rect width="[\d.]+" height="[\d.]+" fill="#ffffff"\/>/)
+    expect(clear).toContain('<text')
+    // the preview keeps its paper
+    await expect(page.getByTestId('chart-figure').locator('svg > rect').first()).toBeAttached()
+  })
+
+  test('Sidak and Tukey/Dunnett intervals on three conditions', async ({ page }) => {
+    test.setTimeout(240_000)
+    const three: [string, string, string, number][] = ['Ctrl', 'Mid', 'Stim'].flatMap((c, ci) =>
+      ['D1', 'D2', 'D3', 'D4'].map((d, di): [string, string, string, number] => [
+        `${c.toLowerCase()}_${d.toLowerCase()}`,
+        c,
+        d,
+        1000 + ci * 500 + di * 60 + ((di * 37 + ci * 11) % 50),
+      ]),
+    )
+    await boot(page)
+    await addFiles(page, three)
+    await openChart(page, three.length, 3)
+    await page.getByLabel('Statistics', { exact: true }).check()
+    await expect(page.getByTestId('chart-omnibus')).toContainText('One-way ANOVA')
+    const stats = page.getByTestId('chart-stats')
+    await page.getByLabel('Multiple comparisons').selectOption('sidak')
+    // the adjustment is named in the row's tooltip
+    await expect(stats.getByRole('row').nth(2)).toHaveAttribute('title', /\u0160id\u00e1k/)
+    await page.getByLabel('Multiple comparisons').selectOption('tukey')
+    const tukey = stats.getByRole('row').filter({ hasText: 'Tukey HSD' })
+    await expect(tukey).toHaveCount(3)
+    for (const r of await tukey.all())
+      await expect(r.getByRole('cell').nth(10)).toContainText(' to ')
+    await page.getByLabel('Multiple comparisons').selectOption('dunnett')
+    const dun = stats.getByRole('row').filter({ hasText: 'Dunnett' })
+    await expect(dun).toHaveCount(2)
+    for (const r of await dun.all()) await expect(r.getByRole('cell').nth(10)).toContainText(' to ')
   })
 })

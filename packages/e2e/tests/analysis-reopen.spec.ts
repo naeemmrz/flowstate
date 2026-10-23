@@ -178,7 +178,7 @@ test('run form defaults, cluster gates in every group, results saved in the proj
 
   // b4-power-11: the form starts from a sample group, never the controls; population for all
   let clicks = 0
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await page.getByRole('button', { name: /^FlowSOM/ }).click()
   clicks++
   const form = page.getByRole('form', { name: /FlowSOM settings/ })
@@ -234,7 +234,7 @@ test('run form defaults, cluster gates in every group, results saved in the proj
   await expect(again.getByRole('row', { name: /^Select Stim_D1/ })).toBeVisible({ timeout: 30_000 })
   await again.getByRole('row', { name: /^Select Stim_D1/ }).click()
   const t0 = Date.now()
-  await again.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await again.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(again.getByRole('region', { name: 'Results of FlowSOM 1' })).toBeVisible({
     timeout: 20_000,
   })

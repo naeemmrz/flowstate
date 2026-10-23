@@ -13,7 +13,7 @@ async function loadDemo(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 
@@ -101,7 +101,7 @@ test.describe('analysis runs', () => {
     await page.screenshot({ path: '../../demo/out/shots/ana/gating_while_running.png' })
 
     // still running: cancel from the Runs list
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     const history = page.getByRole('region', { name: 'Run history' })
     await expect(history.getByRole('progressbar', { name: /Progress of t-SNE 1/ })).toBeVisible()
     await page.screenshot({ path: '../../demo/out/shots/ana/running_progress.png' })
@@ -175,7 +175,7 @@ test.describe('analysis runs', () => {
     await page.waitForTimeout(3000)
     await page.reload()
     await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Results of k-means 1' })).toBeVisible({
       timeout: 60_000,
     })
@@ -199,7 +199,7 @@ test.describe('analysis runs', () => {
     await page.locator('input[type=file]').first().setInputFiles(DONORS)
     for (const i of [1, 2, 3, 4])
       await expect(page.getByText(`panel_donor${i}`).first()).toBeVisible({ timeout: 120_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: /^FlowSOM/ }).click()
     const form = page.getByRole('form', { name: /FlowSOM settings/ })
     for (const i of [1, 2, 3, 4]) {

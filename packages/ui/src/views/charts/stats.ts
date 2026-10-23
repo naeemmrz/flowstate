@@ -714,6 +714,203 @@ export function adjustHolm(p: number[]): number[] {
   return out
 }
 
+/** Sidak step-down-free (single-step) adjusted p values, 1 - (1 - p)^m (NaN stay NaN and do not count). */
+export function adjustSidak(p: number[]): number[] {
+  const m = p.filter(Number.isFinite).length
+  return p.map((v) => (Number.isFinite(v) ? Math.min(1, -Math.expm1(m * Math.log1p(-v))) : v))
+}
+
+// --- normality -----------------------------------------------------------------------------
+
+const poly = (c: number[], x: number): number => c.reduceRight((acc, k) => acc * x + k, 0)
+const swCache = new Map<number, number[]>()
+
+/** Shapiro-Wilk coefficients a_1..a_floor(n/2) of Royston (1995, algorithm AS R94). */
+function swCoef(n: number): number[] {
+  const hit = swCache.get(n)
+  if (hit) return hit
+  const nn2 = Math.floor(n / 2)
+  const a = new Array<number>(nn2 + 1).fill(0) // 1-based
+  if (n === 3) a[1] = Math.SQRT1_2
+  else {
+    const an25 = n + 0.25
+    let summ2 = 0
+    for (let i = 1; i <= nn2; i++) {
+      a[i] = -normalQuantile((i - 0.375) / an25)
+      summ2 += (a[i] as number) ** 2
+    }
+    summ2 *= 2
+    const ssumm2 = Math.sqrt(summ2)
+    const rsn = 1 / Math.sqrt(n)
+    const a1 =
+      poly([0, 0.221157, -0.147981, -2.07119, 4.434685, -2.706056], rsn) - (a[1] as number) / ssumm2
+    let i1: number
+    let fac: number
+    if (n > 5) {
+      i1 = 3
+      const a2 =
+        -(a[2] as number) / ssumm2 +
+        poly([0, 0.042981, -0.293762, -1.752461, 5.682633, -3.582633], rsn)
+      fac = Math.sqrt(
+        (summ2 - 2 * (a[1] as number) ** 2 - 2 * (a[2] as number) ** 2) /
+          (1 - 2 * a1 * a1 - 2 * a2 * a2),
+      )
+      a[2] = a2
+    } else {
+      i1 = 2
+      fac = Math.sqrt((summ2 - 2 * (a[1] as number) ** 2) / (1 - 2 * a1 * a1))
+    }
+    a[1] = a1
+    for (let i = i1; i <= nn2; i++) a[i] = (a[i] as number) / -fac
+  }
+  swCache.set(n, a)
+  return a
+}
+
+/** Largest n of the Shapiro-Wilk approximation (Royston). */
+export const SHAPIRO_MAX = 5000
+
+/**
+ * Shapiro-Wilk normality test (Royston 1995, as in R and scipy): W and its p value; 3 <= n <= 5000.
+ * NaN when n is out of range or all values are equal.
+ */
+export function shapiroWilk(values: number[]): { w: number; p: number; n: number } {
+  const x = values.filter(Number.isFinite).sort((p, q) => p - q)
+  const n = x.length
+  const bad = { w: Number.NaN, p: Number.NaN, n }
+  if (n < 3 || n > SHAPIRO_MAX) return bad
+  const range = (x[n - 1] as number) - (x[0] as number)
+  if (range < 1e-19) return bad
+  const a = swCoef(n)
+  const sx = x.reduce((s, v) => s + v / range, 0) / n
+  let ssa = 0
+  let ssx = 0
+  let sax = 0
+  for (let i = 0, j = n - 1; i < n; i++, j--) {
+    const asa = i === j ? 0 : Math.sign(i - j) * (a[1 + Math.min(i, j)] as number)
+    const xsx = (x[i] as number) / range - sx
+    ssa += asa * asa
+    ssx += xsx * xsx
+    sax += asa * xsx
+  }
+  const ssassx = Math.sqrt(ssa * ssx)
+  // 1 - W, computed without cancellation for W near 1
+  const w1 = ((ssassx - sax) * (ssassx + sax)) / (ssa * ssx)
+  const w = 1 - w1
+  if (n === 3)
+    return { w, p: Math.max(0, (6 / Math.PI) * (Math.asin(Math.sqrt(w)) - Math.PI / 3)), n }
+  let y = Math.log(w1)
+  const xx = Math.log(n)
+  let m: number
+  let sd2: number
+  if (n <= 11) {
+    const gamma = -2.273 + 0.459 * n
+    if (y >= gamma) return { w, p: 1e-99, n }
+    y = -Math.log(gamma - y)
+    m = poly([0.544, -0.39978, 0.025054, -6.714e-4], n)
+    sd2 = Math.exp(poly([1.3822, -0.77857, 0.062767, -0.0020322], n))
+  } else {
+    m = poly([-1.5861, -0.31082, -0.083751, 0.0038915], xx)
+    sd2 = Math.exp(poly([-0.4803, -0.082676, 0.0030302], xx))
+  }
+  return { w, p: normalSf((y - m) / sd2), n }
+}
+
+// --- two-way ANOVA -------------------------------------------------------------------------
+
+export interface TwoWayTerm {
+  name: string
+  ss: number
+  df: number
+  f: number
+  p: number
+  /** Partial eta-squared SS / (SS + SS error). */
+  effect: number
+}
+export interface TwoWayResult {
+  terms: TwoWayTerm[]
+  dfe: number
+  sse: number
+  n: number
+  /** Why something is missing (no replicates, empty cells ...). */
+  notes: string[]
+}
+
+/** Residual sum of squares and rank of the least-squares fit of `y` on `cols` (modified Gram-Schmidt, rank revealing). */
+function lsFit(y: number[], cols: number[][]): { rss: number; rank: number } {
+  const basis: number[][] = []
+  const r = [...y]
+  for (const c of cols) {
+    const v = [...c]
+    const norm0 = Math.hypot(...v)
+    if (norm0 === 0) continue
+    for (let pass = 0; pass < 2; pass++)
+      for (const q of basis) {
+        let d = 0
+        for (let i = 0; i < v.length; i++) d += (q[i] as number) * (v[i] as number)
+        for (let i = 0; i < v.length; i++) v[i] = (v[i] as number) - d * (q[i] as number)
+      }
+    const nv = Math.hypot(...v)
+    if (nv < 1e-9 * norm0) continue
+    const q = v.map((t) => t / nv)
+    let d = 0
+    for (let i = 0; i < q.length; i++) d += (q[i] as number) * (r[i] as number)
+    for (let i = 0; i < q.length; i++) r[i] = (r[i] as number) - d * (q[i] as number)
+    basis.push(q)
+  }
+  return { rss: r.reduce((s, v) => s + v * v, 0), rank: basis.length }
+}
+
+/**
+ * Two-way ANOVA with type II sums of squares: each main effect after the other factor (no
+ * interaction in the model), the interaction after both main effects. `a` and `b` are level indices
+ * of the two factors. Without replicates (an error of 0 df) the interaction is left out and the
+ * additive model's residual is the error term.
+ */
+export function twoWayAnova(
+  obs: { a: number; b: number; y: number }[],
+  levelsA: number,
+  levelsB: number,
+): TwoWayResult {
+  const notes: string[] = []
+  const n = obs.length
+  const y = obs.map((o) => o.y)
+  const one = new Array<number>(n).fill(1)
+  const dum = (f: 'a' | 'b', lv: number) =>
+    Array.from({ length: lv - 1 }, (_, l) => obs.map((o) => (o[f] === l + 1 ? 1 : 0)))
+  const A = dum('a', levelsA)
+  const B = dum('b', levelsB)
+  const AB = A.flatMap((ca) => B.map((cb) => ca.map((v, i) => v * (cb[i] as number))))
+  const full = lsFit(y, [one, ...A, ...B, ...AB])
+  const add = lsFit(y, [one, ...A, ...B])
+  const onlyA = lsFit(y, [one, ...A])
+  const onlyB = lsFit(y, [one, ...B])
+  const dfFull = n - full.rank
+  const useInter = dfFull >= 1 && full.rank > add.rank
+  const sse = useInter ? full.rss : add.rss
+  const dfe = useInter ? dfFull : n - add.rank
+  if (dfFull < 1) notes.push('no replicates in the cells: the interaction cannot be tested')
+  else if (full.rank === add.rank) notes.push('empty cells: the interaction cannot be estimated')
+  const mk = (name: string, ss: number, df: number): TwoWayTerm => {
+    const f = dfe >= 1 && df >= 1 && sse > 0 ? ss / df / (sse / dfe) : Number.NaN
+    return {
+      name,
+      ss,
+      df,
+      f,
+      p: Number.isFinite(f) ? fSf(f, df, dfe) : Number.NaN,
+      effect: ss / (ss + sse),
+    }
+  }
+  const terms = [
+    mk('A', onlyB.rss - add.rss, add.rank - onlyB.rank),
+    mk('B', onlyA.rss - add.rss, add.rank - onlyA.rank),
+    ...(useInter ? [mk('A x B', add.rss - full.rss, full.rank - add.rank)] : []),
+  ]
+  if (!(sse > 0) && dfe >= 1) notes.push('no variance within the cells')
+  return { terms, dfe, sse, n, notes }
+}
+
 /** ns, *, **, ***, **** for p >= .05, < .05, < .01, < .001, < .0001. */
 export function stars(p: number): string {
   if (!Number.isFinite(p)) return 'n/a'

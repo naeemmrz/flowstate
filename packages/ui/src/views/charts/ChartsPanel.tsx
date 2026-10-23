@@ -6,7 +6,7 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { BarChart3, FileImage, Plus, Trash2 } from 'lucide-react'
+import { BarChart3, FileImage, HelpCircle, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { copyImageOrSave, copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState } from '../../design-system/components'
@@ -24,6 +24,8 @@ import {
   buildChartData,
   chartsOf,
   dataTsv,
+  followValues,
+  groupMembers,
   keyTitle,
   orderedGroups,
   plottable,
@@ -31,9 +33,12 @@ import {
   statsTsv,
   summaryRows,
 } from './data'
+import { formatP } from './stats'
 import './charts.css'
 
-export { CHART_HELP } from './help'
+import { CHART_HELP } from './help'
+
+export { CHART_HELP }
 
 const fmt = (v: number): string => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '—')
 
@@ -140,26 +145,46 @@ export function ChartsPanel(p: ChartsPanelProps) {
     }
   }, [pop])
 
+  // an edited keyword value keeps its place in the manual order
+  useEffect(() => {
+    if (!chart) return
+    const change = followValues(chart, rows, p.groupName)
+    if (change) dispatch({ type: 'updateChart', chart: { ...chart, ...change } })
+  }, [chart, rows, p.groupName, dispatch])
+
   const keywords = useMemo(() => rankKeywords(p.samples), [p.samples])
   const tags = useMemo(
     () => [...new Set(p.samples.flatMap((s) => Object.keys(s.tags)))].sort(),
     [p.samples],
   )
+  // Keywords worth grouping by first: ones the user added (no "$") and ones with 2-20 distinct
+  // values; the rest (instrument and per-parameter keywords) sit under "All keywords…".
+  const allKw = useMemo(() => [...keywords.common, ...keywords.other], [keywords])
+  const usefulKw = useMemo(() => {
+    const distinct = (k: string) =>
+      new Set(p.samples.map((s) => s.keywords[k]).filter((v) => v !== undefined)).size
+    return allKw.filter((k) => {
+      const n = distinct(k)
+      return !k.startsWith('$') || (n >= 2 && n <= 20)
+    })
+  }, [allKw, p.samples])
   const keyOptions: [string, string][] = [
     ['none', keyTitle('none')],
     ...(p.multiGroup ? ([['group', keyTitle('group')]] as [string, string][]) : []),
-    ...[...keywords.common, ...keywords.other.slice(0, 40)].map((k): [string, string] => [
-      `kw:${k}`,
-      keyTitle(`kw:${k}`),
-    ]),
+    ...usefulKw.map((k): [string, string] => [`kw:${k}`, keyTitle(`kw:${k}`)]),
     ...tags.map((t): [string, string] => [`tag:${t}`, keyTitle(`tag:${t}`)]),
   ]
+  const moreKeys = allKw.filter((k) => !usefulKw.includes(k))
   const data = useMemo(
     () => (chart ? buildChartData(chart, table, rows, p.gates, p.pl, p.groupName) : null),
     [chart, table, rows, p.gates, p.pl, p.groupName],
   )
   const groups = useMemo(
     () => (chart ? orderedGroups(chart, rows, p.groupName) : []),
+    [chart, rows, p.groupName],
+  )
+  const members = useMemo(
+    () => (chart ? groupMembers(chart, rows, p.groupName) : {}),
     [chart, rows, p.groupName],
   )
   // the drawing is the export: same size, same fonts, whatever the window
@@ -227,9 +252,13 @@ export function ChartsPanel(p: ChartsPanelProps) {
       downloadBlob(`${base}.png`, blob)
     })
   const saveSvg = () =>
-    run('Saved the chart as SVG', async () =>
-      downloadBlob(`${base}.svg`, new Blob([await fileSvg(svg)], { type: 'image/svg+xml' })),
-    )
+    run('Saved the chart as SVG', async () => {
+      const raw = chart.svgTransparent
+        ? renderChartSvg(chart, data, undefined, { paper: null })
+        : svg
+      const text = chart.svgEmbedFont === false ? raw : await fileSvg(raw)
+      downloadBlob(`${base}.svg`, new Blob([text], { type: 'image/svg+xml' }))
+    })
   const savePdf = () =>
     run('Saved the chart as PDF', async () => {
       const blob = await pagesToPdf(
@@ -250,6 +279,15 @@ export function ChartsPanel(p: ChartsPanelProps) {
 
   const yDefault = data.series[0] ? axisTitle({}, data.series[0]) : ''
   const cmp = statsOn && report.rows.length > 0
+  const two = statsOn
+    ? report.rows.filter((r) => typeof r.nB === 'number' && Math.min(r.nA, r.nB) === 2)
+    : []
+  const smallN =
+    two.length === 0
+      ? null
+      : two.every((r) => r.nA === 2 && r.nB === 2)
+        ? ('all' as const)
+        : ('some' as const)
   const sized = chart.columnIds.length > 1 && chart.layout !== 'grouped' ? data.series.length : 1
 
   return (
@@ -284,6 +322,14 @@ export function ChartsPanel(p: ChartsPanelProps) {
           }}
         >
           <Trash2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="fsx-btn fsx-btn-ghost"
+          aria-label="About the chart and its statistics"
+          title={CHART_HELP}
+        >
+          <HelpCircle size={14} />
         </button>
         <span className="fsx-spacer" />
         <button
@@ -332,7 +378,9 @@ export function ChartsPanel(p: ChartsPanelProps) {
         gates={p.gates}
         pl={p.pl}
         keyOptions={keyOptions}
+        moreKeys={moreKeys}
         groups={groups}
+        members={members}
         data={data}
         pop={pop}
         setPop={setPop}
@@ -414,6 +462,13 @@ export function ChartsPanel(p: ChartsPanelProps) {
         {cmp && (
           <section aria-label="Statistics table">
             <h3 className="fsx-h">Statistics</h3>
+            {smallN && (
+              <p className="fsx-muted fsx-chart-note" data-testid="chart-stats-n2">
+                {smallN === 'all'
+                  ? 'n = 2 per group: p values are unreliable'
+                  : 'A group has n = 2: its p values are unreliable'}
+              </p>
+            )}
             <table className="fsx-tbl-grid fsx-chart-table" data-testid="chart-stats">
               <thead>
                 <tr>
@@ -435,7 +490,7 @@ export function ChartsPanel(p: ChartsPanelProps) {
                   <th title="Difference of the first minus the second group: mean difference, or the Hodges-Lehmann shift for the rank tests">
                     Difference
                   </th>
-                  <th title="95 % confidence interval of the difference: t-based for Welch and paired t, Hodges-Lehmann for Mann-Whitney and Wilcoxon">
+                  <th title="95 % confidence interval of the difference: t-based for Welch and paired t, Hodges-Lehmann for Mann-Whitney and Wilcoxon, simultaneous (studentized range / multivariate t) for Tukey HSD and Dunnett">
                     95 % CI
                   </th>
                   <th title="Hedges g (t tests), rank-biserial r (rank tests), eta-squared / epsilon-squared / Kendall's W (omnibus tests)">
@@ -504,6 +559,9 @@ export function ChartsPanel(p: ChartsPanelProps) {
                   <th>Median</th>
                   <th>Q1</th>
                   <th>Q3</th>
+                  <th title="Shapiro-Wilk normality test: p < 0.05 suggests the values are not normal (needs n >= 3 and some spread)">
+                    Shapiro-Wilk p
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -518,6 +576,7 @@ export function ChartsPanel(p: ChartsPanelProps) {
                     <td>{fmt(r.median)}</td>
                     <td>{fmt(r.q1)}</td>
                     <td>{fmt(r.q3)}</td>
+                    <td>{Number.isFinite(r.shapiro) ? formatP(r.shapiro) : 'n/a'}</td>
                   </tr>
                 ))}
               </tbody>

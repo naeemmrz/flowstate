@@ -137,7 +137,7 @@ test.describe('open items after 0.7.1', () => {
   test('dialogs resize from the right and bottom edges as well as the corner', async ({ page }) => {
     await boot(page)
     await addDemo(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-strategy-side').click()
     const dialog = page.getByTestId('strategy-dialog')
     await expect(dialog).toBeVisible()
@@ -209,7 +209,7 @@ test.describe('open items after 0.7.1', () => {
     await expect(page.getByRole('row', { name: /^Select b_2/ })).toContainText('ready', {
       timeout: 60_000,
     })
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('button', { name: 'New blank table' }).click()
     await page.getByRole('button', { name: 'Add column', exact: true }).click()
     await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
@@ -236,7 +236,7 @@ test.describe('open items after 0.7.1', () => {
     await page.waitForTimeout(1500)
     await page.reload()
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('tab', { name: 'Charts' }).click()
     await expect(groups).toHaveCount(2, { timeout: 30_000 })
     expect(await order()).toEqual(['Drug', 'Ctrl'])

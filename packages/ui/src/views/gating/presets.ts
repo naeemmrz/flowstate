@@ -738,6 +738,34 @@ export interface AppliedPreset {
   samples: SampleReport[]
   /** Groups to make first (the gates then go to `group`, not the current one). */
   plan?: { group: { id: string; name: string }; move: string[] } | undefined
+  /** Existing gates (with their subtrees) the new ones replace, removed in the same undo step. */
+  replaces?: string[] | undefined
+}
+
+/**
+ * Gates of the preset that already exist in `gates` under `parent` (same names down the same
+ * path): their names, and the ids of the existing top-level ones.
+ */
+export function existingPresetGates<T extends { id: string; name: string; parent: string | null }>(
+  preset: { gates: T[] },
+  gates: Record<string, GateDoc>,
+  parent: string | null,
+): { names: string[]; roots: string[] } {
+  const at = new Map<string, string>() // preset gate id -> existing gate id
+  const names: string[] = []
+  const roots: string[] = []
+  for (const g of topoOrder(preset.gates)) {
+    const under = g.parent === null ? parent : (at.get(g.parent) ?? undefined)
+    if (under === undefined) continue
+    const hit = Object.values(gates).find(
+      (x) => x.parent === under && x.name.toLowerCase() === g.name.toLowerCase(),
+    )
+    if (!hit) continue
+    at.set(g.id, hit.id)
+    names.push(g.name)
+    if (g.parent === null) roots.push(hit.id)
+  }
+  return { names, roots }
 }
 
 export interface SampleReport {

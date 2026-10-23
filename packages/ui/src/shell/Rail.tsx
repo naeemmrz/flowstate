@@ -69,7 +69,7 @@ export function Rail() {
             <button
               type="button"
               className="fs-rail-btn"
-              aria-label={label}
+              aria-label={short}
               data-tip={label}
               data-tip-key={key}
               data-tip-side="right"

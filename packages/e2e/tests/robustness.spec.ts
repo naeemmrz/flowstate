@@ -249,7 +249,7 @@ test.describe('FCS files that disagree with themselves', () => {
 
 test.describe('analysis worker', () => {
   async function runPca(page: Page) {
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await expect(page.getByTestId('analysis-view')).toBeVisible()
     await page.getByRole('button', { name: /^PCA/ }).click()
     await page

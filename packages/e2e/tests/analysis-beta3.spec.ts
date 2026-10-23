@@ -11,7 +11,7 @@ async function load(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 
@@ -59,7 +59,7 @@ test.describe('analysis beta round 3', () => {
     expect(nGates).toBeGreaterThan(1)
 
     // re-run: the dialog says gates are kept; same settings and seed give the same clusters
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: 'Re-run k-means 1' }).click()
     const dialog = page.getByTestId('run-delete-confirm')
     await expect(dialog).toContainText('its gates are kept')
@@ -74,7 +74,7 @@ test.describe('analysis beta round 3', () => {
     await undo(page)
     await expect(page.getByTestId('toast')).toHaveText('Undid: Re-run k-means 1')
     await expect(clusterGates(page)).toHaveCount(nGates)
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await expect(history.locator('tbody tr')).toHaveCount(1)
     await expect(history.getByText('Done')).toBeVisible({ timeout: 60_000 })
     // the restored run keeps its original time, not "saved"

@@ -16,7 +16,7 @@ async function loadDemo(page: Page) {
 }
 
 async function openLayout(page: Page) {
-  await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Layout', exact: true }).click()
   await page.getByTestId('layout-create').click()
   await expect(page.getByTestId('layout-item-plot')).toBeVisible()
   await expect

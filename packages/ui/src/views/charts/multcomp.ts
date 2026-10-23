@@ -129,3 +129,38 @@ export function dunnettP(t: number, lambdas: number[], df: number): number {
   }
   return Math.max(0, Math.min(1, 1 - total))
 }
+
+/** Smallest x in (0, ∞) with `upper(x)` <= `alpha`, for a decreasing tail function (doubling, then bisection). */
+function invertTail(upper: (x: number) => number, alpha: number): number {
+  let hi = 1
+  while (upper(hi) > alpha && hi < 1e6) hi *= 2
+  let lo = 0
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2
+    if (upper(mid) > alpha) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
+}
+
+const quantiles = new Map<string, number>()
+/** Inversions are slow and a chart asks for the same one on every redraw. */
+function cached(key: string, f: () => number): number {
+  let v = quantiles.get(key)
+  if (v === undefined) {
+    v = f()
+    if (quantiles.size > 200) quantiles.clear()
+    quantiles.set(key, v)
+  }
+  return v
+}
+
+/** Critical value q with P(Q > q) = `alpha` of the studentized range (numerical inversion of `tukeyUpper`). */
+export const tukeyQuantile = (alpha: number, k: number, df: number): number =>
+  cached(`t${alpha}|${k}|${df}`, () => invertTail((q) => tukeyUpper(q, k, df), alpha))
+
+/** Critical value d with P(max |T_j| > d) = `alpha` of Dunnett's many-to-one test (inverts `dunnettP`). */
+export const dunnettQuantile = (alpha: number, lambdas: number[], df: number): number =>
+  cached(`d${alpha}|${lambdas.join(',')}|${df}`, () =>
+    invertTail((t) => dunnettP(t, lambdas, df), alpha),
+  )

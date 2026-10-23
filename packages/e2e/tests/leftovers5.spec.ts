@@ -140,7 +140,7 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
         })),
       ),
     )
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: /^PCA/ }).click()
     const form = page.getByRole('form', { name: /PCA settings/ })
     await form.getByLabel('Name').fill('My PCA')
@@ -227,7 +227,7 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
     test.setTimeout(120_000)
     await start(page)
     await importFcs(page, 'demo_pbmc.fcs', readFileSync(DEMO))
-    await page.getByRole('button', { name: 'Table editor' }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('button', { name: /Create counts/ }).click()
     const list = page.getByRole('list', { name: 'Table columns' })
     await expect(list).toBeVisible()
@@ -253,7 +253,7 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
     await page.waitForTimeout(1500)
     await page.reload()
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Table editor' }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Append template Basics' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -298,7 +298,7 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
     test.setTimeout(240_000)
     await start(page)
     await importFcs(page, 'demo_pbmc.fcs', readFileSync(DEMO))
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: /^k-means/ }).click()
     const form = page.getByRole('form', { name: /k-means settings/ })
     for (const m of ['FSC-A', 'SSC-A', 'Live'])

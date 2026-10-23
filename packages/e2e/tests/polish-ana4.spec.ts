@@ -85,7 +85,7 @@ test('Copy as TSV with the clipboard blocked saves a file and says so', async ({
   })
   await loadDemo(page)
   await rect(page)
-  await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await page.getByRole('button', { name: /Create counts and % parent table/ }).click()
   const dl = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Copy as TSV' }).click()

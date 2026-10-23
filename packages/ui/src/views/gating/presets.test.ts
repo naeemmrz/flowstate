@@ -11,6 +11,7 @@ import {
   compWarning,
   decide,
   estimateFactor,
+  existingPresetGates,
   type GatingPreset,
   matchChannels,
   mergeProjectPresets,
@@ -541,5 +542,23 @@ describe('mergeProjectPresets', () => {
   })
   it('ignores a non-list', () => {
     expect(mergeProjectPresets([mk('1', 'A')], 'x', 'P').added).toBe(0)
+  })
+})
+
+describe('existingPresetGates', () => {
+  const g = (id: string, name: string, parent: string | null) => ({ id, name, parent })
+  it('finds preset gates that already exist under the same parent, by name', () => {
+    const preset = {
+      gates: [g('p1', 'Cells', null), g('p2', 'Singlets', 'p1'), g('p3', 'Live', 'p2')],
+    }
+    const have = {
+      a: g('a', 'cells', null),
+      b: g('b', 'Singlets', 'a'),
+      c: g('c', 'Other', null),
+    }
+    const r = existingPresetGates(preset, have as never, null)
+    expect(r.names).toEqual(['Cells', 'Singlets'])
+    expect(r.roots).toEqual(['a'])
+    expect(existingPresetGates(preset, have as never, 'c').names).toEqual([])
   })
 })

@@ -189,7 +189,7 @@ test.describe('gating5: analysis run form', () => {
         })),
       )
     await expect(page.getByText('c').first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: /^UMAP/ }).click()
     const form = page.getByRole('form', { name: /UMAP settings/ })
     const run = form.getByRole('button', { name: 'Run' })

@@ -727,6 +727,11 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       r.plan && r.gates.length && r.plan.move.includes(S.current.sample.id)
         ? r.plan.group.id
         : S.current.group.id
+    for (const id of r.replaces ?? [])
+      if (gid === S.current.group.id && S.current.group.gates[id])
+        dispatch({ type: 'removeGate', groupId: gid, gateId: id }, key, {
+          label: `Apply gating preset ${p.name}`,
+        })
     dispatch({ type: 'addGates', groupId: gid, gates: r.gates }, key, {
       label: `Apply gating preset ${p.name}`,
     })

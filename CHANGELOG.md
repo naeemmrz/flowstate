@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.7.4
+
+Charts
+- Tukey HSD and Dunnett rows have a simultaneous 95 % CI of the difference (studentized-range and multivariate-t critical values found by numerical inversion), checked against scipy.
+- Two-way ANOVA: "Pair samples by" lists "Two-way with <keyword>": the groups are factor 1, the keyword factor 2. The statistics table gets the two main effects and the interaction (type II sums of squares, F, df, p, partial eta-squared); no replicates in the cells leaves the interaction out with a note.
+- Sidak is offered next to Benjamini-Hochberg, Holm, Tukey and Dunnett.
+- Normality: the summary table has a Shapiro-Wilk p per group, and a note suggests the rank tests when a group has p < 0.05 under the parametric test.
+- Editing a keyword value (Stim to Treated on the same samples) keeps the group's place in a manual group order, and its colour, control and normalisation.
+- At 1280 x 720 the chart settings take two rows: Data and Statistics one row each, the Figure fold on the Statistics row. Panels, error bars and mean overlay moved into Figure; the help button moved to the top row; controls size to their choice; control outlines are at least 3:1 and disabled buttons stay readable; paired-plot join lines are darker.
+- SVG export: "Embed font" (default on) and "Transparent background" (default off) under Figure.
+
+Tables
+- Verified in the browser that the "Computing n-1/n" table no longer sticks in the tester's flow (12 files, group, gates, Save preset, Apply preset, create the table at once): 10 of 10 runs complete, also with no settling time.
+
+Groups and gating
+- Moving samples to a group without gates (the move dialog, the row menu, drag and drop, "New group from a rule") gives that group a copy of the source group's gate tree with the moved samples' tailored gates, and the toast says "Copied 12 gates to <group>". When the destination has a different tree the move dialog asks "Keep <group>'s gates" or "Replace with <source>'s gates". One undo step; a group left without samples shows "(no samples)" and keeps its gates.
+- Applying a gating preset whose gates already exist in the group (same names under the same parent) warns "These gates already exist in <group>: Cells, Singlets, ..." with Replace them (default, one undo step), Add as copies and Cancel.
+- Polygon tool: a vertex clicked outside the plot frame lands on the frame edge (open-ended when that edge is the full extent, with the usual hint); no click is ignored.
+
+Autosave
+- Each edit is also stored synchronously (a drag or typing run at most every 150 ms), so a rename made right before the tab or browser is closed or killed is there on reopening; the pagehide / visibilitychange / beforeunload flush stays.
+
+Layout
+- A Table item grows downward when rows are added (while the page has room); when it is too small its last line says "+3 rows not shown" and the inspector says so with "Fit height to rows" next to Font size. The screen, PNG, SVG and PDF draw the same.
+- Strategy page: plot titles that are wider than their plot shrink a little, then end in an ellipsis (full text as tooltip) instead of running into the next title. Chart brackets stand clear of the top gridline.
+
+Export
+- PDF export is about half the time or less: raster layers (density, dots) stay as pixels and go into the file deflated, instead of being encoded to PNG and decoded again in script; each page is added as soon as it is drawn. 2 pages of one sample 3.0 s to 1.2 s, 4 samples 9.8 s to 3.0 s (1 CPU, 300 ppi); files are smaller (0.51 to 0.34 MB, 1.9 to 1.2 MB). Density plots with circle markers are drawn into pixels (anti-aliased, centres at whole pixels) instead of as canvas paths.
+- Tables: values in CSV/TSV/Prism files with Decimals Auto carry 15 significant digits (90.45299999999999 is written 90.453); Prism files follow the Decimals setting.
+
+Tables and charts
+- A new chart plots the first statistic column that is not a count (else the first column). The table list says which groups a table spans ("3 groups . 12 samples").
+- Group by lists keywords you added and keywords with 2 to 20 distinct values; the rest are under "All keywords..." with a search.
+- Statistics with n = 2 per group show "n = 2 per group: p values are unreliable" above the table.
+
+Shell
+- Rail buttons are named as they read: Tables, Layout, Analysis, QC, Compensate (the tooltips keep the long names).
+
 ## 0.7.3
 
 Theme and layout

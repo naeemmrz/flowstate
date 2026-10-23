@@ -1,5 +1,6 @@
 import type { Engine } from '@flowstate/engine'
 import {
+  descendants,
   type GroupDoc,
   newId,
   populationPath,
@@ -19,6 +20,7 @@ import {
   type ChannelReport,
   capturePreset,
   compWarning,
+  existingPresetGates,
   type GatingPreset,
   matchChannels,
   missingChannels,
@@ -30,6 +32,17 @@ import {
   sameName,
   usePresets,
 } from './presets'
+
+/** The group as if `roots` and everything under them were not there. */
+function withoutGates(group: GroupDoc, roots: string[]): GroupDoc {
+  const gone = new Set<string>()
+  for (const r of roots) for (const id of [r, ...descendants(group.gates, r)]) gone.add(id)
+  return {
+    ...group,
+    gates: Object.fromEntries(Object.entries(group.gates).filter(([id]) => !gone.has(id))),
+    gateOrder: group.gateOrder.filter((id) => !gone.has(id)),
+  }
+}
 
 /** "Save gating strategy…": name the strategy and the marker on each channel it uses. */
 export function SavePresetDialog({
@@ -339,6 +352,7 @@ export function ApplyPresetDialog({
     groupName: string
     under: string
   } | null>(null)
+  const [dupes, setDupes] = useState<{ names: string[]; roots: string[] } | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -470,13 +484,20 @@ export function ApplyPresetDialog({
     setBusy(false)
   }
 
-  const submit = async () => {
+  const submit = async (choice?: 'replace' | 'copies') => {
     if (!preset) return
     if (unset.length)
       return setErr(
         `Choose a channel for ${unset.map((c) => c.marker).join(', ')}, or leave ${unset.length === 1 ? 'it' : 'them'} out.`,
       )
     if (twice.length) return setErr(`${twice.join(', ')} is chosen for two markers.`)
+    // The same gates (names under the same parent) are already there: ask before doubling them.
+    const same =
+      lacking.length > 0 && lack === 'tailored'
+        ? { names: [], roots: [] }
+        : existingPresetGates(preset, group.gates, parent)
+    if (same.names.length > 0 && !choice) return setDupes(same)
+    setDupes(null)
     setBusy(true)
     setErr(null)
     try {
@@ -501,7 +522,9 @@ export function ApplyPresetDialog({
             views: {},
             tailored: {},
           }
-        : group
+        : choice === 'replace'
+          ? withoutGates(group, same.roots)
+          : group
       const r = await applyPreset({
         engine,
         engineId,
@@ -520,6 +543,7 @@ export function ApplyPresetDialog({
       }
       const names = new Map(lacking.map((o) => [o.sample.id, o.lacks]))
       r.plan = plan
+      if (choice === 'replace' && !only) r.replaces = same.roots
       r.samples = others.map(({ sample: s, comp }): SampleReport => {
         if (s.id === sample.id)
           return {
@@ -564,6 +588,41 @@ export function ApplyPresetDialog({
     }
     setBusy(false)
   }
+
+  if (dupes && preset)
+    return (
+      <Modal title="These gates already exist" onClose={onClose} testId="preset-dupes">
+        <div className="fs-preset">
+          <div className="fs-preset-body">
+            <p data-testid="preset-dupes-text">
+              These gates already exist in {group.name}: {dupes.names.slice(0, 8).join(', ')}
+              {dupes.names.length > 8 ? `, and ${dupes.names.length - 8} more` : ''}.
+            </p>
+            <p className="fs-hint">
+              Replace them removes the existing ones (with the gates inside them) and adds the
+              preset's. Add as copies keeps both.
+            </p>
+          </div>
+          <div className="fs-modal-actions fs-preset-foot">
+            <button type="button" className="fsx-btn" onClick={() => setDupes(null)}>
+              Cancel
+            </button>
+            <span className="fs-g-spacer" />
+            <button type="button" className="fsx-btn" onClick={() => void submit('copies')}>
+              Add as copies
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-primary"
+              data-autofocus
+              onClick={() => void submit('replace')}
+            >
+              Replace them
+            </button>
+          </div>
+        </div>
+      </Modal>
+    )
 
   if (report && preset) {
     const { r } = report

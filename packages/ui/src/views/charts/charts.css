@@ -64,7 +64,16 @@
 /* Settings: Data and Statistics inline, Figure folded; one compact block under the chart tabs. */
 .fsx-chart-settings {
   align-items: flex-start;
-  gap: 4px 12px;
+  gap: 4px 8px;
+  font-size: 12px;
+}
+.fsx-chart-pane .fsx-chart-settings.fsx-toolbar {
+  padding: 4px 8px;
+}
+.fsx-chart-settings .fsx-btn,
+.fsx-chart-settings .fsx-select,
+.fsx-chart-settings .fsx-input {
+  padding: 0 6px;
 }
 fieldset.fsx-chart-sec {
   border: 0;
@@ -73,7 +82,7 @@ fieldset.fsx-chart-sec {
   display: flex;
   align-items: flex-start;
   flex-wrap: nowrap;
-  gap: 4px 6px;
+  gap: 4px;
   min-width: 0;
 }
 .fsx-chart-sec-h {
@@ -99,7 +108,6 @@ fieldset.fsx-chart-sec {
 .fsx-chart-sec-h {
   flex: none;
   height: 26px;
-  min-width: 78px;
 }
 .fsx-chart-sec:first-child {
   flex-basis: 100%;
@@ -190,16 +198,31 @@ fieldset.fsx-chart-colpop {
   white-space: nowrap;
 }
 
-/* Compact controls: Data and Statistics fit a narrow pane in two rows. */
+/* Compact controls: Data and Statistics take one row each in a 1280 px window. Selects are as wide as their shown choice where the browser can (field-sizing). */
 .fsx-chart-settings .fsx-select {
   max-width: 150px;
   min-width: 0;
   text-overflow: ellipsis;
+  field-sizing: content;
 }
 .fsx-chart-pane > .fsx-toolbar:first-child .fsx-input {
-  width: 130px;
-  flex: 0 1 130px;
+  width: 96px;
+  flex: 0 1 96px;
 }
 .fsx-chart-pane .fsx-toolbar {
   padding: 5px 12px;
+}
+
+/* Outlines of the controls are at least 3:1 against the page (Slate and the other themes); a disabled control stays readable, told apart by its dashed outline. */
+.fsx-chart-pane .fsx-input,
+.fsx-chart-pane .fsx-select,
+.fsx-chart-pane .fsx-btn:not(.fsx-btn-ghost):not([aria-selected="true"]),
+fieldset.fsx-chart-colpop {
+  border-color: var(--fs-fg-faint);
+}
+.fsx-chart-pane .fsx-btn:disabled {
+  opacity: 1;
+  color: var(--fs-fg-muted);
+  border-style: dashed;
+  cursor: not-allowed;
 }

@@ -39,7 +39,7 @@ async function addFiles(page: Page) {
 }
 
 async function makeChart(page: Page) {
-  await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await page.getByRole('button', { name: 'New blank table' }).click()
   await page.getByRole('button', { name: 'Add column', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
@@ -78,7 +78,7 @@ test.describe('layout: chart items', () => {
     await addFiles(page)
 
     // no charts yet: the Chart entry is disabled with a hint
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     await expect(page.getByTestId('layout-item-plot')).toBeVisible()
     const add = page.getByTestId('layout-add-chart')
@@ -89,7 +89,7 @@ test.describe('layout: chart items', () => {
     await page.getByLabel('Chart name').fill('Cells by condition')
     await page.getByLabel('Chart name').press('Enter')
 
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await expect(add).toBeEnabled()
     await add.selectOption({ label: 'Cells by condition' })
     const item = page.getByTestId('layout-item-chart')
@@ -138,7 +138,7 @@ test.describe('layout: chart items', () => {
     await page.waitForTimeout(1500)
     await page.reload()
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await expect(page.getByTestId('layout-item-chart')).toHaveCount(1, { timeout: 30_000 })
     await expect
       .poll(async () => (await pageSvg(page).innerHTML()).split('data-group=').length - 1, {
@@ -147,10 +147,10 @@ test.describe('layout: chart items', () => {
       .toBe(2)
 
     // delete the chart: the item stays as a placeholder, exports skip it
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('tab', { name: 'Charts' }).click()
     await page.getByRole('button', { name: 'Delete chart' }).click()
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await expect(page.getByTestId('layout-item-chart')).toHaveCount(1)
     await expect
       .poll(async () => (await pageSvg(page).innerHTML()).includes('Chart was deleted'), {

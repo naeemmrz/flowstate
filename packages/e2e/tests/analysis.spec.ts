@@ -9,7 +9,7 @@ async function loadDemo(page: Page) {
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.locator('input[type=file]').first().setInputFiles(DEMO)
   await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+  await page.getByRole('button', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-view')).toBeVisible()
 }
 
@@ -106,13 +106,13 @@ test.describe('advanced analysis', () => {
     test.setTimeout(180_000)
     await page.goto('/')
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await expect(page.getByText(/Import samples in the Workspace/)).toBeVisible()
 
     await page.getByRole('button', { name: 'Workspace', exact: true }).click()
     await page.locator('input[type=file]').first().setInputFiles(DEMO)
     await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Advanced analysis', exact: true }).click()
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
     await page.getByRole('button', { name: /^k-means/ }).click()
     await chooseParams(page)
     const form = page.getByRole('form', { name: /k-means settings/ })

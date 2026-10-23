@@ -24,7 +24,7 @@ import {
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
-import { textHeight } from '../../export/tile'
+import { tableHeightFor, textHeight } from '../../export/tile'
 import { isIdDim, resolveView } from '../gating/lib'
 import { type Box, bounds, findFreeSlot, freeSlot, gridArrange, MIN_SIZE } from './geometry'
 import { OKABE } from './palette'
@@ -190,6 +190,21 @@ export const labelItemFor = (
   population,
   fontSize: 10,
 })
+
+/**
+ * Patch for a table item whose rows changed (`populations`): it grows downward to show every row
+ * while the page has room, never shrinks, and says nothing when it already fits.
+ */
+export function growTable(
+  page: { height: number },
+  it: LayoutTableItem,
+  populations: (string | null)[],
+  margin = 12,
+): { populations: (string | null)[]; h?: number } {
+  const need = tableHeightFor(populations.length, it.fontSize)
+  const room = Math.max(it.h, page.height - margin - it.y)
+  return need > it.h ? { populations, h: Math.min(need, room) } : { populations }
+}
 
 /** Least height of a table added to a full page: a third of the page. */
 export const tableMinHeight = (page: { height: number }) => Math.round(page.height / 3)

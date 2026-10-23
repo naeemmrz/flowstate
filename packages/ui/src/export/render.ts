@@ -768,7 +768,8 @@ export async function renderItem(
   if (hit !== undefined) return hit
   try {
     const svg = await renderItemRaw(env, layout, it, iter)
-    if (key) rememberFragment(key, svg)
+    // Raw raster layers (`fsraw:`) belong to one PDF export and are freed after it.
+    if (key && !svg.includes('fsraw:')) rememberFragment(key, svg)
     return svg
   } catch (e) {
     return placeholderSvg(

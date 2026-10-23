@@ -271,7 +271,7 @@ test.describe('statistics space, geometric mean, CSV', () => {
     test.setTimeout(120_000)
     await boot(page)
     await add(page, 'stats.fcs', stats())
-    await page.locator('.fs-rail-btn[aria-label="Table editor"]').click()
+    await page.locator('.fs-rail-btn[aria-label="Tables"]').click()
     await page.getByRole('button', { name: /Create counts/ }).click()
     const addBar = page.getByRole('toolbar', { name: 'Add column' })
     await addBar.getByLabel('Statistic').selectOption({ label: 'Geometric mean' })

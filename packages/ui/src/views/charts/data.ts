@@ -18,7 +18,7 @@ import {
   type TableRow,
 } from '../tables/compute'
 import type { ComparisonRow } from './compare'
-import { formatP, g6, mean, summarize } from './stats'
+import { formatP, g6, mean, shapiroWilk, summarize } from './stats'
 
 /** Charts of a table, in document order. */
 export function chartsOf(
@@ -38,7 +38,10 @@ export function defaultChart(
   table: TableDoc,
   multiGroup: boolean,
 ): ChartDoc {
-  const first = table.columns.find((c) => plottable(c))
+  // A count column is the same for every sample when all events are counted: prefer a statistic.
+  const first =
+    table.columns.find((c) => plottable(c) && c.stat !== 'count') ??
+    table.columns.find((c) => plottable(c))
   return {
     id,
     name,
@@ -167,6 +170,97 @@ export function orderedGroups(
   ).map((k) => ({ key: k, name: name.get(k) ?? k }))
 }
 
+/** Sample ids of every group key of the chart. */
+export function groupMembers(
+  chart: Pick<ChartDoc, 'groupBy'>,
+  rows: TableRow[],
+  groupName: (id: string) => string,
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const r of rows) {
+    const k = (groupOf(chart.groupBy, r.sample, groupName) ?? NONE).key
+    const list = out[k] ?? []
+    list.push(r.sample.id)
+    out[k] = list
+  }
+  return out
+}
+
+type FollowFields = Pick<
+  ChartDoc,
+  'groupBy' | 'groupOrder' | 'groupSamples' | 'groupStyle' | 'control' | 'normalize' | 'pairsShown'
+>
+
+/**
+ * Groups are keyed by value, so editing a keyword value (Stim -> Treated on the same samples) would
+ * drop the value from the manual order. When a value of the order has vanished and a new one holds
+ * its samples, the new value takes its place (also in colours, control, normalisation, shown
+ * pairs). Returns the changes to make, or null. Without a sample record (older files) one vanished
+ * and one new value are taken as the same group.
+ */
+export function followValues(
+  chart: FollowFields,
+  rows: TableRow[],
+  groupName: (id: string) => string,
+): Partial<ChartDoc> | null {
+  if (chart.groupBy === 'group' || chart.groupBy === 'none' || !chart.groupOrder?.length)
+    return null
+  const now = groupMembers(chart, rows, groupName)
+  const have = new Set(chart.groupOrder)
+  const gone = chart.groupOrder.filter((k) => !(k in now) && k !== NONE.key)
+  const fresh = Object.keys(now).filter((k) => !have.has(k) && k !== NONE.key)
+  if (gone.length === 0 || fresh.length === 0) return null
+  const map = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const g of gone) {
+    const was = new Set(chart.groupSamples?.[g])
+    let best: string | undefined
+    let score = 0
+    if (was.size > 0) {
+      for (const f of fresh) {
+        if (taken.has(f)) continue
+        const o = (now[f] ?? []).filter((id) => was.has(id)).length
+        if (o > score) {
+          score = o
+          best = f
+        }
+      }
+    } else if (gone.length === 1 && fresh.length === 1) best = fresh[0]
+    if (best !== undefined) {
+      map.set(g, best)
+      taken.add(best)
+    }
+  }
+  if (map.size === 0) return null
+  const re = (k: string) => map.get(k) ?? k
+  const out: Partial<ChartDoc> = {
+    groupOrder: chart.groupOrder.map(re),
+    groupSamples: Object.fromEntries(
+      Object.entries(chart.groupSamples ?? {}).map(([k, v]) => [
+        re(k),
+        map.has(k) ? (now[re(k)] ?? v) : v,
+      ]),
+    ),
+  }
+  if (chart.groupStyle)
+    out.groupStyle = Object.fromEntries(
+      Object.entries(chart.groupStyle).map(([k, v]) => [re(k), v]),
+    )
+  if (chart.control !== undefined && map.has(chart.control)) out.control = re(chart.control)
+  if (chart.normalize && map.has(chart.normalize.to))
+    out.normalize = { ...chart.normalize, to: re(chart.normalize.to) }
+  if (chart.pairsShown)
+    out.pairsShown = chart.pairsShown.map((id) => {
+      let r = id
+      for (const [o, n] of map) {
+        if (r.startsWith(`${o}|`)) r = `${n}${r.slice(o.length)}`
+        if (r.endsWith(`|${o}`)) r = `${r.slice(0, r.length - o.length)}${n}`
+      }
+      return r
+    })
+  return out
+}
+
 /** Marker shapes in the order a new chart would use them (colour carries the group, shape is a second cue). */
 export const MARKERS = ['circle', 'square', 'triangle', 'diamond'] as const
 
@@ -233,6 +327,8 @@ export function buildChartData(
     const v = chart.pairBy ? keyValue(chart.pairBy, r.sample, groupName) : undefined
     return v === undefined || v === '' ? undefined : v
   }
+  const levelOf = (r: TableRow) =>
+    chart.factor2 ? keyValue(chart.factor2, r.sample, groupName) || undefined : undefined
   const norm = chart.normalize
   const series: ChartSeries[] = cols.map(({ c, i }) => {
     const missing: ChartSeries['missing'] = []
@@ -256,11 +352,13 @@ export function buildChartData(
         continue
       }
       const pair = pairKey(r)
+      const level = levelOf(r)
       at.get(keyOf(r))?.points.push({
         id: r.sample.id,
         label: r.sample.name,
         value: v,
         ...(pair !== undefined ? { pair } : {}),
+        ...(level !== undefined ? { level } : {}),
       })
     }
     const t = axisTexts(c, gates, pl)
@@ -329,6 +427,8 @@ export function summaryRows(data: ChartData): {
   median: number
   q1: number
   q3: number
+  /** Shapiro-Wilk p of the group (NaN when n < 3 or all values are equal). */
+  shapiro: number
 }[] {
   return data.series.flatMap((s) =>
     s.groups.map((g) => {
@@ -343,6 +443,7 @@ export function summaryRows(data: ChartData): {
         median: m.median,
         q1: m.q1,
         q3: m.q3,
+        shapiro: shapiroWilk(g.points.map((p) => p.value)).p,
       }
     }),
   )
@@ -434,7 +535,9 @@ export function statsReport(chart: ChartDoc, data: ChartData): StatsReport {
         comparison: r.omnibus
           ? r.nameA === 'all groups'
             ? 'All groups'
-            : 'All conditions'
+            : r.nameA === 'all conditions'
+              ? 'All conditions'
+              : r.nameA
           : `${r.nameA} vs ${r.nameB}`,
         nA: r.nA,
         nB: r.omnibus ? '' : r.nB,
@@ -463,6 +566,17 @@ export function statsReport(chart: ChartDoc, data: ChartData): StatsReport {
           effectName: r.effectName ?? '',
         },
       })
+  }
+  if (chart.stats && (chart.test ?? 'parametric') === 'parametric') {
+    for (const s of data.series) {
+      const low = s.groups
+        .filter((g) => shapiroWilk(g.points.map((p) => p.value)).p < 0.05)
+        .map((g) => g.name)
+      if (low.length > 0)
+        rep.notes.push(
+          `${many ? `${seriesLabel(s)}: ` : ''}Shapiro-Wilk p < 0.05 in ${low.slice(0, 4).join(', ')}${low.length > 4 ? ` and ${low.length - 4} more` : ''}: the values may not be normal; consider the rank tests (Mann-Whitney / Kruskal-Wallis, Wilcoxon / Friedman)`,
+        )
+    }
   }
   rep.notes = [...new Set(rep.notes)]
   return rep

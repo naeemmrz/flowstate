@@ -1,7 +1,7 @@
 import type { ChartDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import { type ChartData, renderChartSvg } from '../../export/charts'
-import { chartGroupOrder, chartGroups, orderedGroups } from './data'
+import { chartGroupOrder, chartGroups, followValues, orderedGroups } from './data'
 
 describe('chart group order', () => {
   it('follows the manual order, unknown groups go last in their given order', () => {
@@ -116,5 +116,63 @@ describe('log axis', () => {
     const svg = renderChartSvg(chart, only, { width: 400, height: 300 })
     expect(svg).not.toContain('data-floor')
     expect(svg).not.toContain('shown at the floor')
+  })
+})
+
+describe('an edited keyword value keeps its place', () => {
+  const rows = (values: string[]) =>
+    values.map((v, i) => ({
+      sample: { id: `s${i}`, groupId: 'g', keywords: { Condition: v }, tags: {} },
+    })) as never[]
+  const name = (id: string) => id
+  const base = {
+    groupBy: 'kw:Condition',
+    groupOrder: ['Stim', 'Ctrl'],
+    groupSamples: { Stim: ['s2', 's3'], Ctrl: ['s0', 's1'] },
+  }
+  it('Stim edited to Treated on the same samples: Treated is first', () => {
+    const r = rows(['Ctrl', 'Ctrl', 'Treated', 'Treated'])
+    const change = followValues(base, r, name)
+    expect(change?.groupOrder).toEqual(['Treated', 'Ctrl'])
+    expect(change?.groupSamples?.Treated).toEqual(['s2', 's3'])
+    expect(orderedGroups({ ...base, ...change }, r, name).map((g) => g.name)).toEqual([
+      'Treated',
+      'Ctrl',
+    ])
+  })
+  it('carries colours, control, normalisation and shown pairs along', () => {
+    const r = rows(['Ctrl', 'Ctrl', 'Treated', 'Treated'])
+    const change = followValues(
+      {
+        ...base,
+        groupStyle: { Stim: { color: '#ff0000' } },
+        control: 'Stim',
+        normalize: { to: 'Stim', mode: 'fold' },
+        pairsShown: ['Stim|Ctrl', 'Ctrl|Stim'],
+      },
+      r,
+      name,
+    )
+    expect(change?.groupStyle).toEqual({ Treated: { color: '#ff0000' } })
+    expect(change?.control).toBe('Treated')
+    expect(change?.normalize?.to).toBe('Treated')
+    expect(change?.pairsShown).toEqual(['Treated|Ctrl', 'Ctrl|Treated'])
+  })
+  it('does nothing while every value still exists, or when the new value holds other samples', () => {
+    expect(followValues(base, rows(['Ctrl', 'Ctrl', 'Stim', 'Stim']), name)).toBeNull()
+    // Stim is gone, but the new value is on other samples than Stim's
+    const other = { ...base, groupSamples: { Stim: ['s9'], Ctrl: ['s0', 's1'] } }
+    expect(followValues(other, rows(['Ctrl', 'Ctrl', 'Treated', 'Treated']), name)).toBeNull()
+  })
+  it('one edited sample (the old value stays) is a new group, not a rename', () => {
+    expect(followValues(base, rows(['Ctrl', 'Ctrl', 'Stim', 'Treated']), name)).toBeNull()
+  })
+  it('without a sample record, one vanished and one new value are the same group', () => {
+    const old = { groupBy: 'kw:Condition', groupOrder: ['Stim', 'Ctrl'] }
+    const change = followValues(old, rows(['Ctrl', 'Treated']), name)
+    expect(change?.groupOrder).toEqual(['Treated', 'Ctrl'])
+  })
+  it('groups by group id never need it', () => {
+    expect(followValues({ groupBy: 'group', groupOrder: ['a'] }, rows(['x']), name)).toBeNull()
   })
 })

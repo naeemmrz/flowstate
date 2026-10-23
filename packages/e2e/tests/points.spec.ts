@@ -121,7 +121,7 @@ test.describe('point shape', () => {
 
   test('layout plots honour the point shape in their rendered image', async ({ page }) => {
     await loadDemo(page)
-    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByTestId('layout-create').click()
     const item = page.getByTestId('layout-item-plot')
     await expect(item).toBeVisible()

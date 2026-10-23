@@ -3,6 +3,7 @@ import { alignPairs, compareGroups, compareGroupsFull } from './compare'
 import {
   adjustBH,
   adjustHolm,
+  adjustSidak,
   anova,
   bracketPText,
   formatP,
@@ -14,9 +15,11 @@ import {
   pairedT,
   quantile,
   rmAnova,
+  shapiroWilk,
   stars,
   summarize,
   tQuantile,
+  twoWayAnova,
   welch,
   wilcoxon,
 } from './stats'
@@ -34,13 +37,17 @@ interface Case {
   statistic?: number
   df?: number
   diff?: number
-  ci?: [number, number]
+  ci?: [number, number] | [number, number][]
   effect?: number
   data?: number[][]
   epsilon?: number
   p_uncorrected?: number
   control?: number[]
-  pairs?: { i: number; j: number; p: number; statistic: number }[]
+  pairs?: { i: number; j: number; p: number; statistic: number; ci: [number, number] }[]
+  sidak?: number[]
+  y?: number[]
+  dfe?: number
+  terms?: Record<string, { ss: number; df: number; f: number; p: number; partial_eta: number }>
   keysA?: string[]
   keysB?: string[]
   wilcoxon_p?: number
@@ -88,6 +95,11 @@ describe('scipy reference cases', () => {
           near(r?.adj as number, w.p, 1e-6)
           // scipy's statistic is the mean difference
           near(Math.abs(r?.diff as number), Math.abs(w.statistic), 1e-6)
+          // 95 % simultaneous CI of mean_i - mean_j (studentized range, inverted numerically)
+          const ci = r?.ci as [number, number]
+          near(ci[0], w.ci[0], 1e-5)
+          near(ci[1], w.ci[1], 1e-5)
+          expect(r?.ciName).toBe('Tukey')
         }
       })
       continue
@@ -109,6 +121,66 @@ describe('scipy reference cases', () => {
             Math.abs((c.statistic as unknown as number[])[i] as number),
             1e-6,
           )
+          // scipy's interval is group - control; the row reads control - group
+          const want = (c.ci as unknown as [number, number][])[i] as [number, number]
+          const got = r?.ci as [number, number]
+          // scipy finds the critical value on its quasi-random integral: 1e-3 of the width
+          const tol = 1e-3 * (want[1] - want[0])
+          expect(Math.abs(got[0] + want[1])).toBeLessThan(tol)
+          expect(Math.abs(got[1] + want[0])).toBeLessThan(tol)
+          expect(r?.ciName).toBe('Dunnett')
+        }
+      })
+      continue
+    }
+    if (c.kind === 'sidak') {
+      it(`${c.name}: Sidak adjusted p`, () => {
+        for (const [i, v] of adjustSidak(c.p as number[]).entries())
+          near(v, (c.sidak as number[])[i] as number, 1e-12)
+        const rows = compareGroups(
+          [
+            { name: 'A', values: [1, 2, 3, 4] },
+            { name: 'B', values: [6, 7, 8, 9] },
+            { name: 'C', values: [6.5, 7.5, 8.5, 9.5] },
+          ],
+          { adjust: 'sidak' },
+        ).filter((r) => !r.omnibus)
+        expect(rows.every((r) => r.adjustment === '\u0160id\u00e1k')).toBe(true)
+        near(rows[0]?.adj as number, 1 - (1 - (rows[0]?.p as number)) ** 3, 1e-12)
+      })
+      continue
+    }
+    if (c.kind === 'shapiro') {
+      it(`${c.name}: Shapiro-Wilk W and p against scipy.stats.shapiro`, () => {
+        const r = shapiroWilk(c.a as number[])
+        near(r.w, c.statistic as number, 1e-6)
+        near(r.p, c.p as number, 1e-5)
+      })
+      continue
+    }
+    if (c.kind === 'twoway') {
+      it(`${c.name}: two-way ANOVA, type II SS, against nested linear models`, () => {
+        const a = c.a as number[]
+        const b = c.b as number[]
+        const y = c.y as number[]
+        const r = twoWayAnova(
+          y.map((v, i) => ({ a: a[i] as number, b: b[i] as number, y: v })),
+          Math.max(...a) + 1,
+          Math.max(...b) + 1,
+        )
+        expect(r.dfe).toBe(c.dfe)
+        for (const [name, key] of [
+          ['A', 'A'],
+          ['B', 'B'],
+          ['A x B', 'AB'],
+        ] as const) {
+          const t = r.terms.find((x) => x.name === name)
+          const w = (c.terms as NonNullable<Case['terms']>)[key]
+          expect(t?.df).toBe(w?.df)
+          near(t?.ss as number, w?.ss as number, 1e-6)
+          near(t?.f as number, w?.f as number, 1e-6)
+          near(t?.p as number, w?.p as number, 1e-6)
+          near(t?.effect as number, w?.partial_eta as number, 1e-6)
         }
       })
       continue
@@ -163,8 +235,9 @@ describe('scipy reference cases', () => {
       // Hodges-Lehmann interval found by inverting the exact test over shifts)
       if (c.diff !== undefined) near(r.diff as number, c.diff)
       if (c.ci) {
-        near((r.ci as [number, number])[0], c.ci[0])
-        near((r.ci as [number, number])[1], c.ci[1])
+        const ci = c.ci as [number, number]
+        near((r.ci as [number, number])[0], ci[0])
+        near((r.ci as [number, number])[1], ci[1])
       }
       if (c.effect !== undefined) near(r.effect as number, c.effect)
     })
@@ -404,5 +477,48 @@ describe('degenerate cases', () => {
       g('C', [6.5, 7.5, 8.5, 9.5]),
     ])
     for (const r of rows.filter((x) => !x.omnibus)) expect(Number.isFinite(r.adj)).toBe(true)
+  })
+})
+
+describe('two-way ANOVA in the comparison table', () => {
+  const grp = (name: string, values: number[], levels: string[]) => ({ name, values, levels })
+  const groups = [
+    grp('Ctrl', [4, 5, 6, 5, 9, 10, 11, 10], ['M', 'M', 'M', 'M', 'F', 'F', 'F', 'F']),
+    grp('Drug', [8, 9, 10, 9, 14, 15, 17, 16], ['M', 'M', 'M', 'M', 'F', 'F', 'F', 'F']),
+  ]
+  it('adds the two factors and the interaction as omnibus rows', () => {
+    const out = compareGroupsFull(groups, { twoWay: { nameA: 'Condition', nameB: 'Sex' } })
+    const tw = out.rows.filter((r) => r.test === 'Two-way ANOVA (type II)')
+    expect(tw.map((r) => r.nameA)).toEqual(['Condition', 'Sex', 'Condition x Sex interaction'])
+    expect(tw.every((r) => r.omnibus && r.df.endsWith(', 12'))).toBe(true)
+    expect(tw.every((r) => r.effectName === 'partial eta-squared')).toBe(true)
+    // the two-group tests stay
+    expect(out.rows.some((r) => r.test === 'Welch t-test')).toBe(true)
+  })
+  it('is not run for paired or rank designs, and says so', () => {
+    const o = { twoWay: { nameA: 'Condition', nameB: 'Sex' } }
+    const a = compareGroupsFull(groups, { ...o, family: 'nonparametric' })
+    expect(a.rows.some((r) => r.test.startsWith('Two-way'))).toBe(false)
+    expect(a.notes.join(' ')).toContain('Two-way ANOVA is parametric')
+  })
+  it('without replicates the interaction is left out with a note', () => {
+    const out = compareGroupsFull(
+      [grp('A', [1, 4], ['x', 'y']), grp('B', [2, 7], ['x', 'y']), grp('C', [3, 6], ['x', 'y'])],
+      { twoWay: { nameA: 'G', nameB: 'L' } },
+    )
+    expect(out.rows.filter((r) => r.test.startsWith('Two-way'))).toHaveLength(2)
+    expect(out.notes.join(' ')).toContain('no replicates in the cells')
+  })
+})
+
+describe('Shapiro-Wilk edge cases', () => {
+  it('needs 3 values with some spread', () => {
+    expect(Number.isNaN(shapiroWilk([1, 2]).p)).toBe(true)
+    expect(Number.isNaN(shapiroWilk([2, 2, 2, 2]).p)).toBe(true)
+  })
+  it('three values: exact p', () => {
+    const r = shapiroWilk([1, 2, 4])
+    expect(r.p).toBeGreaterThan(0)
+    expect(r.p).toBeLessThanOrEqual(1)
   })
 })

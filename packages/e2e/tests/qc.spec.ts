@@ -16,7 +16,7 @@ test('run QC, read the report, gate good events and see the gate in Gating', asy
     timeout: 30_000,
   })
 
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await expect(page.getByRole('main', { name: 'QC & CyTOF' })).toBeVisible()
   await page.getByRole('button', { name: /Run QC on demo_pbmc/ }).click()
   await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 60_000 })
@@ -39,7 +39,7 @@ async function openQc(page: import('@playwright/test').Page, errors: string[]) {
   await expect(page.getByRole('row', { name: /^Select demo_pbmc/ })).toBeVisible({
     timeout: 30_000,
   })
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await expect(page.getByRole('main', { name: 'QC & CyTOF' })).toBeVisible()
 }
 
@@ -120,7 +120,7 @@ test('signal drift: no false positives on stable panels', async ({ page }) => {
   await page.getByTestId('fcs-input').setInputFiles(donors)
   for (const i of [1, 2, 3, 4])
     await expect(page.getByText(`panel_donor${i}`).first()).toBeVisible({ timeout: 120_000 })
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await page.getByRole('button', { name: /^QC (group|all) \(4\)/ }).click()
   for (const i of [1, 2, 3, 4]) {
     await page
@@ -155,7 +155,7 @@ test('debarcoding kept anyway stays marked as low confidence', async ({ page }) 
   await expect(page.getByText(/Barcode \d+ \(low confidence\)/).first()).toBeVisible({
     timeout: 30_000,
   })
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await expect(page.getByTestId('debarcode-low-confidence')).toBeVisible()
   await page.screenshot({ path: shots('cytof_debarcode_low_confidence.png') })
   expect(errors).toEqual([])
@@ -174,7 +174,7 @@ test('QC export: this sample by default, or every sample in the group', async ({
   await page.getByTestId('fcs-input').setInputFiles(files)
   for (const n of ['drift_step_cd3', 'drift_ramp_cd4'])
     await expect(page.getByText(n).first()).toBeVisible({ timeout: 120_000 })
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await page.getByRole('button', { name: /^QC (group|all) \(2\)/ }).click()
   await page
     .getByRole('button', { name: /drift_step_cd3/ })
@@ -212,7 +212,7 @@ test('debarcoding pre-selects the palladium channels of a CyTOF file', async ({ 
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   await page.getByTestId('fcs-input').setInputFiles(file)
   await expect(page.getByText('barcoded_cytof').first()).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await page.getByRole('tab', { name: /CyTOF tools/ }).click()
   await page.getByRole('tab', { name: 'Debarcoding' }).click()
   const boxes = page.getByRole('group', { name: 'Barcode channels' }).getByRole('checkbox', {

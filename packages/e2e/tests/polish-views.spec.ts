@@ -26,7 +26,7 @@ async function palette(page: Page, text: string) {
 test('empty views offer a way to the Workspace', async ({ page }) => {
   await boot(page)
   const nav = page.getByRole('navigation', { name: 'Primary' })
-  for (const view of ['Table editor', 'QC & CyTOF', 'Compensation & transforms']) {
+  for (const view of ['Tables', 'QC', 'Compensate']) {
     await nav.getByRole('button', { name: view, exact: true }).click()
     await page.getByRole('button', { name: 'Go to Workspace' }).click()
     await expect(nav.getByRole('button', { name: 'Workspace', exact: true })).toHaveAttribute(
@@ -55,7 +55,7 @@ test('tables: one create path, focus on the new table, palette export', async ({
 
 test('QC: palette runs QC; settings explain the threshold', async ({ page }) => {
   await boot(page, [demo])
-  await page.getByRole('button', { name: 'QC & CyTOF' }).click()
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Quality control' })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -68,7 +68,7 @@ test('QC: palette runs QC; settings explain the threshold', async ({ page }) => 
 
 test('compensation: labelled corner, export text, tabs by keyboard', async ({ page }) => {
   await boot(page, [comp])
-  await page.getByRole('button', { name: 'Compensation & transforms' }).click()
+  await page.getByRole('button', { name: 'Compensate', exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'Matrices' })).toBeVisible()
   await expect(page.locator('th.fsx-matrix-corner')).toHaveAttribute(
     'aria-label',

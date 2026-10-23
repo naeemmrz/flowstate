@@ -38,7 +38,7 @@ async function addFiles(page: Page) {
 }
 
 async function openCharts(page: Page) {
-  await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await page.getByRole('button', { name: 'New blank table' }).click()
   await page.getByRole('button', { name: 'Add column', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
@@ -91,7 +91,7 @@ test.describe('charts6: statistics charts', () => {
     await page.waitForTimeout(1500)
     await page.reload()
     await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
-    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Tables', exact: true }).click()
     await page.getByRole('tab', { name: 'Charts' }).click()
     await expect(page.getByRole('option', { name: 'Chart 1' })).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('chart-bracket')).toHaveCount(1, { timeout: 30_000 })

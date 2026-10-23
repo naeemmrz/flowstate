@@ -1,5 +1,6 @@
 export * from './commands'
 export * from './document'
+export * from './groupTree'
 export * from './persist'
 export * from './popref'
 export * from './selectors'
