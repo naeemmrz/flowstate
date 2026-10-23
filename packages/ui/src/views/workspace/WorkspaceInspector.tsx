@@ -107,14 +107,26 @@ function GroupPicker({ id }: { id: string }) {
   if (!sample) return null
   const ids = selection.includes(id) && selection.length > 1 ? selection : [id]
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 8px' }}>
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '4px 8px',
+        margin: '0 0 8px',
+      }}
+    >
       <span className="fsx-muted">Group</span>
-      <strong data-testid="sample-group" style={{ flex: 1, minWidth: 0 }}>
+      <strong
+        data-testid="sample-group"
+        style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}
+      >
         {groupLabel(doc.groups[sample.groupId]?.name ?? '')}
       </strong>
       <button
         type="button"
         className="fsx-btn"
+        style={{ whiteSpace: 'nowrap' }}
         title={`Move ${ids.length > 1 ? `the ${ids.length} selected samples` : 'this sample'} to another group (M)`}
         onClick={() => setDialog({ kind: 'move', sampleIds: ids })}
       >

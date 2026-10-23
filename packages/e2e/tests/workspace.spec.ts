@@ -450,7 +450,7 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await page.getByRole('option', { name: '$TOT', exact: true }).click()
   await expect(page.getByRole('columnheader', { name: /\$TOT/ })).toBeVisible()
 
-  // CSV: counts exact, other numbers to 4 significant digits
+  // CSV: counts exact, other numbers at full precision (Decimals Auto; the grid rounds for reading)
   const csvOf = async (go: () => Promise<void>) => {
     const dl = page.waitForEvent('download')
     await go()
@@ -460,8 +460,7 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   const wide = await csvOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
   const [head, row] = wide.text.replace(/^﻿/, '').split('\r\n')
   expect(head).toContain('G1 n')
-  for (const v of (row ?? '').split(',').slice(1, 4))
-    expect(v.replace(/[.-]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(5)
+  for (const v of (row ?? '').split(',').slice(1, 4)) expect(Number.isFinite(Number(v))).toBe(true)
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
   expect(long.name).toBe('Counts and _ parent_long.csv')
   const longLines = long.text.replace(/^﻿/, '').split('\r\n')
@@ -588,7 +587,10 @@ test('tables: decimals change the grid and the files alike; Prism has one table 
     expect(row[1]).toBe('50000')
   }
   await page.getByLabel('Decimals').selectOption('auto')
-  expect((await csvRow())[2]).toBe((await median.textContent()) ?? '')
+  // Auto: the grid shows 4 significant digits, the file the full value
+  const full = (await csvRow())[2] ?? ''
+  expect(Math.abs(Number(full) - Number((await median.textContent()) ?? ''))).toBeLessThan(0.5)
+  expect(Number(full)).toBeGreaterThan(0)
 
   // the long format keeps the statistic when the column is renamed
   await page.getByLabel('Label of column 2').fill('CD3 level')

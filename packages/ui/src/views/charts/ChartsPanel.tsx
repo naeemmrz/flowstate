@@ -6,58 +6,36 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import {
-  ArrowDown,
-  ArrowUp,
-  BarChart3,
-  Copy,
-  Download,
-  FileImage,
-  HelpCircle,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { BarChart3, FileImage, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { copyImageOrSave, copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState } from '../../design-system/components'
-import { chartGrid, chartSummary, renderChartSvg } from '../../export/charts'
+import { axisTitle, chartSummary, figureOf, renderChartSvg } from '../../export/charts'
 import { downloadBlob } from '../../export/download'
 import { embedSvgFonts } from '../../export/fonts'
 import { pagesToPdf } from '../../export/pdf'
 import { domRaster } from '../../export/raster'
 import { safeFileName } from '../../project'
-import { columnTitle, type ParamLabels, rankKeywords, type TableRow } from '../tables/compute'
+import { type ParamLabels, rankKeywords, type TableRow } from '../tables/compute'
 import { selectedChartAtom } from '../tables/state'
+import { ChartSettings, type Patch } from './ChartSettings'
+import { ADJUST_NAME } from './compare'
 import {
   buildChartData,
-  chartGroupOrder,
   chartsOf,
   dataTsv,
-  defaultGroupOrder,
   keyTitle,
+  orderedGroups,
   plottable,
-  statsTable,
+  statsReport,
   statsTsv,
   summaryRows,
 } from './data'
-import { ADJUST_NAME } from './stats'
 import './charts.css'
 
-export const CHART_HELP =
-  'Box: line = median, box = quartiles (Q1 to Q3), whiskers reach the most extreme value within 1.5 x IQR of the box, open circles are outliers. ' +
-  'Bar: mean with SD or SEM (n - 1). Strip: every sample, line = mean. Violin: Gaussian kernel density (Silverman bandwidth), line = median. ' +
-  'Tests (two-sided): Welch t-test and Mann-Whitney U for two groups (U is exact for up to 20 per group without ties, else a normal approximation with tie correction); ' +
-  'one-way ANOVA or Kruskal-Wallis for more groups, then pairwise Welch or Mann-Whitney tests with Benjamini-Hochberg or Holm adjustment; ' +
-  'paired t-test or Wilcoxon signed-rank (exact up to n = 25) when samples are paired by a keyword. ' +
-  'Brackets: ns p >= 0.05, * < 0.05, ** < 0.01, *** < 0.001, **** < 0.0001 (hover for the p value).'
+export { CHART_HELP } from './help'
 
 const fmt = (v: number): string => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '—')
-const KINDS: [ChartDoc['kind'], string][] = [
-  ['box', 'Box plot'],
-  ['bar', 'Bar (mean ± error)'],
-  ['strip', 'Strip (every sample)'],
-  ['violin', 'Violin'],
-]
 
 export interface ChartsPanelProps {
   table: TableDoc
@@ -70,29 +48,6 @@ export interface ChartsPanelProps {
   /** Computing: some sample statistics are not in yet. */
   busy: boolean
   onNew: () => void
-}
-
-/** Width of the element, tracked with a ResizeObserver (a sensible default before the first layout). */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number {
-  const [w, setW] = useState(720)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const set = () => setW(Math.max(280, Math.min(1400, Math.floor(el.clientWidth))))
-    set()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(set)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [ref])
-  return w
-}
-
-/** Logical size of the chart for `n` series in a container `width` wide. */
-function chartSize(n: number, width: number): { width: number; height: number } {
-  const { cols, rows } = chartGrid(n, width)
-  const per = Math.max(260, Math.min(380, (width / cols) * 0.78))
-  return { width, height: Math.round(rows * per) }
 }
 
 function NameField({ chart }: { chart: ChartDoc }) {
@@ -119,6 +74,40 @@ function NameField({ chart }: { chart: ChartDoc }) {
   )
 }
 
+/** The y axis title, edited next to the figure it labels. */
+function YLabel(p: { chart: ChartDoc; patch: Patch; placeholder: string }) {
+  return (
+    <label className="fsx-chart-ylab">
+      <span className="fsx-muted">Y label</span>
+      <input
+        key={p.chart.yLabel ?? ''}
+        type="text"
+        className="fsx-input"
+        aria-label="Y label"
+        placeholder={p.placeholder}
+        title="Title of the y axis; empty = the default for the column (statistic, population and unit)"
+        defaultValue={p.chart.yLabel ?? ''}
+        onBlur={(e) => {
+          const v = e.target.value.trim()
+          if (v !== (p.chart.yLabel ?? '')) p.patch({ yLabel: v || undefined })
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        }}
+      />
+    </label>
+  )
+}
+
+/** The figure as a file: the drawing with its fonts embedded (as drawn when that is not possible). */
+async function fileSvg(raw: string): Promise<string> {
+  try {
+    return await embedSvgFonts(raw)
+  } catch {
+    return raw
+  }
+}
+
 export function ChartsPanel(p: ChartsPanelProps) {
   const { table, rows } = p
   const doc = useWorkspace((s) => s.doc)
@@ -126,9 +115,30 @@ export function ChartsPanel(p: ChartsPanelProps) {
   const [selected, setSelected] = useAtom(selectedChartAtom)
   const charts = chartsOf(doc, table.id)
   const chart = charts.find((c) => c.id === selected) ?? charts[0]
-  const figRef = useRef<HTMLDivElement>(null)
-  const width = useWidth(figRef)
+  const paneRef = useRef<HTMLDivElement>(null)
   const [note, setNote] = useState('')
+  // one popover open at a time; Escape or a click elsewhere closes it
+  const [pop, setPop] = useState<string | null>(null)
+  const [open, setOpen] = useState({ data: true, stats: true, figure: false })
+
+  useEffect(() => {
+    if (pop === null) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setPop(null)
+      }
+    }
+    const down = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest(`[data-pop="${pop}"]`)) setPop(null)
+    }
+    document.addEventListener('keydown', key, true)
+    document.addEventListener('pointerdown', down, true)
+    return () => {
+      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('pointerdown', down, true)
+    }
+  }, [pop])
 
   const keywords = useMemo(() => rankKeywords(p.samples), [p.samples])
   const tags = useMemo(
@@ -148,23 +158,16 @@ export function ChartsPanel(p: ChartsPanelProps) {
     () => (chart ? buildChartData(chart, table, rows, p.gates, p.pl, p.groupName) : null),
     [chart, table, rows, p.gates, p.pl, p.groupName],
   )
-  const groupNames = useMemo(
-    () =>
-      chart
-        ? chartGroupOrder(chart, defaultGroupOrder(chart, rows, p.groupName))
-        : ([] as string[]),
+  const groups = useMemo(
+    () => (chart ? orderedGroups(chart, rows, p.groupName) : []),
     [chart, rows, p.groupName],
   )
-  const size = useMemo(() => chartSize(data?.series.length ?? 1, width), [data, width])
-  const svg = useMemo(
-    () =>
-      chart && data ? renderChartSvg(chart, data, size, { ink: 'currentColor', paper: null }) : '',
-    [chart, data, size],
-  )
-  const stats = useMemo(() => (chart && data ? statsTable(chart, data) : []), [chart, data])
+  // the drawing is the export: same size, same fonts, whatever the window
+  const svg = useMemo(() => (chart && data ? renderChartSvg(chart, data) : ''), [chart, data])
+  const report = useMemo(() => (chart && data ? statsReport(chart, data) : null), [chart, data])
   const summary = useMemo(() => (data ? summaryRows(data) : []), [data])
 
-  const patch = (changes: { [K in keyof ChartDoc]?: ChartDoc[K] | undefined }) => {
+  const patch: Patch = (changes) => {
     if (!chart) return
     const next = { ...chart, ...changes } as ChartDoc
     for (const k of Object.keys(changes) as (keyof ChartDoc)[])
@@ -172,21 +175,13 @@ export function ChartsPanel(p: ChartsPanelProps) {
     dispatch({ type: 'updateChart', chart: next })
   }
 
-  const moveGroup = (i: number, d: number) => {
-    const next = [...groupNames]
-    const [g] = next.splice(i, 1)
-    if (g === undefined) return
-    next.splice(i + d, 0, g)
-    patch({ groupOrder: next })
-  }
-
-  if (!chart || !data) {
+  if (!chart || !data || !report) {
     return (
       <div className="fsx-chart-pane">
         <EmptyState
           icon={BarChart3}
           title="No charts for this table yet"
-          hint="A chart compares populations between groups of samples: a box, bar, strip or violin per group, with optional statistics (Welch / Mann-Whitney, ANOVA / Kruskal-Wallis, paired tests)."
+          hint="A chart compares populations between groups of samples: a box, bar, strip, violin or paired plot per group, with optional statistics (Welch / Mann-Whitney, ANOVA / Kruskal-Wallis, paired tests, repeated measures)."
           action={{ label: 'New chart', onClick: p.onNew, icon: Plus, testId: 'chart-new' }}
         />
       </div>
@@ -197,15 +192,9 @@ export function ChartsPanel(p: ChartsPanelProps) {
   const nGroups = data.series[0]?.groups.length ?? 0
   const statsOn = !!chart.stats
   const base = safeFileName(chart.name || 'chart')
+  const fig = figureOf(chart)
+  const dpi = chart.dpi ?? 300
 
-  const fileSvg = async (): Promise<string> => {
-    const raw = renderChartSvg(chart, data, size)
-    try {
-      return await embedSvgFonts(raw)
-    } catch {
-      return raw
-    }
-  }
   const run = async (what: string, f: () => Promise<void>) => {
     try {
       await f()
@@ -214,20 +203,40 @@ export function ChartsPanel(p: ChartsPanelProps) {
       setNote(e instanceof Error ? e.message : String(e))
     }
   }
+  /** The figure for PDF: the same drawing with its size in points (the page is the figure). */
+  const pdfSvg = (s: string) =>
+    s.replace(/width="[^"]*mm" height="[^"]*mm"/, `width="${fig.width}" height="${fig.height}"`)
   const copyPng = () =>
-    run('Copied the chart as PNG', async () => {
-      const blob = await domRaster.svgToPng(await fileSvg(), size.width, size.height, 3)
+    run(`Copied the chart as PNG (${dpi} dpi, ${fig.widthMm} × ${fig.heightMm} mm)`, async () => {
+      const blob = await domRaster.svgToPng(
+        pdfSvg(await fileSvg(svg)),
+        fig.width,
+        fig.height,
+        dpi / 72,
+      )
       await copyImageOrSave(blob, { fileName: `${base}.png` })
+    })
+  const savePng = () =>
+    run(`Saved the chart as PNG (${dpi} dpi)`, async () => {
+      const blob = await domRaster.svgToPng(
+        pdfSvg(await fileSvg(svg)),
+        fig.width,
+        fig.height,
+        dpi / 72,
+      )
+      downloadBlob(`${base}.png`, blob)
     })
   const saveSvg = () =>
     run('Saved the chart as SVG', async () =>
-      downloadBlob(`${base}.svg`, new Blob([await fileSvg()], { type: 'image/svg+xml' })),
+      downloadBlob(`${base}.svg`, new Blob([await fileSvg(svg)], { type: 'image/svg+xml' })),
     )
   const savePdf = () =>
     run('Saved the chart as PDF', async () => {
-      const blob = await pagesToPdf([{ svg: await fileSvg(), ...size }], undefined, {
-        title: chart.name,
-      })
+      const blob = await pagesToPdf(
+        [{ svg: pdfSvg(await fileSvg(svg)), width: fig.width, height: fig.height }],
+        undefined,
+        { title: chart.name },
+      )
       downloadBlob(`${base}.pdf`, blob)
     })
   const copyData = () =>
@@ -235,12 +244,16 @@ export function ChartsPanel(p: ChartsPanelProps) {
       await copyTextOrSave(dataTsv(data), { fileName: `${base}_data.tsv` })
     })
   const copyStats = () =>
-    run('Copied the statistics table', async () => {
-      await copyTextOrSave(statsTsv(stats), { fileName: `${base}_stats.tsv` })
+    run('Copied the statistics table (full precision)', async () => {
+      await copyTextOrSave(statsTsv(report.rows), { fileName: `${base}_stats.tsv` })
     })
 
+  const yDefault = data.series[0] ? axisTitle({}, data.series[0]) : ''
+  const cmp = statsOn && report.rows.length > 0
+  const sized = chart.columnIds.length > 1 && chart.layout !== 'grouped' ? data.series.length : 1
+
   return (
-    <div className="fsx-chart-pane" data-testid="charts-pane">
+    <div className="fsx-chart-pane" data-testid="charts-pane" ref={paneRef}>
       <div className="fsx-toolbar" role="toolbar" aria-label="Charts of this table">
         <div role="listbox" aria-label="Charts" className="fsx-chart-chips">
           {charts.map((c) => (
@@ -259,235 +272,75 @@ export function ChartsPanel(p: ChartsPanelProps) {
         <button type="button" className="fsx-btn" onClick={p.onNew} data-testid="chart-new">
           <Plus size={14} /> New chart
         </button>
-        <span className="fsx-spacer" />
         <NameField chart={chart} />
         <button
           type="button"
           className="fsx-btn fsx-btn-danger"
+          aria-label="Delete chart"
+          title="Delete chart"
           onClick={() => {
             dispatch({ type: 'removeChart', id: chart.id })
             setSelected(null)
           }}
         >
-          <Trash2 size={14} /> Delete chart
-        </button>
-      </div>
-
-      <div className="fsx-toolbar" role="toolbar" aria-label="Chart settings">
-        <details className="fsx-chart-cols">
-          <summary className="fsx-btn" title="Statistics (table columns) to chart, one panel each">
-            Columns ({chart.columnIds.filter((id) => columns.some((c) => c.id === id)).length})
-          </summary>
-          <fieldset className="fsx-chart-colpop" aria-label="Columns to chart">
-            {columns.length === 0 && (
-              <span className="fsx-muted">This table has no columns yet</span>
-            )}
-            {columns.map((c) => {
-              const on = chart.columnIds.includes(c.id)
-              return (
-                <label key={c.id} className="fsx-tcheck">
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={() =>
-                      patch({
-                        columnIds: on
-                          ? chart.columnIds.filter((x) => x !== c.id)
-                          : [...chart.columnIds, c.id],
-                      })
-                    }
-                  />
-                  {columnTitle(c, p.gates, p.pl)}
-                </label>
-              )
-            })}
-          </fieldset>
-        </details>
-        <label className="fsx-muted" htmlFor="chart-groupby">
-          Group by
-        </label>
-        <select
-          id="chart-groupby"
-          className="fsx-select"
-          value={chart.groupBy}
-          onChange={(e) => patch({ groupBy: e.target.value })}
-        >
-          {!keyOptions.some(([k]) => k === chart.groupBy) && (
-            <option value={chart.groupBy}>{keyTitle(chart.groupBy)}</option>
-          )}
-          {keyOptions.map(([k, t]) => (
-            <option key={k} value={k}>
-              {t}
-            </option>
-          ))}
-        </select>
-        {groupNames.length > 1 && (
-          <details className="fsx-chart-cols">
-            <summary className="fsx-btn" title="Order of the groups along the x axis">
-              Group order
-            </summary>
-            <fieldset
-              className="fsx-chart-colpop"
-              aria-label="Group order"
-              data-testid="group-order"
-            >
-              {groupNames.map((g, i) => (
-                <div key={g} className="fsx-chart-orow">
-                  <span className="fsx-chart-oname" title={g}>
-                    {g}
-                  </span>
-                  <button
-                    type="button"
-                    className="fsx-btn fsx-btn-ghost"
-                    aria-label={`Move ${g} up`}
-                    disabled={i === 0}
-                    onClick={() => moveGroup(i, -1)}
-                  >
-                    <ArrowUp size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="fsx-btn fsx-btn-ghost"
-                    aria-label={`Move ${g} down`}
-                    disabled={i === groupNames.length - 1}
-                    onClick={() => moveGroup(i, 1)}
-                  >
-                    <ArrowDown size={13} />
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                className="fsx-btn"
-                disabled={!chart.groupOrder}
-                onClick={() => patch({ groupOrder: undefined })}
-              >
-                Alphabetical
-              </button>
-            </fieldset>
-          </details>
-        )}
-        <select
-          className="fsx-select"
-          aria-label="Chart type"
-          value={chart.kind}
-          onChange={(e) => patch({ kind: e.target.value as ChartDoc['kind'] })}
-        >
-          {KINDS.map(([k, t]) => (
-            <option key={k} value={k}>
-              {t}
-            </option>
-          ))}
-        </select>
-        {chart.kind === 'bar' && (
-          <select
-            className="fsx-select"
-            aria-label="Error bars"
-            value={chart.error ?? 'sd'}
-            onChange={(e) => patch({ error: e.target.value as 'sd' | 'sem' })}
-          >
-            <option value="sd">± SD</option>
-            <option value="sem">± SEM</option>
-          </select>
-        )}
-        {chart.kind !== 'strip' && (
-          <label className="fsx-tcheck">
-            <input
-              type="checkbox"
-              checked={chart.points !== false}
-              onChange={(e) => patch({ points: e.target.checked })}
-            />
-            Show samples
-          </label>
-        )}
-        <label
-          className="fsx-tcheck"
-          title="Log10 axis; values at or below 0 are drawn as hollow markers at the axis floor (tests still use them)"
-        >
-          <input
-            type="checkbox"
-            checked={!!chart.log}
-            onChange={(e) => patch({ log: e.target.checked })}
-          />
-          Log scale
-        </label>
-      </div>
-
-      <div className="fsx-toolbar" role="toolbar" aria-label="Statistics and export">
-        <label className="fsx-tcheck">
-          <input
-            type="checkbox"
-            checked={statsOn}
-            onChange={(e) => patch({ stats: e.target.checked })}
-          />
-          Statistics
-        </label>
-        {statsOn && (
-          <>
-            <select
-              className="fsx-select"
-              aria-label="Test"
-              value={chart.test ?? 'parametric'}
-              onChange={(e) => patch({ test: e.target.value as 'parametric' | 'nonparametric' })}
-            >
-              <option value="parametric">Welch t / ANOVA</option>
-              <option value="nonparametric">Mann-Whitney / Kruskal-Wallis</option>
-            </select>
-            <select
-              className="fsx-select"
-              aria-label="Multiple comparisons"
-              title="Adjustment of the pairwise p values when there are more than two groups"
-              value={chart.adjust ?? 'bh'}
-              onChange={(e) => patch({ adjust: e.target.value as 'bh' | 'holm' })}
-            >
-              <option value="bh">Adjust: Benjamini-Hochberg</option>
-              <option value="holm">Adjust: Holm</option>
-            </select>
-            <select
-              className="fsx-select"
-              aria-label="Pair samples by"
-              title="Paired tests: samples with the same value of this keyword are matched across groups (e.g. donor)"
-              value={chart.pairBy ?? ''}
-              onChange={(e) => patch({ pairBy: e.target.value || undefined })}
-            >
-              <option value="">Unpaired</option>
-              {keyOptions
-                .filter(([k]) => k !== 'none' && k !== 'group' && k !== chart.groupBy)
-                .map(([k, t]) => (
-                  <option key={k} value={k}>
-                    Paired by {t.toLowerCase()}
-                  </option>
-                ))}
-            </select>
-          </>
-        )}
-        <button
-          type="button"
-          className="fsx-btn fsx-btn-ghost"
-          aria-label="About the chart and its statistics"
-          title={CHART_HELP}
-        >
-          <HelpCircle size={14} />
+          <Trash2 size={14} />
         </button>
         <span className="fsx-spacer" />
-        <button type="button" className="fsx-btn" onClick={() => void copyPng()}>
-          <FileImage size={14} /> Copy as PNG
+        <button
+          type="button"
+          className="fsx-btn"
+          aria-label="Copy as PNG"
+          title={`Copy the figure as PNG at ${dpi} dpi`}
+          onClick={() => void copyPng()}
+        >
+          <FileImage size={14} />
         </button>
-        <button type="button" className="fsx-btn" onClick={() => void saveSvg()}>
-          <Download size={14} /> Save SVG
+        <span className="fsx-muted">Save</span>
+        <button
+          type="button"
+          className="fsx-btn"
+          aria-label="Save PNG"
+          title={`Save the figure as PNG at ${dpi} dpi, ${fig.widthMm} × ${fig.heightMm} mm`}
+          onClick={() => void savePng()}
+        >
+          PNG
         </button>
-        <button type="button" className="fsx-btn" onClick={() => void savePdf()}>
-          <Download size={14} /> Save PDF
+        <button
+          type="button"
+          className="fsx-btn"
+          aria-label="Save SVG"
+          title={`Save the figure as SVG, ${fig.widthMm} × ${fig.heightMm} mm`}
+          onClick={() => void saveSvg()}
+        >
+          SVG
         </button>
-        <button type="button" className="fsx-btn" onClick={() => void copyData()}>
-          <Copy size={14} /> Copy data
+        <button
+          type="button"
+          className="fsx-btn"
+          aria-label="Save PDF"
+          title={`Save the figure as PDF, ${fig.widthMm} × ${fig.heightMm} mm`}
+          onClick={() => void savePdf()}
+        >
+          PDF
         </button>
-        {statsOn && (
-          <button type="button" className="fsx-btn" onClick={() => void copyStats()}>
-            <Copy size={14} /> Copy stats table
-          </button>
-        )}
       </div>
+
+      <ChartSettings
+        chart={chart}
+        patch={patch}
+        columns={columns}
+        gates={p.gates}
+        pl={p.pl}
+        keyOptions={keyOptions}
+        groups={groups}
+        data={data}
+        pop={pop}
+        setPop={setPop}
+        onCopyData={() => void copyData()}
+        onCopyStats={() => void copyStats()}
+        open={open}
+        toggle={(k) => setOpen((o) => ({ ...o, [k]: !o[k] }))}
+      />
 
       <div className="fsx-scroll fsx-chart-scroll">
         {p.busy && (
@@ -500,6 +353,21 @@ export function ChartsPanel(p: ChartsPanelProps) {
             {note}
           </p>
         )}
+        {report.errors.map((e) => (
+          <p key={e} className="fsx-chart-error" role="alert" data-testid="chart-pairing-error">
+            {e}.{' '}
+            {!chart.pairAverage && (
+              <button
+                type="button"
+                className="fsx-btn"
+                onClick={() => patch({ pairAverage: true })}
+                title="Average the replicates of each key and test the means"
+              >
+                Average replicates per key
+              </button>
+            )}
+          </p>
+        ))}
         {data.series.length === 0 ? (
           <EmptyState
             title="Pick a column to chart"
@@ -507,23 +375,43 @@ export function ChartsPanel(p: ChartsPanelProps) {
             style={{ height: 200 }}
           />
         ) : (
-          <figure
-            ref={figRef}
-            className="fsx-chart-fig"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: the chart is reachable by keyboard; its text alternative is the summary table below
-            tabIndex={0}
-            aria-label={`Chart ${chart.name}: ${chartSummary(data)}`}
-            data-testid="chart-figure"
-            // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG built by renderChartSvg from escaped text
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
+          <>
+            <figure
+              className="fsx-chart-fig"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the chart is reachable by keyboard; its text alternative is the summary table below
+              tabIndex={0}
+              aria-label={`Chart ${chart.name}: ${chartSummary(data)}`}
+              data-testid="chart-figure"
+              data-width-mm={fig.widthMm}
+              data-height-mm={fig.heightMm}
+              // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG built by renderChartSvg from escaped text
+              dangerouslySetInnerHTML={{ __html: svg }}
+            />
+            <YLabel chart={chart} patch={patch} placeholder={yDefault} />
+            <p className="fsx-muted fsx-chart-note fsx-chart-size">
+              Figure {fig.widthMm} × {fig.heightMm} mm, {fig.fontPt} pt text
+              {sized > 1 ? ` (${sized} panels share this size: widen it under Figure)` : ''}; the
+              preview is scaled, the file is exactly this size.
+            </p>
+          </>
         )}
         {statsOn && nGroups < 2 && (
           <p className="fsx-muted fsx-chart-note">
             Statistics compare groups: group the chart by a keyword or group.
           </p>
         )}
-        {statsOn && stats.length > 0 && (
+        {statsOn && report.notes.length > 0 && (
+          <ul
+            className="fsx-chart-notes"
+            data-testid="chart-stats-notes"
+            aria-label="Notes on the statistics"
+          >
+            {report.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        )}
+        {cmp && (
           <section aria-label="Statistics table">
             <h3 className="fsx-h">Statistics</h3>
             <table className="fsx-tbl-grid fsx-chart-table" data-testid="chart-stats">
@@ -535,16 +423,28 @@ export function ChartsPanel(p: ChartsPanelProps) {
                   <th>n (second)</th>
                   <th>Test</th>
                   <th>Statistic</th>
+                  <th title="Degrees of freedom: Welch-Satterthwaite, ANOVA df1, df2 (Greenhouse-Geisser corrected for repeated measures), n - 1 for paired t">
+                    df
+                  </th>
                   <th>p</th>
                   <th
-                    title={`Pairwise tests of more than two groups: ${ADJUST_NAME[chart.adjust ?? 'bh']}`}
+                    title={`Adjustment for the pairwise tests of more than two groups: ${ADJUST_NAME[chart.adjust ?? 'bh']}. With two groups it equals p.`}
                   >
                     Adjusted p
+                  </th>
+                  <th title="Difference of the first minus the second group: mean difference, or the Hodges-Lehmann shift for the rank tests">
+                    Difference
+                  </th>
+                  <th title="95 % confidence interval of the difference: t-based for Welch and paired t, Hodges-Lehmann for Mann-Whitney and Wilcoxon">
+                    95 % CI
+                  </th>
+                  <th title="Hedges g (t tests), rank-biserial r (rank tests), eta-squared / epsilon-squared / Kendall's W (omnibus tests)">
+                    Effect size
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {stats.map((r) => (
+                {report.rows.map((r) => (
                   <tr key={`${r.series}-${r.comparison}-${r.test}`} title={r.tip}>
                     <td>{r.series}</td>
                     <td>{r.comparison}</td>
@@ -552,8 +452,37 @@ export function ChartsPanel(p: ChartsPanelProps) {
                     <td>{r.nB}</td>
                     <td>{r.test}</td>
                     <td>{r.statistic}</td>
+                    <td title={r.note || undefined}>{r.df}</td>
                     <td>{r.p}</td>
                     <td>{r.adjusted}</td>
+                    <td>{r.diff}</td>
+                    <td>{r.ci}</td>
+                    <td>{r.effect}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+        {statsOn && report.dropped.length > 0 && (
+          <section aria-label="Samples left out of the paired tests">
+            <h3 className="fsx-h">Samples left out</h3>
+            <table className="fsx-tbl-grid fsx-chart-table" data-testid="chart-dropped">
+              <thead>
+                <tr>
+                  <th>Sample</th>
+                  <th>Group</th>
+                  <th>Series</th>
+                  <th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.dropped.map((d) => (
+                  <tr key={`${d.series}-${d.group}-${d.label}`}>
+                    <td>{d.label}</td>
+                    <td>{d.group}</td>
+                    <td>{d.series}</td>
+                    <td>{d.reason}</td>
                   </tr>
                 ))}
               </tbody>

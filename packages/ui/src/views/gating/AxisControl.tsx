@@ -32,9 +32,13 @@ function useOutside(ref: RefObject<HTMLElement | null>, on: boolean, close: () =
     }
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      // Leave no control of the closed popover focused (it would stay highlighted).
+      // Focus returns to the axis button (the popover's controls unmount).
       const a = document.activeElement
-      if (a instanceof HTMLElement && ref.current?.contains(a)) a.blur()
+      if (a instanceof HTMLElement && ref.current?.contains(a)) {
+        const btn = ref.current.querySelector<HTMLElement>('.fs-g-axisbtn')
+        if (btn && !(btn as HTMLButtonElement).disabled) btn.focus()
+        else a.blur()
+      }
       close()
     }
     document.addEventListener('pointerdown', down, true)
@@ -157,7 +161,8 @@ function ParamPicker({
             const p = list[idx]
             if (p) onPick(p.name)
           }
-          e.stopPropagation()
+          // Escape and shortcut combos keep bubbling (the popover closes on Escape).
+          if (e.key !== 'Escape' && !e.ctrlKey && !e.metaKey) e.stopPropagation()
         }}
       />
       <div className="fs-g-list" id={id} role="listbox">

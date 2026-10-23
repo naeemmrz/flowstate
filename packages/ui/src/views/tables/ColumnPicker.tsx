@@ -5,6 +5,12 @@ import { treeRows } from '../gating/lib'
 import { COLUMN_STATS, combinationColumns, type ParamLabels, shortName } from './compute'
 
 const ALL = '__all__'
+/** Quick statistics of the picker: the ones nearly every table wants. */
+const COMMON_STATS: { id: TableColumn['stat']; label: string }[] = [
+  { id: 'percent_parent', label: '% of parent' },
+  { id: 'count', label: 'Count' },
+  { id: 'median', label: 'Median' },
+]
 
 /**
  * A checklist where Shift+click ticks (or unticks) the whole range from the last clicked row, and
@@ -37,21 +43,26 @@ function CheckList(props: {
       <legend>
         {props.label}{' '}
         <span className="fsx-faint">
-          ({props.picked.size}/{props.items.length})
+          ({props.items.filter((i) => props.picked.has(i.id)).length}/{props.items.length})
         </span>
       </legend>
       <div className="fsx-cpick-tools">
         <button
           type="button"
           className="fsx-btn fsx-btn-ghost"
-          onClick={() => props.onChange(new Set(props.items.map((i) => i.id)))}
+          onClick={() =>
+            props.onChange(new Set([...props.picked, ...props.items.map((i) => i.id)]))
+          }
         >
           All
         </button>
         <button
           type="button"
           className="fsx-btn fsx-btn-ghost"
-          onClick={() => props.onChange(new Set())}
+          onClick={() => {
+            const shown = new Set(props.items.map((i) => i.id))
+            props.onChange(new Set([...props.picked].filter((id) => !shown.has(id))))
+          }}
         >
           None
         </button>
@@ -96,6 +107,7 @@ export function ColumnPicker(props: {
   const [stats, setStats] = useState<Set<string>>(new Set())
   const [params, setParams] = useState<Set<string>>(new Set())
   const [space, setSpace] = useState<'data' | 'scale'>('data')
+  const [query, setQuery] = useState('')
   const rows = useMemo(
     () =>
       treeRows(
@@ -104,8 +116,10 @@ export function ColumnPicker(props: {
       ),
     [props.gates, props.gateOrder],
   )
-  const popItems = [
-    { id: ALL, text: 'All events', depth: 0 },
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const shows = (text: string) => words.every((w) => text.toLowerCase().includes(w))
+  const allPopItems = [
+    { id: ALL, text: 'All events', depth: 0, title: '' },
     ...rows.map(({ gate, depth }) => ({
       id: gate.id,
       text: shortName(props.gates, gate.id),
@@ -113,16 +127,21 @@ export function ColumnPicker(props: {
       title: gate.name,
     })),
   ]
+  const popItems = allPopItems.filter((i) => shows(i.text) || shows(i.title))
   const statItems = COLUMN_STATS.filter((s) => s.id !== 'percent_ancestor').map((s) => ({
     id: s.id,
     text: s.label,
   }))
   const needsParam = [...stats].some((s) => COLUMN_STATS.find((x) => x.id === s)?.needsParam)
+  const paramItems = props.paramNames
+    .map((p) => ({ id: p, text: props.paramLabels[p] ?? p }))
+    .filter((i) => shows(i.text) || shows(i.id))
+  // ticked items stay in the result when the search hides them
   const order = (set: Set<string>, items: { id: string }[]) =>
     items.map((i) => i.id).filter((id) => set.has(id))
   const cols = combinationColumns(
     props.existing,
-    order(pops, popItems).map((p) => (p === ALL ? null : p)),
+    order(pops, allPopItems).map((p) => (p === ALL ? null : p)),
     order(stats, statItems) as TableColumn['stat'][],
     needsParam ? props.paramNames.filter((p) => params.has(p)) : [],
     props.newId,
@@ -135,12 +154,41 @@ export function ColumnPicker(props: {
         Tick populations, statistics and (for medians and so on) parameters: one column is added for
         every combination. Shift+click ticks a range. Columns the table already has are skipped.
       </p>
+      <div className="fsx-toolbar fsx-cpick-quick">
+        <input
+          className="fsx-input"
+          type="search"
+          aria-label="Search populations and parameters"
+          placeholder="Search populations and parameters"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <span className="fsx-muted">Common statistics</span>
+        {COMMON_STATS.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={`fsx-btn ${stats.has(c.id) ? 'fsx-btn-primary' : ''}`}
+            aria-pressed={stats.has(c.id)}
+            onClick={() =>
+              setStats((cur) => {
+                const next = new Set(cur)
+                if (next.has(c.id)) next.delete(c.id)
+                else next.add(c.id)
+                return next
+              })
+            }
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
       <div className="fsx-cpick">
         <CheckList label="Populations" items={popItems} picked={pops} onChange={setPops} />
         <CheckList label="Statistics" items={statItems} picked={stats} onChange={setStats} />
         <CheckList
           label="Parameters"
-          items={props.paramNames.map((p) => ({ id: p, text: props.paramLabels[p] ?? p }))}
+          items={paramItems}
           picked={params}
           onChange={setParams}
           disabled={!needsParam}
@@ -183,4 +231,70 @@ export function ColumnPicker(props: {
       </div>
     </Modal>
   )
+}
+
+/** A column the Find box can add: its words are matched against what the user types. */
+export interface FoundColumn {
+  key: string
+  text: string
+  col: Omit<TableColumn, 'id'>
+}
+
+const STAT_WORDS: Record<string, string> = {
+  count: 'count events number',
+  percent_parent: '% percent parent frequency',
+  median: 'median mfi',
+}
+
+/**
+ * Columns matching what was typed: words in any order against "<population> <statistic>
+ * <parameter>" (`cd25 parent`, `b count`, `median cd69 cd4`). With nothing typed, the common
+ * statistics of `focus` (the population picked in the bar): % of parent, count, median of each
+ * marker. Columns the table already has are left out.
+ */
+export function findColumns(
+  q: string,
+  o: {
+    gates: Record<string, GateDoc>
+    gateOrder: string[]
+    paramNames: string[]
+    paramLabels: ParamLabels
+    existing: TableColumn[]
+    focus: string
+  },
+  limit = 8,
+): FoundColumn[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const have = new Set(
+    o.existing.map((c) => `${c.population ?? ''}|${c.stat}|${c.param ?? ''}|${c.space ?? ''}`),
+  )
+  const pops: (string | null)[] = [null, ...o.gateOrder.filter((g) => o.gates[g])]
+  const out: FoundColumn[] = []
+  const stats = ['percent_parent', 'count', 'median'] as const
+  for (const pop of pops) {
+    if (words.length === 0 && (pop ?? '') !== o.focus) continue
+    const popName = pop ? shortName(o.gates, pop) : 'All events'
+    const full = pop ? (o.gates[pop]?.name ?? '') : ''
+    for (const stat of stats) {
+      if (stat === 'percent_parent' && pop === null) continue
+      for (const param of stat === 'median' ? o.paramNames : [null]) {
+        const key = `${pop ?? ''}|${stat}|${param ?? ''}|`
+        if (have.has(key)) continue
+        const label = COLUMN_STATS.find((s) => s.id === stat)?.label ?? stat
+        const pName = param ? (o.paramLabels[param] ?? param) : ''
+        const text = `${popName} · ${label}${pName ? ` · ${pName}` : ''}`
+        const hay = `${popName} ${full} ${STAT_WORDS[stat]} ${pName} ${param ?? ''}`.toLowerCase()
+        if (!words.every((w) => hay.includes(w))) continue
+        out.push({ key, text, col: { population: pop, stat, param, label: '' } })
+      }
+    }
+  }
+  // names that start with the first word come first, then the statistic order above
+  const w0 = words[0]
+  if (w0)
+    out.sort(
+      (a, b) =>
+        Number(b.text.toLowerCase().startsWith(w0)) - Number(a.text.toLowerCase().startsWith(w0)),
+    )
+  return out.slice(0, limit)
 }

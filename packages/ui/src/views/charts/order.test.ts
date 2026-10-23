@@ -1,7 +1,7 @@
 import type { ChartDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import { type ChartData, renderChartSvg } from '../../export/charts'
-import { chartGroupOrder } from './data'
+import { chartGroupOrder, chartGroups, orderedGroups } from './data'
 
 describe('chart group order', () => {
   it('follows the manual order, unknown groups go last in their given order', () => {
@@ -23,6 +23,46 @@ describe('chart group order', () => {
   })
 })
 
+describe('group order survives renames', () => {
+  const doc = (name: string) => ({
+    rows: [
+      { sample: { id: 's1', groupId: 'g-ctrl', keywords: {}, tags: {} } },
+      { sample: { id: 's2', groupId: 'g-stim', keywords: {}, tags: {} } },
+    ] as never[],
+    groupName: (id: string) => (id === 'g-stim' ? name : 'Ctrl'),
+  })
+  it('a group is ordered by its id, so renaming it keeps its place', () => {
+    const chart = { groupBy: 'group', groupOrder: ['g-stim', 'g-ctrl'] }
+    const before = doc('Stim')
+    expect(orderedGroups(chart, before.rows, before.groupName).map((g) => g.name)).toEqual([
+      'Stim',
+      'Ctrl',
+    ])
+    const after = doc('Treated')
+    expect(orderedGroups(chart, after.rows, after.groupName).map((g) => g.name)).toEqual([
+      'Treated',
+      'Ctrl',
+    ])
+    expect(chartGroups(chart, after.rows, after.groupName).map((g) => g.key)).toEqual([
+      'g-ctrl',
+      'g-stim',
+    ])
+  })
+  it('an order saved by name (older files) still applies', () => {
+    const chart = { groupBy: 'group', groupOrder: ['Stim', 'Ctrl'] }
+    const d = doc('Stim')
+    expect(orderedGroups(chart, d.rows, d.groupName).map((g) => g.name)).toEqual(['Stim', 'Ctrl'])
+  })
+  it('keyword values are their own keys', () => {
+    const rows = [
+      { sample: { id: 's1', groupId: 'g', keywords: { Condition: 'Ctrl' }, tags: {} } },
+      { sample: { id: 's2', groupId: 'g', keywords: { Condition: 'Drug' }, tags: {} } },
+    ] as never[]
+    const chart = { groupBy: 'kw:Condition', groupOrder: ['Drug'] }
+    expect(orderedGroups(chart, rows, () => 'g').map((g) => g.key)).toEqual(['Drug', 'Ctrl'])
+  })
+})
+
 describe('log axis', () => {
   const chart: ChartDoc = {
     id: 'c',
@@ -41,6 +81,7 @@ describe('log axis', () => {
         unit: 'events',
         groups: [
           {
+            key: 'A',
             name: 'A',
             color: '#000',
             points: [
@@ -49,7 +90,7 @@ describe('log axis', () => {
               { id: '3', label: 's3', value: 100 },
             ],
           },
-          { name: 'B', color: '#111', points: [{ id: '4', label: 's4', value: -3 }] },
+          { key: 'B', name: 'B', color: '#111', points: [{ id: '4', label: 's4', value: -3 }] },
         ],
       },
     ],
@@ -66,7 +107,9 @@ describe('log axis', () => {
       series: [
         {
           ...(data.series[0] as ChartData['series'][0]),
-          groups: [{ name: 'A', color: '#000', points: [{ id: '2', label: 's2', value: 10 }] }],
+          groups: [
+            { key: 'A', name: 'A', color: '#000', points: [{ id: '2', label: 's2', value: 10 }] },
+          ],
         },
       ],
     }

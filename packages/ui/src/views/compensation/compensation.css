@@ -444,7 +444,7 @@
 /* Detector headers: name plus marker */
 .fsx-stain {
   font-weight: 400;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -7,7 +7,7 @@ const TTL = 6000
 const TTL_ACTION = 9000
 
 /**
- * The app's one toast: bottom left, beside the rail and above the status bar (clear of the stage's
+ * The app's one toast: bottom centre, above the status bar (clear of the stage's
  * own bottom strips); a newer message replaces it. Switching view drops a message about the
  * previous one (one raised with the switch itself stays).
  */

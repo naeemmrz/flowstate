@@ -32,6 +32,14 @@
 }
 .fs-rail-bottom {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.fs-rail[data-labels] .fs-rail-bottom {
+  width: 100%;
+  align-items: stretch;
 }
 .fs-rail-btn {
   width: 36px;
@@ -74,7 +82,7 @@
   white-space: nowrap;
 }
 .fs-rail-collapse {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 .fs-rail-btn:hover {
   background: color-mix(in srgb, var(--fs-fg) 7%, transparent);
@@ -86,8 +94,10 @@
   box-shadow: inset 2px 0 0 var(--fs-accent);
   border-radius: 0 var(--fs-radius) var(--fs-radius) 0;
 }
-.fs-stage:focus {
+.fs-stage:focus,
+.fs-stage:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 .fs-stage {
   grid-area: stage;
@@ -148,9 +158,11 @@
 }
 .fs-props dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fs-hint {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   margin-top: 16px;
 }
 .fs-status {
@@ -224,7 +236,8 @@
 }
 .fs-toast {
   position: fixed;
-  left: 64px;
+  left: 50%;
+  translate: -50% 0;
   bottom: 36px;
   z-index: 900;
   display: flex;
@@ -239,7 +252,10 @@
   border-radius: var(--fs-radius);
   box-shadow: var(--fs-shadow);
   font-size: 13px;
-  animation: fs-fade var(--fs-motion) ease-out;
+}
+/* Clear of the gating stats strip along the bottom of the stage. */
+body:has(.fs-g-stats) .fs-toast {
+  bottom: calc(36px + 1.5em + 14px);
 }
 .fs-toast-text {
   min-width: 0;
@@ -274,10 +290,8 @@
 }
 /* Over a modal dialog the toast moves to the top centre, clear of its footer buttons. */
 body:has(dialog[open]) .fs-toast {
-  left: 50%;
   bottom: auto;
   top: 12px;
-  translate: -50% 0;
   z-index: 10000;
 }
 @keyframes fs-fade {
@@ -415,7 +429,7 @@ body:has(dialog[open]) .fs-toast {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 .fs-palette [cmdk-item] {
   display: flex;
@@ -521,6 +535,7 @@ body:has(dialog[open]) .fs-toast {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
+  margin-bottom: 16px;
 }
 .fs-theme-card {
   text-align: left;
@@ -532,6 +547,8 @@ body:has(dialog[open]) .fs-toast {
   cursor: pointer;
   display: grid;
   gap: 6px;
+  align-content: start;
+  grid-template-rows: auto auto 1fr;
 }
 .fs-theme-card:hover {
   border-color: var(--fs-border-strong);
@@ -830,16 +847,26 @@ body:has(dialog[open]) .fs-toast {
 /* keyboard shortcut sheet: the columns grow downwards and the body scrolls (a height cap on the
    multi-column box itself would spill extra columns sideways, out of view) */
 .fs-keys {
-  max-height: calc(100vh - 180px);
-  overflow: auto;
+  max-height: calc(100vh - 230px);
+  overflow-y: scroll;
   overscroll-behavior: contain;
+  padding-right: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fs-border-strong) transparent;
+}
+.fs-keys::-webkit-scrollbar {
+  width: 8px;
+}
+.fs-keys::-webkit-scrollbar-thumb {
+  background: var(--fs-border-strong);
+  border-radius: 4px;
 }
 .fs-keys-cols {
   columns: 2 280px;
   column-gap: 24px;
 }
 .fs-keys-note {
-  margin-top: 14px;
+  margin: 12px 0 12px;
 }
 .fs-keys section {
   break-inside: avoid;
@@ -866,8 +893,17 @@ body:has(dialog[open]) .fs-toast {
 .fs-keys dd {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-start;
+  align-self: flex-start;
   gap: 4px;
   flex: none;
+  max-width: 60%;
+}
+.fs-keys .fs-kbd {
+  white-space: nowrap;
+  line-height: 1.4;
 }
 .fs-palette [cmdk-item][data-disabled="true"] {
   color: var(--fs-fg-muted);
@@ -1080,12 +1116,12 @@ body:has(dialog[open]) .fs-toast {
 }
 .fs-gs-hint {
   flex-basis: 100%;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   font-size: 11px;
 }
 
 .fs-status-autosave {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   margin-right: 12px;
 }
 
@@ -1161,4 +1197,14 @@ textarea,
 [contenteditable]:not([contenteditable="false"]) {
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Selects that list sample names never stretch a toolbar; the full name is in the title. */
+.fsx-toolbar select,
+.fs-g-toolbar select,
+.fs-lay-toolbar select,
+.fs-an-toolbar select {
+  max-width: 220px;
+  min-width: 0;
+  text-overflow: ellipsis;
 }

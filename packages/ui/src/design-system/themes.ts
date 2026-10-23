@@ -24,7 +24,7 @@ export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string
   },
 ]
 
-export const DEFAULT_THEME: ThemeId = 'flowstate-dark'
+export const DEFAULT_THEME: ThemeId = 'system'
 const KEY = 'flowstate.theme'
 /** Theme ids from earlier versions mapped to their closest current preset. */
 const LEGACY: Record<string, ThemeId> = {

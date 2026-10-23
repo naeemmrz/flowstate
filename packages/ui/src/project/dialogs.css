@@ -107,7 +107,7 @@
 }
 .fs-recent-path {
   font-size: 11px;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -116,7 +116,7 @@
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 /* Bottom right, above the status bar: clear of the toolbars and of the toast (bottom centre). */
 .fs-held-notice {

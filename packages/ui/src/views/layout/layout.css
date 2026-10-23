@@ -139,6 +139,11 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  margin: 0;
 }
 .fs-lay-group select,
 .fs-lay-field select,
@@ -701,13 +706,14 @@ fieldset.fs-lay-swatches {
 
 .fs-lay-tpl {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
 }
 .fs-lay-tpl > span {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 100%;
+  min-width: 12ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

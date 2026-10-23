@@ -57,11 +57,11 @@ test.describe('at 1280x720', () => {
       if (!b) throw new Error('no cell')
       expect(b.y + b.height).toBeLessThanOrEqual(g.y + g.height + 1)
     }
-    // Each plot is square and centred in its cell.
+    // Each plot fills its cell (wider than tall).
     for (const canvas of await page.locator('canvas.fs-g-canvas').all()) {
       const b = await canvas.boundingBox()
       if (!b) throw new Error('no canvas')
-      expect(Math.abs(b.width - b.height)).toBeLessThan(2)
+      expect(b.width).toBeGreaterThanOrEqual(b.height - 2)
     }
     const strip = await page.getByRole('status', { name: 'Population statistics' }).boundingBox()
     expect(strip?.height ?? 99).toBeLessThan(34)

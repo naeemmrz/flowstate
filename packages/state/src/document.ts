@@ -173,7 +173,10 @@ export interface TableDoc {
   prismGroupBy?: string
 }
 
-/** A statistics chart (box, bar, strip or violin per group) of columns of a table. */
+/** Marker shapes of the sample points of a chart. */
+export type ChartMarker = 'circle' | 'square' | 'triangle' | 'diamond'
+
+/** A statistics chart (box, bar, strip, violin or paired before/after dots per group) of columns of a table. */
 export interface ChartDoc {
   id: string
   name: string
@@ -181,10 +184,13 @@ export interface ChartDoc {
   tableId: string
   /** Ids of the table's columns drawn, one panel each. */
   columnIds: string[]
-  kind: 'box' | 'bar' | 'strip' | 'violin'
+  kind: 'box' | 'bar' | 'strip' | 'violin' | 'paired'
   /** `none` (all samples one group), `group`, `kw:<keyword>` or `tag:<tag>`. */
   groupBy: string
-  /** Manual order of the groups (names); unset = alphabetical, groups not listed go last. */
+  /**
+   * Manual order of the groups: the group's key (a group's id, or the keyword / tag value; names
+   * of older files still match); unset = alphabetical, groups not listed go last.
+   */
   groupOrder?: string[]
   /** Bars: mean +/- SD or SEM. */
   error?: 'sd' | 'sem'
@@ -194,9 +200,41 @@ export interface ChartDoc {
   /** Tests between groups, with brackets (default off). */
   stats?: boolean
   test?: 'parametric' | 'nonparametric'
-  adjust?: 'bh' | 'holm'
+  adjust?: 'bh' | 'holm' | 'tukey' | 'dunnett'
   /** `kw:<keyword>` or `tag:<tag>` matching samples across groups for paired tests. */
   pairBy?: string
+  /** Paired tests: a key naming several samples is an error (default), or the replicates are averaged per key. */
+  pairAverage?: boolean
+  /** Dunnett: key of the control group (default: the first group). */
+  control?: string
+  /** Y axis title; unset = "<statistic> of <population>" with its unit. */
+  yLabel?: string
+  /** Figure size in mm (default 90 x 60) and base font size in pt (default 8); text and marks scale with it. */
+  widthMm?: number
+  heightMm?: number
+  fontPt?: number
+  /** Resolution of PNG export (default 300). */
+  dpi?: 300 | 600
+  /** Bracket text (default stars). */
+  bracketText?: 'stars' | 'p' | 'both'
+  hideNs?: boolean
+  /** Pairs drawn as brackets, as `<keyA>|<keyB>`; unset = every comparison (only the significant ones above 6). */
+  pairsShown?: string[]
+  /** Gridlines (default on). */
+  grid?: boolean
+  /** Y axis range; unset = automatic with 5 % headroom. */
+  yMin?: number
+  yMax?: number
+  /** Per group (by key): colour and marker; `palette` replaces the default colours. */
+  groupStyle?: Record<string, { color?: string; marker?: ChartMarker }>
+  palette?: string[]
+  /** Strip and paired plots: mean with SD or SEM whiskers (default none: the mean line only). */
+  meanError?: 'none' | 'sd' | 'sem'
+  legend?: boolean
+  /** Several columns: one panel each (default) or side by side on one axis. */
+  layout?: 'panels' | 'grouped'
+  /** Values divided by (fold) or reduced by (difference) the mean of this group (key) before plotting and testing. */
+  normalize?: { to: string; mode: 'fold' | 'diff' }
 }
 
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
@@ -538,6 +576,8 @@ export interface WorkspaceDoc {
   /** Statistics charts and their order (unset in older documents). */
   charts?: Record<string, ChartDoc>
   chartOrder?: string[]
+  /** Charts that went with a deleted table (layouts say "Chart's table was deleted"). */
+  chartsOfDeletedTables?: string[]
   /** Saved layout pages (unset in older documents). */
   layoutTemplates?: Record<string, LayoutTemplate>
   layouts: Record<string, LayoutDoc>

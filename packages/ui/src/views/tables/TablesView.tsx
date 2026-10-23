@@ -24,7 +24,7 @@ import {
 } from '../../shell/atoms'
 import { ChartsPanel } from '../charts/ChartsPanel'
 import { defaultChart } from '../charts/data'
-import { ColumnPicker } from './ColumnPicker'
+import { ColumnPicker, findColumns } from './ColumnPicker'
 import {
   buildRows,
   COLUMN_STATS,
@@ -34,6 +34,7 @@ import {
   columnTitle,
   compileFormula,
   DECIMALS,
+  defaultScope,
   formatCell,
   geomeanBasis,
   geomeanCellNote,
@@ -62,7 +63,7 @@ import { KeywordPicker } from './KeywordPicker'
 import { selectedChartAtom, selectedTableAtom, tablesModeAtom } from './state'
 import './tables.css'
 import { groupLabel } from '../workspace/samples'
-import { useTableStats } from './useTableStats'
+import { type TableStatsState, useTableStats } from './useTableStats'
 
 type ExportFormat = 'csv' | 'excel' | 'long' | 'prism'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
@@ -71,6 +72,30 @@ const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
 /** `Counts and % parent`, or a numbered copy of it. */
 const isCountsName = (n: string) =>
   n.startsWith(COUNTS_TABLE_NAME) && /^( \(\d+\))?$/.test(n.slice(COUNTS_TABLE_NAME.length))
+
+/** Samples whose statistics could not be computed, why, and a way to run them again. */
+function StatsErrors({
+  stats,
+  names,
+}: {
+  stats: TableStatsState
+  names: Record<string, { name: string } | undefined>
+}) {
+  const ids = Object.keys(stats.errors)
+  if (ids.length === 0) return null
+  return (
+    <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
+      {ids.map((id) => (
+        <div key={id}>
+          {names[id]?.name ?? id}: {stats.errors[id]}
+        </div>
+      ))}
+      <button type="button" className="fsx-btn" data-testid="stats-retry" onClick={stats.retry}>
+        Retry
+      </button>
+    </div>
+  )
+}
 
 export function TablesView() {
   const doc = useWorkspace((s) => s.doc)
@@ -178,14 +203,18 @@ export function TablesView() {
       }
     }
     const id = newId()
+    const columns =
+      template === 'counts' && g ? templateCountsAndParent(g.gates, g.gateOrder, newId) : []
+    // rows from every group that shares the gate tree; "Rows from groups" narrows them
+    const scope = defaultScope(doc, groupId, columns)
     dispatch({
       type: 'addTable',
       table: {
         id,
         name: uniqueTableName(tables, template === 'counts' ? COUNTS_TABLE_NAME : 'Untitled table'),
         groupId,
-        columns:
-          template === 'counts' && g ? templateCountsAndParent(g.gates, g.gateOrder, newId) : [],
+        ...(scope ? { scope } : {}),
+        columns,
       },
     })
     focusNew.current = true
@@ -430,15 +459,7 @@ export function TablesView() {
                     style={{ transform: `scaleX(${stats.done / stats.total})` }}
                   />
                 )}
-                {Object.keys(stats.errors).length > 0 && (
-                  <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
-                    {Object.entries(stats.errors).map(([id, m]) => (
-                      <div key={id}>
-                        {doc.samples[id]?.name}: {m}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <StatsErrors stats={stats} names={doc.samples} />
                 <ChartsPanel
                   table={table}
                   samples={samples}
@@ -484,7 +505,7 @@ export function TablesView() {
                     id="tbl-decimals"
                     className="fsx-select"
                     value={table.decimals ?? 'auto'}
-                    title="Places after the decimal point in the table and every export; counts are whole numbers. Auto: 4 significant digits."
+                    title="Places after the decimal point in the table and every export; counts are whole numbers. Auto: 4 significant digits on screen only; copies and exports then carry the full-precision value."
                     onChange={(e) => {
                       const { decimals: _, ...rest } = table
                       const v = e.target.value
@@ -501,7 +522,16 @@ export function TablesView() {
                       </option>
                     ))}
                   </select>
-                  <button type="button" className="fsx-btn" onClick={() => void copyTsv()}>
+                  <button
+                    type="button"
+                    className="fsx-btn"
+                    title={
+                      table.decimals === undefined
+                        ? 'Copy the table as tab-separated text. With Decimals on Auto the values are full precision (the rounding is for the screen only).'
+                        : `Copy the table as tab-separated text, rounded to ${table.decimals} decimals`
+                    }
+                    onClick={() => void copyTsv()}
+                  >
                     <Copy size={14} /> {copied ? 'Copied' : 'Copy as TSV'}
                   </button>
                   <button
@@ -544,15 +574,7 @@ export function TablesView() {
                     style={{ transform: `scaleX(${stats.done / stats.total})` }}
                   />
                 )}
-                {Object.keys(stats.errors).length > 0 && (
-                  <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
-                    {Object.entries(stats.errors).map(([id, m]) => (
-                      <div key={id}>
-                        {doc.samples[id]?.name}: {m}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <StatsErrors stats={stats} names={doc.samples} />
                 <section
                   className="fsx-scroll"
                   style={{ flex: 1 }}
@@ -762,6 +784,18 @@ function AddColumnBar(props: {
   const [space, setSpace] = useState<'data' | 'scale'>('data')
   const [formula, setFormula] = useState('A/B')
   const [refs, setRefs] = useState<string[]>([])
+  const [find, setFind] = useState('')
+  const [finding, setFinding] = useState(false)
+  const found = finding
+    ? findColumns(find, {
+        gates: props.gates,
+        gateOrder: props.gateOrder,
+        paramNames: props.paramNames,
+        paramLabels: props.paramLabels,
+        existing: props.columns,
+        focus: pop,
+      })
+    : []
   const needsParam = COLUMN_STATS.find((s) => s.id === stat)?.needsParam ?? false
   const popValid = !(
     (stat === 'percent_parent' || stat === 'percent_grandparent' || stat === 'percent_ancestor') &&
@@ -787,6 +821,45 @@ function AddColumnBar(props: {
   }
   return (
     <div className="fsx-toolbar fsx-tbl-add" role="toolbar" aria-label="Add column">
+      <div className="fsx-tbl-find">
+        <input
+          className="fsx-input"
+          aria-label="Find column"
+          placeholder="Find a column: cd25 parent, b count, median cd69"
+          title="Type words from the population, statistic and marker; Enter adds the first match. Focus it empty for common statistics."
+          value={find}
+          onFocus={() => setFinding(true)}
+          onBlur={() => setTimeout(() => setFinding(false), 150)}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => {
+            const first = found[0]
+            if (e.key === 'Enter' && first) {
+              e.preventDefault()
+              props.onAdd(first.col)
+              setFind('')
+            } else if (e.key === 'Escape') setFinding(false)
+          }}
+        />
+        {found.length > 0 && (
+          <ul className="fsx-tbl-find-list" aria-label="Matching columns">
+            {found.map((f) => (
+              <li key={f.key}>
+                <button
+                  type="button"
+                  className="fsx-btn fsx-btn-ghost"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    props.onAdd(f.col)
+                    setFind('')
+                  }}
+                >
+                  {f.text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {!isFormula && (
         <select
           className="fsx-select"
@@ -947,7 +1020,6 @@ function AddColumnBar(props: {
       >
         <ListPlus size={14} /> Add several…
       </button>
-      <span className="fsx-faint">|</span>
       <KeywordPicker
         keywords={props.keywords}
         tags={props.tags}

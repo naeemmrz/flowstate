@@ -127,9 +127,9 @@ describe('serialisation and sorting', () => {
     { id: 's2', name: 'A', tags: {}, keywords: {} },
   ] as never
   const rows = buildRows(table, samples, { s1: stats, s2: undefined }, gates)
-  it('quotes, rounds to 4 significant digits, and leaves missing cells empty', () => {
+  it('quotes, writes full precision with Auto decimals, and leaves missing cells empty', () => {
     const csv = serializeTable(table, rows, gates)
-    expect(csv).toBe('Sample,Cells · Median (CD3),Dose\r\n"B, ""x""",1235,10\r\nA,,\r\n')
+    expect(csv).toBe('Sample,Cells · Median (CD3),Dose\r\n"B, ""x""",1234.5678,10\r\nA,,\r\n')
     expect(serializeTable(table, rows, gates, '\t').split('\r\n')[0]).toBe(
       'Sample\tCells · Median (CD3)\tDose',
     )
@@ -188,9 +188,13 @@ describe('column names', () => {
 describe('file numbers and shapes', () => {
   it('counts are exact, other values keep 4 significant digits', () => {
     expect(fileNumber(col({ stat: 'count' }), 123456)).toBe('123456')
-    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.70')
-    expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe('0.0001235')
-    expect(fileNumber(col({ stat: 'median' }), 1234.5678)).toBe('1235')
+    // Auto decimals: files keep the full (shortest round-trip) value; only the screen rounds
+    expect(fileNumber(col({ stat: 'percent_parent' }), 75.69500000000001)).toBe('75.69500000000001')
+    expect(fileNumber(col({ stat: 'median' }), 0.000123456)).toBe('0.000123456')
+    expect(fileNumber(col({ stat: 'median' }), 149.980942)).toBe('149.980942')
+    expect(fileNumber(col({ stat: 'median' }), 1234.5678)).toBe('1234.5678')
+    expect(fileNumber(col({ stat: 'median' }), -0)).toBe('0')
+    expect(fileNumber(col({ stat: 'median' }), 1234.5678, 2)).toBe('1234.57')
     expect(fileNumber(col({ stat: 'median' }), null)).toBeNull()
   })
   it('Auto gives percentages one number of decimals per column', () => {
@@ -236,7 +240,7 @@ describe('file numbers and shapes', () => {
       'sample,population,population_name,statistic,parameter,label,value,tailored',
     )
     expect(lines).toContain('S1,/Cells,Cells,Count,,,800,')
-    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,,25.00,')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,,25,')
     expect(lines).toContain('S1,,,keyword,$DATE,$DATE,01-Jan-2026,')
     expect(lines).toHaveLength(1 + 2 * 3)
   })
@@ -246,7 +250,7 @@ describe('file numbers and shapes', () => {
       columns: table.columns.map((c) => (c.id === 'p' ? { ...c, label: 'Live %' } : c)),
     }
     const lines = serializeLong(t, buildRows(t, samples, { s1: stats }, gates), gates).split('\r\n')
-    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25.00,')
+    expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25,')
   })
   it('Prism: one grouped table per statistic, populations as rows, samples as columns', () => {
     const t = {
@@ -256,7 +260,7 @@ describe('file numbers and shapes', () => {
     const parts = serializePrism(t, buildRows(t, samples, { s1: stats, s2: stats }, gates), gates)
     expect(parts.map((p) => p.statistic)).toEqual(['Count', '% of parent'])
     expect(parts[0]?.csv).toBe('Population,S1,S2\r\nCells,800,800\r\n')
-    expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25.00,25.00\r\nCells,80.00,80.00\r\n')
+    expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25,25\r\nCells,80,80\r\n')
     expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
     expect(plainFileName('% of parent')).toBe('pct_of_parent')
   })

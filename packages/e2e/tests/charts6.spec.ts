@@ -110,7 +110,11 @@ test.describe('charts6: statistics charts', () => {
     await page.getByLabel('Chart type').selectOption('bar')
     await expect(fig.locator('svg rect[fill-opacity="0.4"]')).toHaveCount(2)
     await page.getByLabel('Chart type').selectOption('violin')
-    await expect(fig.locator('svg polygon')).toHaveCount(2)
+    // three samples per group are too few for a density: each group is drawn as a box (n >= 4 for a violin)
+    await expect(fig.locator('svg polygon')).toHaveCount(0)
+    await expect(fig.getByTestId('chart-figure-note')).toContainText(
+      'Violin needs n ≥ 4: Ctrl, Drug drawn as a box',
+    )
     await page.getByLabel('Log scale').check()
     await expect(fig.locator('svg')).toContainText('10')
     await page.getByLabel('Chart name').fill('Counts by condition')

@@ -396,19 +396,22 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                 </header>
                 {similar.length > 0 && (
                   <p className="fs-an-warn" role="note" data-testid="similar-clusters">
-                    <AlertTriangle size={14} aria-hidden />{' '}
-                    {similar
-                      .slice(0, 3)
-                      .map(([a, b]) => `${a} and ${b}`)
-                      .join('; ')}{' '}
-                    have very similar phenotypes: possibly one population split in two.{' '}
-                    <button
-                      type="button"
-                      className="fs-an-link"
-                      onClick={() => setMergeSel(similar[0] ?? [])}
-                    >
-                      Select {similar[0]?.join(' and ')}
-                    </button>
+                    <AlertTriangle size={14} aria-hidden />
+                    <span>
+                      {similar
+                        .slice(0, 3)
+                        .map(([a, b]) => `${a} and ${b}`)
+                        .join('; ')}{' '}
+                      have very similar phenotypes: possibly one population split in two.{' '}
+                      <button
+                        type="button"
+                        className="fs-an-link"
+                        style={{ whiteSpace: 'nowrap' }}
+                        onClick={() => setMergeSel(similar[0] ?? [])}
+                      >
+                        Select {similar[0]?.join(' and ')}
+                      </button>
+                    </span>
                   </p>
                 )}
                 <fieldset className="fs-an-plainset fs-an-mergeset">

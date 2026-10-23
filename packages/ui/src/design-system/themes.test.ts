@@ -12,11 +12,11 @@ vi.stubGlobal('localStorage', {
 
 describe('themes', () => {
   afterEach(() => store.clear())
-  it('offers Graphite, Slate and High contrast, defaulting to Graphite', () => {
+  it('offers Graphite, Slate and High contrast, defaulting to the system scheme', () => {
     expect(THEMES.map((t) => t.label)).toEqual(['Graphite', 'Slate', 'High contrast'])
     expect(THEMES.map((t) => t.id)).toEqual(['flowstate-dark', 'flowstate-light', 'contrast'])
-    expect(DEFAULT_THEME).toBe('flowstate-dark')
-    expect(loadTheme()).toBe('flowstate-dark')
+    expect(DEFAULT_THEME).toBe('system')
+    expect(loadTheme()).toBe('system')
   })
   it('maps theme ids saved by earlier versions', () => {
     store.set('flowstate.theme', 'dark')
@@ -26,7 +26,9 @@ describe('themes', () => {
     store.set('flowstate.theme', 'paper')
     expect(loadTheme()).toBe('flowstate-light')
     store.set('flowstate.theme', 'nonsense')
-    expect(loadTheme()).toBe('flowstate-dark')
+    expect(loadTheme()).toBe('system')
+    store.set('flowstate.theme', 'flowstate-light')
+    expect(loadTheme()).toBe('flowstate-light')
   })
 })
 
@@ -59,7 +61,7 @@ describe.each(['flowstate-dark', 'flowstate-light'])('%s contrast (WCAG AA)', (t
   })
   it('muted, faint and accent text meet their minimums', () => {
     expect(r('fg-muted', 'bg')).toBeGreaterThanOrEqual(4.5)
-    expect(r('fg-faint', 'bg')).toBeGreaterThanOrEqual(3)
+    expect(r('fg-faint', 'bg')).toBeGreaterThanOrEqual(4.5)
     expect(r('accent-fg', 'accent')).toBeGreaterThanOrEqual(4.5)
     expect(r('accent', 'bg')).toBeGreaterThanOrEqual(3)
   })

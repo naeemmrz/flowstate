@@ -1,0 +1,286 @@
+import { readFileSync } from 'node:fs'
+import { expect, type Page, test } from '@playwright/test'
+import { buildFcs, noise } from './fcsBuild'
+
+/** Four donors under two conditions; the event count (the charted statistic) differs by condition. */
+const BASE: [string, string, string, number][] = [
+  ['ctrl_d1', 'Ctrl', 'D1', 1000],
+  ['ctrl_d2', 'Ctrl', 'D2', 1100],
+  ['ctrl_d3', 'Ctrl', 'D3', 1050],
+  ['ctrl_d4', 'Ctrl', 'D4', 1200],
+  ['stim_d1', 'Stim', 'D1', 2000],
+  ['stim_d2', 'Stim', 'D2', 2300],
+  ['stim_d3', 'Stim', 'D3', 2150],
+  ['stim_d4', 'Stim', 'D4', 2500],
+]
+/** A second Stim sample of donor D1 and a Stim sample of a donor without a Ctrl: not one-to-one. */
+const EXTRA: [string, string, string, number][] = [
+  ['stim_d1b', 'Stim', 'D1', 2100],
+  ['stim_d5', 'Stim', 'D5', 2200],
+]
+
+async function boot(page: Page) {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+}
+
+async function addFiles(page: Page, files: [string, string, string, number][]) {
+  await page.getByTestId('fcs-input').setInputFiles(
+    files.map(([name, condition, donor, n], k) => ({
+      name: `${name}.fcs`,
+      mimeType: 'application/octet-stream',
+      buffer: buildFcs(
+        [
+          { name: 'FSC-A', values: noise(n, 100000, 20000, k + 1) },
+          { name: 'CD3', values: noise(n, 5000, 1000, k + 11) },
+        ],
+        `${name}.fcs`,
+        { Condition: condition, Donor: donor },
+      ),
+    })),
+  )
+  const last = files[files.length - 1]?.[0] as string
+  await expect(page.getByRole('row', { name: new RegExp(`^Select ${last}`) })).toContainText(
+    'ready',
+    { timeout: 60_000 },
+  )
+}
+
+async function openChart(page: Page, rows: number) {
+  await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+  await page.getByRole('button', { name: 'New blank table' }).click()
+  await page.getByRole('button', { name: 'Add column', exact: true }).click()
+  await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
+    rows + 1,
+    { timeout: 30_000 },
+  )
+  await page.getByRole('tab', { name: 'Charts' }).click()
+  await page.getByRole('button', { name: 'New chart' }).first().click()
+  await page.getByLabel('Group by').selectOption({ label: 'Keyword Condition' })
+  await expect(page.getByTestId('chart-figure').locator('[data-group]')).toHaveCount(2, {
+    timeout: 30_000,
+  })
+}
+
+async function saveSvg(page: Page): Promise<string> {
+  const dl = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Save SVG' }).click()
+  return readFileSync(await (await dl).path(), 'utf8')
+}
+
+const openFigure = async (page: Page) => {
+  const fig = page.getByRole('group', { name: 'Figure settings' })
+  if (!(await fig.getByLabel('Figure size').isVisible()))
+    await fig.getByRole('button', { name: 'Figure', exact: true }).click()
+}
+
+test.describe('charts7: figure quality and statistics traps', () => {
+  test('a pair key that is not one-to-one is refused, listed, and can be averaged', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000)
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await boot(page)
+    await addFiles(page, [...BASE, ...EXTRA])
+    await openChart(page, BASE.length + EXTRA.length)
+    await page.getByLabel('Statistics', { exact: true }).check()
+    await expect(page.getByTestId('chart-bracket')).toHaveCount(1)
+
+    await page.getByLabel('Pair samples by').selectOption({ label: 'Paired by: Donor' })
+    const err = page.getByTestId('chart-pairing-error')
+    await expect(err).toContainText('Pairing by Donor is not one-to-one')
+    await expect(err).toContainText('D1 has 2 Stim samples')
+    await expect(err).toContainText('D5 has no Ctrl')
+    // no paired test, no bracket; the figure says so too
+    await expect(page.getByTestId('chart-bracket')).toHaveCount(0)
+    await expect(page.getByTestId('chart-stats')).toHaveCount(0)
+    await expect(
+      page.getByTestId('chart-figure').getByTestId('chart-pair-error').first(),
+    ).toBeVisible()
+    // the samples that did not enter a test are listed
+    const dropped = page.getByTestId('chart-dropped')
+    for (const s of ['stim_d1', 'stim_d1b', 'stim_d5']) await expect(dropped).toContainText(s)
+
+    // explicit option: average replicates per key, n = number of keys
+    await page.getByLabel('Average replicates per key').check()
+    await expect(page.getByTestId('chart-pairing-error')).toHaveCount(0)
+    await expect(page.getByTestId('chart-bracket')).toHaveCount(1)
+    const stats = page.getByTestId('chart-stats')
+    await expect(stats).toContainText('Paired t-test (two-sided), on means')
+    await expect(stats.getByRole('row').nth(1).getByRole('cell').nth(2)).toHaveText('4')
+    await expect(page.getByTestId('chart-stats-notes')).toContainText(
+      'Replicates averaged per Donor: n = 4 keys',
+    )
+    expect(errors).toEqual([])
+  })
+
+  test('the exported figure has a fixed size and is the same in any window', async ({ page }) => {
+    test.setTimeout(240_000)
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await boot(page)
+    await addFiles(page, BASE)
+    await openChart(page, BASE.length)
+    await page.getByLabel('Statistics', { exact: true }).check()
+    const big = await saveSvg(page)
+    expect(big).toContain('width="90mm" height="60mm"')
+    expect(big).toContain('viewBox="0 0 255.12 170.08"')
+
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const small = await saveSvg(page)
+    expect(small).toBe(big)
+
+    // visiting the layout editor and coming back changes nothing either
+    await page.getByRole('button', { name: 'Layout editor', exact: true }).click()
+    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('tab', { name: 'Charts' }).click()
+    await expect(page.getByTestId('chart-figure')).toBeVisible()
+    expect(await saveSvg(page)).toBe(big)
+
+    // the size is the chart's: double column, bigger text
+    await openFigure(page)
+    await page.getByLabel('Figure size').selectOption('double')
+    await page.getByLabel('Font pt').fill('10')
+    await page.getByLabel('Font pt').press('Enter')
+    const wide = await saveSvg(page)
+    expect(wide).toContain('width="180mm" height="70mm"')
+    expect(wide).toContain('font-size="10"')
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    expect(await saveSvg(page)).toBe(wide)
+  })
+
+  test('brackets can show the numeric p, hide ns, and 1280 x 720 leaves room for the chart', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await boot(page)
+    await addFiles(page, BASE)
+    await openChart(page, BASE.length)
+    await page.getByLabel('Statistics', { exact: true }).check()
+    const bracket = page.getByTestId('chart-bracket')
+    await expect(bracket).toHaveCount(1)
+    await expect(bracket.locator('text')).toHaveText(/^\*+$/)
+
+    await openFigure(page)
+    await page.getByLabel('Bracket text').selectOption('p')
+    await expect(bracket.locator('text')).toHaveText(/^p [=<] [0-9.]+$/)
+    await page.getByLabel('Bracket text').selectOption('both')
+    await expect(bracket.locator('text')).toHaveText(/^\*+ p [=<] [0-9.]+$/)
+
+    // 1280 x 720: settings in two rows at most (the Figure section is folded), chart >= 420 px
+    await page
+      .getByRole('group', { name: 'Figure settings' })
+      .getByRole('button', { name: 'Figure' })
+      .click()
+    await page.screenshot({ path: '../../demo/out/shots/h7/charts-1280.png' })
+    const fig = page.getByTestId('chart-figure')
+    const box = await fig.boundingBox()
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(420)
+    const tb = await page.getByRole('toolbar', { name: 'Chart settings' }).boundingBox()
+    expect(tb?.height ?? 999).toBeLessThan(120)
+  })
+
+  test('the paired kind joins the dots of a donor and runs the paired test', async ({ page }) => {
+    test.setTimeout(240_000)
+    await boot(page)
+    await addFiles(page, BASE)
+    await openChart(page, BASE.length)
+    await page.getByLabel('Chart type').selectOption('paired')
+    // the donor keyword is picked for the pairing
+    await expect(page.getByLabel('Pair samples by')).toHaveValue('kw:Donor')
+    const fig = page.getByTestId('chart-figure')
+    await expect(fig.locator('[data-pair-line]')).toHaveCount(4)
+    await expect(fig.locator('[data-point]')).toHaveCount(8)
+    await expect(page.getByTestId('chart-stats')).toContainText('Paired t-test (two-sided)')
+    await expect(page.getByTestId('chart-bracket')).toHaveCount(1)
+    // the statistics table: df, CI of the difference, effect size
+    const cells = page.getByTestId('chart-stats').getByRole('row').nth(1).getByRole('cell')
+    await expect(cells.nth(6)).toHaveText('3') // df
+    await expect(cells.nth(10)).toContainText(' to ') // 95 % CI
+    await expect(cells.nth(11)).toContainText('g = ')
+    await page.screenshot({ path: '../../demo/out/shots/h7/charts-paired.png' })
+  })
+
+  test('Escape closes the popovers, one at a time, and the y label is editable', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000)
+    await boot(page)
+    await addFiles(page, BASE)
+    await openChart(page, BASE.length)
+    const cols = page.getByRole('button', { name: /^Columns/ })
+    const order = page.getByText('Group order', { exact: true })
+    await cols.click()
+    await expect(page.getByRole('group', { name: 'Columns to chart' })).toBeVisible()
+    await order.click()
+    // only one is open
+    await expect(page.locator('fieldset.fsx-chart-colpop')).toHaveCount(1)
+    await expect(page.getByTestId('group-order')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('fieldset.fsx-chart-colpop')).toHaveCount(0)
+
+    const y = page.getByLabel('Y label')
+    await expect(y).toHaveAttribute('placeholder', /Events|\(.+\)|FI of/)
+    await y.fill('Events (count)')
+    await y.press('Enter')
+    await expect(page.getByTestId('chart-figure').getByTestId('chart-ylabel')).toContainText(
+      'Events (count)',
+    )
+  })
+
+  test('three conditions: Tukey, Dunnett against a control, repeated-measures ANOVA when paired', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000)
+    const three: [string, string, string, number][] = ['Ctrl', 'Mid', 'Stim'].flatMap((c, ci) =>
+      ['D1', 'D2', 'D3', 'D4'].map((d, di): [string, string, string, number] => [
+        `${c.toLowerCase()}_${d.toLowerCase()}`,
+        c,
+        d,
+        1000 + ci * 500 + di * 60 + ((di * 37 + ci * 11) % 50),
+      ]),
+    )
+    await boot(page)
+    await addFiles(page, three)
+    await page.getByRole('button', { name: 'Table editor', exact: true }).click()
+    await page.getByRole('button', { name: 'New blank table' }).click()
+    await page.getByRole('button', { name: 'Add column', exact: true }).click()
+    await expect(page.getByRole('table', { name: 'Untitled table' }).getByRole('row')).toHaveCount(
+      13,
+      { timeout: 30_000 },
+    )
+    await page.getByRole('tab', { name: 'Charts' }).click()
+    await page.getByRole('button', { name: 'New chart' }).first().click()
+    await page.getByLabel('Group by').selectOption({ label: 'Keyword Condition' })
+    await page.getByLabel('Statistics', { exact: true }).check()
+    const fig = page.getByTestId('chart-figure')
+    await expect(fig.locator('[data-group]')).toHaveCount(3, { timeout: 30_000 })
+    const stats = page.getByTestId('chart-stats')
+    await expect(page.getByTestId('chart-omnibus')).toContainText('One-way ANOVA')
+
+    await page.getByLabel('Multiple comparisons').selectOption('tukey')
+    await expect(fig.getByTestId('chart-bracket')).toHaveCount(3)
+    await expect(stats).toContainText('Tukey HSD')
+    await page.getByLabel('Multiple comparisons').selectOption('dunnett')
+    await expect(page.getByLabel('Control group')).toHaveValue('Ctrl')
+    await expect(fig.getByTestId('chart-bracket')).toHaveCount(2)
+    await expect(stats).toContainText('Dunnett')
+    await expect(stats).not.toContainText('Mid vs Stim')
+    await page.getByLabel('Control group').selectOption('Stim')
+    await expect(stats).toContainText('Stim vs Ctrl')
+    await page.screenshot({ path: '../../demo/out/shots/h7/charts-dunnett.png' })
+
+    // paired by donor: repeated-measures ANOVA, Tukey and Dunnett are not offered
+    await page.getByLabel('Pair samples by').selectOption({ label: 'Paired by: Donor' })
+    await expect(stats).toContainText('Repeated-measures ANOVA (Greenhouse-Geisser)')
+    await expect(stats).toContainText('Paired t-test (two-sided)')
+    await expect(page.getByTestId('chart-pairing-error')).toHaveCount(0)
+    await expect(fig.locator('[data-point]')).toHaveCount(12)
+    await page.getByLabel('Chart type').selectOption('paired')
+    await expect(fig.locator('[data-pair-line]')).toHaveCount(8)
+    await page.screenshot({ path: '../../demo/out/shots/h7/charts-paired3.png' })
+    await page.getByLabel('Test').selectOption('nonparametric')
+    await expect(stats).toContainText('Friedman')
+  })
+})

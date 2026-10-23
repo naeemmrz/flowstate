@@ -106,9 +106,14 @@ export function planRule(doc: WorkspaceDoc, rule: GroupRule, groupId: string | n
 
 /**
  * Where newly imported samples go by the groups' rules: the first rule group (in group order) that
- * matches. Samples imported straight into a rule group stay there.
+ * matches, ahead of the group the file was imported into (the selected one). With `keepRuleGroup`
+ * (a folder dropped as a group) samples imported straight into a rule group stay there.
  */
-export function ruleMoves(doc: WorkspaceDoc, sampleIds: string[]): Map<string, string[]> {
+export function ruleMoves(
+  doc: WorkspaceDoc,
+  sampleIds: string[],
+  keepRuleGroup = false,
+): Map<string, string[]> {
   const rules = doc.groupOrder.flatMap((gid) => {
     const g = doc.groups[gid]
     return g?.rule && !ruleError(g.rule) ? [{ gid, test: ruleMatcher(g.rule) }] : []
@@ -117,7 +122,7 @@ export function ruleMoves(doc: WorkspaceDoc, sampleIds: string[]): Map<string, s
   if (rules.length === 0) return out
   for (const id of sampleIds) {
     const s = doc.samples[id]
-    if (!s || doc.groups[s.groupId]?.rule) continue
+    if (!s || (keepRuleGroup && doc.groups[s.groupId]?.rule)) continue
     const hit = rules.find((r) => r.test(s))
     if (hit && hit.gid !== s.groupId) out.set(hit.gid, [...(out.get(hit.gid) ?? []), id])
   }

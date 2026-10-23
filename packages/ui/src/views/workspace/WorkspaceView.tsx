@@ -85,6 +85,13 @@ function focusFirstRow() {
   )
 }
 
+const fmtSize = (b: number) =>
+  b >= 1e9
+    ? `${(b / 1e9).toFixed(1)} GB`
+    : b >= 1e6
+      ? `${(b / 1e6).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(b / 1e3))} kB`
+
 let removeBatch = 0
 /** Remove samples as one undo step. */
 export async function removeSamples(ids: string[]): Promise<boolean> {
@@ -109,6 +116,7 @@ export function WorkspaceView() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const importing = useRuntime((s) => s.importing)
+  const importFiles = useRuntime((s) => s.importFiles)
   const [groupId, setGroupId] = useAtom(selectedGroupAtom)
   const [selection, setSelection] = useAtom(wsSelectionAtom)
   const [selected, setSelected] = useAtom(selectedSampleAtom)
@@ -500,10 +508,7 @@ export function WorkspaceView() {
           </span>
         </div>
         {wsp && <WspImportPanel />}
-        {importing > 0 && (
-          <div className="fsx-ws-progress" role="progressbar" aria-label="Importing" />
-        )}
-        {empty ? (
+        {empty && importFiles.length === 0 ? (
           <div className="fsx-ws-drop">
             <EmptyState
               icon={FileUp}
@@ -567,7 +572,9 @@ export function WorkspaceView() {
                   </th>
                   <th onClick={() => headerSort('cyt')}>Cytometer{arrow('cyt')}</th>
                   {groupId === null && (
-                    <th onClick={() => headerSort('group')}>Group{arrow('group')}</th>
+                    <th className="fsx-ws-groupcol" onClick={() => headerSort('group')}>
+                      Group{arrow('group')}
+                    </th>
                   )}
                   {extra.map((c) => (
                     <th
@@ -640,11 +647,33 @@ export function WorkspaceView() {
                     }}
                   />
                 ))}
+                {importFiles.map((f) => (
+                  <tr key={f.id} className="fsx-ws-importing" data-testid="import-row">
+                    <td className="fsx-ws-check" />
+                    <td className="fsx-ws-namecol" title={f.name}>
+                      <span className="fsx-ws-name">{f.name}</span>
+                    </td>
+                    <td
+                      colSpan={4 + (groupId === null ? 1 : 0) + extra.length}
+                      className="fsx-ws-importcell"
+                    >
+                      <span className="fsx-muted">
+                        {f.reading ? 'Reading…' : 'Waiting'} · {fmtSize(f.size)}
+                      </span>
+                      <span
+                        className="fsx-ws-bar"
+                        role="progressbar"
+                        aria-label={`Importing ${f.name}`}
+                        data-state={f.reading ? 'reading' : 'queued'}
+                      />
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </section>
         )}
-        {report && (
+        {report && importing === 0 && (
           <ImportReportPanel onClose={closeReport} onRetry={() => fileInput.current?.click()} />
         )}
       </section>
@@ -1217,6 +1246,20 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
           Sorted by group rules:{' '}
           {report.regrouped?.map((r) => `${r.count} to ${groupLabel(r.group)}`).join(', ')}
         </p>
+      )}
+      {(report.placed?.length ?? 0) > 0 && (
+        <ul className="fsx-muted" aria-label="Where files went" data-testid="import-placed">
+          {report.placed?.map((p) => (
+            <li key={`${p.group}-${p.rule}`}>
+              {p.names.length > 4
+                ? `${p.names.slice(0, 4).join(', ')} and ${p.names.length - 4} more`
+                : p.names.join(', ')}
+              {' → '}
+              {groupLabel(p.group)}
+              {p.rule ? ' (by group rule)' : ''}
+            </li>
+          ))}
+        </ul>
       )}
       {report.skipped.length > 0 && (
         <ul className="fsx-muted" aria-label="Skipped files">

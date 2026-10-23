@@ -187,7 +187,7 @@
 .fsx-tbl-grid th .fsx-th-sub {
   display: block;
   font-weight: 400;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 .fsx-tbl-grid th[data-missing],
 .fsx-tbl-grid td[data-missing] {
@@ -281,4 +281,34 @@
 }
 .fsx-stathelp dd {
   margin: 0;
+}
+
+.fsx-tbl-find {
+  position: relative;
+  min-width: 240px;
+  flex: 0 1 300px;
+}
+.fsx-tbl-find .fsx-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.fsx-tbl-find-list {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: 2px 0 0;
+  padding: 2px;
+  list-style: none;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 6px;
+}
+.fsx-tbl-find-list .fsx-btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
 }

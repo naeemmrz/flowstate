@@ -283,7 +283,8 @@ test.describe('cross-group comparison', () => {
       .click()
     await expect(second).toContainText('23 columns')
     const table = page.getByRole('table', { name: 'Untitled table' })
-    await expect(table.getByRole('row')).toHaveCount(3)
+    // a new table takes the rows of every group (header + the four samples), not just Stim's
+    await expect(table.getByRole('row')).toHaveCount(5)
     expect(errors).toEqual([])
   })
 

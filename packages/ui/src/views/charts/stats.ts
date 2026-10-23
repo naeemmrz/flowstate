@@ -224,9 +224,62 @@ export interface TestResult {
   df?: number | [number, number]
   /** How the p value was obtained: exact distribution, or the normal approximation. */
   method?: 'exact' | 'normal' | 'asymptotic'
+  /** Estimate of the difference A - B (mean difference; Hodges-Lehmann for the rank tests). */
+  diff?: number
+  /** 95 % confidence interval of `diff`. */
+  ci?: [number, number]
+  /** Effect size and its name (Hedges g, rank-biserial r, eta-squared ...). */
+  effect?: number
+  effectName?: string
+  /** Why the result is degenerate (all values equal ...), for the figure and table notes. */
+  note?: string
 }
 
-const nan = (test: string): TestResult => ({ test, statistic: Number.NaN, p: Number.NaN })
+const nan = (test: string, note?: string): TestResult => ({
+  test,
+  statistic: Number.NaN,
+  p: Number.NaN,
+  ...(note ? { note } : {}),
+})
+
+/** "All values are equal": no evidence of a difference. */
+const equal = (test: string, df?: TestResult['df']): TestResult => ({
+  test,
+  statistic: 0,
+  p: 1,
+  ...(df !== undefined ? { df } : {}),
+  note: 'all values are equal, p = 1',
+})
+
+/** Standard normal quantile (upper tail probability `q` -> z), by bisection on the survival function. */
+export function normalQuantile(q: number): number {
+  if (q <= 0) return Number.POSITIVE_INFINITY
+  if (q >= 1) return Number.NEGATIVE_INFINITY
+  let lo = -40
+  let hi = 40
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2
+    if (normalSf(mid) > q) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
+}
+
+/** Quantile t with P(T > t) = `q` for Student's t with `df` degrees of freedom (q < 0.5). */
+export function tQuantile(q: number, df: number): number {
+  let hi = 1
+  while (0.5 * tTwoSided(hi, df) > q && hi < 1e12) hi *= 2
+  let lo = 0
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2
+    if (0.5 * tTwoSided(mid, df) > q) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
+}
+
+/** Hedges' small-sample correction J of Cohen's d with `df` degrees of freedom (Hedges 1981). */
+const hedgesJ = (df: number): number => (df > 0.75 ? 1 - 3 / (4 * df - 1) : Number.NaN)
 
 /** Welch's unequal-variance t-test (two-sided). */
 export function welch(a: number[], b: number[]): TestResult {
@@ -235,22 +288,50 @@ export function welch(a: number[], b: number[]): TestResult {
   const va = variance(a) / a.length
   const vb = variance(b) / b.length
   const se2 = va + vb
-  if (se2 === 0) return nan(test)
-  const t = (mean(a) - mean(b)) / Math.sqrt(se2)
+  if (se2 === 0)
+    return mean(a) === mean(b) ? equal(test) : nan(test, 'no variance within either group')
+  const diff = mean(a) - mean(b)
+  const t = diff / Math.sqrt(se2)
   const df = se2 ** 2 / (va ** 2 / (a.length - 1) + vb ** 2 / (b.length - 1))
-  return { test, statistic: t, p: tTwoSided(t, df), df }
+  const half = tQuantile(0.025, df) * Math.sqrt(se2)
+  // Hedges g: difference over the pooled SD, small-sample corrected
+  const dfp = a.length + b.length - 2
+  const sp = Math.sqrt(((a.length - 1) * variance(a) + (b.length - 1) * variance(b)) / dfp)
+  return {
+    test,
+    statistic: t,
+    p: tTwoSided(t, df),
+    df,
+    diff,
+    ci: [diff - half, diff + half],
+    effect: sp > 0 ? (diff / sp) * hedgesJ(dfp) : Number.NaN,
+    effectName: 'Hedges g',
+  }
 }
 
 /** Paired t-test on the differences a - b (two-sided). */
 export function pairedT(a: number[], b: number[]): TestResult {
   const test = 'Paired t-test'
   const d = a.map((x, i) => x - (b[i] as number))
-  if (d.length < 2) return nan(test)
+  if (d.length < 2) return nan(test, 'needs at least 2 pairs')
   const s = sd(d)
-  if (s === 0) return nan(test)
-  const t = mean(d) / (s / Math.sqrt(d.length))
+  if (s === 0)
+    return mean(d) === 0 ? equal(test, d.length - 1) : nan(test, 'all differences are identical')
+  const se = s / Math.sqrt(d.length)
+  const t = mean(d) / se
   const df = d.length - 1
-  return { test, statistic: t, p: tTwoSided(t, df), df }
+  const half = tQuantile(0.025, df) * se
+  return {
+    test,
+    statistic: t,
+    p: tTwoSided(t, df),
+    df,
+    diff: mean(d),
+    ci: [mean(d) - half, mean(d) + half],
+    // Hedges g of paired data: mean difference over the SD of the differences (d_z), corrected
+    effect: (mean(d) / s) * hedgesJ(df),
+    effectName: 'Hedges g',
+  }
 }
 
 /** Number of ways each Mann-Whitney U (0..n1*n2) arises among all arrangements, no ties. */
@@ -278,10 +359,26 @@ export const MWU_EXACT_MAX = 20
 /** Largest n for the exact Wilcoxon signed-rank distribution. */
 export const WILCOXON_EXACT_MAX = 25
 
+/** Median of a sorted list. */
+const medianOf = (v: number[]): number => quantile(v, 0.5)
+
+/**
+ * 95 % interval between order statistics `sorted[c]` and `sorted[m - 1 - c]` (0-based), c >= 0
+ * the number of values cut off at each end; clamped to the full range.
+ */
+const orderCi = (sorted: number[], c: number): [number, number] => {
+  const m = sorted.length
+  const k = Math.max(0, Math.min(Math.floor((m - 1) / 2), c))
+  return [sorted[k] as number, sorted[m - 1 - k] as number]
+}
+
 /**
  * Mann-Whitney U test (two-sided). Exact distribution when both groups have at most 20 values
  * and there are no ties; otherwise the normal approximation with tie correction and continuity
- * correction. The statistic is U of the first group.
+ * correction. The statistic is U of the first group. Also the Hodges-Lehmann shift (median of
+ * all pairwise differences A - B) with its 95 % interval (inverting the test: exact between order
+ * statistics of the differences, normal approximation otherwise) and the rank-biserial
+ * correlation r = 2 U1 / (nA nB) - 1.
  */
 export function mannWhitney(a: number[], b: number[]): TestResult {
   const test = 'Mann-Whitney U'
@@ -293,19 +390,61 @@ export function mannWhitney(a: number[], b: number[]): TestResult {
   const u1 = r1 - (n1 * (n1 + 1)) / 2
   const u2 = n1 * n2 - u1
   const umin = Math.min(u1, u2)
+  const diffs: number[] = []
+  for (const x of a) for (const y of b) diffs.push(x - y)
+  diffs.sort((p, q) => p - q)
+  const extra = {
+    diff: medianOf(diffs),
+    effect: (2 * u1) / (n1 * n2) - 1,
+    effectName: 'rank-biserial r',
+  }
   if (!hasTies && n1 <= MWU_EXACT_MAX && n2 <= MWU_EXACT_MAX) {
     const c = mwuCounts(n1, n2)
     const total = c.reduce((s, x) => s + x, 0)
     let cum = 0
     for (let u = 0; u <= Math.floor(umin + 1e-9); u++) cum += c[u] as number
-    return { test, statistic: u1, p: Math.min(1, (2 * cum) / total), method: 'exact' }
+    // largest cut c with 2 P(U <= c) <= 0.05; the interval is D(c+1) .. D(N-c)
+    let cut = -1
+    let acc = 0
+    for (let u = 0; u < c.length; u++) {
+      acc += c[u] as number
+      if ((2 * acc) / total <= 0.05) cut = u
+      else break
+    }
+    return {
+      test,
+      statistic: u1,
+      p: Math.min(1, (2 * cum) / total),
+      method: 'exact',
+      ci: orderCi(diffs, cut),
+      ...extra,
+    }
   }
   const n = n1 + n2
   const mu = (n1 * n2) / 2
   const s = Math.sqrt(((n1 * n2) / 12) * (n + 1 - ties / (n * (n - 1))))
-  if (s === 0) return { test, statistic: u1, p: Number.NaN, method: 'normal' }
+  if (s === 0)
+    return {
+      test,
+      statistic: u1,
+      p: 1,
+      method: 'normal',
+      note: 'all values are equal, p = 1',
+      diff: 0,
+      ci: [0, 0],
+      effect: 0,
+      effectName: 'rank-biserial r',
+    }
   const z = (Math.max(u1, u2) - mu - 0.5) / s
-  return { test, statistic: u1, p: Math.min(1, 2 * normalSf(z)), method: 'normal' }
+  const zc = normalQuantile(0.025)
+  return {
+    test,
+    statistic: u1,
+    p: Math.min(1, 2 * normalSf(z)),
+    method: 'normal',
+    ci: orderCi(diffs, Math.ceil(mu - zc * s - 0.5) - 1),
+    ...extra,
+  }
 }
 
 /** Distribution of the signed-rank sum T+ over all 2^n sign patterns of ranks 1..n. */
@@ -321,31 +460,76 @@ function signedRankCounts(n: number): number[] {
 /**
  * Wilcoxon signed-rank test on the differences a - b (two-sided; zero differences dropped).
  * Exact for n <= 25 without ties; otherwise the normal approximation with tie and continuity
- * correction. The statistic is min(T+, T-).
+ * correction. The statistic is min(T+, T-). Also the Hodges-Lehmann estimate (median of the Walsh
+ * averages of the differences) with its 95 % interval and the matched-pairs rank-biserial
+ * correlation r = (T+ - T-) / (n (n + 1) / 2).
  */
 export function wilcoxon(a: number[], b: number[]): TestResult {
   const test = 'Wilcoxon signed-rank'
-  const d = a.map((x, i) => x - (b[i] as number)).filter((x) => x !== 0)
+  const all = a.map((x, i) => x - (b[i] as number))
+  if (all.length < 2) return nan(test, 'needs at least 2 pairs')
+  const d = all.filter((x) => x !== 0)
   const n = d.length
-  if (n < 1) return nan(test)
+  if (n < 1)
+    return {
+      test,
+      statistic: 0,
+      p: 1,
+      note: 'all differences are zero, p = 1',
+      diff: 0,
+      ci: [0, 0],
+      effect: 0,
+      effectName: 'rank-biserial r',
+    }
   const { ranks, ties, hasTies } = rank(d.map(Math.abs))
   const tPlus = d.reduce((s, x, i) => s + (x > 0 ? (ranks[i] as number) : 0), 0)
   const tMinus = (n * (n + 1)) / 2 - tPlus
   const t = Math.min(tPlus, tMinus)
-  if (!hasTies && n <= WILCOXON_EXACT_MAX && a.length === n) {
+  const walsh: number[] = []
+  for (let i = 0; i < n; i++)
+    for (let j = i; j < n; j++) walsh.push(((d[i] as number) + (d[j] as number)) / 2)
+  walsh.sort((p, q) => p - q)
+  const extra = {
+    diff: medianOf(walsh),
+    effect: (tPlus - tMinus) / ((n * (n + 1)) / 2),
+    effectName: 'rank-biserial r',
+  }
+  if (!hasTies && n <= WILCOXON_EXACT_MAX && all.length === n) {
     const c = signedRankCounts(n)
     let cum = 0
     for (let s = 0; s <= Math.floor(t + 1e-9); s++) cum += c[s] as number
-    return { test, statistic: t, p: Math.min(1, cum / 2 ** (n - 1)), method: 'exact' }
+    let cut = -1
+    let acc = 0
+    for (let u = 0; u < c.length; u++) {
+      acc += c[u] as number
+      if (acc / 2 ** (n - 1) <= 0.05) cut = u
+      else break
+    }
+    return {
+      test,
+      statistic: t,
+      p: Math.min(1, cum / 2 ** (n - 1)),
+      method: 'exact',
+      ci: orderCi(walsh, cut),
+      ...extra,
+    }
   }
   const mn = (n * (n + 1)) / 4
   const se = Math.sqrt((n * (n + 1) * (2 * n + 1)) / 24 - ties / 48)
-  if (se === 0) return { test, statistic: t, p: Number.NaN, method: 'normal' }
+  if (se === 0) return { test, statistic: t, p: Number.NaN, method: 'normal', ...extra }
   const z = (Math.abs(t - mn) - 0.5) / se
-  return { test, statistic: t, p: Math.min(1, 2 * normalSf(z)), method: 'normal' }
+  const zc = normalQuantile(0.025)
+  return {
+    test,
+    statistic: t,
+    p: Math.min(1, 2 * normalSf(z)),
+    method: 'normal',
+    ci: orderCi(walsh, Math.ceil(mn - zc * se - 0.5) - 1),
+    ...extra,
+  }
 }
 
-/** One-way ANOVA F test. */
+/** One-way ANOVA F test (effect size: eta-squared = SSB / SST). */
 export function anova(groups: number[][]): TestResult {
   const test = 'One-way ANOVA'
   const g = groups.filter((x) => x.length > 0)
@@ -355,12 +539,20 @@ export function anova(groups: number[][]): TestResult {
   const grand = mean(g.flat())
   const ssb = g.reduce((s, x) => s + x.length * (mean(x) - grand) ** 2, 0)
   const ssw = g.reduce((s, x) => s + x.reduce((q, v) => q + (v - mean(x)) ** 2, 0), 0)
-  if (ssw === 0) return nan(test)
+  if (ssw === 0)
+    return ssb === 0 ? equal(test, [k - 1, n - k]) : nan(test, 'no variance within groups')
   const f = ssb / (k - 1) / (ssw / (n - k))
-  return { test, statistic: f, p: fSf(f, k - 1, n - k), df: [k - 1, n - k] }
+  return {
+    test,
+    statistic: f,
+    p: fSf(f, k - 1, n - k),
+    df: [k - 1, n - k],
+    effect: ssb / (ssb + ssw),
+    effectName: 'eta-squared',
+  }
 }
 
-/** Kruskal-Wallis H test with tie correction (chi-square approximation). */
+/** Kruskal-Wallis H test with tie correction (chi-square approximation; effect size epsilon-squared = H / (N - 1)). */
 export function kruskalWallis(groups: number[][]): TestResult {
   const test = 'Kruskal-Wallis'
   const g = groups.filter((x) => x.length > 0)
@@ -377,9 +569,117 @@ export function kruskalWallis(groups: number[][]): TestResult {
   }
   h = (12 / (n * (n + 1))) * h - 3 * (n + 1)
   const corr = 1 - ties / (n ** 3 - n)
-  if (corr === 0) return nan(test)
+  if (corr === 0) return equal(test, k - 1)
   h /= corr
-  return { test, statistic: h, p: chi2Sf(h, k - 1), df: k - 1 }
+  return {
+    test,
+    statistic: h,
+    p: chi2Sf(h, k - 1),
+    df: k - 1,
+    effect: h / (n - 1),
+    effectName: 'epsilon-squared',
+  }
+}
+
+/** The result of a repeated-measures test: also the Greenhouse-Geisser epsilon where it applies. */
+export interface RmResult extends TestResult {
+  /** Greenhouse-Geisser epsilon (1 for two conditions). */
+  epsilon?: number
+  /** p without the epsilon correction. */
+  pUncorrected?: number
+}
+
+/**
+ * One-way repeated-measures ANOVA. `data[j][i]` is subject i under condition j (every condition
+ * has the same subjects). F = MS(condition) / MS(error), df (k - 1, (k - 1)(n - 1)); the reported p
+ * uses Greenhouse-Geisser corrected df (epsilon from the covariance of the conditions, Greenhouse
+ * and Geisser 1959). Effect size: partial eta-squared.
+ */
+export function rmAnova(data: number[][]): RmResult {
+  const test = 'Repeated-measures ANOVA'
+  const k = data.length
+  const n = data[0]?.length ?? 0
+  if (k < 2 || n < 2) return nan(test, 'needs at least 2 conditions and 2 subjects')
+  const grand = mean(data.flat())
+  const cm = data.map(mean)
+  const sm = Array.from({ length: n }, (_, i) => mean(data.map((c) => c[i] as number)))
+  const ssCond = n * cm.reduce((s, m) => s + (m - grand) ** 2, 0)
+  const ssSubj = k * sm.reduce((s, m) => s + (m - grand) ** 2, 0)
+  const ssTot = data.flat().reduce((s, x) => s + (x - grand) ** 2, 0)
+  const ssErr = Math.max(0, ssTot - ssCond - ssSubj)
+  const df1 = k - 1
+  const df2 = (k - 1) * (n - 1)
+  if (ssErr <= 1e-12 * Math.max(1, ssTot))
+    return ssCond <= 1e-12 * Math.max(1, ssTot)
+      ? { ...equal(test, [df1, df2]), epsilon: 1, pUncorrected: 1 }
+      : nan(test, 'no variance of the differences between conditions')
+  const f = ssCond / df1 / (ssErr / df2)
+  let eps = 1
+  if (k > 2) {
+    // covariance of the conditions across subjects
+    const cov: number[][] = data.map((x, a) =>
+      data.map(
+        (y, b) =>
+          x.reduce(
+            (s, v, i) => s + (v - (cm[a] as number)) * ((y[i] as number) - (cm[b] as number)),
+            0,
+          ) /
+          (n - 1),
+      ),
+    )
+    const diag = mean(cov.map((r, i) => r[i] as number))
+    const rowMean = cov.map(mean)
+    const all = mean(rowMean)
+    const num = k * k * (diag - all) ** 2
+    const den =
+      (k - 1) *
+      (cov.flat().reduce((s, v) => s + v * v, 0) -
+        2 * k * rowMean.reduce((s, v) => s + v * v, 0) +
+        k * k * all * all)
+    eps = den > 0 ? Math.max(1 / (k - 1), Math.min(1, num / den)) : 1
+  }
+  const pU = fSf(f, df1, df2)
+  return {
+    test: k > 2 ? 'Repeated-measures ANOVA (Greenhouse-Geisser)' : test,
+    statistic: f,
+    p: fSf(f, df1 * eps, df2 * eps),
+    df: [df1 * eps, df2 * eps],
+    epsilon: eps,
+    pUncorrected: pU,
+    effect: ssCond / (ssCond + ssErr),
+    effectName: 'partial eta-squared',
+  }
+}
+
+/**
+ * Friedman test. `data[j][i]` is subject i under condition j. Ranks within each subject (mid-ranks),
+ * chi-square = 12 / (n k (k + 1)) sum(R_j^2) - 3 n (k + 1), divided by the tie correction
+ * 1 - sum(t^3 - t) / (n k (k^2 - 1)); k - 1 df. Effect size: Kendall's W = chi-square / (n (k - 1)).
+ */
+export function friedman(data: number[][]): TestResult {
+  const test = 'Friedman'
+  const k = data.length
+  const n = data[0]?.length ?? 0
+  if (k < 2 || n < 2) return nan(test, 'needs at least 2 conditions and 2 subjects')
+  const rsum = new Array<number>(k).fill(0)
+  let ties = 0
+  for (let i = 0; i < n; i++) {
+    const r = rank(data.map((c) => c[i] as number))
+    ties += r.ties
+    for (let j = 0; j < k; j++) rsum[j] = (rsum[j] as number) + (r.ranks[j] as number)
+  }
+  const corr = 1 - ties / (n * k * (k * k - 1))
+  if (corr <= 0) return equal(test, k - 1)
+  const chi =
+    ((12 / (n * k * (k + 1))) * rsum.reduce((s, r) => s + r * r, 0) - 3 * n * (k + 1)) / corr
+  return {
+    test,
+    statistic: chi,
+    p: chi2Sf(chi, k - 1),
+    df: k - 1,
+    effect: chi / (n * (k - 1)),
+    effectName: "Kendall's W",
+  }
 }
 
 // --- multiplicity --------------------------------------------------------------------------
@@ -424,153 +724,33 @@ export function stars(p: number): string {
   return 'ns'
 }
 
-/** p as text: "0.0123", "3.2e-5", "<1e-10". */
+/** p as text on screen: 3 significant figures from 0.001, 2 below ("0.0286", "4.1e-5", "<1e-10"). */
 export function formatP(p: number): string {
   if (!Number.isFinite(p)) return 'n/a'
   if (p < 1e-10) return '<1e-10'
-  if (p < 1e-3) return p.toExponential(1).replace('e-', 'e-')
-  return p.toPrecision(2).length > 6 ? p.toFixed(4) : String(Number(p.toPrecision(3)))
+  if (p < 1e-3) return p.toExponential(1)
+  return p >= 0.9995 ? '1' : p.toPrecision(3)
 }
 
-// --- comparing the groups of a chart -------------------------------------------------------
-
-export type TestFamily = 'parametric' | 'nonparametric'
-export type Adjust = 'bh' | 'holm'
-
-export interface CompareGroup {
-  name: string
-  values: number[]
-  /** Pairing key per value (the paired test matches equal keys across groups). */
-  pairs?: string[]
+/** p on a bracket: "p = 0.043", "p = 0.0030", "p < 0.001", "p < 0.0001". */
+export function bracketPText(p: number): string {
+  if (!Number.isFinite(p)) return 'n/a'
+  if (p < 1e-4) return 'p < 0.0001'
+  if (p < 1e-3) return 'p < 0.001'
+  return `p = ${p >= 0.995 ? '1.0' : p.toPrecision(2)}`
 }
 
-export interface CompareOptions {
-  family?: TestFamily
-  adjust?: Adjust
-  paired?: boolean
-}
-
-export interface ComparisonRow {
-  /** Indices of the groups compared; omnibus tests list every group (a = -1). */
-  a: number
-  b: number
-  nameA: string
-  nameB: string
-  nA: number
-  nB: number
-  test: string
-  statistic: number
-  p: number
-  /** Adjusted p (pairwise comparisons of more than two groups); else the same as p. */
-  adj: number
-  /** The row the brackets use (the chosen family's pairwise test). */
-  bracket: boolean
-  omnibus: boolean
-  method?: string
-}
-
-const pairedValues = (x: CompareGroup, y: CompareGroup): [number[], number[]] => {
-  const at = new Map<string, number>()
-  for (const [i, k] of (y.pairs ?? []).entries()) if (!at.has(k)) at.set(k, i)
-  const a: number[] = []
-  const b: number[] = []
-  for (const [i, k] of (x.pairs ?? []).entries()) {
-    const j = at.get(k)
-    if (j === undefined) continue
-    a.push(x.values[i] as number)
-    b.push(y.values[j] as number)
+/** Full precision as C's "%.6g" (6 significant digits, exponent below 1e-4 and from 1e6). */
+export function g6(v: number): string {
+  if (!Number.isFinite(v)) return ''
+  if (v === 0) return '0'
+  const e = Math.floor(Math.log10(Math.abs(Number(v.toPrecision(6)))))
+  if (e < -4 || e >= 6) {
+    const [m = '', x = '0'] = v.toExponential(5).split('e')
+    const mant = m.includes('.') ? m.replace(/0+$/, '').replace(/\.$/, '') : m
+    const ex = Number(x)
+    return `${mant}e${ex < 0 ? '-' : '+'}${String(Math.abs(ex)).padStart(2, '0')}`
   }
-  return [a, b]
-}
-
-/**
- * Every comparison of a chart's groups: two groups give both tests of the family pair (Welch and
- * Mann-Whitney, or paired t and Wilcoxon); more than two give the omnibus test of the chosen
- * family (ANOVA or Kruskal-Wallis) and all pairwise tests of that family, adjusted for multiple
- * comparisons. Brackets use the chosen family's pairwise rows.
- */
-export function compareGroups(groups: CompareGroup[], o: CompareOptions = {}): ComparisonRow[] {
-  const family = o.family ?? 'parametric'
-  const adjust = o.adjust ?? 'bh'
-  const paired = !!o.paired
-  const g = groups.map((x, i) => [x, i] as const).filter(([x]) => x.values.length > 0)
-  const rows: ComparisonRow[] = []
-  const row = (
-    i: number,
-    j: number,
-    nA: number,
-    nB: number,
-    t: TestResult,
-    bracket: boolean,
-  ): ComparisonRow => ({
-    a: i,
-    b: j,
-    nameA: groups[i]?.name ?? 'all',
-    nameB: groups[j]?.name ?? 'all',
-    nA,
-    nB,
-    test: t.test,
-    statistic: t.statistic,
-    p: t.p,
-    adj: t.p,
-    bracket,
-    omnibus: i < 0,
-    ...(t.method ? { method: t.method } : {}),
-  })
-  const pairTest = (x: CompareGroup, y: CompareGroup, f: TestFamily) => {
-    if (paired) {
-      const [a, b] = pairedValues(x, y)
-      return { t: f === 'parametric' ? pairedT(a, b) : wilcoxon(a, b), n: a.length }
-    }
-    return {
-      t: f === 'parametric' ? welch(x.values, y.values) : mannWhitney(x.values, y.values),
-      n: -1,
-    }
-  }
-  const pairs: [number, number][] = []
-  for (let x = 0; x < g.length; x++)
-    for (let y = x + 1; y < g.length; y++)
-      pairs.push([
-        (g[x] as readonly [CompareGroup, number])[1],
-        (g[y] as readonly [CompareGroup, number])[1],
-      ])
-  if (g.length < 2) return rows
-  if (g.length > 2 && !paired) {
-    const all = g.map(([x]) => x.values)
-    const om = family === 'parametric' ? anova(all) : kruskalWallis(all)
-    rows.push({
-      ...row(
-        -1,
-        -1,
-        all.reduce((s, x) => s + x.length, 0),
-        0,
-        om,
-        false,
-      ),
-      nameA: 'all groups',
-      nameB: '',
-    })
-  }
-  const fams: TestFamily[] =
-    g.length === 2 ? [family, family === 'parametric' ? 'nonparametric' : 'parametric'] : [family]
-  for (const f of fams) {
-    const part: ComparisonRow[] = pairs.map(([i, j]) => {
-      const x = groups[i] as CompareGroup
-      const y = groups[j] as CompareGroup
-      const { t, n } = pairTest(x, y, f)
-      return row(i, j, n >= 0 ? n : x.values.length, n >= 0 ? n : y.values.length, t, f === family)
-    })
-    if (g.length > 2) {
-      const adj = (adjust === 'holm' ? adjustHolm : adjustBH)(part.map((r) => r.p))
-      for (const [k, r] of part.entries()) r.adj = adj[k] as number
-    }
-    rows.push(...part)
-  }
-  return rows
-}
-
-/** Adjustment names for the stats table. */
-export const ADJUST_NAME: Record<Adjust, string> = {
-  bh: 'Benjamini-Hochberg',
-  holm: 'Holm',
+  const d = v.toFixed(Math.max(0, 5 - e))
+  return d.includes('.') ? d.replace(/0+$/, '').replace(/\.$/, '') : d
 }

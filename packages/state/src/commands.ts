@@ -403,6 +403,7 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         if (c.tableId === cmd.id) {
           delete doc.charts?.[c.id]
           if (doc.chartOrder) doc.chartOrder = doc.chartOrder.filter((x) => x !== c.id)
+          doc.chartsOfDeletedTables = [...(doc.chartsOfDeletedTables ?? []), c.id].slice(-200)
         }
       break
     case 'addChart':

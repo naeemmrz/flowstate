@@ -66,6 +66,30 @@ describe('group rules', () => {
     // Unstim_D1 contains "stim_" too: rules are plain text tests.
     expect(m.get('g2')).toEqual(['Unstim_D1', 'Stim_D1'])
   })
+  it('a rule beats the group the file was imported into, unless it came as a folder', () => {
+    const d = doc([sample('Stim_X', 'g1', { 'TUBE NAME': 'Stim' })])
+    d.groups.g1 = {
+      id: 'g1',
+      name: 'Ctrl',
+      gates: {},
+      gateOrder: [],
+      views: {},
+      tailored: {},
+      rule: { field: 'name', op: 'contains', value: 'ctrl' },
+    }
+    d.groups.g2 = {
+      id: 'g2',
+      name: 'Stim',
+      gates: {},
+      gateOrder: [],
+      views: {},
+      tailored: {},
+      rule: { field: 'name', op: 'contains', value: 'stim_' },
+    }
+    d.groupOrder.push('g1', 'g2')
+    expect(ruleMoves(d, ['Stim_X']).get('g2')).toEqual(['Stim_X'])
+    expect(ruleMoves(d, ['Stim_X'], true).size).toBe(0)
+  })
   it('recognises compensation controls by name', () => {
     const c = [sample('Comp_BV421_CD3', 'x'), sample('Unstained', 'x')]
     expect(looksLikeControls('Group', c)).toBe(true)

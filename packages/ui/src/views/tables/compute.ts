@@ -455,6 +455,58 @@ export interface TableRow {
   group?: string
   /** Per cell: why the sample's group has no value (its tree lacks the population), else null. */
   absent?: (string | null)[]
+  /** Cells with no value because the sample has no statistics (not computed, failed, loading). */
+  missing?: MissingCell[]
+}
+
+/** A cell that should have a value but has none: its sample's statistics are not there. */
+export interface MissingCell {
+  sampleId: string
+  columnId: string
+  reason: string
+}
+
+/** The statistic cells of a sample that has no statistics (columns that cannot have a value are skipped). */
+function sampleMissing(
+  s: SampleDoc,
+  cols: TableColumn[],
+  absent: (string | null)[] | undefined,
+  gates: Record<string, GateDoc>,
+  reason: string,
+): MissingCell[] {
+  return cols.flatMap((c, i) =>
+    isMetaColumn(c) || c.stat === 'formula' || absent?.[i] || isMissingColumn(c, gates)
+      ? []
+      : [{ sampleId: s.id, columnId: c.id, reason }],
+  )
+}
+
+/**
+ * Missing cells of a table: one per statistic column of every sample in `sampleIds` that has no
+ * entry in `stats` (`reasons[sampleId]` says why).
+ */
+export function missingCells(
+  table: TableDoc | undefined,
+  sampleIds: string[],
+  stats: Record<string, SampleStats | undefined>,
+  views: Record<string, GroupView> | undefined,
+  samples: Record<string, SampleDoc>,
+  reasons: Record<string, string> = {},
+  homeGates: Record<string, GateDoc> = {},
+): MissingCell[] {
+  if (!table) return []
+  return sampleIds.flatMap((id) => {
+    const s = samples[id]
+    if (!s || stats[id]) return []
+    const v = views?.[s.groupId]
+    return sampleMissing(
+      s,
+      v?.columns ?? table.columns,
+      v?.absent,
+      v?.gates ?? homeGates,
+      reasons[id] ?? 'No statistics for this sample',
+    )
+  })
 }
 
 /**
@@ -682,6 +734,10 @@ export function buildRows(
     }
     if (views && groups.size > 1) row.group = v?.name ?? s.groupId
     if (v?.absent.some((a) => a !== null)) row.absent = v.absent
+    if (!stats[s.id]) {
+      const m = sampleMissing(s, cols, v?.absent, g, 'No statistics for this sample')
+      if (m.length > 0) row.missing = m
+    }
     return row
   })
 }
@@ -764,13 +820,21 @@ const csvCell = (v: string | number | null): string => {
   return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-/** Value as written to files: `formatStat` for numbers, text as is, null when missing. */
+/**
+ * Value as written to files and the clipboard: `decimals` fixed places when set; with Decimals
+ * "Auto" the full-precision (shortest round-trip) number, since the on-screen rounding is for
+ * reading only. Counts are whole numbers; text as is; null when missing.
+ */
 export function fileNumber(
   c: TableColumn,
   v: number | string | null,
   decimals?: number | null,
 ): string | null {
   if (typeof v !== 'number') return v
+  if ((decimals === null || decimals === undefined) && c.stat !== 'count') {
+    if (!Number.isFinite(v)) return null
+    return v === 0 ? '0' : String(v)
+  }
   const s = formatStat(v, c.stat, decimals)
   return s === '' ? null : s
 }
@@ -998,6 +1062,25 @@ export function pickTableGroup(doc: GroupSource, preferred: (string | null | und
     .filter((g) => doc.groups[g])
     .sort((a, b) => (n.get(b) ?? 0) - (n.get(a) ?? 0) || gatesOf(b) - gatesOf(a))[0]
   return best ?? DEFAULT_GROUP_ID
+}
+
+/**
+ * Rows of a new table: every group that has all the table's populations by path (the groups
+ * sharing the home group's gate tree). 'all' when that is every non-control group; undefined
+ * (the home group alone) when no other group qualifies.
+ */
+export function defaultScope(
+  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder'>,
+  home: string,
+  columns: TableColumn[],
+): TableDoc['scope'] {
+  const cands = doc.groupOrder.filter((g) => doc.groups[g] && !doc.groups[g]?.controls)
+  const share = cands.filter(
+    (g) =>
+      g === home || groupView(doc, { groupId: home, columns }, g).absent.every((a) => a === null),
+  )
+  if (cands.length < 2 || share.length < 2 || !share.includes(home)) return undefined
+  return share.length === cands.length ? 'all' : share
 }
 
 /**

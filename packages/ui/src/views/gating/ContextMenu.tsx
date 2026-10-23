@@ -19,7 +19,10 @@ interface Props {
 }
 
 /** Small right-click menu: closes on outside click, Escape or selection; arrow keys move focus. */
-export function ContextMenu({ x, y, items, onClose }: Props) {
+export function ContextMenu({ x, y, items: raw, onClose }: Props) {
+  // No leading, trailing or doubled separators (an item left out by its condition would strand one).
+  const items = raw.filter((it, i, a) => it || (i > 0 && a[i - 1] && a.slice(i + 1).some(Boolean)))
+  const anyIcon = items.some((it) => it?.icon)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -60,7 +63,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
               it.onSelect()
             }}
           >
-            {it.icon}
+            {it.icon ?? (anyIcon && <span className="fs-g-ctx-noicon" aria-hidden="true" />)}
             {it.label}
           </button>
         ) : (

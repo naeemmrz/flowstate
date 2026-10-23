@@ -20,15 +20,122 @@
 }
 .fsx-chart-fig {
   margin: 0;
-  color: var(--fs-fg);
+  color: var(--fs-fg-muted);
   width: 100%;
-  max-width: 1400px;
+  max-width: 1000px;
   outline-offset: 2px;
 }
+/* The preview is the exported drawing (white paper, its own ink) scaled to fit the pane. */
 .fsx-chart-fig svg {
   display: block;
   width: 100%;
   height: auto;
+  background: #fff;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fsx-chart-size {
+  font-size: 0.85em;
+}
+.fsx-chart-error {
+  margin: 4px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--fs-warning);
+  border-radius: var(--fs-radius);
+  color: var(--fs-fg);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fsx-chart-notes {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  color: var(--fs-fg-muted);
+}
+.fsx-chart-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Settings: Data and Statistics inline, Figure folded; one compact block under the chart tabs. */
+.fsx-chart-settings {
+  align-items: flex-start;
+  gap: 4px 12px;
+}
+fieldset.fsx-chart-sec {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.fsx-chart-sec-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fs-fg-muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.fsx-chart-sec-b {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.fsx-chart-sec-h {
+  flex: none;
+  height: 26px;
+  min-width: 78px;
+}
+.fsx-chart-sec:first-child {
+  flex-basis: 100%;
+}
+/* The folded Figure header shares the Statistics row; opened, its controls take a row of their own. */
+.fsx-chart-sec:last-child:has(.fsx-chart-sec-b) {
+  flex-basis: 100%;
+}
+.fsx-chart-ylab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.fsx-chart-ylab .fsx-input {
+  flex: 1;
+  max-width: 320px;
+}
+.fsx-chart-popbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fsx-chart-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fsx-chart-pane .fsx-tcheck {
+  white-space: nowrap;
+}
+/* A disabled choice stays readable (it is a state, not decoration). */
+.fsx-chart-pane .fsx-tcheck:has(input:disabled),
+.fsx-chart-pane option:disabled {
+  color: var(--fs-fg-muted);
+  opacity: 1;
 }
 .fsx-chart-note {
   margin: 4px 0;
@@ -45,15 +152,6 @@
 }
 .fsx-chart-cols {
   position: relative;
-}
-.fsx-chart-cols > summary {
-  list-style: none;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-}
-.fsx-chart-cols > summary::-webkit-details-marker {
-  display: none;
 }
 .fsx-chart-colpop {
   position: absolute;
@@ -90,4 +188,18 @@ fieldset.fsx-chart-colpop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Compact controls: Data and Statistics fit a narrow pane in two rows. */
+.fsx-chart-settings .fsx-select {
+  max-width: 150px;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.fsx-chart-pane > .fsx-toolbar:first-child .fsx-input {
+  width: 130px;
+  flex: 0 1 130px;
+}
+.fsx-chart-pane .fsx-toolbar {
+  padding: 5px 12px;
 }

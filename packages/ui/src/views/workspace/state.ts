@@ -19,6 +19,8 @@ export interface ImportReport {
   workspaces?: string[]
   /** Imported samples moved into groups by the groups' rules. */
   regrouped?: { group: string; count: number }[]
+  /** Where the imported files went: per group, the files and whether a rule put them there. */
+  placed?: { group: string; names: string[]; rule: boolean }[]
   /** Files an import cut short by a reload never added. */
   interrupted?: string[]
 }

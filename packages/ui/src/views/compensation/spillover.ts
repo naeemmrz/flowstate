@@ -318,15 +318,26 @@ export function diffMatrices(current: CompSpec, reference: CompSpec): CellDiff[]
   return out
 }
 
-/** CSS colour for a cell: accent for positive spillover, danger for negative, intensity from magnitude. */
+/** Heat levels by |spillover| (fraction): from this size up, this much of the colour over the card. */
+const HEAT: [number, number][] = [
+  [0.12, 52],
+  [0.04, 42],
+  [0.01, 32],
+  [1e-3, 22],
+]
+
+/**
+ * CSS colour for a cell: accent for positive spillover, warning for negative, in four steps (each
+ * at least 1.25:1 from the last, the first 1.5:1 from the card on both themes; the cell text keeps
+ * 4.5:1 on every step).
+ */
 export function heatBackground(value: number, isDiagonal: boolean): string {
   if (isDiagonal) return 'var(--fs-bg-sunken)'
-  // Capped so the cell text keeps 4.5:1 contrast on the bright dark/high-contrast accents.
-  if (Math.abs(value) < NOISE) return 'transparent'
-  const pct = Math.round(Math.min(1, Math.abs(value) / 0.3) * 35)
-  if (pct === 0) return 'transparent'
-  const base = value >= 0 ? 'var(--fs-accent)' : 'var(--fs-danger)'
-  return `color-mix(in srgb, ${base} ${pct}%, transparent)`
+  const mag = Math.abs(value)
+  const level = HEAT.find(([min]) => mag >= min)
+  if (!level) return 'transparent'
+  const base = value >= 0 ? 'var(--fs-accent)' : 'var(--fs-warning)'
+  return `color-mix(in srgb, ${base} ${level[1]}%, var(--fs-bg-elev))`
 }
 
 export const fmtPercent = (v: number) => (Math.round(v * 1e4) / 100).toString()

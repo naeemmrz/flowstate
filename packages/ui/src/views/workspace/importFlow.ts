@@ -54,6 +54,7 @@ export async function runImport(
   files: File[],
   skipped: string[] = [],
   groupId: string = DEFAULT_GROUP_ID,
+  keepRuleGroup = false,
 ): Promise<ImportReport> {
   const routed = await routeWorkspaceFiles(files)
   let result: Awaited<ReturnType<typeof importFiles>>
@@ -69,7 +70,8 @@ export async function runImport(
   const { added, failed, warnings, opened } = result
   for (const name of routed.extra)
     failed.push({ name, message: 'one workspace file at a time: import it on its own' })
-  const regrouped = applyRules(added)
+  const ruled = new Set(applyRules(added, keepRuleGroup).flatMap((m) => m.ids))
+  const regrouped = summariseMoves(added, ruled)
   const doc = useWorkspace.getState().doc
   const dups = findDuplicates(
     doc.sampleOrder.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : [])),
@@ -84,22 +86,56 @@ export async function runImport(
     opened,
     workspaces: routed.workspaces,
     ...(regrouped.length ? { regrouped } : {}),
+    ...(added.length ? { placed: placed(added, ruled) } : {}),
   }
 }
 
+/** Per group: the new files that are in it, and whether a group rule put them there. */
+function placed(ids: string[], ruled: Set<string>): NonNullable<ImportReport['placed']> {
+  const doc = useWorkspace.getState().doc
+  const out: NonNullable<ImportReport['placed']> = []
+  for (const id of ids) {
+    const s = doc.samples[id]
+    if (!s) continue
+    const group = doc.groups[s.groupId]?.name ?? s.groupId
+    const rule = ruled.has(id)
+    const hit = out.find((o) => o.group === group && o.rule === rule)
+    if (hit) hit.names.push(s.name)
+    else out.push({ group, names: [s.name], rule })
+  }
+  return out
+}
+
 /** Move newly imported samples into the groups whose rules they match (one undo step). */
-function applyRules(ids: string[]): { group: string; count: number }[] {
+function applyRules(
+  ids: string[],
+  keepRuleGroup: boolean,
+): { group: string; count: number; ids: string[] }[] {
   const ws = useWorkspace.getState()
-  const moves = ruleMoves(ws.doc, ids)
+  const moves = ruleMoves(ws.doc, ids, keepRuleGroup)
   const key = `rules:${Date.now()}`
-  const out: { group: string; count: number }[] = []
+  const out: { group: string; count: number; ids: string[] }[] = []
   for (const [groupId, sampleIds] of moves) {
     ws.dispatch({ type: 'moveSamples', sampleIds, groupId }, key, {
       label: 'Sort imported samples by group rules',
     })
-    out.push({ group: ws.doc.groups[groupId]?.name ?? groupId, count: sampleIds.length })
+    out.push({
+      group: ws.doc.groups[groupId]?.name ?? groupId,
+      count: sampleIds.length,
+      ids: sampleIds,
+    })
   }
   return out
+}
+
+const summariseMoves = (ids: string[], ruled: Set<string>) => {
+  const doc = useWorkspace.getState().doc
+  const by = new Map<string, number>()
+  for (const id of ids) {
+    const g = doc.samples[id]?.groupId
+    if (g && ruled.has(id)) by.set(g, (by.get(g) ?? 0) + 1)
+  }
+  return [...by].map(([g, count]) => ({ group: doc.groups[g]?.name ?? g, count }))
 }
 
 /** Id of the group called `name`, creating it when the workspace has none by that name. */
@@ -134,12 +170,13 @@ export async function runGroupedImport(
     report.warnings.push(...r.warnings)
     report.opened.push(...r.opened)
     if (r.regrouped) report.regrouped = [...(report.regrouped ?? []), ...r.regrouped]
+    if (r.placed) report.placed = [...(report.placed ?? []), ...r.placed]
   }
   let groupId: string | null = null
   for (const g of dropped.groups) {
     const id = ensureGroup(g.name)
     groupId = id
-    add(await runImport(g.files, [], id))
+    add(await runImport(g.files, [], id, true))
   }
   if (dropped.loose.length > 0) {
     add(await runImport(dropped.loose, [], defaultGroup))
@@ -165,6 +202,7 @@ export function mergeReports(
     opened: [...prev.opened, ...next.opened],
     workspaces: [...(prev.workspaces ?? []), ...(next.workspaces ?? [])],
     regrouped: [...(prev.regrouped ?? []), ...(next.regrouped ?? [])],
+    placed: [...(prev.placed ?? []), ...(next.placed ?? [])],
   }
 }
 

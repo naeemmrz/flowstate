@@ -277,3 +277,13 @@ export function rebindColumns(
     return out
   })
 }
+
+/** Why a chart a layout item points to is gone: its table was deleted, or the chart itself. */
+export function missingChartText(
+  doc: Pick<WorkspaceDoc, 'chartsOfDeletedTables'>,
+  chartId: string,
+) {
+  return doc.chartsOfDeletedTables?.includes(chartId)
+    ? "Chart's table was deleted"
+    : 'Chart was deleted'
+}

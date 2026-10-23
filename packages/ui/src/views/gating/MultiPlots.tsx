@@ -209,6 +209,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         error={error}
         label={`${title} plot`}
         onBox={onBox}
+        fill
         dotSize={s.dotSize}
         contour={view.contour}
         flat={{ x: isFlatParam(s.sample, view.x), y: !isHist && isFlatParam(s.sample, yDim) }}

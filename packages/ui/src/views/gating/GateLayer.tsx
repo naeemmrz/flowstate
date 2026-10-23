@@ -837,6 +837,8 @@ export function GateLayer(props: GateLayerProps) {
     )
   }
 
+  /** True while the multi-selection outline is drawn (shapes there are not gates themselves). */
+  let ringPass = false
   const stroke = (g: GateDoc) => g.color ?? 'var(--fs-accent)'
   const multiSel = (props.selectedIds?.size ?? 0) > 1 ? props.selectedIds : undefined
   const selected = (g: GateDoc) => g.id === selectedId || !!multiSel?.has(g.id)
@@ -846,7 +848,7 @@ export function GateLayer(props: GateLayerProps) {
     strokeDasharray: props.tailored.has(g.id) ? '5 3' : undefined,
     fill: stroke(g),
     fillOpacity: selected(g) ? 0.14 : 0.07,
-    className: 'fs-g-gate',
+    className: ringPass ? 'fs-g-ringshape' : 'fs-g-gate',
   })
   /** Outlines are clipped to the plot; handles are not (off-plot ones are pinned to the border). */
   const clip = `url(#${clipId})`
@@ -919,7 +921,10 @@ export function GateLayer(props: GateLayerProps) {
   const drawGate = (g: GateDoc) => {
     const s = g.shape
     const sel = selected(g)
-    const hs = sel && !multiSel ? handlesOf(g).map((h) => handle(h.key, h.at, h.round)) : null
+    const hs =
+      sel && (!multiSel || g.id === selectedId)
+        ? handlesOf(g).map((h) => handle(h.key, h.at, h.round))
+        : null
     // Far-out vertices (open stretches of a polygon) do not pull the label off the plot.
     // An open rect is labelled like a closed one (not in a corner, as quadrants are).
     const anchorShape: Shape =
@@ -1229,6 +1234,27 @@ export function GateLayer(props: GateLayerProps) {
   const renamingGate = props.renamingId ? gates.find((g) => g.id === props.renamingId) : undefined
   const renameAnchor = renamingGate ? labelAnchor(renamingGate.shape, m) : null
 
+  /** Dashed accent outline over every gate of a multi-selection (no labels or handles). */
+  const ring = () => {
+    ringPass = true
+    try {
+      return (
+        <g className="fs-g-ring" data-testid="multi-ring">
+          {plain.filter(selected).map((g) => (
+            <g key={g.id}>{drawGate(g)}</g>
+          ))}
+          {[...quads]
+            .filter(([, list]) => list.some(selected))
+            .map(([qid, list]) => (
+              <g key={qid}>{drawQuad(qid, list)}</g>
+            ))}
+        </g>
+      )
+    } finally {
+      ringPass = false
+    }
+  }
+
   return (
     <g>
       <defs>
@@ -1287,6 +1313,7 @@ export function GateLayer(props: GateLayerProps) {
         {plain.filter((g) => !selected(g)).map(drawGate)}
         {[...quads].map(([qid, list]) => drawQuad(qid, list))}
         {plain.filter(selected).map(drawGate)}
+        {multiSel && ring()}
         <g clipPath={clip}>{preview()}</g>
       </g>
       {host &&

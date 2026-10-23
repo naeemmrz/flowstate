@@ -16,7 +16,7 @@
   --fs-bg-rail: #eef0f3;
   --fs-fg: #1a1d21;
   --fs-fg-muted: #545b66;
-  --fs-fg-faint: #737b86;
+  --fs-fg-faint: #616974;
   --fs-border: #dcdfe4;
   --fs-border-strong: #c3c8d0;
   --fs-accent: #0f6f8f;
@@ -24,7 +24,7 @@
   --fs-accent-fg: #ffffff;
   --fs-accent-soft: #dcecf2;
   --fs-selection: #e3eef3;
-  --fs-success: #2f7d32;
+  --fs-success: #2a7230;
   --fs-warning: #9a5b00;
   --fs-danger: #b3261e;
   --fs-plot-bg: #ffffff;
@@ -49,7 +49,7 @@
     --fs-bg-rail: #111417;
     --fs-fg: #e8eaed;
     --fs-fg-muted: #a2a9b3;
-    --fs-fg-faint: #7b838e;
+    --fs-fg-faint: #858d98;
     --fs-border: #2a2f36;
     --fs-border-strong: #3b424b;
     --fs-accent: #4cc3dc;
@@ -75,7 +75,7 @@
   --fs-bg-rail: #111417;
   --fs-fg: #e8eaed;
   --fs-fg-muted: #a2a9b3;
-  --fs-fg-faint: #7b838e;
+  --fs-fg-faint: #858d98;
   --fs-border: #2a2f36;
   --fs-border-strong: #3b424b;
   --fs-accent: #4cc3dc;
@@ -100,7 +100,7 @@
   --fs-bg-rail: #eef0f3;
   --fs-fg: #1a1d21;
   --fs-fg-muted: #545b66;
-  --fs-fg-faint: #737b86;
+  --fs-fg-faint: #616974;
   --fs-border: #dcdfe4;
   --fs-border-strong: #c3c8d0;
   --fs-accent: #0f6f8f;
@@ -108,7 +108,7 @@
   --fs-accent-fg: #ffffff;
   --fs-accent-soft: #dcecf2;
   --fs-selection: #e3eef3;
-  --fs-success: #2f7d32;
+  --fs-success: #2a7230;
   --fs-warning: #9a5b00;
   --fs-danger: #b3261e;
   --fs-plot-bg: #ffffff;

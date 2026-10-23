@@ -18,6 +18,7 @@ import {
   type LayoutStyle,
   type LayoutTableItem,
   type LayoutTextItem,
+  missingChartText,
   pageDims,
   populationPath,
   resolveContour,
@@ -670,24 +671,19 @@ async function renderChart(
   const style = layout.style
   const chart = env.doc.charts?.[it.chartId]
   if (!chart) {
-    const msg = 'Chart was deleted'
+    const msg = missingChartText(env.doc, it.chartId)
     return env.scale > 2 ? `<g ${MISSING_ATTR}="${msg}"></g>` : missingSvg(it.w, it.h, [msg], style)
   }
   const data = await loadChartData(env, chart)
-  if (!data) return missingSvg(it.w, it.h, ['Chart was deleted'], style)
+  if (!data) return missingSvg(it.w, it.h, [missingChartText(env.doc, it.chartId)], style)
   const showTitle = it.showTitle !== false
   const titleH = showTitle ? CHART_TITLE_PT : 0
   const svg = renderChartSvg(
     chart,
     data,
     { width: it.w, height: Math.max(20, it.h - titleH) },
-    {
-      fontFamily: style.fontFamily,
-      axisFont: style.axisFont,
-      tickFont: style.tickFont,
-      ink: INK,
-      paper: null,
-    },
+    // the item sets the box; the chart keeps its own font sizes (base size in pt)
+    { fontFamily: style.fontFamily, ink: INK, paper: null },
   )
   // nested as a group (not an inner <svg>) so PDF and PNG conversion treat it like any item
   const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')

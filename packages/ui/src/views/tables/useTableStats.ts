@@ -7,21 +7,111 @@ import {
 } from '@flowstate/state'
 import { useEffect, useMemo, useState } from 'react'
 import { ensureLoaded, useRuntime } from '../../runtime'
-import { type GroupView, type Needed, neededStats, type SampleStats, SCALE_SUFFIX } from './compute'
+import {
+  type GroupView,
+  type MissingCell,
+  missingCells,
+  type Needed,
+  neededStats,
+  type SampleStats,
+  SCALE_SUFFIX,
+} from './compute'
 
 const cache = new Map<string, SampleStats>()
+/** Jobs being computed now: a re-planned queue waits for them instead of skipping or repeating them. */
+const running = new Map<string, Promise<SampleStats>>()
+const ATTEMPTS = 3
 
 export interface TableStatsState {
   data: Record<string, SampleStats | undefined>
+  /** Samples with a result or a reported failure. */
   done: number
   total: number
   errors: Record<string, string>
+  /** Cells that have no value because their sample has no statistics (yet), with the reason. */
+  missing: MissingCell[]
+  /** Run the failed samples again. */
+  retry: () => void
+}
+
+export interface Job {
+  id: string
+  eid: string
+  gates: ReturnType<typeof toEngineGates>
+  params: { param: string; transform: ReturnType<typeof transformFor> }[]
+  key: string
+  populations: Needed['populations']
+  stats: Needed['stats']
+  scaleParams: { param: string; transform: ReturnType<typeof transformFor> }[]
+  scaleStats: Needed['scaleStats']
+}
+
+type Eng = NonNullable<ReturnType<typeof useRuntime.getState>['engine']>
+
+/** One sample's statistics: cached, shared with a run already under way, or computed now. */
+export function compute(engine: Eng, j: Job): Promise<SampleStats> {
+  const hit = cache.get(j.key)
+  if (hit) return Promise.resolve(hit)
+  const going = running.get(j.key)
+  if (going) return going
+  const p = (async () => {
+    const r = await engine.stats({
+      sample: j.eid,
+      gates: j.gates,
+      populations: j.populations,
+      params: j.params,
+      stats: j.stats,
+      space: 'raw',
+    })
+    if (j.scaleParams.length > 0) {
+      // Columns on the displayed scale: the same populations, parameters as transformed values.
+      const sc = await engine.stats({
+        sample: j.eid,
+        gates: j.gates,
+        populations: j.populations,
+        params: j.scaleParams,
+        stats: j.scaleStats,
+        space: 'scale',
+      })
+      for (const [pop, v] of Object.entries(sc.results)) {
+        const into = r.results[pop]
+        if (!into) continue
+        for (const [p, m] of Object.entries(v.params)) into.params[p + SCALE_SUFFIX] = m
+      }
+    }
+    cache.set(j.key, r)
+    if (cache.size > 500) cache.delete(cache.keys().next().value as string)
+    return r
+  })().finally(() => running.delete(j.key))
+  running.set(j.key, p)
+  return p
+}
+
+/** `compute` with a few attempts (a failure is reported only when they all fail). */
+export async function computeRetrying(
+  engine: Eng,
+  j: Job,
+  live: () => boolean,
+): Promise<SampleStats> {
+  let last: unknown
+  for (let k = 0; k < ATTEMPTS && live(); k++) {
+    try {
+      return await compute(engine, j)
+    } catch (e) {
+      last = e
+      await new Promise((r) => setTimeout(r, 50 * (k + 1)))
+    }
+  }
+  throw last ?? new Error('Cancelled')
 }
 
 /**
  * Engine statistics for every sample of a table. Each sample's group gives its own gates and
  * columns re-bound by path (`views`; else the home group's). Results are cached by (sample, comp
  * version, gates, requested columns), computed one sample at a time so the UI stays responsive.
+ * Every sample of the rows is computed, whichever view was visited: samples still loading are
+ * requested, a failed job is tried again, and what still has no value is listed in `missing`
+ * (with the reason) and in `errors` (with `retry`).
  */
 export function useTableStats(
   table: TableDoc | undefined,
@@ -34,7 +124,11 @@ export function useTableStats(
   const compVersion = useRuntime((s) => s.compVersion)
   const status = useRuntime((s) => s.status)
   const runtimeErrors = useRuntime((s) => s.errors)
-  const [state, setState] = useState<TableStatsState>({ data: {}, done: 0, total: 0, errors: {} })
+  const [state, setState] = useState<{
+    data: Record<string, SampleStats | undefined>
+    errors: Record<string, string>
+  }>({ data: {}, errors: {} })
+  const [round, setRound] = useState(0)
 
   const group = table ? doc.groups[table.groupId] : undefined
   const needed = useMemo(() => {
@@ -45,7 +139,7 @@ export function useTableStats(
     return { home, byGroup }
   }, [table, group, views])
 
-  const jobs = useMemo(() => {
+  const jobs = useMemo((): Job[] => {
     if (!table || !needed) return []
     return sampleIds.flatMap((id) => {
       const eid = engineIds[id]
@@ -87,67 +181,35 @@ export function useTableStats(
   const unloaded = sampleIds.filter((id) => !engineIds[id])
   const failed = unloaded.filter((id) => status[id] === 'missing' || status[id] === 'error')
   const pending = unloaded.length - failed.length
-  const unloadedKey = unloaded.join(',')
+  const unloadedKey = unloaded.map((id) => `${id}:${status[id] ?? ''}`).join(',')
   // biome-ignore lint/correctness/useExhaustiveDependencies: unloadedKey lists the samples to load
   useEffect(() => {
     if (!engine) return
-    for (const id of unloaded) void ensureLoaded(id)
+    // a sample whose load ended without a result (status back to idle) is requested again
+    for (const id of unloaded) if (status[id] !== 'loading') void ensureLoaded(id)
   }, [engine, unloadedKey])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sig encodes everything the jobs depend on
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sig and round encode everything the jobs depend on
   useEffect(() => {
     if (!engine || !needed) return
     let live = true
-    const initial: Record<string, SampleStats | undefined> = {}
-    for (const j of jobs) initial[j.id] = cache.get(j.key)
-    setState({
-      data: initial,
-      done: jobs.filter((j) => cache.has(j.key)).length,
-      total: jobs.length,
-      errors: {},
-    })
+    const data: Record<string, SampleStats | undefined> = {}
+    for (const j of jobs) data[j.id] = cache.get(j.key)
+    setState({ data, errors: {} })
     void (async () => {
-      let done = jobs.filter((j) => cache.has(j.key)).length
       for (const j of jobs) {
         if (!live) return
-        if (cache.has(j.key)) continue
+        if (data[j.id]) continue
         try {
-          const r = await engine.stats({
-            sample: j.eid,
-            gates: j.gates,
-            populations: j.populations,
-            params: j.params,
-            stats: j.stats,
-            space: 'raw',
-          })
-          if (j.scaleParams.length > 0) {
-            // Columns on the displayed scale: the same populations, parameters as transformed values.
-            const sc = await engine.stats({
-              sample: j.eid,
-              gates: j.gates,
-              populations: j.populations,
-              params: j.scaleParams,
-              stats: j.scaleStats,
-              space: 'scale',
-            })
-            for (const [pop, v] of Object.entries(sc.results)) {
-              const into = r.results[pop]
-              if (!into) continue
-              for (const [p, m] of Object.entries(v.params)) into.params[p + SCALE_SUFFIX] = m
-            }
-          }
-          cache.set(j.key, r)
-          if (cache.size > 500) cache.delete(cache.keys().next().value as string)
-          done++
-          if (live) setState((s) => ({ ...s, data: { ...s.data, [j.id]: r }, done }))
+          // a job another run is computing is awaited, so its result always lands in this run
+          const r = await computeRetrying(engine, j, () => live)
+          data[j.id] = r
+          if (live) setState((s) => ({ ...s, data: { ...s.data, [j.id]: r } }))
         } catch (e) {
-          done++
-          if (live)
-            setState((s) => ({
-              ...s,
-              done,
-              errors: { ...s.errors, [j.id]: e instanceof Error ? e.message : String(e) },
-            }))
+          if (live) {
+            const m = e instanceof Error ? e.message : String(e)
+            setState((s) => ({ ...s, errors: { ...s.errors, [j.id]: m } }))
+          }
         }
         await new Promise((r) => setTimeout(r, 0))
       }
@@ -155,14 +217,39 @@ export function useTableStats(
     return () => {
       live = false
     }
-  }, [engine, sig])
+  }, [engine, sig, round])
 
+  const retry = () => {
+    for (const id of failed) void ensureLoaded(id)
+    setRound((n) => n + 1)
+  }
   const loadErrors: Record<string, string> = {}
   for (const id of failed)
     loadErrors[id] = runtimeErrors[id] ?? 'The sample data could not be loaded'
+  const errors = failed.length ? { ...loadErrors, ...state.errors } : state.errors
+  // a sample counts as done once it has a result or a reported failure
+  const doneJobs = jobs.filter((j) => state.data[j.id] || state.errors[j.id]).length
+  const total = jobs.length + pending + failed.length
+  const reasons: Record<string, string> = { ...errors }
+  for (const id of sampleIds) {
+    if (state.data[id] || reasons[id]) continue
+    reasons[id] = engineIds[id] ? 'Not computed yet' : 'The sample is still loading'
+  }
+  const missing = missingCells(
+    table,
+    sampleIds,
+    state.data,
+    views,
+    doc.samples,
+    reasons,
+    group?.gates,
+  )
   return {
-    ...state,
-    total: state.total + pending,
-    errors: failed.length ? { ...loadErrors, ...state.errors } : state.errors,
+    data: state.data,
+    done: doneJobs + failed.length,
+    total,
+    errors,
+    missing,
+    retry,
   }
 }

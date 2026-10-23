@@ -82,6 +82,8 @@ export interface PlotSurfaceProps {
   /** Rendered inside the SVG (gate overlay); receives the mapper and the HTML host for inline editors. */
   children: (m: Mapper, host: HTMLElement | null) => ReactNode
   onBox?: (box: PlotBox) => void
+  /** Plot area fills the whole surface (grid cells) instead of staying square. */
+  fill?: boolean
   label?: string
   /** Dot size (CSS px) for dot plots. */
   dotSize?: number
@@ -196,7 +198,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
     return () => ro.disconnect()
   }, [])
 
-  const square = p.y !== null
+  const square = p.y !== null && !p.fill
   const box: PlotBox = useMemo(() => {
     const avW = Math.max(60, size.w - MARGIN.left - MARGIN.right)
     const avH = Math.max(60, size.h - MARGIN.top - MARGIN.bottom)

@@ -53,7 +53,7 @@
   white-space: nowrap;
 }
 .fsx-ws-group-count {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   font-variant-numeric: tabular-nums;
 }
 .fsx-ws-group[aria-selected="true"] .fsx-ws-group-count {
@@ -74,6 +74,8 @@
   flex: 1;
   overflow: auto;
   outline: none;
+  /* the name column is capped by the width of the table (cqw) */
+  container-type: inline-size;
 }
 .fsx-ws-table {
   width: 100%;
@@ -114,11 +116,20 @@
 .fsx-ws-table tbody tr[aria-selected="true"] {
   background: var(--fs-selection);
 }
-.fsx-ws-table td.fsx-name {
-  max-width: 280px;
+.fsx-ws-table td.fsx-name,
+.fsx-ws-table th.fsx-ws-namecol {
+  max-width: min(280px, 40cqw);
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 500;
+}
+/* The other columns keep a readable minimum however long a name is. */
+.fsx-ws-table td.fsx-ws-groupcell,
+.fsx-ws-table th.fsx-ws-groupcol {
+  min-width: 96px;
+}
+.fsx-ws-table td.fsx-ws-kwcell {
+  min-width: 72px;
 }
 /* Checkbox and name stay in view while the extra columns scroll sideways. */
 .fsx-ws-table .fsx-ws-check {
@@ -231,7 +242,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 .fsx-ws-picker-list button {
   display: block;
@@ -276,21 +287,55 @@
   white-space: nowrap;
 }
 .fsx-ws-table tbody tr:focus-visible {
-  outline: 2px solid var(--fs-accent);
+  /* keyboard focus on a row: a neutral inset ring (the accent is not a row border) */
+  outline: 2px solid color-mix(in srgb, var(--fs-fg-muted) 70%, transparent);
   outline-offset: -2px;
   box-shadow: none;
 }
-.fsx-ws-progress {
-  height: 2px;
-  background: var(--fs-accent);
-  animation: fsx-ws-pulse 1s infinite alternate;
+.fsx-ws-importing {
+  color: var(--fs-fg-muted);
 }
-@keyframes fsx-ws-pulse {
+.fsx-ws-table-wrap > .fsx-ws-table td.fsx-ws-importcell {
+  position: static;
+  box-shadow: none;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+.fsx-ws-bar {
+  display: inline-block;
+  vertical-align: middle;
+  position: relative;
+  width: 140px;
+  height: 4px;
+  margin-left: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--fs-bg-sunken);
+  border: 1px solid var(--fs-border);
+  box-sizing: content-box;
+}
+.fsx-ws-bar[data-state="reading"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--fs-accent);
+  animation: fsx-ws-slide 1.1s ease-in-out infinite alternate;
+}
+@keyframes fsx-ws-slide {
   from {
-    opacity: 0.3;
+    transform: translateX(0);
   }
   to {
-    opacity: 1;
+    transform: translateX(150%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fsx-ws-bar[data-state="reading"]::after {
+    animation: none;
+    width: 100%;
   }
 }
 .fsx-ws-kwtable {
@@ -330,7 +375,8 @@
   }
 }
 .fsx-ws-main > .fsx-toolbar {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 /* Narrow main area (1280 px wide with the inspector open): tighter cells, no sample count (the status bar has it). */
 @media (max-width: 1400px) {
@@ -451,7 +497,7 @@
 }
 .fsx-ws-group-rule {
   display: inline-flex;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 
 /* Move to group dialog. */
@@ -473,7 +519,7 @@
 }
 .fsx-move-key {
   width: 16px;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   font-family: inherit;
   font-size: 11px;
 }

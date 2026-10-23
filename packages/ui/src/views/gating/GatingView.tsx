@@ -1448,7 +1448,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     }
                   }}
                 >
-                  <span className="fs-g-rowname">{s.name}</span>
+                  <span className="fs-g-rowname" title={s.name}>
+                    {s.name}
+                  </span>
                   <span className="fs-g-dim fs-num">{s.nEvents.toLocaleString()}</span>
                 </button>
               </li>
@@ -1493,7 +1495,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 title="Make a boolean gate (AND / OR / NOT) from populations"
                 onClick={() => setBoolFor(selGate ? [selGate] : [])}
               >
-                <Combine size={13} /> Combine populations… (AND / OR / NOT)
+                <Combine size={13} /> Combine populations…
               </button>
             )}
             {allGates.length > 0 && (

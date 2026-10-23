@@ -1,4 +1,10 @@
-import { newWorkspace, type TableColumn, type TableDoc, type WorkspaceDoc } from '@flowstate/state'
+import {
+  newWorkspace,
+  type SampleDoc,
+  type TableColumn,
+  type TableDoc,
+  type WorkspaceDoc,
+} from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
   appendTemplateColumns,
@@ -8,7 +14,9 @@ import {
   columnsFromTemplate,
   combinationColumns,
   compileFormula,
+  defaultScope,
   groupViews,
+  missingCells,
   neededStats,
   prismGroupKey,
   type SampleStats,
@@ -184,7 +192,7 @@ describe('tables across groups', () => {
   it('exports carry a Group column; rows sort by group', () => {
     const csv = serializeTable(table, rows, d.groups.U?.gates ?? {}).split('\r\n')
     expect(csv[0]).toBe('Sample,Group,CD4/Act · Count,CD4/Act · % of parent,CD8/Act · Count')
-    expect(csv[2]).toBe('s1,Stim,150,50.00,')
+    expect(csv[2]).toBe('s1,Stim,150,50,')
     expect(sortRows(rows, -2, 'desc').map((r) => r.group)).toEqual(['Stim', 'Unstim'])
   })
 
@@ -264,5 +272,48 @@ describe('column picker and templates', () => {
     expect(out.map((c) => c.population)).toEqual(['sa4', 's4', null])
     expect(out.map((c) => c.id)).toEqual(['new0', 'new1', 'new2'])
     expect(out[2]?.refs).toEqual(['new0', 'new1'])
+  })
+})
+
+describe('new table rows and missing cells', () => {
+  const only = (d: WorkspaceDoc) => {
+    d.groupOrder = ['U', 'S']
+    return d
+  }
+  it('default scope: every group that has the columns populations by path', () => {
+    const d = only(doc())
+    const cols = [col({ population: 'c', path: ['Cells'] }), col({ id: 'd', population: 'c4' })]
+    expect(defaultScope(d, 'U', cols)).toBe('all')
+    // Act under CD8 exists only in Unstim: no other group qualifies
+    expect(defaultScope(d, 'U', [col({ population: 'a8' })])).toBeUndefined()
+    expect(defaultScope(d, 'U', [])).toBe('all')
+    if (d.groups.S) d.groups.S.controls = true
+    expect(defaultScope(d, 'U', cols)).toBeUndefined()
+  })
+  it('lists the cells of a sample with no statistics, with the reason', () => {
+    const d = doc()
+    const table = {
+      id: 't',
+      name: 'T',
+      groupId: 'U',
+      scope: ['U', 'S'],
+      columns: [
+        col({ id: 'n' }),
+        col({ id: 'cd8', population: 'c8' }),
+        col({ id: 'a8c', population: 'a8' }),
+      ],
+    } as never as TableDoc
+    const samples = [sample('u1', 'U'), sample('s1', 'S')] as never as SampleDoc[]
+    const byId = Object.fromEntries(samples.map((x) => [x.id, x]))
+    const views = groupViews(d, table)
+    const m = missingCells(table, ['u1', 's1'], { u1: uStats }, views, byId, { s1: 'boom' })
+    // s1 has no statistics: its Stim group has no Act (CD8) so that cell is "absent", not missing
+    expect(m).toEqual([
+      { sampleId: 's1', columnId: 'n', reason: 'boom' },
+      { sampleId: 's1', columnId: 'cd8', reason: 'boom' },
+    ])
+    const rows = buildRows(table, samples, { u1: uStats }, d.groups.U?.gates ?? {}, {}, views)
+    expect(rows[0]?.missing).toBeUndefined()
+    expect(rows[1]?.missing?.map((x) => x.columnId)).toEqual(['n', 'cd8'])
   })
 })

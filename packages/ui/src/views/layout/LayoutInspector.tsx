@@ -11,6 +11,7 @@ import {
   type LayoutSheet,
   type LayoutStat,
   type LayoutTableItem,
+  missingChartText,
   type PageSizeName,
   type PlotKind,
   pageDims,
@@ -749,7 +750,9 @@ function ChartEditor({ layout, item }: { layout: LayoutSheet; item: LayoutChartI
           ))}
         </select>
         {gone && (
-          <span className="fs-hint">Chart was deleted: pick another or remove the item.</span>
+          <span className="fs-hint">
+            {missingChartText(doc, item.chartId)}: pick another or remove the item.
+          </span>
         )}
       </Field>
       <Field label="Title">
@@ -763,8 +766,10 @@ function ChartEditor({ layout, item }: { layout: LayoutSheet; item: LayoutChartI
           Show the chart's name above it
         </label>
       </Field>
-      <p className="fs-hint">
-        Drawn once per page with the layout's fonts; edit the chart itself in Tables &gt; Charts.
+      <p className="fs-hint" data-testid="layout-chart-hint">
+        Drawn once per page in the item's box with the chart's own text size (
+        {doc.charts?.[item.chartId]?.fontPt ?? 8} pt, set under Figure in Tables &gt; Charts); edit
+        the chart itself there.
       </p>
     </>
   )

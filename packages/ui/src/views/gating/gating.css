@@ -40,6 +40,16 @@
   cursor: pointer;
   font: inherit;
 }
+.fs-g-samplebtn .fs-g-rowname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-g-samplebtn > .fs-num {
+  flex: none;
+}
 .fs-g-samplebtn:hover {
   background: var(--fs-bg-sunken);
 }
@@ -294,6 +304,19 @@ fieldset.fs-g-swatches {
 .fs-g-gate {
   vector-effect: non-scaling-stroke;
 }
+.fs-g-ring * {
+  vector-effect: non-scaling-stroke;
+  stroke: var(--fs-accent);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 3;
+  fill: none;
+  fill-opacity: 0;
+}
+.fs-g-ring text,
+.fs-g-ring .fs-g-handle,
+.fs-g-ring .fs-g-offarrow {
+  display: none;
+}
 .fs-g-handle {
   fill: var(--fs-bg-elev);
   stroke: var(--fs-accent);
@@ -542,7 +565,7 @@ fieldset.fs-g-swatches {
 }
 .fs-g-hint {
   margin: 0;
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   font-size: 11.5px;
 }
 
@@ -772,7 +795,7 @@ fieldset.fs-g-swatches {
   font-size: 11px;
 }
 .fs-g-vidx {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
   font-size: 11px;
   text-align: right;
 }
@@ -1092,7 +1115,7 @@ fieldset.fs-g-swatches {
   right: 0;
   top: calc(100% + 4px);
   z-index: 60;
-  min-width: 230px;
+  min-width: 250px;
   padding: 4px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius-lg);
@@ -1104,7 +1127,8 @@ fieldset.fs-g-swatches {
   width: 100%;
   align-items: center;
   gap: 8px;
-  height: var(--fs-row);
+  min-height: var(--fs-row);
+  white-space: nowrap;
   padding: 0 8px;
   border: 0;
   border-radius: 4px;
@@ -1113,6 +1137,14 @@ fieldset.fs-g-swatches {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.fs-g-menu button > svg,
+.fs-g-ctx button > svg {
+  flex: none;
+}
+.fs-g-ctx-noicon {
+  flex: none;
+  width: 14px;
 }
 .fs-g-menu button:hover:not(:disabled),
 .fs-g-menu button:focus-visible {
@@ -1239,6 +1271,13 @@ fieldset.fs-g-swatches {
   flex-direction: column;
   align-items: flex-start;
 }
+.fs-g-sideactions .fs-g-textbtn {
+  max-width: 100%;
+  white-space: nowrap;
+}
+.fs-g-sideactions .fs-g-textbtn > svg {
+  flex: none;
+}
 
 /* gating presets: save / apply dialogs */
 .fs-preset {
@@ -1255,7 +1294,8 @@ fieldset.fs-g-swatches {
   align-content: start;
   min-height: 0;
   overflow: auto;
-  padding-right: 4px;
+  /* room for the 4 px focus ring of the first and last fields */
+  padding: 5px 6px 5px 5px;
 }
 .fs-preset-foot {
   margin-top: 0;

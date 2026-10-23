@@ -2,11 +2,14 @@
 .fs-an {
   height: 100%;
   overflow: auto;
-  padding: 16px 20px 32px;
+  padding: 16px 20px 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
   background: var(--fs-bg-elev);
+}
+.fs-an > :last-child {
+  margin-bottom: 32px;
 }
 .fs-an h2 {
   margin: 0;
@@ -111,10 +114,13 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 14px 14px 0;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius-lg);
   background: var(--fs-bg);
+}
+.fs-an-form > :last-child:not(.fs-an-formfoot) {
+  margin-bottom: 14px;
 }
 .fs-an-form-head p {
   margin: 2px 0 0;
@@ -183,7 +189,7 @@
   font-weight: 500;
 }
 .fs-an-field small {
-  color: var(--fs-fg-faint);
+  color: var(--fs-fg-muted);
 }
 .fs-an-field-inline {
   display: inline-flex;
@@ -226,11 +232,11 @@
   align-items: center;
   gap: 6px 10px;
   flex-wrap: wrap;
-  /* Run stays in view however long the form is */
+  /* Run stays pinned to the bottom of the scrolling view; it is the last thing in the form, so nothing hides under it */
   position: sticky;
-  bottom: -14px;
+  bottom: 0;
   z-index: 3;
-  margin: 0 -14px -14px;
+  margin: 0 -14px;
   padding: 10px 14px;
   border-top: 1px solid var(--fs-border);
   border-radius: 0 0 var(--fs-radius-lg) var(--fs-radius-lg);
@@ -369,16 +375,33 @@
   gap: 6px;
   align-items: flex-start;
 }
+/* status panels: neutral text on a faint tint of the status colour, the status colour on the edge and icon */
 .fs-an-warn {
-  background: var(--fs-accent-soft);
-  color: var(--fs-warning);
+  background: color-mix(in srgb, var(--fs-warning) 12%, var(--fs-bg-elev));
+  border-left: 3px solid var(--fs-warning);
+  color: var(--fs-fg);
 }
 .fs-an-error {
-  background: var(--fs-accent-soft);
-  color: var(--fs-danger);
+  background: color-mix(in srgb, var(--fs-danger) 12%, var(--fs-bg-elev));
+  border-left: 3px solid var(--fs-danger);
+  color: var(--fs-fg);
 }
 .fs-an-ok {
-  background: var(--fs-accent-soft);
+  background: color-mix(in srgb, var(--fs-success) 12%, var(--fs-bg-elev));
+  border-left: 3px solid var(--fs-success);
+  color: var(--fs-fg);
+}
+.fs-an-warn > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fs-warning);
+}
+.fs-an-error > svg {
+  flex: none;
+  color: var(--fs-danger);
+}
+.fs-an-ok > svg {
+  flex: none;
   color: var(--fs-success);
 }
 .fs-an-progress p {

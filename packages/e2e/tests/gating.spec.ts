@@ -657,11 +657,11 @@ test.describe('gating: default grid and gates outside the view', () => {
     await expect(cells.nth(2).locator('.fs-g-cellname')).toHaveText('Gate 2')
     await expect(cells.nth(0)).toHaveAttribute('data-active', '')
 
-    // Four square plots fit the window without scrolling.
+    // Four plots fill their cells and fit the window without scrolling.
     for (const c of await page.locator('canvas.fs-g-canvas').all()) {
       const b = await c.boundingBox()
       if (!b) throw new Error('no canvas')
-      expect(Math.abs(b.width - b.height)).toBeLessThan(2)
+      expect(b.width).toBeGreaterThanOrEqual(b.height - 2)
       expect(b.width).toBeGreaterThan(250)
       expect(b.y + b.height).toBeLessThan(1080)
     }

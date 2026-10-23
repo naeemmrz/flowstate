@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.3
+
+Theme and layout
+- A fresh profile follows the system colour scheme (Match system); a saved choice is kept.
+- Faint text is darker in Slate (4.5:1 on the page) and lighter in Graphite; hints and section headings use the muted text colour. Green status text is darker in Slate.
+- Toasts are centred above the status bar (above the gating stats strip while Gating is open), never over the left panel buttons.
+- Toolbars wrap instead of running under the inspector (Workspace, Layout, Gating, Tables, Analysis); sample selects have a maximum width and an ellipsis, with the full name in the tooltip.
+- The Analysis form's Run bar sticks to the bottom of the scrolling view; nothing hides under it.
+- The bottom rail group (Help, Settings, About) highlights like the top group. The focus frame around the main region and the accent lines on the first workspace row are gone (a neutral ring shows keyboard focus on a row).
+- Compensation matrix cells use four visible heat steps (accent for positive, warning for negative) on both themes.
+- Multi-selected gates get a dashed accent outline on the plot.
+- 2x2 gating plots fill their cells; chart axis text is at least 10 px in the muted colour.
+- Smaller marks: the rail tile, the Settings header and the favicon use a crop of the artwork without the wordmark (a dedicated mark is still to come); About keeps the full image.
+
+Charts
+- Pairing is checked: a pair key must name exactly one sample in every group. A key that names several ("Pairing by Donor is not one-to-one: D1 has 2 Stim samples; d5 has no Ctrl") or none stops the paired test, shows the message on the chart and lists the samples left out; a sample is never used twice. "Average replicates per key" is the explicit alternative (n = number of keys).
+- Figure size: charts have a size in mm (default 90 x 60; single column 85 mm, double column 180 mm, custom) and a base text size in pt (default 8). The preview is the exported drawing scaled to fit, SVG is written in mm, PDF at that size, PNG at 300 or 600 dpi; an export no longer depends on the window. Chart items on layout pages keep the chart's text size.
+- Statistics table: df, 95 % CI of the difference (t for Welch and paired t, Hodges-Lehmann for Mann-Whitney and Wilcoxon), effect size (Hedges g, rank-biserial r, eta-squared, epsilon-squared, Kendall's W) and the adjusted p always; Copy stats table writes full precision. Brackets can show stars, the p value or both, hide ns, and show chosen pairs.
+- New tests: repeated-measures ANOVA with Greenhouse-Geisser epsilon and Friedman for paired designs with three or more groups; Tukey HSD and Dunnett (against a chosen control) as adjustments. All checked against scipy (46 reference cases).
+- Small and degenerate data: groups with n < 2 are left out of the tests with a note (no "n/a" brackets), all-equal values give p = 1 with a note, a violin needs n >= 4 (else a box), more than 10 groups draw significant brackets only, a Wilcoxon test needs 2 pairs.
+- New: Paired (before/after) chart with lines joining a donor's dots; several columns on one axis ("Grouped on one axis"); "Normalise to" a group (fold change or difference); axis range, gridlines, legend, per-group colour and marker, per-chart palette, mean +/- SD or SEM on strip plots; a "Y label" next to the figure (default "CD25+ (% of parent)", "Median FI of CD69 in CD4+").
+- Group order is stored by group id (or keyword value), so renaming a group keeps its place. Escape closes the Columns and Group order popovers, one is open at a time, and both have a caret. "Paired by: Donor" is capitalised; tests say "(two-sided)".
+- Data, Statistics and Figure settings are folded sections (Figure closed): at 1280 x 720 the settings take three short rows and the chart is at least 420 px tall. Box fills are 25 % with a darker outline (sky blue and yellow keep 3:1 against white). A sample with no value is named in the figure ("1 sample has no value (ctrl_d3)") and left out of n and the tests. A log chart with only zeros says so instead of "n=0".
+
+Workspace
+- Importing shows a row per file in the sample table with a progress bar (Waiting / Reading); the previous import summary is replaced while a new import runs; Getting started stays hidden during an import.
+- A file imported while a group is selected goes to the group whose keyword rule it matches, ahead of the selected group (a folder dropped as a group still keeps its files); the import summary lists where each file went.
+- Workspace table: a long sample name is capped at 40 % of the table (ellipsis, full name in the tooltip) so Group and the other columns keep their minimum widths.
+
+Tables
+- A new table takes the rows of every group that shares its gate tree (all groups when they all do); "Rows from groups" narrows it. "Find column" in the Add column bar adds a column from words ("cd25 parent", "b count", "median cd69"; Enter adds the first match; focus it empty for the common statistics). The Add several picker has a search field and Common statistics buttons (% of parent, Count, Median).
+- Copy as TSV and CSV export write full precision when Decimals is Auto (the 4-digit rounding is for the screen only); a fixed Decimals still applies to files.
+- Deleting a table that has charts asks first ("Delete table and its 2 charts? Ctrl+Z restores them"); a layout chart item whose table was deleted says "Chart's table was deleted".
+
+Fixes
+- Tables: a table could stay at "Computing 11/12..." with one blank row (a job still running for an earlier plan was skipped by the new plan, so its result never reached the table). Running jobs are now shared between plans, failed jobs are retried, "Computing n/m" always reaches m or names the sample that failed with a Retry, and cells without values are listed in `missing` so charts report them.
+- Escape closes the axis parameter popover and returns focus to the axis button; Ctrl and Meta shortcuts typed in its search field are no longer swallowed.
+- Keyboard shortcut sheet: key caps keep their own size, the list has a visible scrollbar, and spacing under the header is fixed.
+- Menus no longer end in a dangling separator; items without an icon align with the others. "Edit gates for this sample only" no longer wraps; the left panel footer buttons stay on one line.
+- Save gating strategy: the Name field's focus ring is no longer clipped.
+- Tables: no lone separator in the Add column toolbar; the Prism select fits its panel. Workspace inspector: the Group row wraps cleanly. Settings theme cards are evenly spaced and aligned. Layout templates keep at least 12 characters of the name. Merge-cluster messages use neutral text on a tinted panel.
+
 ## 0.7.2
 
 Layout

@@ -28,6 +28,8 @@ interface RuntimeState {
   importing: number
   /** The file being imported, as "index of total" over every import running now. */
   importProgress: { name: string; index: number; total: number } | null
+  /** Files waiting for or being read by an import, in order (the workspace shows a row for each). */
+  importFiles: { id: string; name: string; size: number; reading: boolean }[]
   /** Cancel asked for: imports stop after the current file. */
   importCancel: boolean
   /** Samples being (re)loaded from the project store, as "index of total", with the fraction read. */
@@ -42,6 +44,7 @@ export const useRuntime = create<RuntimeState>(() => ({
   compVersion: {},
   importing: 0,
   importProgress: null,
+  importFiles: [],
   importCancel: false,
   loading: null,
 }))
@@ -457,7 +460,14 @@ export async function importFiles(
   const dequeue = (id: string) => {
     importQueue = importQueue.filter((e) => e.id !== id)
     saveQueue()
+    set((s) => ({ importFiles: s.importFiles.filter((e) => e.id !== id) }))
   }
+  set((s) => ({
+    importFiles: [
+      ...s.importFiles,
+      ...list.map((f, i) => ({ id: ids[i] as string, name: f.name, size: f.size, reading: false })),
+    ],
+  }))
   queued += list.length
   set((s) => ({ importing: s.importing + 1 }))
   /** Event data this import has reserved per file (released as each file is done). */
@@ -479,7 +489,10 @@ export async function importFiles(
           failed.push({ name: file.name, message: skipped })
           continue
         }
-        set({ importProgress: { name: file.name, index: done, total: queued } })
+        set((s) => ({
+          importProgress: { name: file.name, index: done, total: queued },
+          importFiles: s.importFiles.map((e) => (e.id === id ? { ...e, reading: true } : e)),
+        }))
         await importOne(engine, file, i, id, plan, batch, groupId, {
           added,
           failed,
@@ -500,7 +513,7 @@ export async function importFiles(
       if (importing > 0) return { importing }
       queued = 0
       done = 0
-      return { importing, importProgress: null, importCancel: false }
+      return { importing, importProgress: null, importFiles: [], importCancel: false }
     })
   }
   return { added, failed, warnings, opened }

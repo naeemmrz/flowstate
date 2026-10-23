@@ -11,6 +11,7 @@ import {
 import { useAtom } from 'jotai'
 import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { askConfirm } from '../../design-system/confirm'
 import '../../project/ui.css'
 import {
   appendTemplateColumns,
@@ -194,7 +195,7 @@ export function TablesInspector() {
           update(e.target.value ? { ...rest, prismGroupBy: e.target.value } : rest)
         }}
       >
-        <option value="">Nothing (one column per sample)</option>
+        <option value="">Nothing (per sample)</option>
         <option value="group">Group</option>
         {[...rankKeywords(samples).common].map((k) => (
           <option key={k} value={`kw:${k}`}>
@@ -418,7 +419,20 @@ export function TablesInspector() {
         type="button"
         className="fsx-btn fsx-btn-danger"
         style={{ marginTop: 12 }}
-        onClick={() => {
+        onClick={async () => {
+          const n = (doc.chartOrder ?? []).filter(
+            (c) => doc.charts?.[c]?.tableId === table.id,
+          ).length
+          if (
+            n > 0 &&
+            !(await askConfirm({
+              title: `Delete table and its ${n} chart${n === 1 ? '' : 's'}?`,
+              message: 'Ctrl+Z restores them.',
+              confirmLabel: 'Delete',
+              danger: true,
+            }))
+          )
+            return
           dispatch({ type: 'removeTable', id: table.id })
           setSelected(null)
         }}

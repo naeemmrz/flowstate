@@ -2,13 +2,20 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Check, X } from 'lucide-react'
 import { importFcsDialog } from '../project/commands'
+import { useRuntime } from '../runtime'
 import { guideDismissedAtom, guideReopenedAtom, type View, viewAtom } from './atoms'
 import { openUserGuide } from './help'
 import { shortcutsOpenAtom } from './ShortcutsDialog'
 
 /** Whether the card shows: an empty project until dismissed, any project once reopened from Help. */
-export function guideVisible(view: View, nSamples: number, dismissed: boolean, reopened: boolean) {
-  return view === 'workspace' && (reopened || (nSamples === 0 && !dismissed))
+export function guideVisible(
+  view: View,
+  nSamples: number,
+  dismissed: boolean,
+  reopened: boolean,
+  importing = false,
+) {
+  return view === 'workspace' && !importing && (reopened || (nSamples === 0 && !dismissed))
 }
 
 /**
@@ -26,7 +33,8 @@ export function GettingStarted() {
     Object.values(s.doc.groups).some((g) => Object.keys(g.gates).length > 0),
   )
   const laidOut = useWorkspace((s) => s.doc.layoutOrder.length > 0)
-  if (!guideVisible(view, nSamples, dismissed, reopened)) return null
+  const importing = useRuntime((s) => s.importing > 0)
+  if (!guideVisible(view, nSamples, dismissed, reopened, importing)) return null
   const close = () => {
     setDismissed(true)
     setReopened(false)
