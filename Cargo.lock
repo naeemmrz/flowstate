@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-algos-cluster"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-knn",
  "rand",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-algos-dr"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-knn",
  "rand",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-compensation"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-fcs",
  "flowstate-frame",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-algos-cluster",
  "flowstate-algos-dr",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-cytof"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-frame",
  "rand",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-desktop"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-core",
  "serde",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-fcs"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-frame",
  "proptest",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-frame"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "proptest",
  "serde",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-gating"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-frame",
  "proptest",
@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-knn"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "rand",
  "rand_chacha",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-qc"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-frame",
  "rand",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-stats"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "proptest",
  "rand_chacha",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-transform"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "proptest",
  "serde",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-wasm"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "console_error_panic_hook",
  "flowstate-core",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-wsp"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flowstate-gating",
  "flowstate-transform",
