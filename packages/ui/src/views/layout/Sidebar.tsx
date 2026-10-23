@@ -1,4 +1,5 @@
 import {
+  type ChartDoc,
   type GateDoc,
   type LayoutDoc,
   type LayoutSheet,
@@ -8,6 +9,7 @@ import {
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
   BarChart3,
+  ChartColumn,
   ChartLine,
   Copy,
   LayoutGrid,
@@ -32,6 +34,7 @@ import {
 } from './actions'
 import { activeLayoutAtom, activePageAtom, layoutSelectionAtom, strategyOpenAtom } from './atoms'
 import {
+  chartItemFor,
   labelItemFor,
   overlayItemFor,
   plotItemFor,
@@ -74,6 +77,13 @@ export function Sidebar({
     [group],
   )
   const rows = useMemo(() => treeRows(gates, new Set()), [gates])
+  const charts = useMemo(
+    () =>
+      (doc.chartOrder ?? []).flatMap((id) =>
+        doc.charts?.[id] ? [doc.charts[id] as ChartDoc] : [],
+      ),
+    [doc.chartOrder, doc.charts],
+  )
 
   const add = (make: () => import('@flowstate/state').LayoutItem) => {
     if (!layout) return
@@ -231,6 +241,10 @@ export function Sidebar({
               >
                 <Tag size={13} /> Label
               </button>
+              <ChartAdder
+                charts={charts}
+                onAdd={(id) => add(() => chartItemFor(id, { x: 0, y: 0 }))}
+              />
               <button
                 type="button"
                 className="fs-lay-btn fs-lay-wide"
@@ -328,6 +342,41 @@ export function Sidebar({
         </>
       )}
     </aside>
+  )
+}
+
+/** "Chart" in the Add row: a menu of the project's saved charts, disabled with a hint when none. */
+function ChartAdder({ charts, onAdd }: { charts: ChartDoc[]; onAdd: (id: string) => void }) {
+  if (charts.length === 0)
+    return (
+      <button
+        type="button"
+        className="fs-lay-btn"
+        data-testid="layout-add-chart"
+        disabled
+        title="No charts yet: make one in Tables > Charts"
+      >
+        <ChartColumn size={13} /> Chart
+      </button>
+    )
+  return (
+    <select
+      className="fs-lay-btn"
+      data-testid="layout-add-chart"
+      aria-label="Add a chart"
+      title="Add a saved chart (Tables > Charts) to the page"
+      value=""
+      onChange={(e) => {
+        if (e.target.value) onAdd(e.target.value)
+      }}
+    >
+      <option value="">Chart…</option>
+      {charts.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </select>
   )
 }
 

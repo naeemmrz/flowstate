@@ -32,8 +32,8 @@
   background: var(--fs-bg-sunken);
 }
 .fsx-ws-group[aria-selected="true"] {
-  background: var(--fs-accent-soft);
-  color: var(--fs-accent);
+  background: var(--fs-selection);
+  color: var(--fs-fg);
 }
 .fsx-ws-group-every {
   border-bottom: 1px solid var(--fs-border);
@@ -112,7 +112,7 @@
   background: var(--fs-bg-sunken);
 }
 .fsx-ws-table tbody tr[aria-selected="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsx-ws-table td.fsx-name {
   max-width: 280px;
@@ -150,7 +150,7 @@
 }
 .fsx-ws-table tbody tr[aria-selected="true"] td.fsx-ws-check,
 .fsx-ws-table tbody tr[aria-selected="true"] td.fsx-ws-namecol {
-  background: linear-gradient(var(--fs-accent-soft), var(--fs-accent-soft)), var(--fs-bg);
+  background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
 }
 /* Status stays in view on narrow screens too (the extra columns scroll under it). */
 .fsx-ws-table-wrap > .fsx-ws-table th:last-child,
@@ -167,7 +167,7 @@
   background: linear-gradient(var(--fs-bg-sunken), var(--fs-bg-sunken)), var(--fs-bg);
 }
 .fsx-ws-table-wrap > .fsx-ws-table tbody tr[aria-selected="true"] td:last-child {
-  background: linear-gradient(var(--fs-accent-soft), var(--fs-accent-soft)), var(--fs-bg);
+  background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
 }
 .fsx-ws-table td.fsx-ws-groupcell,
 .fsx-ws-table td.fsx-ws-kwcell {
@@ -249,7 +249,7 @@
 }
 .fsx-ws-picker-list button:hover,
 .fsx-ws-picker-list button:focus-visible {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   outline: none;
 }
 .fsx-ws-cell-input {

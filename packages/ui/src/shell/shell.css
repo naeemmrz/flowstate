@@ -77,12 +77,14 @@
   color: var(--fs-fg-faint);
 }
 .fs-rail-btn:hover {
-  background: var(--fs-bg-sunken);
+  background: color-mix(in srgb, var(--fs-fg) 7%, transparent);
   color: var(--fs-fg);
 }
 .fs-rail-btn[aria-current="page"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   color: var(--fs-accent);
+  box-shadow: inset 2px 0 0 var(--fs-accent);
+  border-radius: 0 var(--fs-radius) var(--fs-radius) 0;
 }
 .fs-stage:focus {
   outline: none;
@@ -424,7 +426,7 @@ body:has(dialog[open]) .fs-toast {
   cursor: pointer;
 }
 .fs-palette [cmdk-item][data-selected="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fs-palette [cmdk-empty] {
   padding: 16px;
@@ -629,7 +631,7 @@ body:has(dialog[open]) .fs-toast {
 .fs-seg button[aria-pressed="true"] {
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+  border: 1px solid var(--fs-border);
 }
 .fs-switch {
   display: inline-flex;
@@ -822,7 +824,7 @@ body:has(dialog[open]) .fs-toast {
 .fs-tabstrip [role="tab"][aria-selected="true"] {
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+  border: 1px solid var(--fs-border);
 }
 
 /* keyboard shortcut sheet: the columns grow downwards and the body scrolls (a height cap on the
@@ -920,7 +922,7 @@ body:has(dialog[open]) .fs-toast {
   background: var(--fs-bg-sunken);
 }
 .fs-stage-toggle[aria-expanded="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   border-color: var(--fs-accent);
   color: var(--fs-accent);
 }

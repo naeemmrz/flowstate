@@ -8,6 +8,7 @@ import {
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
+  type LayoutChartItem,
   type LayoutItem,
   type LayoutLabelItem,
   type LayoutOverlayItem,
@@ -22,6 +23,7 @@ import {
   resolveContour,
   sheetSample,
 } from '@flowstate/state'
+import { chartDeps, loadChartData } from '../views/charts/layoutData'
 import {
   capEdgePiles,
   chainGates,
@@ -34,6 +36,7 @@ import {
 } from '../views/gating/lib'
 import { fitSamplesOf, popFittedRange } from '../views/gating/popFit'
 import { formatStat } from '../views/tables/compute'
+import { renderChartSvg } from './charts'
 import { colorMapLut, contourColors, contourFillAlpha, dotColor } from './colormaps'
 import {
   type AxisInfoLite,
@@ -653,6 +656,47 @@ async function renderLabel(
   })
 }
 
+const CHART_TITLE_PT = 16
+
+/**
+ * A saved chart, drawn once per page (it spans samples). A deleted chart leaves a note on screen
+ * and is skipped in files, with the reason recorded for the export summary.
+ */
+async function renderChart(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  it: LayoutChartItem,
+): Promise<string> {
+  const style = layout.style
+  const chart = env.doc.charts?.[it.chartId]
+  if (!chart) {
+    const msg = 'Chart was deleted'
+    return env.scale > 2 ? `<g ${MISSING_ATTR}="${msg}"></g>` : missingSvg(it.w, it.h, [msg], style)
+  }
+  const data = await loadChartData(env, chart)
+  if (!data) return missingSvg(it.w, it.h, ['Chart was deleted'], style)
+  const showTitle = it.showTitle !== false
+  const titleH = showTitle ? CHART_TITLE_PT : 0
+  const svg = renderChartSvg(
+    chart,
+    data,
+    { width: it.w, height: Math.max(20, it.h - titleH) },
+    {
+      fontFamily: style.fontFamily,
+      axisFont: style.axisFont,
+      tickFont: style.tickFont,
+      ink: INK,
+      paper: null,
+    },
+  )
+  // nested as a group (not an inner <svg>) so PDF and PNG conversion treat it like any item
+  const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
+  const head = showTitle
+    ? `<text x="${n2(it.w / 2)}" y="${n2(CHART_TITLE_PT - 4)}" font-size="${style.axisFont + 1}" font-weight="bold" text-anchor="middle" fill="${INK}">${esc(chart.name)}</text>`
+    : ''
+  return `<g font-family="${esc(style.fontFamily)}">${head}<g transform="translate(0 ${titleH})">${inner}</g></g>`
+}
+
 /** A placeholder naming what the drawn sample's group lacks, marked for the export summary. */
 function missingSvg(w: number, h: number, msgs: string[], style: LayoutStyle): string {
   const msg = msgs[0] ?? ''
@@ -698,6 +742,8 @@ async function renderItemRaw(
       return await renderTable(env, layout, it, iter)
     case 'label':
       return await renderLabel(env, layout, it, iter)
+    case 'chart':
+      return await renderChart(env, layout, it)
     case 'text': {
       const t: LayoutTextItem = it
       return textSvg({
@@ -749,6 +795,8 @@ export function itemRenderKey(
   const sampleIds = new Set<string>([iter])
   if ('sample' in it && it.sample) sampleIds.add(it.sample)
   if (it.kind === 'overlay') for (const s of it.series) if (s.sample) sampleIds.add(s.sample)
+  if (it.kind === 'chart')
+    return JSON.stringify([rest, chartDeps(env, env.doc, it.chartId), layout.style, env.scale])
   const parts = [...sampleIds].map((sid) => {
     const s = env.doc.samples[sid]
     const g = s && env.doc.groups[s.groupId]

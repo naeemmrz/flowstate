@@ -1,5 +1,4 @@
 import type { PointShape } from '@flowstate/plot-engine'
-import { type ContourOptions, DEFAULT_CONTOUR } from '@flowstate/state'
 import { atom } from 'jotai'
 import { settings } from '../../shell/settings'
 
@@ -25,8 +24,6 @@ export const maxPointsAtom = atom(settings().maxEvents)
 export const stripScaleAtom = atom<Record<string, true>>({})
 /** Dot size in CSS pixels for dot plots. */
 export const dotSizeAtom = atom(settings().pointSize)
-/** Contour plot options of the Gating view (session; applies to its contour plots). */
-export const contourOptsAtom = atom<Required<ContourOptions>>({ ...DEFAULT_CONTOUR })
 /** Marker shape for dot and density plots. */
 export const pointShapeAtom = atom<PointShape>(settings().pointShape)
 /** The size at which density markers have their default span (dot-size atom value). */

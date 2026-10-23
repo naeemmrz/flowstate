@@ -14,7 +14,7 @@
   white-space: nowrap;
 }
 .fsx-btn:hover:not(:disabled) {
-  background: var(--fs-bg-sunken);
+  background: color-mix(in srgb, var(--fs-fg) 8%, var(--fs-bg-elev));
 }
 .fsx-btn:disabled {
   opacity: 0.5;
@@ -26,8 +26,8 @@
   border-color: var(--fs-accent);
 }
 .fsx-btn-primary:hover:not(:disabled) {
-  background: var(--fs-accent);
-  filter: brightness(1.08);
+  background: var(--fs-accent-hover);
+  border-color: var(--fs-accent-hover);
 }
 .fsx-btn-ghost {
   border-color: transparent;
@@ -43,8 +43,8 @@
   padding: 0 8px;
   box-sizing: border-box;
   border-radius: var(--fs-radius);
-  border: 1px solid var(--fs-border-strong);
-  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border);
+  background: var(--fs-bg-sunken);
   color: var(--fs-fg);
   min-width: 0;
 }
@@ -109,7 +109,8 @@
 .fsx-tab[aria-selected="true"] {
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  border: 1px solid var(--fs-border);
+  padding: 2px 11px;
 }
 .fsx-error {
   color: var(--fs-danger);

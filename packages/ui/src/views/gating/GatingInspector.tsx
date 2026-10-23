@@ -18,7 +18,6 @@ import { useGateCounts } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
 import {
-  contourOptsAtom,
   DOT_SIZE_RANGE,
   dotSizeAtom,
   editForSampleAtom,
@@ -40,6 +39,8 @@ import {
   numberChanges,
   numberProblem,
   parseNumber,
+  popKey,
+  resolveView,
   sig4,
   sig4Grouped,
   TRANSFORM_LABELS,
@@ -879,9 +880,27 @@ function PlotStyle() {
 
 /** Options of contour plots: levels, smoothing, outlier dots, line width, colour, fill. */
 function ContourStyle() {
-  const [raw, setRaw] = useAtom(contourOptsAtom)
-  const o = resolveContour(raw)
-  const set = (p: ContourOptions) => setRaw({ ...o, ...p })
+  const doc = useWorkspace((s) => s.doc)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const selPop = useAtomValue(selectedPopAtom)
+  const selSample = useAtomValue(selectedSampleAtom)
+  const sample = doc.samples[selSample ?? ''] ?? doc.samples[doc.sampleOrder[0] ?? '']
+  const group = sample ? doc.groups[sample.groupId] : undefined
+  if (!sample || !group) return null
+  const view = resolveView(doc, sample, group, selPop)
+  // only the active plot, and only when it is a contour plot
+  if (view.kind !== 'contour' || !view.y) return null
+  const o = resolveContour(view.contour)
+  const set = (p: ContourOptions) =>
+    dispatch(
+      {
+        type: 'setView',
+        groupId: group.id,
+        popKey: popKey(selPop),
+        view: { ...view, contour: { ...view.contour, ...p } },
+      },
+      `contour-${group.id}-${popKey(selPop)}`,
+    )
   const slider = (
     label: string,
     title: string,

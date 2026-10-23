@@ -21,12 +21,12 @@ import {
   splatPoints,
 } from '@flowstate/plot-engine'
 import type { Dim } from '@flowstate/schemas'
-import { resolveContour } from '@flowstate/state'
+import { type ContourOptions, resolveContour } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { contourColors, contourFillAlpha } from '../../export/colormaps'
 import { densityColorMap, densityLut, useSettings } from '../../shell/settings'
-import { contourOptsAtom, DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
+import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { capEdgePiles } from './lib'
 import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
@@ -85,6 +85,8 @@ export interface PlotSurfaceProps {
   label?: string
   /** Dot size (CSS px) for dot plots. */
   dotSize?: number
+  /** Contour options of the plot (the plot view's `contour`). */
+  contour?: ContourOptions | undefined
   /** Axes whose parameter has no finite value at all (see `isFlatParam`). */
   flat?: { x: boolean; y: boolean }
 }
@@ -181,8 +183,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const theme = useThemeVersion()
   const shape = useAtomValue(pointShapeAtom)
   const cmap = useSettings((s) => s.colorMap)
-  const coOpts = useAtomValue(contourOptsAtom)
-  const co = useMemo(() => resolveContour(coOpts), [coOpts])
+  const co = useMemo(() => resolveContour(p.contour), [p.contour])
 
   useLayoutEffect(() => {
     const el = wrap.current

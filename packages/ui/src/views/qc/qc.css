@@ -36,7 +36,7 @@
   background: var(--fs-bg-sunken);
 }
 .fsq-sample[aria-current="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsq-sample-name {
   max-width: 100%;

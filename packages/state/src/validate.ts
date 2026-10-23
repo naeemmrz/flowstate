@@ -235,7 +235,7 @@ function scope(x: Obj, groups: Record<string, unknown>) {
   else delete x.scope
 }
 
-const ITEM_KINDS = ['plot', 'overlay', 'text', 'table', 'label']
+const ITEM_KINDS = ['plot', 'overlay', 'text', 'table', 'label', 'chart']
 function itemOk(it: unknown): boolean {
   if (!isObj(it) || !isStr(it.id) || !ITEM_KINDS.includes(it.kind as string)) return false
   if (!['x', 'y', 'w', 'h'].every((k) => isNum(it[k]))) return false
@@ -248,6 +248,8 @@ function itemOk(it: unknown): boolean {
       return it.text === undefined || isStr(it.text)
     case 'table':
       return Array.isArray(it.populations) && Array.isArray(it.stats)
+    case 'chart':
+      return isStr(it.chartId)
     default:
       return true
   }

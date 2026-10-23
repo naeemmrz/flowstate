@@ -6,8 +6,9 @@ A chart compares a statistic between groups of samples: a box, bar, strip or vio
 
 - **Columns.** Every column of the table is a statistic (for example "% of parent of CD4+ Treg", "Median of CD25 in CD4+", a count). Tick the ones to chart under **Columns**; each gets its own panel with its own axis. Values come straight from the table, so a chart always agrees with it.
 - **Group by.** One group per value of the group, a FCS keyword (`$SRC`, `Condition`) or a tag, or **No grouping** (all samples form one group, one point per sample).
+- **Group order.** Groups are alphabetical (document order when grouped by group). **Group order** lists them with up and down buttons; the order is saved with the chart, groups not in it go last, **Alphabetical** resets it. Brackets and the statistics table follow the order.
 - **Type.** Box, bar (mean with SD or SEM), strip (every sample, line at the mean) or violin. Samples are shown over boxes, bars and violins unless switched off.
-- **Axis.** Labelled with the statistic and its unit (% or events). It starts at 0 for percentages, counts and bars. **Log scale** draws a log10 axis; values at or below 0 are not drawn (tests still use them).
+- **Axis.** Labelled with the statistic and its unit (% or events). It starts at 0 for percentages, counts and bars. **Log scale** draws a log10 axis; values at or below 0 cannot be placed on it, so they are drawn as hollow markers pinned at the axis floor with a note ("2 values ≤ 0 shown at the floor"); box, bar and violin summaries use the positive values only, and tests still use every value.
 
 Charts are saved in the project, can be undone, and are listed in the command palette ("Open chart: ...", "New statistics chart").
 
@@ -44,6 +45,10 @@ With two groups both tests are listed; the bracket uses the one chosen under **T
 The implementation (`packages/ui/src/views/charts/stats.ts`) is checked against scipy on 31 reference cases to 1e-6 (`stats.reference.json`, made by `demo/beta/fix/charts6_ref.py`).
 
 References: Welch BL (1947) Biometrika 34:28. Mann HB, Whitney DR (1947) Ann Math Stat 18:50. Wilcoxon F (1945) Biometrics Bull 1:80. Kruskal WH, Wallis WA (1952) JASA 47:583. Benjamini Y, Hochberg Y (1995) J R Stat Soc B 57:289. Holm S (1979) Scand J Stat 6:65. Tukey JW (1977) Exploratory Data Analysis. Silverman BW (1986) Density Estimation.
+
+## Charts on layout pages
+
+In the layout editor, **Add to page > Chart** lists the project's saved charts (it is disabled, with a hint, while there are none). The chart is drawn on the page with the layout's fonts, in PDF, SVG and PNG as on screen, once per page (a chart spans samples, so iterating over samples does not repeat its data). The inspector has a chart picker, the box and a switch for the chart's name above it. If the chart is deleted the item stays as a note ("Chart was deleted") and exports skip it, naming it in the export summary.
 
 ## Export
 

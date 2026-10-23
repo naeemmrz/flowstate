@@ -47,8 +47,8 @@
   background: var(--fs-bg-sunken);
 }
 .fs-lay-list li.is-active .fs-lay-listbtn {
-  background: var(--fs-accent-soft);
-  color: var(--fs-accent);
+  background: var(--fs-selection);
+  color: var(--fs-fg);
 }
 .fs-lay-list input {
   width: 100%;
@@ -205,7 +205,7 @@
 }
 .fs-lay-menu button:hover,
 .fs-lay-menu button:focus-visible {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   outline: none;
 }
 /* Floats over the canvas so showing or dismissing it never moves the page. */

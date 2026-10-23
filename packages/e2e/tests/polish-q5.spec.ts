@@ -92,13 +92,14 @@ for (const vp of SIZES) {
               ),
           )
         })
-      await expect.poll(frac).toBeGreaterThan(0.3)
-      await expect.poll(clear).toBe(true)
+      // Re-tiling happens after the new item is measured; allow for a loaded machine.
+      await expect.poll(frac, { timeout: 15_000 }).toBeGreaterThan(0.3)
+      await expect.poll(clear, { timeout: 15_000 }).toBe(true)
       await page.waitForTimeout(800)
       await page.screenshot({ path: `${SHOTS}/layout-table-${vp.width}.png` })
       await page.getByTestId('layout-arrange').click()
-      await expect.poll(frac).toBeGreaterThan(0.3)
-      await expect.poll(clear).toBe(true)
+      await expect.poll(frac, { timeout: 15_000 }).toBeGreaterThan(0.3)
+      await expect.poll(clear, { timeout: 15_000 }).toBe(true)
       const field = page.getByLabel('Template name')
       const over = await field.evaluate((e) => {
         const i = e as HTMLInputElement

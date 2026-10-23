@@ -23,6 +23,8 @@ export interface PlotView {
   yRange: [number, number] | null
   /** Histogram overlay: more traces (other samples or populations) drawn on the same axes. */
   overlay?: PlotOverlay
+  /** Contour options of this plot (contour kind); unset fields take `DEFAULT_CONTOUR`. */
+  contour?: ContourOptions
 }
 
 /** Extra histogram traces of the Gating view; the plotted population is always the first trace. */
@@ -182,6 +184,8 @@ export interface ChartDoc {
   kind: 'box' | 'bar' | 'strip' | 'violin'
   /** `none` (all samples one group), `group`, `kw:<keyword>` or `tag:<tag>`. */
   groupBy: string
+  /** Manual order of the groups (names); unset = alphabetical, groups not listed go last. */
+  groupOrder?: string[]
   /** Bars: mean +/- SD or SEM. */
   error?: 'sd' | 'sem'
   /** Samples drawn as points over boxes, bars and violins (default on). */
@@ -389,12 +393,21 @@ export interface LayoutLabelItem extends LayoutItemBase {
   path?: string[]
 }
 
+/** A saved statistics chart (Tables > Charts), drawn once per page; it spans samples. */
+export interface LayoutChartItem extends LayoutItemBase {
+  kind: 'chart'
+  chartId: string
+  /** Show the chart's name above it (default on). */
+  showTitle?: boolean
+}
+
 export type LayoutItem =
   | LayoutPlotItem
   | LayoutOverlayItem
   | LayoutTextItem
   | LayoutTableItem
   | LayoutLabelItem
+  | LayoutChartItem
 
 /** One page of a layout. Items are drawn in array order (last on top). */
 export interface LayoutPageDoc {

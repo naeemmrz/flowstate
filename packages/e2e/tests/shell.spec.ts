@@ -38,7 +38,7 @@ test('About is reachable from every view at a small window size; settings persis
   await expect(page.locator('main')).not.toContainText(/\bAI\b/)
 
   await nav.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: /^FlowState Light/ }).click()
+  await page.getByRole('button', { name: /^Slate/ }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'flowstate-light')
   await page.getByLabel('Events per plot').selectOption('50000')
   await page.reload()

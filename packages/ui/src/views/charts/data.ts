@@ -74,6 +74,39 @@ export const keyTitle = (key: string): string =>
         ? `Keyword ${key.slice(3)}`
         : `Tag ${key.slice(4)}`
 
+/** Groups of the chart in the default order: document order for `group`, natural text order otherwise. */
+export function defaultGroupOrder(
+  chart: Pick<ChartDoc, 'groupBy'>,
+  rows: TableRow[],
+  groupName: (id: string) => string,
+): string[] {
+  const order: string[] = []
+  for (const r of rows) {
+    const k = keyValue(chart.groupBy, r.sample, groupName) ?? '(none)'
+    if (!order.includes(k)) order.push(k)
+  }
+  // numeric keys (donor 1, 2, 10) and plain text keep a natural order
+  if (chart.groupBy !== 'group')
+    order.sort((a, b) =>
+      a === '(none)' ? 1 : b === '(none)' ? -1 : a.localeCompare(b, undefined, { numeric: true }),
+    )
+  return order
+}
+
+/** `names` in the chart's manual order; groups it does not list go last, in their given order. */
+export function chartGroupOrder(chart: Pick<ChartDoc, 'groupOrder'>, names: string[]): string[] {
+  const manual = chart.groupOrder
+  if (!manual?.length) return names
+  const rank = (n: string) => {
+    const i = manual.indexOf(n)
+    return i < 0 ? manual.length : i
+  }
+  return names
+    .map((n, i) => ({ n, i }))
+    .sort((a, b) => rank(a.n) - rank(b.n) || a.i - b.i)
+    .map((x) => x.n)
+}
+
 /**
  * The chart's numbers from the table's rows (no recomputation): one series per chosen column,
  * one group per distinct value of the grouping key, one point per sample.
@@ -91,17 +124,9 @@ export function buildChartData(
     const c = table.columns[i]
     return c && plottable(c) ? [{ c, i }] : []
   })
-  const order: string[] = []
   const keyOf = (r: TableRow) => keyValue(chart.groupBy, r.sample, groupName) ?? '(none)'
-  for (const r of rows) {
-    const k = keyOf(r)
-    if (!order.includes(k)) order.push(k)
-  }
-  // numeric keys (donor 1, 2, 10) and plain text keep a natural order
-  if (chart.groupBy !== 'group')
-    order.sort((a, b) =>
-      a === '(none)' ? 1 : b === '(none)' ? -1 : a.localeCompare(b, undefined, { numeric: true }),
-    )
+  const base = defaultGroupOrder(chart, rows, groupName)
+  const order = chartGroupOrder(chart, base)
   const pairKey = (r: TableRow) =>
     chart.pairBy ? keyValue(chart.pairBy, r.sample, groupName) : undefined
   const series: ChartSeries[] = cols.map(({ c, i }) => ({
@@ -110,9 +135,9 @@ export function buildChartData(
       ? `${c.label || 'Column'} (missing)`
       : columnTitle(c, gates, pl),
     unit: unitOf(c),
-    groups: order.map((name, gi) => ({
+    groups: order.map((name) => ({
       name,
-      color: categoricalColor(gi),
+      color: categoricalColor(Math.max(0, base.indexOf(name))),
       points: rows.flatMap((r) => {
         const v = r.cells[i]
         if (keyOf(r) !== name || typeof v !== 'number' || !Number.isFinite(v)) return []

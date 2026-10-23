@@ -6,7 +6,17 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom } from 'jotai'
-import { BarChart3, Copy, Download, FileImage, HelpCircle, Plus, Trash2 } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Copy,
+  Download,
+  FileImage,
+  HelpCircle,
+  Plus,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { copyImageOrSave, copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState } from '../../design-system/components'
@@ -20,8 +30,10 @@ import { columnTitle, type ParamLabels, rankKeywords, type TableRow } from '../t
 import { selectedChartAtom } from '../tables/state'
 import {
   buildChartData,
+  chartGroupOrder,
   chartsOf,
   dataTsv,
+  defaultGroupOrder,
   keyTitle,
   plottable,
   statsTable,
@@ -136,6 +148,13 @@ export function ChartsPanel(p: ChartsPanelProps) {
     () => (chart ? buildChartData(chart, table, rows, p.gates, p.pl, p.groupName) : null),
     [chart, table, rows, p.gates, p.pl, p.groupName],
   )
+  const groupNames = useMemo(
+    () =>
+      chart
+        ? chartGroupOrder(chart, defaultGroupOrder(chart, rows, p.groupName))
+        : ([] as string[]),
+    [chart, rows, p.groupName],
+  )
   const size = useMemo(() => chartSize(data?.series.length ?? 1, width), [data, width])
   const svg = useMemo(
     () =>
@@ -151,6 +170,14 @@ export function ChartsPanel(p: ChartsPanelProps) {
     for (const k of Object.keys(changes) as (keyof ChartDoc)[])
       if (next[k] === undefined) delete (next as unknown as Record<string, unknown>)[k]
     dispatch({ type: 'updateChart', chart: next })
+  }
+
+  const moveGroup = (i: number, d: number) => {
+    const next = [...groupNames]
+    const [g] = next.splice(i, 1)
+    if (g === undefined) return
+    next.splice(i + d, 0, g)
+    patch({ groupOrder: next })
   }
 
   if (!chart || !data) {
@@ -294,6 +321,52 @@ export function ChartsPanel(p: ChartsPanelProps) {
             </option>
           ))}
         </select>
+        {groupNames.length > 1 && (
+          <details className="fsx-chart-cols">
+            <summary className="fsx-btn" title="Order of the groups along the x axis">
+              Group order
+            </summary>
+            <fieldset
+              className="fsx-chart-colpop"
+              aria-label="Group order"
+              data-testid="group-order"
+            >
+              {groupNames.map((g, i) => (
+                <div key={g} className="fsx-chart-orow">
+                  <span className="fsx-chart-oname" title={g}>
+                    {g}
+                  </span>
+                  <button
+                    type="button"
+                    className="fsx-btn fsx-btn-ghost"
+                    aria-label={`Move ${g} up`}
+                    disabled={i === 0}
+                    onClick={() => moveGroup(i, -1)}
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="fsx-btn fsx-btn-ghost"
+                    aria-label={`Move ${g} down`}
+                    disabled={i === groupNames.length - 1}
+                    onClick={() => moveGroup(i, 1)}
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="fsx-btn"
+                disabled={!chart.groupOrder}
+                onClick={() => patch({ groupOrder: undefined })}
+              >
+                Alphabetical
+              </button>
+            </fieldset>
+          </details>
+        )}
         <select
           className="fsx-select"
           aria-label="Chart type"
@@ -329,7 +402,7 @@ export function ChartsPanel(p: ChartsPanelProps) {
         )}
         <label
           className="fsx-tcheck"
-          title="Log10 axis; values at or below 0 are not drawn (tests still use them)"
+          title="Log10 axis; values at or below 0 are drawn as hollow markers at the axis floor (tests still use them)"
         >
           <input
             type="checkbox"

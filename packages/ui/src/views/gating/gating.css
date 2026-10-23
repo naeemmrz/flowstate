@@ -44,7 +44,7 @@
   background: var(--fs-bg-sunken);
 }
 .fs-g-samplebtn[aria-current="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fs-g-main {
   display: flex;
@@ -164,7 +164,7 @@ fieldset.fs-g-swatches {
 }
 .fs-g-toolbtn[aria-pressed="true"],
 .fs-g-textbtn[aria-pressed="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   color: var(--fs-accent);
 }
 .fs-g-toolbtn:disabled,
@@ -349,7 +349,7 @@ fieldset.fs-g-swatches {
   border-radius: var(--fs-radius);
   background: var(--fs-bg-elev);
   border: 1px solid var(--fs-border-strong);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  box-shadow: var(--fs-shadow);
   font-size: 12px;
   pointer-events: auto;
 }
@@ -522,7 +522,7 @@ fieldset.fs-g-swatches {
   cursor: pointer;
 }
 .fs-g-list [role="option"][data-active] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fs-g-list [role="option"][aria-selected="true"] span:first-child {
   font-weight: 600;
@@ -573,7 +573,7 @@ fieldset.fs-g-swatches {
   background: var(--fs-bg-sunken);
 }
 .fs-g-row[data-selected] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fs-g-row[data-viewing] .fs-g-rowname {
   font-weight: 600;
@@ -852,7 +852,7 @@ fieldset.fs-g-swatches {
 }
 .fs-g-ctx button:hover,
 .fs-g-ctx button:focus-visible {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   outline: none;
 }
 .fs-g-ctx button[data-danger] {
@@ -986,7 +986,7 @@ fieldset.fs-g-swatches {
   border-radius: var(--fs-radius);
   background: var(--fs-bg-raised, var(--fs-bg));
   border: 1px solid var(--fs-border-strong);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+  box-shadow: var(--fs-shadow);
   z-index: 20;
 }
 /* Counts and % are never cut (a clipped number reads as a wrong one). Long names (FlowJo
@@ -1116,7 +1116,7 @@ fieldset.fs-g-swatches {
 }
 .fs-g-menu button:hover:not(:disabled),
 .fs-g-menu button:focus-visible {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   outline: none;
 }
 .fs-g-menu button:disabled {
@@ -1392,7 +1392,7 @@ fieldset.fs-g-swatches {
   padding: 2px 4px;
 }
 .fs-preset-list li[aria-current="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fs-preset-list label {
   flex: 1;

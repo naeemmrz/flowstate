@@ -37,7 +37,7 @@
   background: var(--fs-bg-sunken);
 }
 .fsx-tbl-item[aria-selected="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsx-tbl-main {
   display: flex;
@@ -150,7 +150,7 @@
   background: var(--fs-bg-elev);
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+  box-shadow: var(--fs-shadow);
 }
 .fsx-kwpick-search {
   display: flex;
@@ -181,7 +181,7 @@
 }
 .fsx-kwpick-opt:hover,
 .fsx-kwpick-opt:focus-visible {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   outline: none;
 }
 .fsx-tbl-grid th .fsx-th-sub {

@@ -136,6 +136,27 @@ describe('checkDoc', () => {
     expect(r.doc.layouts.l?.style.pointShape).toBe('circle')
     expect(r.notes).toHaveLength(2)
   })
+  it('keeps chart layout items and drops ones without a chart id', () => {
+    const base = { x: 0, y: 0, w: 100, h: 80 }
+    const raw = {
+      ...newWorkspace(),
+      layouts: {
+        l: {
+          id: 'l',
+          name: 'L',
+          groupId: 'all-samples',
+          style: {},
+          items: [
+            { id: 'a', kind: 'chart', chartId: 'c1', ...base },
+            { id: 'b', kind: 'chart', ...base },
+          ],
+        },
+      },
+      layoutOrder: ['l'],
+    }
+    const items = checkDoc(raw).doc.layouts.l?.pages[0]?.items
+    expect(items?.map((i) => i.id)).toEqual(['a'])
+  })
   it('reports unknown top-level entries (the b4-chaos-16 file)', () => {
     const r = checkDoc({ ...newWorkspace(), gates: { g: { parentId: 'nope' } } })
     expect(r.notes).toEqual(['Ignored 1 unknown entry (“gates”)'])

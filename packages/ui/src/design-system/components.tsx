@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -197,6 +198,33 @@ const clampSize = (s: DialogSize): DialogSize => ({
   ),
 })
 
+/** Fixed-position strip along the right or bottom edge of the dialog (clear of the corner grip). */
+function edgeStyle(side: 'e' | 's', r: DOMRect): CSSProperties {
+  const base: CSSProperties = {
+    position: 'fixed',
+    zIndex: 2,
+    touchAction: 'none',
+    background: 'transparent',
+  }
+  return side === 'e'
+    ? {
+        ...base,
+        left: r.right - 5,
+        top: r.top + 12,
+        width: 10,
+        height: Math.max(0, r.height - 36),
+        cursor: 'ew-resize',
+      }
+    : {
+        ...base,
+        left: r.left + 12,
+        top: r.bottom - 5,
+        width: Math.max(0, r.width - 36),
+        height: 10,
+        cursor: 'ns-resize',
+      }
+}
+
 /**
  * Modal on top of the app (native <dialog>: centred, focus trapped, Esc closes). Focus goes back
  * to the element that had it when the modal opened. Styles in project/dialogs.css.
@@ -231,7 +259,15 @@ export function Modal({
   const [size, setSize] = useState<DialogSize | null>(() =>
     canResize ? loadDialogSize(key) : null,
   )
-  const drag = useRef<{ x: number; y: number; w: number; h: number } | null>(null)
+  const drag = useRef<{
+    x: number
+    y: number
+    w: number
+    h: number
+    axis: 'x' | 'y' | 'xy'
+  } | null>(null)
+  /** The dialog's box on screen: where the edge handles sit (they stay put while the content scrolls). */
+  const [edge, setEdge] = useState<DOMRect | null>(null)
   const apply = (s: DialogSize | null, save: boolean) => {
     const c = s && clampSize(s)
     setSize(c)
@@ -241,17 +277,24 @@ export function Modal({
     const r = ref.current?.getBoundingClientRect()
     return size ?? { w: r?.width ?? DIALOG_MIN.w, h: r?.height ?? DIALOG_MIN.h }
   }
-  const onHandleDown = (e: RPointerEvent<HTMLElement>) => {
+  const onHandleDown = (e: RPointerEvent<HTMLElement>, axis: 'x' | 'y' | 'xy' = 'xy') => {
     if (e.button !== 0) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     const c = current()
-    drag.current = { x: e.clientX, y: e.clientY, ...c }
+    drag.current = { x: e.clientX, y: e.clientY, axis, ...c }
   }
   const onHandleMove = (e: RPointerEvent<HTMLElement>) => {
     const d = drag.current
     // The dialog stays centred, so each edge moves half the size change: double it to follow the pointer.
-    if (d) apply({ w: d.w + 2 * (e.clientX - d.x), h: d.h + 2 * (e.clientY - d.y) }, false)
+    if (d)
+      apply(
+        {
+          w: d.axis === 'y' ? d.w : d.w + 2 * (e.clientX - d.x),
+          h: d.axis === 'x' ? d.h : d.h + 2 * (e.clientY - d.y),
+        },
+        false,
+      )
   }
   const onHandleUp = () => {
     if (!drag.current) return
@@ -267,6 +310,20 @@ export function Modal({
     const c = current()
     apply({ w: c.w + dx, h: c.h + dy }, true)
   }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the size changes
+  useLayoutEffect(() => {
+    const d = ref.current
+    if (!canResize || !d) return
+    const measure = () => setEdge(d.getBoundingClientRect())
+    measure()
+    window.addEventListener('resize', measure)
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    ro?.observe(d)
+    return () => {
+      window.removeEventListener('resize', measure)
+      ro?.disconnect()
+    }
+  }, [canResize, size])
   useEffect(() => {
     const opener = document.activeElement
     const d = ref.current
@@ -320,6 +377,34 @@ export function Modal({
         {title}
       </h2>
       {children}
+      {canResize && edge && (
+        <>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-only edge handle; the corner grip is the keyboard control */}
+          <div
+            aria-hidden="true"
+            data-testid="modal-edge-e"
+            data-no-tip
+            style={edgeStyle('e', edge)}
+            onPointerDown={(e) => onHandleDown(e, 'x')}
+            onPointerMove={onHandleMove}
+            onPointerUp={onHandleUp}
+            onPointerCancel={onHandleUp}
+            onDoubleClick={() => apply(null, true)}
+          />
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-only edge handle; the corner grip is the keyboard control */}
+          <div
+            aria-hidden="true"
+            data-testid="modal-edge-s"
+            data-no-tip
+            style={edgeStyle('s', edge)}
+            onPointerDown={(e) => onHandleDown(e, 'y')}
+            onPointerMove={onHandleMove}
+            onPointerUp={onHandleUp}
+            onPointerCancel={onHandleUp}
+            onDoubleClick={() => apply(null, true)}
+          />
+        </>
+      )}
       {canResize && (
         <button
           type="button"

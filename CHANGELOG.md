@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.2
+
+Layout
+- Charts as layout items: **Add to page > Chart** puts a saved chart (Tables > Charts) on a page. It is drawn with the layout's fonts and exported to PDF, SVG and PNG as on screen, once per page. The inspector has a chart picker, the box and a title switch. A deleted chart leaves a "Chart was deleted" note and is skipped by exports (with a note in the summary). Undo, redo and save work as for other items.
+
+Charts
+- Group order: a **Group order** control (up and down buttons) in the chart toolbar sets the order of the groups; saved with the chart. Brackets and the statistics table follow it.
+- Log-scale charts show values at or below 0 as hollow markers at the axis floor with a count ("2 values <= 0 shown at the floor") instead of hiding them.
+
+Gating
+- Contour options belong to the plot: they are saved in the project, undoable, and shown in the inspector only while the active plot is a contour plot.
+- Shift+click on a gate in the plot adds it to (or removes it from) the selection. Ctrl+C copies every selected gate with its children and Ctrl+V pastes them as a set under one parent, in one undo step. The tree keeps Ctrl+click and Shift+click for choosing several populations; Ctrl+C copies those too.
+
+Dialogs
+- Resizable dialogs also have handles on the right and bottom edges (same limits and remembered size as the corner grip).
+
+Theme
+- The two FlowState themes are now Graphite (neutral dark) and Slate (cool neutral light). Stored preferences keep working. One restrained accent colour; clear layering (rail and status bar sunken, panels, then cards and dialogs raised); no glows; selected rows use a quiet selection tint instead of the accent.
+- New tokens --fs-selection and --fs-accent-hover; contrast checks for both themes are part of the unit tests. The theme rules are in docs/design/theme.md.
+
 ## 0.7.1
 
 Layout

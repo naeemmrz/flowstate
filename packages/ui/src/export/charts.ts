@@ -172,6 +172,8 @@ interface Shown {
   group: ChartGroup
   index: number
   points: ChartPoint[]
+  /** Log axis: values at or below 0, drawn hollow at the axis floor. */
+  floor: ChartPoint[]
   sum: Summary
 }
 
@@ -188,7 +190,8 @@ function panelSvg(
   const overlay = kind === 'strip' || spec.points !== false
   const shown: Shown[] = s.groups.map((group, index) => {
     const points = log ? group.points.filter((p) => p.value > 0) : group.points
-    return { group, index, points, sum: summarize(points.map((p) => p.value)) }
+    const floor = log ? group.points.filter((p) => !(p.value > 0)) : []
+    return { group, index, points, floor, sum: summarize(points.map((p) => p.value)) }
   })
   const label = seriesLabel(s)
   const fs = st.tickFont
@@ -375,6 +378,13 @@ function panelSvg(
         }
       }
     }
+    if (g.floor.length) {
+      const spread = kind === 'strip' ? half * 1.7 : half * 1.3
+      for (const [pi, p] of g.floor.entries())
+        gOut.push(
+          `<circle data-floor="1" cx="${n2(x0 + jitterAt(pi) * spread)}" cy="${n2(py + ph)}" r="${n2(dot)}" fill="none" stroke="${c}" stroke-width="1.2"><title>${esc(`${p.label}: ${tickText(p.value, false)} (at or below 0, shown at the floor)`)}</title></circle>`,
+        )
+    }
     out.push(`<g data-group="${esc(g.group.name)}">${gOut.join('')}</g>`)
     // category label
     const nn = `n=${n}`
@@ -389,6 +399,12 @@ function panelSvg(
       )
     }
   }
+
+  const nFloor = shown.reduce((a, g) => a + g.floor.length, 0)
+  if (nFloor)
+    out.push(
+      `<text data-testid="chart-floor-note" x="${n2(px + pw - 3)}" y="${n2(py + fs)}" font-size="${fs * 0.9}" text-anchor="end" fill="${ink}" fill-opacity="0.7">${esc(`${nFloor} value${nFloor === 1 ? '' : 's'} ≤ 0 shown at the floor`)}</text>`,
+    )
 
   // omnibus note and brackets, above the plot area
   if (omni)

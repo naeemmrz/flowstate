@@ -1,5 +1,5 @@
-/* FlowState design tokens. Themes come from the logo palette: deep navy, teal-cyan glow and the
-   magenta/orange/green of the cells. No data-theme = follow the system (FlowState Light or Dark). */
+/* FlowState design tokens. Graphite (dark) and Slate (light): neutral surfaces, one restrained accent.
+   No data-theme = follow the system. See docs/design/theme.md. */
 :root {
   --fs-focus: 0 0 0 2px var(--fs-bg), 0 0 0 4px var(--fs-accent);
   --fs-radius: 6px;
@@ -10,26 +10,28 @@
   --fs-row: 28px; /* density: compact 24 / default 28 / comfortable 32 */
   --fs-motion: 120ms;
   color-scheme: light;
-  --fs-bg: #f3efe6;
-  --fs-bg-elev: #fbf9f4;
-  --fs-bg-sunken: #e9e3d6;
-  --fs-bg-rail: #ece6d9;
-  --fs-fg: #1d2b4f;
-  --fs-fg-muted: #4f5669;
-  --fs-fg-faint: #606470;
-  --fs-border: #e0d9ca;
-  --fs-border-strong: #c9c0ad;
-  --fs-accent: #0b6e72;
+  --fs-bg: #f4f5f7;
+  --fs-bg-elev: #ffffff;
+  --fs-bg-sunken: #e9ebee;
+  --fs-bg-rail: #eef0f3;
+  --fs-fg: #1a1d21;
+  --fs-fg-muted: #545b66;
+  --fs-fg-faint: #737b86;
+  --fs-border: #dcdfe4;
+  --fs-border-strong: #c3c8d0;
+  --fs-accent: #0f6f8f;
+  --fs-accent-hover: #0c5c77;
   --fs-accent-fg: #ffffff;
-  --fs-accent-soft: #d8ebe8;
-  --fs-success: #3f6b0a;
-  --fs-warning: #9a4507;
-  --fs-danger: #b91c1c;
+  --fs-accent-soft: #dcecf2;
+  --fs-selection: #e3eef3;
+  --fs-success: #2f7d32;
+  --fs-warning: #9a5b00;
+  --fs-danger: #b3261e;
   --fs-plot-bg: #ffffff;
-  --fs-plot-dot: #1d2b4f;
-  --fs-plot-grid: #e8e2d4;
+  --fs-plot-dot: #1a1d21;
+  --fs-plot-grid: #e6e8ec;
   --fs-plot-cmap: viridis;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.07);
+  --fs-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 6px 18px rgb(16 24 40 / 0.08);
 }
 :root[data-density="compact"] {
   --fs-row: 24px;
@@ -41,73 +43,79 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --fs-bg: #0e1b3d;
-    --fs-bg-elev: #13234a;
-    --fs-bg-sunken: #0a1532;
-    --fs-bg-rail: #0b1736;
-    --fs-fg: #e6f1f7;
-    --fs-fg-muted: #9fb6cc;
-    --fs-fg-faint: #7a93b2;
-    --fs-border: #22386a;
-    --fs-border-strong: #33518a;
-    --fs-accent: #2ee6d6;
-    --fs-accent-fg: #04201f;
-    --fs-accent-soft: #123f58;
-    --fs-success: #5ee08a;
-    --fs-warning: #f2c14e;
-    --fs-danger: #ff6b8b;
-    --fs-plot-bg: #08122c;
-    --fs-plot-dot: #2ee6d6;
-    --fs-plot-grid: #1d3160;
-    --fs-plot-cmap: flowstate;
-    --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
+    --fs-bg: #15181c;
+    --fs-bg-elev: #1c2026;
+    --fs-bg-sunken: #0f1114;
+    --fs-bg-rail: #111417;
+    --fs-fg: #e8eaed;
+    --fs-fg-muted: #a2a9b3;
+    --fs-fg-faint: #7b838e;
+    --fs-border: #2a2f36;
+    --fs-border-strong: #3b424b;
+    --fs-accent: #4cc3dc;
+    --fs-accent-hover: #63d0e6;
+    --fs-accent-fg: #0b1a1f;
+    --fs-accent-soft: #173039;
+    --fs-selection: #1f2a33;
+    --fs-success: #6fcf8e;
+    --fs-warning: #e2b24a;
+    --fs-danger: #ef6f7d;
+    --fs-plot-bg: #0b0d10;
+    --fs-plot-dot: #d6dae0;
+    --fs-plot-grid: #23282e;
+    --fs-plot-cmap: viridis;
+    --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.45);
   }
 }
 :root[data-theme="flowstate-dark"] {
   color-scheme: dark;
-  --fs-bg: #0e1b3d;
-  --fs-bg-elev: #13234a;
-  --fs-bg-sunken: #0a1532;
-  --fs-bg-rail: #0b1736;
-  --fs-fg: #e6f1f7;
-  --fs-fg-muted: #9fb6cc;
-  --fs-fg-faint: #7a93b2;
-  --fs-border: #22386a;
-  --fs-border-strong: #33518a;
-  --fs-accent: #2ee6d6;
-  --fs-accent-fg: #04201f;
-  --fs-accent-soft: #123f58;
-  --fs-success: #5ee08a;
-  --fs-warning: #f2c14e;
-  --fs-danger: #ff6b8b;
-  --fs-plot-bg: #08122c;
-  --fs-plot-dot: #2ee6d6;
-  --fs-plot-grid: #1d3160;
-  --fs-plot-cmap: flowstate;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
+  --fs-bg: #15181c;
+  --fs-bg-elev: #1c2026;
+  --fs-bg-sunken: #0f1114;
+  --fs-bg-rail: #111417;
+  --fs-fg: #e8eaed;
+  --fs-fg-muted: #a2a9b3;
+  --fs-fg-faint: #7b838e;
+  --fs-border: #2a2f36;
+  --fs-border-strong: #3b424b;
+  --fs-accent: #4cc3dc;
+  --fs-accent-hover: #63d0e6;
+  --fs-accent-fg: #0b1a1f;
+  --fs-accent-soft: #173039;
+  --fs-selection: #1f2a33;
+  --fs-success: #6fcf8e;
+  --fs-warning: #e2b24a;
+  --fs-danger: #ef6f7d;
+  --fs-plot-bg: #0b0d10;
+  --fs-plot-dot: #d6dae0;
+  --fs-plot-grid: #23282e;
+  --fs-plot-cmap: viridis;
+  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.45);
 }
 :root[data-theme="flowstate-light"] {
   color-scheme: light;
-  --fs-bg: #f3efe6;
-  --fs-bg-elev: #fbf9f4;
-  --fs-bg-sunken: #e9e3d6;
-  --fs-bg-rail: #ece6d9;
-  --fs-fg: #1d2b4f;
-  --fs-fg-muted: #4f5669;
-  --fs-fg-faint: #606470;
-  --fs-border: #e0d9ca;
-  --fs-border-strong: #c9c0ad;
-  --fs-accent: #0b6e72;
+  --fs-bg: #f4f5f7;
+  --fs-bg-elev: #ffffff;
+  --fs-bg-sunken: #e9ebee;
+  --fs-bg-rail: #eef0f3;
+  --fs-fg: #1a1d21;
+  --fs-fg-muted: #545b66;
+  --fs-fg-faint: #737b86;
+  --fs-border: #dcdfe4;
+  --fs-border-strong: #c3c8d0;
+  --fs-accent: #0f6f8f;
+  --fs-accent-hover: #0c5c77;
   --fs-accent-fg: #ffffff;
-  --fs-accent-soft: #d8ebe8;
-  --fs-success: #3f6b0a;
-  --fs-warning: #9a4507;
-  --fs-danger: #b91c1c;
+  --fs-accent-soft: #dcecf2;
+  --fs-selection: #e3eef3;
+  --fs-success: #2f7d32;
+  --fs-warning: #9a5b00;
+  --fs-danger: #b3261e;
   --fs-plot-bg: #ffffff;
-  --fs-plot-dot: #1d2b4f;
-  --fs-plot-grid: #e8e2d4;
+  --fs-plot-dot: #1a1d21;
+  --fs-plot-grid: #e6e8ec;
   --fs-plot-cmap: viridis;
-  --fs-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.07);
+  --fs-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 6px 18px rgb(16 24 40 / 0.08);
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
@@ -123,6 +131,8 @@
   --fs-accent: #ffd400;
   --fs-accent-fg: #000000;
   --fs-accent-soft: #3a3000;
+  --fs-accent-hover: #ffe55c;
+  --fs-selection: #1a1a1a;
   --fs-success: #5cff7a;
   --fs-warning: #ffd400;
   --fs-danger: #ff6b6b;
@@ -163,8 +173,10 @@ body {
   border-radius: var(--fs-radius);
 }
 
-/* teal range inputs everywhere */
-input[type="range"] {
+/* accent range, check and radio inputs everywhere */
+input[type="range"],
+input[type="checkbox"],
+input[type="radio"] {
   accent-color: var(--fs-accent);
 }
 

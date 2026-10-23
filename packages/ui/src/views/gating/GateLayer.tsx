@@ -128,7 +128,8 @@ export interface GateLayerProps {
   selectedIds?: ReadonlySet<string> | undefined
   renamingId: string | null
   host: HTMLElement | null
-  onSelect: (id: string | null) => void
+  /** `extend` (Shift): add or remove the gate in the multi-selection instead of replacing it. */
+  onSelect: (id: string | null, extend?: boolean) => void
   onDrill: (id: string) => void
   onCreate: (shape: Shape, sticky: boolean) => void
   onCreateQuad: (x: number, y: number, sticky: boolean) => void
@@ -511,6 +512,10 @@ export function GateLayer(props: GateLayerProps) {
       }
       const q = pickQuad(px, py)
       if (q) {
+        if (e.shiftKey) {
+          props.onSelect(q.list[0]?.id ?? null, true)
+          return
+        }
         target.setPointerCapture(e.pointerId)
         props.onSelect(q.list[0]?.id ?? null)
         gesture.current = {
@@ -525,10 +530,16 @@ export function GateLayer(props: GateLayerProps) {
       }
       const picked = pickGate(px, py)
       if (!picked) {
-        props.onSelect(null)
+        // a Shift+click that misses every gate leaves the selection alone
+        if (!e.shiftKey) props.onSelect(null)
         return
       }
       const { gate, hit } = picked
+      if (e.shiftKey) {
+        // Shift+click only edits the selection; it never starts a drag
+        props.onSelect(gate.id, true)
+        return
+      }
       props.onSelect(gate.id)
       const key = `gate-${gate.id}-${Date.now()}`
       let start = gate.shape
@@ -810,7 +821,8 @@ export function GateLayer(props: GateLayerProps) {
         onPointerDown={(e) => {
           if (tool !== 'select' || e.button !== 0) return
           e.stopPropagation()
-          props.onSelect(g.id)
+          props.onSelect(g.id, e.shiftKey)
+          if (e.shiftKey) return
           rectRef.current?.setPointerCapture(e.pointerId)
           const [px, py] = local(e)
           gesture.current = { kind: 'label', gateId: g.id, start: off, fromPx: [px, py] }

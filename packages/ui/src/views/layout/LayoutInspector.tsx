@@ -4,6 +4,7 @@ import {
   type ColorMapName,
   type ContourOptions,
   type HistNorm,
+  type LayoutChartItem,
   type LayoutItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
@@ -726,6 +727,49 @@ function TableEditor({
   )
 }
 
+/** Chart item: which saved chart it shows, and whether its name is drawn above it. */
+function ChartEditor({ layout, item }: { layout: LayoutSheet; item: LayoutChartItem }) {
+  const doc = useWorkspace((s) => s.doc)
+  const charts = (doc.chartOrder ?? []).flatMap((id) => (doc.charts?.[id] ? [doc.charts[id]] : []))
+  const gone = !doc.charts?.[item.chartId]
+  return (
+    <>
+      <Field label="Chart">
+        <select
+          value={item.chartId}
+          aria-label="Chart"
+          data-testid="layout-chart-pick"
+          onChange={(e) => patchItem(layout, item.id, { chartId: e.target.value })}
+        >
+          {gone && <option value={item.chartId}>(deleted chart)</option>}
+          {charts.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {gone && (
+          <span className="fs-hint">Chart was deleted: pick another or remove the item.</span>
+        )}
+      </Field>
+      <Field label="Title">
+        <label className="fs-lay-check">
+          <input
+            type="checkbox"
+            data-testid="layout-chart-title"
+            checked={item.showTitle !== false}
+            onChange={(e) => patchItem(layout, item.id, { showTitle: e.target.checked })}
+          />{' '}
+          Show the chart's name above it
+        </label>
+      </Field>
+      <p className="fs-hint">
+        Drawn once per page with the layout's fonts; edit the chart itself in Tables &gt; Charts.
+      </p>
+    </>
+  )
+}
+
 type AxisItem = LayoutPlotItem | LayoutOverlayItem
 type Lim = [number | null, number | null]
 const AXIS_KEYS = [
@@ -1109,6 +1153,7 @@ function ItemEditor({
         <OverlayEditor layout={layout} item={item} params={params} sampleId={sampleId} />
       )}
       {item.kind === 'table' && <TableEditor layout={layout} item={item} params={params} />}
+      {item.kind === 'chart' && <ChartEditor layout={layout} item={item} />}
       {item.kind === 'text' && (
         <>
           <Field label="Text">

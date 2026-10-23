@@ -15,7 +15,7 @@
   flex-wrap: wrap;
 }
 .fsx-chart-chips [aria-selected="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
   border-color: var(--fs-accent);
 }
 .fsx-chart-fig {
@@ -77,4 +77,17 @@
 }
 fieldset.fsx-chart-colpop {
   margin: 0;
+}
+.fsx-chart-orow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+}
+.fsx-chart-oname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

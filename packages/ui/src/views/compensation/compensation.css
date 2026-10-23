@@ -30,7 +30,7 @@
   background: var(--fs-bg-sunken);
 }
 .fsx-comp-item[aria-selected="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsx-comp-item-name {
   font-weight: 500;
@@ -237,7 +237,7 @@
 .fsx-mode[aria-pressed="true"] {
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  border: 1px solid var(--fs-border);
 }
 .fsx-comp-help {
   margin: 6px 0 0;
@@ -402,7 +402,7 @@
   background: var(--fs-bg-sunken);
 }
 .fsx-ctree-leaf[data-current="true"] {
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsx-ctree-empty {
   padding: 4px 6px;
@@ -424,7 +424,7 @@
 }
 .fsx-override[data-on="true"] {
   border-color: var(--fs-accent);
-  background: var(--fs-accent-soft);
+  background: var(--fs-selection);
 }
 .fsx-override input {
   grid-row: span 2;

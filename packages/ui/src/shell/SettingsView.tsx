@@ -103,8 +103,8 @@ export function SettingsView() {
     {
       id: 'system' as const,
       label: 'Match system',
-      blurb: 'FlowState Light or Dark, following your system',
-      swatch: ['#f3efe6', '#0b6e72', '#0e1b3d', '#2ee6d6'],
+      blurb: 'Graphite or Slate, following your system',
+      swatch: ['#f4f5f7', '#0f6f8f', '#15181c', '#4cc3dc'],
     },
   ]
   return (

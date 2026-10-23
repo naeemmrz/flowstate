@@ -2,19 +2,19 @@ import { useEffect, useState } from 'react'
 
 export type ThemeId = 'system' | 'flowstate-dark' | 'flowstate-light' | 'contrast'
 
-/** Theme presets drawn from the FlowState logo: deep navy, teal-cyan glow, magenta/orange/green cells. */
+/** Theme presets: Graphite (neutral dark) and Slate (cool neutral light), plus high contrast. */
 export const THEMES: { id: ThemeId; label: string; blurb: string; swatch: string[] }[] = [
   {
     id: 'flowstate-dark',
-    label: 'FlowState Dark',
-    blurb: 'Navy and teal, as in the logo',
-    swatch: ['#0e1b3d', '#14244d', '#2ee6d6', '#f2c14e'],
+    label: 'Graphite',
+    blurb: 'Neutral dark with a cool accent',
+    swatch: ['#15181c', '#1c2026', '#4cc3dc', '#e8eaed'],
   },
   {
     id: 'flowstate-light',
-    label: 'FlowState Light',
-    blurb: 'Warm print-like neutral with a teal accent',
-    swatch: ['#f3efe6', '#fbf9f4', '#0b6e72', '#1d2b4f'],
+    label: 'Slate',
+    blurb: 'Cool neutral light',
+    swatch: ['#f4f5f7', '#ffffff', '#0f6f8f', '#1a1d21'],
   },
   {
     id: 'contrast',

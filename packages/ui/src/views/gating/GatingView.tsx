@@ -73,7 +73,8 @@ import {
   booleanParent,
   chainGates,
   checkName,
-  copiedRoot,
+  copiedGateCount,
+  copiedRoots,
   copyGates,
   defaultView,
   derivedRange,
@@ -403,6 +404,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     doc,
     selGate,
     gateSel,
+    multi,
     isHist,
     yDim,
     tool,
@@ -418,6 +420,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     doc,
     selGate,
     gateSel,
+    multi,
     isHist,
     yDim,
     tool,
@@ -606,6 +609,24 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       action: { label: 'Undo', run: () => void commands.run('edit.undo') },
     })
   }
+  /** Click on a plot: select the gate; Shift+click adds it to (or removes it from) the selection. */
+  const selectOnPlot = (id: string | null, extend?: boolean) => {
+    if (!extend) {
+      setGateSel([])
+      setSelGate(id)
+      return
+    }
+    if (!id) return
+    const cur = gateSel.length > 0 ? gateSel : selGate ? [selGate] : []
+    if (!cur.includes(id)) {
+      setGateSel([...cur, id])
+      setSelGate(id)
+      return
+    }
+    const next = cur.filter((x) => x !== id)
+    setGateSel(next.length > 1 ? next : [])
+    setSelGate(next.length > 0 ? (next[next.length - 1] as string) : null)
+  }
   /**
    * Ctrl+A on the plot: every gate drawn on it; pressed again with all of those selected, every
    * gate of the sample's tree.
@@ -653,16 +674,42 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     const n = descendants(S.current.group.gates, id).length
     say(`Copied ${g.name}${n ? ` and ${n} child gate${n === 1 ? '' : 's'}` : ''}`)
   }
+  /** Gates Ctrl+C copies: the multi-selection, else the selected gate, else populations picked in the tree. */
+  const copyTargets = (): string[] => {
+    const s = S.current
+    if (s.gateSel.length > 1) return s.gateSel
+    if (s.selGate) return [s.selGate]
+    const picked = s.multi.filter((id) => id !== MULTI_ROOT && s.group.gates[id])
+    return picked.length > 1 ? picked : []
+  }
+  const copySelection = () => {
+    const ids = copyTargets()
+    const [first] = ids
+    if (first === undefined) return
+    if (ids.length === 1) return copyGate(first)
+    const gates = S.current.group.gates
+    copyGates(gates, ids)
+    const n = copiedGateCount()
+    say(`Copied ${ids.length} gates${n > ids.length ? ` and their child gates (${n} in all)` : ''}`)
+  }
   const pasteGates = () => {
     const s = S.current
     let target = s.selGate && s.group.gates[s.selGate] ? s.selGate : s.pop
-    // Pasting onto the gate just copied puts the copy next to it, not inside it.
-    if (target && target === copiedRoot()) target = s.group.gates[target]?.parent ?? null
+    // Pasting onto a gate just copied puts the copy next to it, not inside it.
+    if (target && copiedRoots().includes(target)) target = s.group.gates[target]?.parent ?? null
     const gates = pasteInto(s.group.gates, target, newId)
     if (!gates?.[0]) return say('Nothing to paste: copy a gate first (Ctrl+C)')
+    // one dispatch: pasting a set is one undo step
     dispatch({ type: 'addGates', groupId: s.group.id, gates })
-    setSelGate(gates[0].id)
     const where = target ? (s.group.gates[target]?.name ?? 'population') : 'All events'
+    const roots = gates.filter((g) => g.parent === target)
+    if (roots.length > 1) {
+      setGateSel(roots.map((g) => g.id))
+      setSelGate(roots[roots.length - 1]?.id ?? gates[0].id)
+      say(`Pasted ${roots.length} gates (${gates.length} with children) into ${where}`)
+      return
+    }
+    setSelGate(gates[0].id)
     say(
       `Pasted ${gates[0].name}${gates.length > 1 ? ` and ${gates.length - 1} child gates` : ''} into ${where}`,
     )
@@ -1268,14 +1315,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       },
       {
         id: 'gating.copy',
-        title: 'Copy selected gate with its child gates',
+        title: 'Copy selected gates with their child gates',
         group: 'Gating',
         shortcut: 'mod+c',
         // Text fields and text selections keep the normal copy.
-        when: () => !!S.current.selGate && !typingOrSelecting(),
-        run: () => {
-          if (S.current.selGate) actions.current.copyGate(S.current.selGate)
-        },
+        when: () => !typingOrSelecting() && actions.current.copyTargets().length > 0,
+        run: () => actions.current.copySelection(),
       },
       {
         id: 'gating.paste',
@@ -1337,8 +1382,26 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       },
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti])
-  const actions = useRef({ copyGate, pasteGates, setBoolFor, say, selectAllGates, deleteGates })
-  actions.current = { copyGate, pasteGates, setBoolFor, say, selectAllGates, deleteGates }
+  const actions = useRef({
+    copyGate,
+    copySelection,
+    copyTargets,
+    pasteGates,
+    setBoolFor,
+    say,
+    selectAllGates,
+    deleteGates,
+  })
+  actions.current = {
+    copyGate,
+    copySelection,
+    copyTargets,
+    pasteGates,
+    setBoolFor,
+    say,
+    selectAllGates,
+    deleteGates,
+  }
   const deleteRef = useRef(deleteGate)
   deleteRef.current = deleteGate
 
@@ -1533,10 +1596,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               seedPop: multi[0] === MULTI_ROOT ? null : (multi[0] ?? null),
               ownViews: !multiOn,
               handlers: {
-                onSelect: (id) => {
-                  setGateSel([])
-                  setSelGate(id)
-                },
+                onSelect: selectOnPlot,
                 onDrill: drill,
                 onCreate: createGate,
                 onCreateQuad: createQuad,
@@ -1588,6 +1648,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 label={`${path} plot`}
                 onBox={onBox}
                 dotSize={dotSize}
+                contour={view.contour}
                 flat={{ x: isFlatParam(sample, view.x), y: !isHist && isFlatParam(sample, yDim) }}
                 xControl={
                   <AxisControl
@@ -1623,10 +1684,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     selectedId={selGate}
                     selectedIds={gateSelSet}
                     renamingId={renaming}
-                    onSelect={(id) => {
-                      setGateSel([])
-                      setSelGate(id)
-                    }}
+                    onSelect={selectOnPlot}
                     onDrill={drill}
                     onCreate={createGate}
                     onCreateQuad={createQuad}

@@ -542,21 +542,35 @@ export function checkName(
 /** The gates copied with Ctrl+C: a gate and its subtree, root first. Session only. */
 let clipboard: GateDoc[] = []
 
-export function copyGates(gates: Record<string, GateDoc>, id: string): void {
-  const root = gates[id]
-  if (!root) return
-  const ids = new Set([id])
-  const out: GateDoc[] = [root]
-  // Breadth-first so parents precede children.
-  for (let i = 0; i < out.length; i++) {
-    const cur = out[i] as GateDoc
-    for (const g of Object.values(gates))
-      if (g.parent === cur.id && !ids.has(g.id)) {
-        ids.add(g.id)
-        out.push(g)
-      }
+export function copyGates(gates: Record<string, GateDoc>, id: string | readonly string[]): void {
+  const want = (typeof id === 'string' ? [id] : id).filter((x) => gates[x])
+  // a gate whose ancestor is also picked comes along with that ancestor's subtree
+  const above = (g: GateDoc) => {
+    for (let p = g.parent, k = 0; p && k < 64; p = gates[p]?.parent ?? null, k++)
+      if (want.includes(p)) return true
+    return false
   }
-  clipboard = structuredClone(out)
+  const roots = want.flatMap((x) =>
+    gates[x] && !above(gates[x] as GateDoc) ? [gates[x] as GateDoc] : [],
+  )
+  const ids = new Set<string>()
+  const all: GateDoc[] = []
+  for (const root of roots) {
+    if (ids.has(root.id)) continue
+    ids.add(root.id)
+    const out: GateDoc[] = [root]
+    // Breadth-first so parents precede children.
+    for (let i = 0; i < out.length; i++) {
+      const cur = out[i] as GateDoc
+      for (const g of Object.values(gates))
+        if (g.parent === cur.id && !ids.has(g.id)) {
+          ids.add(g.id)
+          out.push(g)
+        }
+    }
+    all.push(...out)
+  }
+  if (all.length > 0) clipboard = structuredClone(all)
 }
 
 /**
@@ -565,6 +579,13 @@ export function copyGates(gates: Record<string, GateDoc>, id: string): void {
  */
 /** Id of the gate at the top of what was copied (null when nothing was). */
 export const copiedRoot = (): string | null => clipboard[0]?.id ?? null
+/** Ids of the top gates of what was copied (several after copying a selection). */
+export const copiedRoots = (): string[] => {
+  const ids = new Set(clipboard.map((g) => g.id))
+  return clipboard.filter((g) => !g.parent || !ids.has(g.parent)).map((g) => g.id)
+}
+/** Number of gates on the clipboard, children included. */
+export const copiedGateCount = (): number => clipboard.length
 
 export function pasteInto(
   gates: Record<string, GateDoc>,
@@ -576,22 +597,26 @@ export function pasteInto(
   const quads = new Map<string, string>()
   // The pasted top gate gets a name no other gate in the tree has ("Treg (2)").
   const siblings = new Set(Object.values(gates).map((g) => g.name))
-  return clipboard.map((g, i) => {
+  const inClip = new Set(clipboard.map((g) => g.id))
+  return clipboard.map((g) => {
+    // a top gate of the copied set (the first, or any picked on its own)
+    const top = !g.parent || !inClip.has(g.parent)
     const shape: Shape =
       g.shape.kind === 'boolean'
         ? { ...g.shape, operands: g.shape.operands.map((o) => ids.get(o) ?? o) }
         : g.shape
     let name = g.name
-    if (i === 0 && siblings.has(name)) {
+    if (top && siblings.has(name)) {
       let k = 2
       while (siblings.has(`${g.name} (${k})`)) k++
       name = `${g.name} (${k})`
     }
+    if (top) siblings.add(name)
     const out: GateDoc = {
       ...g,
       id: ids.get(g.id) as string,
       name,
-      parent: i === 0 ? parent : (ids.get(g.parent ?? '') ?? parent),
+      parent: top ? parent : (ids.get(g.parent ?? '') ?? parent),
       shape,
     }
     if (g.quadId) {

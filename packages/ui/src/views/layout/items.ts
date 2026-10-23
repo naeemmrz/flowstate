@@ -2,6 +2,7 @@ import type { Dim, ParamInfo } from '@flowstate/schemas'
 import {
   type GateDoc,
   type GroupDoc,
+  type LayoutChartItem,
   type LayoutDoc,
   type LayoutItem,
   type LayoutLabelItem,
@@ -163,6 +164,17 @@ export function tableItemFor(
     fontSize: 8,
   }
 }
+
+export const chartItemFor = (chartId: string, at: { x: number; y: number }): LayoutChartItem => ({
+  id: newId(),
+  kind: 'chart',
+  x: at.x,
+  y: at.y,
+  w: 360,
+  h: 280,
+  chartId,
+  showTitle: true,
+})
 
 export const labelItemFor = (
   population: string | null,
@@ -336,7 +348,7 @@ export function pageForSample(page: LayoutPageDoc, from: string, to: string): La
           ? { ...copy, series: copy.series.map((s) => ({ ...s, sample: rebind(s.sample) })) }
           : copy
       }
-      if (copy.kind === 'text') return copy
+      if (copy.kind === 'text' || copy.kind === 'chart') return copy
       return { ...copy, sample: rebind(copy.sample) }
     }),
   }
