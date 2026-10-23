@@ -57,6 +57,7 @@ import {
   dotSizeAtom,
   editForSampleAtom,
   type GateTool,
+  gateSelAtom,
   MULTI_ROOT,
   maxPointsAtom,
   multiPopsAtom,
@@ -120,7 +121,7 @@ import {
 import './gating.css'
 import { useSettings } from '../../shell/settings'
 import { modalOpen } from '../../shell/useShortcuts'
-import { confirmGateDelete } from './confirmGate'
+import { confirmGateDelete, confirmGatesDelete, topGates } from './confirmGate'
 
 /** Zoom factor of one zoom step (buttons and keyboard). */
 const ZOOM_STEP = 1.25
@@ -199,14 +200,17 @@ function LoadingPlot({
   )
 }
 
+/** Focus is in a text field (or select box): the browser's own editing keys apply. */
+function typingInField(): boolean {
+  const a = document.activeElement
+  return (
+    a instanceof HTMLElement && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+  )
+}
+
 /** Focus in a text field, or text selected on the page: copy / paste are the browser's then. */
 function typingOrSelecting(): boolean {
-  const a = document.activeElement
-  if (
-    a instanceof HTMLElement &&
-    (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
-  )
-    return true
+  if (typingInField()) return true
   const sel = window.getSelection()
   return !!sel && !sel.isCollapsed && sel.toString().trim() !== ''
 }
@@ -228,6 +232,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const maxPoints = useAtomValue(maxPointsAtom)
   const dotSize = useAtomValue(dotSizeAtom)
   const [multiRaw, setMulti] = useAtom(multiPopsAtom)
+  const [gateSelRaw, setGateSel] = useAtom(gateSelAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const [coordsOpen, setCoordsOpen] = useState(false)
   const [presetDialog, setPresetDialog] = useState<'save' | 'apply' | null>(null)
@@ -252,6 +257,19 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const missing = useMemo(() => gatesMissingParams(allGates, sample), [allGates, sample])
 
   const pop = selPop && group.gates[selPop] ? selPop : null
+  // Gates picked together: live only while the selected gate is among them.
+  const gateSel = useMemo(() => {
+    if (!selGate || !gateSelRaw.includes(selGate)) return []
+    const ids = gateSelRaw.filter((id) => group.gates[id])
+    return ids.length > 1 ? ids : []
+  }, [gateSelRaw, selGate, group.gates])
+  const gateSelSet = useMemo(() => (gateSel.length > 1 ? new Set(gateSel) : undefined), [gateSel])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: drop a stale set when the selection moves elsewhere
+  useEffect(() => {
+    if (gateSelRaw.length > 0 && !(selGate && gateSelRaw.includes(selGate))) setGateSel([])
+  }, [selGate, gateSelRaw])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear once when the body (group) mounts
+  useEffect(() => setGateSel([]), [])
   // Multi-population grid: ids that still exist; fewer than two means the single large plot.
   const multi = useMemo(
     () => multiRaw.filter((id) => id === MULTI_ROOT || group.gates[id]),
@@ -384,6 +402,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     sample,
     doc,
     selGate,
+    gateSel,
     isHist,
     yDim,
     tool,
@@ -398,6 +417,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     sample,
     doc,
     selGate,
+    gateSel,
     isHist,
     yDim,
     tool,
@@ -420,6 +440,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const selectGate = (id: string) => {
     const g = group.gates[id]
     if (!g) return
+    setGateSel([])
     setSelGate(id)
     // Reveal the gate on the plot it was drawn on (its parent's), switching axes when needed.
     setSelPop(g.parent)
@@ -553,6 +574,56 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         n > 0 ? `Deleted ${g.name} and ${n} child gate${n === 1 ? '' : 's'}` : `Deleted ${g.name}`,
       action: { label: 'Undo', run: () => void commands.run('edit.undo') },
     })
+  }
+
+  /** Delete several gates in one step (those under a deleted gate go with it). */
+  const deleteGates = async (ids: string[]) => {
+    const g0 = S.current.group
+    if (ids.filter((id) => g0.gates[id]).length < 2) {
+      const only = ids.find((id) => g0.gates[id])
+      if (only) await deleteGate(only)
+      return
+    }
+    if (!(await confirmGatesDelete(g0.gates, ids))) return
+    const grp = S.current.group
+    const roots = topGates(grp.gates, ids)
+    if (roots.length === 0) return
+    const gone = new Set(roots.flatMap((id) => [id, ...descendants(grp.gates, id)]))
+    const key = `delete-gates-${Date.now()}`
+    for (const id of roots) dispatch({ type: 'removeGate', groupId: grp.id, gateId: id }, key)
+    setGateSel([])
+    setSelGate(null)
+    let up: string | null = S.current.pop
+    const seen = new Set<string>()
+    while (up && gone.has(up) && !seen.has(up)) {
+      seen.add(up)
+      up = grp.gates[up]?.parent ?? null
+    }
+    if (S.current.pop && gone.has(S.current.pop)) setSelPop(up)
+    setToast({
+      id: Date.now(),
+      text: `Deleted ${gone.size} gate${gone.size === 1 ? '' : 's'}`,
+      action: { label: 'Undo', run: () => void commands.run('edit.undo') },
+    })
+  }
+  /**
+   * Ctrl+A on the plot: every gate drawn on it; pressed again with all of those selected, every
+   * gate of the sample's tree.
+   */
+  const selectAllGates = () => {
+    const cur = new Set(gateSel.length > 0 ? gateSel : selGate ? [selGate] : [])
+    const shownIds = shownGates.map((g) => g.id)
+    const treeIds = allGates.map((g) => g.id)
+    const ids =
+      shownIds.length > 0 && !shownIds.every((id) => cur.has(id))
+        ? shownIds
+        : treeIds.every((id) => cur.has(id))
+          ? []
+          : treeIds
+    const first = ids[0]
+    if (first === undefined) return
+    setGateSel(ids)
+    setSelGate(first)
   }
 
   // ---------- sample-only edits ----------
@@ -1161,7 +1232,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         shortcut: 'delete',
         when: () => !!S.current.selGate,
         run: () => {
-          if (S.current.selGate) void deleteRef.current(S.current.selGate)
+          if (S.current.gateSel.length > 1) void actions.current.deleteGates(S.current.gateSel)
+          else if (S.current.selGate) void deleteRef.current(S.current.selGate)
         },
       },
       {
@@ -1171,8 +1243,18 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         shortcut: 'backspace',
         when: () => !!S.current.selGate,
         run: () => {
-          if (S.current.selGate) void deleteRef.current(S.current.selGate)
+          if (S.current.gateSel.length > 1) void actions.current.deleteGates(S.current.gateSel)
+          else if (S.current.selGate) void deleteRef.current(S.current.selGate)
         },
+      },
+      {
+        id: 'gating.selectAll',
+        title: 'Select all gates on the plot',
+        group: 'Gating',
+        shortcut: 'mod+a',
+        // Text fields keep the native select-all.
+        when: () => !typingInField(),
+        run: () => actions.current.selectAllGates(),
       },
       {
         id: 'gating.rename',
@@ -1255,8 +1337,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       },
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti])
-  const actions = useRef({ copyGate, pasteGates, setBoolFor, say })
-  actions.current = { copyGate, pasteGates, setBoolFor, say }
+  const actions = useRef({ copyGate, pasteGates, setBoolFor, say, selectAllGates, deleteGates })
+  actions.current = { copyGate, pasteGates, setBoolFor, say, selectAllGates, deleteGates }
   const deleteRef = useRef(deleteGate)
   deleteRef.current = deleteGate
 
@@ -1318,6 +1400,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           tailored={tailored}
           missing={missing}
           selectedGate={selGate}
+          selectedGates={gateSel}
           viewing={pop}
           multi={multi}
           onMulti={onMulti}
@@ -1326,7 +1409,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onSelectGate={selectGate}
           onDrill={drill}
           onRename={commitName}
-          onDelete={deleteGate}
+          onDelete={(id) => (gateSel.includes(id) ? deleteGates(gateSel) : deleteGate(id))}
           onContextMenu={(id, x, y) => setMenu({ id, x, y })}
           onReparent={reparent}
         />
@@ -1444,12 +1527,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               dotSize,
               tool,
               selectedGate: selGate,
+              selectedGates: gateSelSet,
               renamingGate: renaming,
               activePop: pop,
               seedPop: multi[0] === MULTI_ROOT ? null : (multi[0] ?? null),
               ownViews: !multiOn,
               handlers: {
-                onSelect: (id) => setSelGate(id),
+                onSelect: (id) => {
+                  setGateSel([])
+                  setSelGate(id)
+                },
                 onDrill: drill,
                 onCreate: createGate,
                 onCreateQuad: createQuad,
@@ -1534,8 +1621,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     parentCount={countOf(pop)}
                     tool={tool}
                     selectedId={selGate}
+                    selectedIds={gateSelSet}
                     renamingId={renaming}
-                    onSelect={(id) => setSelGate(id)}
+                    onSelect={(id) => {
+                      setGateSel([])
+                      setSelGate(id)
+                    }}
                     onDrill={drill}
                     onCreate={createGate}
                     onCreateQuad={createQuad}

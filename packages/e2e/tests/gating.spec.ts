@@ -401,6 +401,12 @@ test.describe('gating', () => {
   test('"Use as default" makes the scale the default for that parameter everywhere', async ({
     page,
   }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'flowstate.settings',
+        JSON.stringify({ state: { fluorTransform: 'log' }, version: 3 }),
+      ),
+    )
     await loadDemo(page)
     await rect(page, 0.27, 0.1, 0.52, 0.26)
     await page.getByTestId('tree-Gate 1').dblclick()
@@ -434,6 +440,12 @@ test.describe('gating', () => {
   test('log histogram: the off-scale pile is a marker, not the peak; Logicle switch', async ({
     page,
   }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'flowstate.settings',
+        JSON.stringify({ state: { fluorTransform: 'log' }, version: 3 }),
+      ),
+    )
     await loadDemo(page)
     await page.keyboard.press('x')
     await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill('CD3')
@@ -454,6 +466,12 @@ test.describe('gating', () => {
   test('log density: events piled on the axis floor are an edge marker, not a hot stripe', async ({
     page,
   }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'flowstate.settings',
+        JSON.stringify({ state: { fluorTransform: 'log' }, version: 3 }),
+      ),
+    )
     await loadDemo(page)
     await setAxes(page, 'CD3', 'CD4')
     await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
@@ -872,6 +890,12 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
   test('8 px inside the axis limit (or in the margin) opens a side, with a hint; 14 px does not', async ({
     page,
   }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'flowstate.settings',
+        JSON.stringify({ state: { fluorTransform: 'log' }, version: 3 }),
+      ),
+    )
     await single(page)
     await setAxes(page, 'CD3', 'CD4')
     await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()

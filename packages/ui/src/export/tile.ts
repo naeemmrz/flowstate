@@ -5,6 +5,7 @@
  */
 import {
   contourLevels,
+  contourLoops,
   contourSegments,
   type EdgeClamp,
   ellipsePolygon,
@@ -512,7 +513,16 @@ export interface PlotTileSpec {
    * Smoothed density field for contour lines (row-major, iy = 0 at the bottom); `max` is the top
    * of the on-scale density (edge piles left out), which sets the contour levels.
    */
-  grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null
+  grid: {
+    counts: ArrayLike<number>
+    nx: number
+    ny: number
+    max: number
+    /** Absolute levels; unset: 9 log-spaced levels up to `max`. */
+    levels?: number[]
+  } | null
+  /** Contour drawing: line width (pt), a colour per level, fill between levels (stacked layers). */
+  contour?: { width: number; colors: string[]; fill: boolean; fillAlpha: number } | undefined
   /** Histogram bins (counts). */
   hist: ArrayLike<number> | null
   /** Edge bins of `hist` that hold clamped (off-scale) events. */
@@ -613,25 +623,45 @@ function histPath(m: Mapper, line: HistLine, close: boolean): string {
   return close ? `${d}Z` : d
 }
 
-/** Contour lines of a smoothed density field at log-spaced levels, one path per level. */
-function contoursSvg(m: Mapper, g: NonNullable<PlotTileSpec['grid']>): string {
+/** Contour lines (and optional fill layers) of a smoothed density field, one path per level. */
+function contoursSvg(
+  m: Mapper,
+  g: NonNullable<PlotTileSpec['grid']>,
+  c: PlotTileSpec['contour'],
+): string {
   const [x0, x1] = m.xr
   const [y0, y1] = m.yr
-  const out: string[] = []
-  const levels = contourLevels(g.max, 9)
+  const px = (gx: number) => m.px(x0 + ((gx + 0.5) / g.nx) * (x1 - x0))
+  const py = (gy: number) => m.py(y0 + ((gy + 0.5) / g.ny) * (y1 - y0))
+  const fills: string[] = []
+  const lines: string[] = []
+  const levels = g.levels ?? contourLevels(g.max, 9)
+  const width = c?.width ?? 1
   levels.forEach((lv, i) => {
+    const color = c?.colors[i] ?? INK
+    if (c?.fill) {
+      let d = ''
+      for (const loop of contourLoops(g.counts, g.nx, g.ny, lv)) {
+        d += `M${n2(px(loop[0] as number))} ${n2(py(loop[1] as number))}`
+        for (let k = 2; k + 1 < loop.length; k += 2)
+          d += `L${n2(px(loop[k] as number))} ${n2(py(loop[k + 1] as number))}`
+        d += 'Z'
+      }
+      if (d)
+        fills.push(
+          `<path d="${d}" fill="${color}" fill-opacity="${n2(c.fillAlpha)}" fill-rule="evenodd" stroke="none"/>`,
+        )
+    }
     const seg = contourSegments(g.counts, g.nx, g.ny, lv)
     if (seg.length === 0) return
     let d = ''
-    for (let k = 0; k + 3 < seg.length; k += 4) {
-      const px = (gx: number) => m.px(x0 + ((gx + 0.5) / g.nx) * (x1 - x0))
-      const py = (gy: number) => m.py(y0 + ((gy + 0.5) / g.ny) * (y1 - y0))
+    for (let k = 0; k + 3 < seg.length; k += 4)
       d += `M${n2(px(seg[k] as number))} ${n2(py(seg[k + 1] as number))}L${n2(px(seg[k + 2] as number))} ${n2(py(seg[k + 3] as number))}`
-    }
-    const w = 0.45 + (0.55 * i) / Math.max(1, levels.length - 1)
-    out.push(`<path d="${d}" fill="none" stroke="${INK}" stroke-width="${n2(w)}"/>`)
+    lines.push(
+      `<path d="${d}" fill="none" stroke="${color}" stroke-width="${n2(width)}" stroke-linecap="round"/>`,
+    )
   })
-  return out.join('')
+  return fills.join('') + lines.join('')
 }
 
 export function plotTileSvg(p: PlotTileSpec): string {
@@ -654,7 +684,12 @@ export function plotTileSvg(p: PlotTileSpec): string {
       `<path d="${histPath(m, line, false)}" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linejoin="round"/>`,
     )
   } else if (p.kind === 'contour' && p.grid) {
-    out.push(contoursSvg(m, p.grid))
+    // Outlier dots (an image) lie under the fill and the lines.
+    if (p.imageHref)
+      out.push(
+        `<image x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" preserveAspectRatio="none" xlink:href="${p.imageHref}"/>`,
+      )
+    out.push(contoursSvg(m, p.grid, p.contour))
   } else if (p.imageHref) {
     out.push(
       `<image x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" preserveAspectRatio="none" xlink:href="${p.imageHref}"/>`,

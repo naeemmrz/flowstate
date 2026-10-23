@@ -3,7 +3,7 @@ import type { ColorMapName } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import type { ReactNode } from 'react'
 import { THEMES } from '../design-system/themes'
-import { COLOR_MAP_LABELS } from '../export/colormaps'
+import { COLOR_MAP_LABELS, normalizeColorMap } from '../export/colormaps'
 import { DOT_SIZE_RANGE, dotSizeAtom, maxPointsAtom, pointShapeAtom } from '../views/gating/atoms'
 import { themeAtom } from './atoms'
 import { Logo } from './Logo'
@@ -215,7 +215,7 @@ export function SettingsView() {
           <select
             className="fsx-select"
             aria-label="Density colour map"
-            value={s.colorMap}
+            value={s.colorMap === 'auto' ? 'auto' : normalizeColorMap(s.colorMap)}
             onChange={(e) => update({ colorMap: e.target.value as 'auto' | ColorMapName })}
           >
             <option value="auto">Automatic (theme)</option>

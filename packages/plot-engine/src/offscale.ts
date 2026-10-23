@@ -1,4 +1,4 @@
-import { smooth1d, smooth2d } from './density'
+import { contourLevels, gaussianBlur2d, smooth1d, smooth2d } from './density'
 
 /**
  * Off-scale handling. A scale that clamps (log maps every value at or below its floor to the axis
@@ -158,4 +158,34 @@ export function nudgeLabels(
     placed.push({ ...b, y: b.y + dy })
   }
   return out
+}
+
+/**
+ * Contour field and levels: `capped` (edge piles already limited) blurred by `smooth` bins, with
+ * `levels` log-spaced levels up to the on-scale peak of `raw` blurred the same way.
+ */
+export function contourPlan(
+  capped: ArrayLike<number>,
+  raw: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  x: EdgeClamp,
+  y: EdgeClamp,
+  opts: { levels: number; smooth: number },
+): { field: Float32Array; levels: number[] } {
+  const field = gaussianBlur2d(capped, nx, ny, opts.smooth)
+  const clean = Float32Array.from(raw)
+  for (let iy = 0; iy < ny; iy++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const edge =
+        (x.clampedLow && ix === 0) ||
+        (x.clampedHigh && ix === nx - 1) ||
+        (y.clampedLow && iy === 0) ||
+        (y.clampedHigh && iy === ny - 1)
+      if (edge) clean[iy * nx + ix] = 0
+    }
+  }
+  let max = onScaleMax(gaussianBlur2d(clean, nx, ny, opts.smooth), nx, ny)
+  if (!(max > 0)) max = onScaleMax(gaussianBlur2d(raw, nx, ny, opts.smooth), nx, ny)
+  return { field, levels: contourLevels(max, Math.round(opts.levels)) }
 }

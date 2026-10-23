@@ -5,7 +5,7 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { formatShortcut } from '../commands/registry'
 import { askConfirm } from '../design-system/confirm'
-import { colorMapLut } from '../export/colormaps'
+import { colorMapLut, normalizeColorMap } from '../export/colormaps'
 import { defaultSpecFor } from '../views/compensation/transforms'
 
 export type UiDensity = 'compact' | 'default' | 'comfortable'
@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pointSize: 1.6,
   maxEvents: 1_000_000,
   colorMap: 'auto',
-  fluorTransform: 'log',
+  fluorTransform: 'logicle',
   scatterTransform: 'linear',
   autosaveMs: 800,
   confirmDelete: false,
@@ -71,11 +71,16 @@ export const useSettings = create<SettingsStore>()(
     {
       name: 'flowstate.settings',
       storage: safeStorage,
-      version: 2,
-      // v1 defaulted fluorescence to logicle; log is now the default for laser channels.
+      version: 4,
+      // v2 defaulted fluorescence to log; v3 returns to logicle because a log axis clamps the
+      // 5-10 % of compensated events that sit at or below zero. A user who had the v2 default
+      // (never chose log explicitly) follows the new default; an explicit choice is kept.
       migrate: (persisted, version) => {
         const p = (persisted ?? {}) as Partial<Settings>
         if (version < 2 && p.fluorTransform === 'logicle') p.fluorTransform = 'log'
+        if (version < 3 && p.fluorTransform === 'log') p.fluorTransform = 'logicle'
+        // v4: the retired "Legacy rainbow" density map reads as FlowState.
+        if (p.colorMap === 'rainbow') p.colorMap = 'flowstate'
         return p as SettingsStore
       },
       partialize: ({ set: _s, reset: _r, ...rest }) => rest,
@@ -97,9 +102,9 @@ export function applyUiSettings(s: Settings = settings()): void {
 /** Density colour map in effect: the explicit choice, or the theme's own (`--fs-plot-cmap`). */
 export function densityColorMap(): ColorMapName {
   const c = settings().colorMap
-  if (c !== 'auto') return c
+  if (c !== 'auto') return normalizeColorMap(c)
   const v = getComputedStyle(document.documentElement).getPropertyValue('--fs-plot-cmap').trim()
-  return (v || 'viridis') as ColorMapName
+  return normalizeColorMap((v || 'viridis') as ColorMapName)
 }
 export const densityLut = (): Uint8Array => colorMapLut(densityColorMap())
 

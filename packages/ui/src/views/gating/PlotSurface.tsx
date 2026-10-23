@@ -1,5 +1,7 @@
 import {
-  contourLevels,
+  contourLoops,
+  contourOutliers,
+  contourPlan,
   contourSegments,
   densityImage,
   densityScaleMax,
@@ -19,10 +21,12 @@ import {
   splatPoints,
 } from '@flowstate/plot-engine'
 import type { Dim } from '@flowstate/schemas'
+import { resolveContour } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { densityLut, useSettings } from '../../shell/settings'
-import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
+import { contourColors, contourFillAlpha } from '../../export/colormaps'
+import { densityColorMap, densityLut, useSettings } from '../../shell/settings'
+import { contourOptsAtom, DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { capEdgePiles } from './lib'
 import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
@@ -177,6 +181,8 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const theme = useThemeVersion()
   const shape = useAtomValue(pointShapeAtom)
   const cmap = useSettings((s) => s.colorMap)
+  const coOpts = useAtomValue(contourOptsAtom)
+  const co = useMemo(() => resolveContour(coOpts), [coOpts])
 
   useLayoutEffect(() => {
     const el = wrap.current
@@ -268,6 +274,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
       if (!ctx) return
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, box.w, box.h)
+      delete c.dataset.contourLevels
       const d = p.data
       if (!d || d.axesKey !== axesKey) return
       const local = makeMapper({ x: 0, y: 0, w: box.w, h: box.h }, mapper.xr, mapper.yr)
@@ -443,28 +450,56 @@ export function PlotSurface(p: PlotSurfaceProps) {
       }
       if (d.hist2d && p.kind === 'contour') {
         const h = d.hist2d
-        const f = smooth2d(capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y), h.nx, h.ny, 2)
-        const max = densityScaleMax(h.data, h.nx, h.ny, edges.x, edges.y, 2)
-        const levels = contourLevels(max, 9)
-        ctx.lineWidth = 1
+        const plan = contourPlan(
+          capEdgePiles(h.data, h.nx, h.ny, edges.x, edges.y),
+          h.data,
+          h.nx,
+          h.ny,
+          edges.x,
+          edges.y,
+          { levels: co.contourLevels, smooth: co.contourSmooth },
+        )
+        const { field: f, levels } = plan
+        c.dataset.contourLevels = String(levels.length)
+        const colors = contourColors(co.contourColorBy, densityColorMap(), levels.length, ink)
+        const gx = (v: number) => ((v + 0.5) / h.nx) * box.w
+        const gy = (v: number) => box.h - ((v + 0.5) / h.ny) * box.h
+        const lowest = levels[0]
+        if (co.contourOutliers && d.points && lowest !== undefined)
+          dots(
+            contourOutliers(d.points, f, h.nx, h.ny, mapper.xr, mapper.yr, lowest),
+            cssVar(w, '--fs-fg-faint', '#999'),
+            Math.max(1, (p.dotSize ?? DOT_SIZE_DEFAULT) * 0.6),
+            0.6,
+          )
+        if (co.contourFill) {
+          const a = contourFillAlpha(co.contourColorBy, levels.length)
+          levels.forEach((lv, i) => {
+            ctx.beginPath()
+            for (const loop of contourLoops(f, h.nx, h.ny, lv)) {
+              ctx.moveTo(gx(loop[0] as number), gy(loop[1] as number))
+              for (let k = 2; k + 1 < loop.length; k += 2)
+                ctx.lineTo(gx(loop[k] as number), gy(loop[k + 1] as number))
+              ctx.closePath()
+            }
+            ctx.globalAlpha = a
+            ctx.fillStyle = colors[i] ?? ink
+            ctx.fill('evenodd')
+          })
+          ctx.globalAlpha = 1
+        }
+        ctx.lineWidth = co.contourWidth
+        ctx.lineCap = 'round'
         levels.forEach((lv, i) => {
           const segs = contourSegments(f, h.nx, h.ny, lv)
           ctx.beginPath()
           for (let k = 0; k < segs.length; k += 4) {
-            ctx.moveTo(
-              (((segs[k] as number) + 0.5) / h.nx) * box.w,
-              box.h - (((segs[k + 1] as number) + 0.5) / h.ny) * box.h,
-            )
-            ctx.lineTo(
-              (((segs[k + 2] as number) + 0.5) / h.nx) * box.w,
-              box.h - (((segs[k + 3] as number) + 0.5) / h.ny) * box.h,
-            )
+            ctx.moveTo(gx(segs[k] as number), gy(segs[k + 1] as number))
+            ctx.lineTo(gx(segs[k + 2] as number), gy(segs[k + 3] as number))
           }
-          ctx.globalAlpha = 0.35 + 0.65 * (i / Math.max(1, levels.length - 1))
-          ctx.strokeStyle = ink
+          ctx.strokeStyle = colors[i] ?? ink
           ctx.stroke()
         })
-        ctx.globalAlpha = 1
         return
       }
       // Quick tier / dot plots: event subsample.
@@ -483,7 +518,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
     return () => {
       ctl.cancelled = true
     }
-  }, [p.data, p.kind, p.dotSize, shape, cmap, mapper, box, axesKey, theme, edges])
+  }, [p.data, p.kind, p.dotSize, shape, cmap, co, mapper, box, axesKey, theme, edges])
 
   const xt = p.xAxis
   const yt = p.yAxis

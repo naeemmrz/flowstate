@@ -1541,3 +1541,14 @@ fieldset.fs-g-swatches {
 .fs-g-spacebtn:hover {
   color: var(--fs-fg);
 }
+
+.fs-g-multi-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.fs-g-multi-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--fs-fg-muted);
+}

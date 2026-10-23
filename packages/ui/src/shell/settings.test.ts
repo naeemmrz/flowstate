@@ -8,32 +8,50 @@ const param = (name: string, kind: ParamInfo['kind']): ParamInfo =>
 describe('settings', () => {
   afterEach(() => useSettings.getState().reset())
 
-  it('starts from the defaults (1M events, circles, log fluorescence)', () => {
+  it('moves a saved Legacy rainbow density map to FlowState', async () => {
+    const opts = useSettings.persist.getOptions()
+    const out = (await opts.migrate?.({ colorMap: 'rainbow', maxEvents: 5000 }, 3)) as {
+      colorMap: string
+      maxEvents: number
+    }
+    expect(out.colorMap).toBe('flowstate')
+    expect(out.maxEvents).toBe(5000)
+    const kept = (await opts.migrate?.({ colorMap: 'inferno' }, 3)) as { colorMap: string }
+    expect(kept.colorMap).toBe('inferno')
+  })
+
+  it('starts from the defaults (1M events, circles, logicle fluorescence)', () => {
     const s = useSettings.getState()
     expect(s.maxEvents).toBe(1_000_000)
     expect(s.pointShape).toBe('circle')
-    expect(s.fluorTransform).toBe('log')
+    expect(s.fluorTransform).toBe('logicle')
   })
 
-  it('stores a log transform for fluorescence and nothing for linear scatter by default', () => {
+  it('stores no per-sample transforms by default (logicle fluorescence, linear scatter)', () => {
+    expect(preferredTransforms([param('FSC-A', 'scatter'), param('CD3', 'fluor')])).toEqual({})
+  })
+
+  it('stores a log transform for fluorescence when log is preferred', () => {
+    useSettings.getState().set({ fluorTransform: 'log' })
     expect(preferredTransforms([param('FSC-A', 'scatter'), param('CD3', 'fluor')])).toEqual({
       CD3: { type: 'log', decades: 4.5, top: 262144 },
     })
   })
 
-  it('stores no per-sample transforms when the preferences match the built-in defaults', () => {
-    useSettings.getState().set({ fluorTransform: 'logicle' })
-    expect(preferredTransforms([param('FSC-A', 'scatter'), param('CD3', 'fluor')])).toEqual({})
-  })
-
-  it('moves settings saved with the old logicle default to log', async () => {
+  it('moves settings saved under the v2 log default back to logicle, keeping the rest', async () => {
     const opts = useSettings.persist.getOptions()
-    const out = (await opts.migrate?.({ fluorTransform: 'logicle', maxEvents: 5000 }, 1)) as {
+    const out = (await opts.migrate?.({ fluorTransform: 'log', maxEvents: 5000 }, 2)) as {
       fluorTransform: string
       maxEvents: number
     }
-    expect(out.fluorTransform).toBe('log')
+    expect(out.fluorTransform).toBe('logicle')
     expect(out.maxEvents).toBe(5000)
+    const v1 = (await opts.migrate?.({ fluorTransform: 'logicle' }, 1)) as {
+      fluorTransform: string
+    }
+    expect(v1.fluorTransform).toBe('logicle')
+    const biex = (await opts.migrate?.({ fluorTransform: 'biex' }, 2)) as { fluorTransform: string }
+    expect(biex.fluorTransform).toBe('biex')
   })
 
   it('applies preferred scales to newly imported parameters only by kind', () => {

@@ -24,3 +24,8 @@ export const templateModeAtom = atom(
     }
   },
 )
+
+/** The Tables view shows the grid or the statistics charts of the selected table. */
+export const tablesModeAtom = atom<'table' | 'charts'>('table')
+/** Chart shown in the Charts tab (falls back to the table's first chart). */
+export const selectedChartAtom = atom<string | null>(null)

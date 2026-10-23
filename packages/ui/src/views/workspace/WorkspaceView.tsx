@@ -199,8 +199,8 @@ export function WorkspaceView() {
   // "Move to group" (M) acts on the selected rows, or the current row.
   const moveIds =
     visibleSel.length > 0 ? visibleSel : selected && order.includes(selected) ? [selected] : []
-  const live = useRef({ moveIds })
-  live.current = { moveIds }
+  const live = useRef({ moveIds, order, setSelection })
+  live.current = { moveIds, order, setSelection }
   useEffect(
     () =>
       commands.registerAll([
@@ -214,6 +214,21 @@ export function WorkspaceView() {
             const ids = live.current.moveIds
             if (ids.length) setDialog({ kind: 'move', sampleIds: ids })
           },
+        },
+        {
+          id: 'workspace.selectAll',
+          title: 'Select all samples',
+          group: 'Workspace',
+          shortcut: 'mod+a',
+          // Text fields keep the native select-all.
+          when: () => {
+            const a = document.activeElement
+            const typing =
+              a instanceof HTMLElement &&
+              (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+            return !typing && live.current.order.length > 0
+          },
+          run: () => live.current.setSelection(live.current.order),
         },
         {
           id: 'workspace.groupFromRule',

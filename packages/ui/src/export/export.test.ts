@@ -13,7 +13,13 @@ import {
 } from '@flowstate/state'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { exportPng, exportSvg } from './batch'
-import { colorMapFn, colorMapLut } from './colormaps'
+import {
+  COLOR_MAP_LABELS,
+  colorMapFn,
+  colorMapLut,
+  contourColors,
+  normalizeColorMap,
+} from './colormaps'
 import { clearRenderCache, type RenderEnv } from './data'
 import { embedSvgFonts, fontKind, glyphIds, setFontBytes, subsetTtf } from './fonts'
 import { crc32, pngDpi, withPngDpi } from './png'
@@ -164,6 +170,17 @@ describe('colour maps', () => {
     const lut = colorMapLut('grayscale')
     expect(lut.length).toBe(768)
     expect((lut[0] ?? 0) > (lut[765] ?? 0)).toBe(true)
+  })
+  it('the retired rainbow map reads as FlowState and is not offered', () => {
+    expect(Object.keys(COLOR_MAP_LABELS)).not.toContain('rainbow')
+    expect(Object.values(COLOR_MAP_LABELS).join()).not.toMatch(/rainbow/i)
+    expect(colorMapFn('rainbow')(0.5)).toEqual(colorMapFn('flowstate')(0.5))
+    expect([...colorMapLut('rainbow')]).toEqual([...colorMapLut('flowstate')])
+    expect(normalizeColorMap('rainbow')).toBe('flowstate')
+  })
+  it('contour colours: one ink colour, or stepped along the map', () => {
+    expect(new Set(contourColors('single', 'viridis', 5, '#111')).size).toBe(1)
+    expect(new Set(contourColors('level', 'viridis', 5, '#111')).size).toBe(5)
   })
 })
 
@@ -457,7 +474,7 @@ describe('plot style options', () => {
     await renderPage(env, layout, 's1')
     expect(seen[0]).toEqual({ shape: 'square', size: 2 * env.scale })
     expect(seen[1]?.shape).toBe('circle')
-    expect(seen[1]?.sizeMul).toBeCloseTo(1.4 / 0.7)
+    expect(seen[1]?.sizeMul).toBeCloseTo(1.4 / 2.5)
   })
 })
 
@@ -723,6 +740,93 @@ describe('histogram normalisation', () => {
     expect(t).toContain('>% of total<')
     const { y, h } = frame(t)
     expect((y + h - Math.min(...outline(t))) / h).toBeLessThan(0.95)
+  })
+})
+
+describe('contour options', () => {
+  const blob = async (extra: Partial<LayoutItem>, style: Record<string, unknown> = {}) => {
+    clearRenderCache()
+    const env = makeEnv()
+    const base = env.engine as unknown as Record<string, unknown>
+    env.engine = {
+      ...base,
+      async hist2d(r: { bins: [number, number] }) {
+        const [bx, by] = r.bins
+        const data = new Float32Array(bx * by)
+        for (let iy = 0; iy < by; iy++)
+          for (let ix = 0; ix < bx; ix++)
+            data[iy * bx + ix] =
+              200 * Math.exp(-(((ix - bx / 2) / 8) ** 2 + ((iy - by / 2) / 8) ** 2))
+        return { nx: bx, ny: by, max: 200, count: 1000, data }
+      },
+    } as unknown as Engine
+    const dots: number[] = []
+    env.raster = {
+      ...env.raster,
+      async dots(a) {
+        dots.push(a.points.length / 2)
+        return 'data:image/png;base64,DOTS'
+      },
+    }
+    const layout = layoutSheet(newLayout('l', 'L', DEFAULT_GROUP_ID))
+    layout.style = { ...layout.style, ...style }
+    layout.items = [
+      item({
+        id: 'c',
+        kind: 'plot',
+        sample: null,
+        population: null,
+        x_dim: { param: 'FSC-A', transform: lin },
+        y_dim: { param: 'SSC-A', transform: lin },
+        plotKind: 'contour',
+        xRange: null,
+        yRange: null,
+        title: '',
+        ...extra,
+      }),
+    ]
+    const { svg } = await renderPage(env, layout, 's1')
+    return { svg, dots }
+  }
+  const lines = (svg: string) =>
+    (svg.match(/fill="none" stroke="[^"]+" stroke-width="[\d.]+" stroke-linecap="round"/g) ?? [])
+      .length
+
+  it('draws as many lines as levels, from the page style or the plot', async () => {
+    expect(lines((await blob({})).svg)).toBe(9)
+    expect(lines((await blob({ contourLevels: 4 } as Partial<LayoutItem>)).svg)).toBe(4)
+    expect(lines((await blob({}, { contourLevels: 14 })).svg)).toBe(14)
+    expect(
+      lines((await blob({ contourLevels: 6 } as Partial<LayoutItem>, { contourLevels: 14 })).svg),
+    ).toBe(6)
+  })
+  it('line width, colour by level and fill follow the options', async () => {
+    const plain = (await blob({})).svg
+    expect(plain).toContain('stroke-width="1"')
+    expect(plain).not.toContain('fill-rule="evenodd"')
+    const o = (
+      await blob({
+        contourWidth: 2.5,
+        contourColorBy: 'level',
+        contourFill: true,
+      } as Partial<LayoutItem>)
+    ).svg
+    expect(o).toContain('stroke-width="2.5"')
+    expect(new Set(o.match(/stroke="rgb\([^"]+\)"/g)).size).toBe(9)
+    expect((o.match(/fill-rule="evenodd"/g) ?? []).length).toBe(9)
+  })
+  it('outliers are dots below the lowest level and can be switched off', async () => {
+    const on = await blob({})
+    expect(on.dots.length).toBe(1)
+    expect(on.svg).toContain('DOTS')
+    const off = await blob({ contourOutliers: false } as Partial<LayoutItem>)
+    expect(off.dots.length).toBe(0)
+    expect(off.svg).not.toContain('DOTS')
+  })
+  it('smoothing changes the lines', async () => {
+    const a = (await blob({ contourSmooth: 0 } as Partial<LayoutItem>)).svg
+    const b = (await blob({ contourSmooth: 4 } as Partial<LayoutItem>)).svg
+    expect(a).not.toEqual(b)
   })
 })
 

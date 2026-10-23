@@ -87,6 +87,51 @@ export function smooth2d(src: ArrayLike<number>, nx: number, ny: number, passes 
   return a
 }
 
+/**
+ * Separable Gaussian blur of a row-major field; `sigma` is in bins (0 returns a copy). The kernel
+ * reaches 3 sigma, edges repeat their last value.
+ */
+export function gaussianBlur2d(
+  src: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  sigma: number,
+): Float32Array {
+  const a = Float32Array.from(src)
+  if (!(sigma > 0.01)) return a
+  const r = Math.max(1, Math.ceil(sigma * 3))
+  const k = new Float32Array(2 * r + 1)
+  let sum = 0
+  for (let i = -r; i <= r; i++) {
+    const v = Math.exp(-(i * i) / (2 * sigma * sigma))
+    k[i + r] = v
+    sum += v
+  }
+  for (let i = 0; i < k.length; i++) k[i] = (k[i] as number) / sum
+  const h = new Float32Array(a.length)
+  for (let iy = 0; iy < ny; iy++) {
+    const row = iy * nx
+    for (let ix = 0; ix < nx; ix++) {
+      let acc = 0
+      for (let t = -r; t <= r; t++) {
+        acc += (k[t + r] as number) * (a[row + Math.min(nx - 1, Math.max(0, ix + t))] as number)
+      }
+      h[row + ix] = acc
+    }
+  }
+  const v = new Float32Array(a.length)
+  for (let iy = 0; iy < ny; iy++) {
+    for (let ix = 0; ix < nx; ix++) {
+      let acc = 0
+      for (let t = -r; t <= r; t++) {
+        acc += (k[t + r] as number) * (h[Math.min(ny - 1, Math.max(0, iy + t)) * nx + ix] as number)
+      }
+      v[iy * nx + ix] = acc
+    }
+  }
+  return v
+}
+
 /** Log-spaced contour levels as fractions of the maximum density, densest last. */
 export function contourLevels(max: number, n = 8): number[] {
   if (max <= 0) return []
@@ -169,6 +214,90 @@ export function contourSegments(
     }
   }
   return segs
+}
+
+/**
+ * Closed contour polygons at `level` (for filled contours): the field is padded with a very low
+ * border so every line closes, then segments are joined end to end. Each loop is a flat
+ * [x0,y0,x1,y1,...] in the same grid coordinates as `contourSegments`; fill them with even-odd.
+ */
+export function contourLoops(
+  field: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  level: number,
+): number[][] {
+  const px = nx + 2
+  const py = ny + 2
+  const pad = new Float32Array(px * py).fill(-1e9)
+  for (let iy = 0; iy < ny; iy++)
+    for (let ix = 0; ix < nx; ix++) pad[(iy + 1) * px + ix + 1] = field[iy * nx + ix] ?? 0
+  const seg = contourSegments(pad, px, py, level)
+  const key = (x: number, y: number) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)}`
+  const ends = new Map<string, number[]>()
+  const n = seg.length / 4
+  for (let i = 0; i < n; i++) {
+    for (const e of [0, 1]) {
+      const k = key(seg[i * 4 + e * 2] as number, seg[i * 4 + e * 2 + 1] as number)
+      const l = ends.get(k)
+      if (l) l.push(i * 2 + e)
+      else ends.set(k, [i * 2 + e])
+    }
+  }
+  const used = new Uint8Array(n)
+  const out: number[][] = []
+  for (let i = 0; i < n; i++) {
+    if (used[i]) continue
+    used[i] = 1
+    const loop = [(seg[i * 4] as number) - 1, (seg[i * 4 + 1] as number) - 1]
+    let tx = seg[i * 4 + 2] as number
+    let ty = seg[i * 4 + 3] as number
+    const start = key(seg[i * 4] as number, seg[i * 4 + 1] as number)
+    for (;;) {
+      loop.push(tx - 1, ty - 1)
+      const k = key(tx, ty)
+      if (k === start) break
+      const next = (ends.get(k) ?? []).find((c) => !used[c >> 1])
+      if (next === undefined) break
+      const j = next >> 1
+      used[j] = 1
+      const o = next & 1 ? 0 : 2
+      tx = seg[j * 4 + o] as number
+      ty = seg[j * 4 + o + 1] as number
+    }
+    if (loop.length >= 6) out.push(loop)
+  }
+  return out
+}
+
+/**
+ * Events whose bin lies below `level` in the smoothed field: the outliers shown as dots under the
+ * contours. `points` is interleaved x,y in scale space.
+ */
+export function contourOutliers(
+  points: Float32Array,
+  field: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  xr: [number, number],
+  yr: [number, number],
+  level: number,
+): Float32Array {
+  const out = new Float32Array(points.length)
+  let k = 0
+  const sx = nx / (xr[1] - xr[0] || 1)
+  const sy = ny / (yr[1] - yr[0] || 1)
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const x = points[i] as number
+    const y = points[i + 1] as number
+    const ix = Math.min(nx - 1, Math.max(0, Math.floor((x - xr[0]) * sx)))
+    const iy = Math.min(ny - 1, Math.max(0, Math.floor((y - yr[0]) * sy)))
+    if ((field[iy * nx + ix] ?? 0) < level) {
+      out[k++] = x
+      out[k++] = y
+    }
+  }
+  return out.subarray(0, k)
 }
 
 export type PointShape = 'circle' | 'square'

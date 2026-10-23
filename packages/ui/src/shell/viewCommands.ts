@@ -1,4 +1,5 @@
 import { type CommandDef, commands } from '../commands/registry'
+import { installChartCommands } from '../views/charts/commands'
 import type { View } from './atoms'
 
 /** Commands that live in one view, offered from everywhere: go there, then run them. */
@@ -109,6 +110,13 @@ export const REMOTE_COMMANDS: Remote[] = [
     unavailable: 'Create or select a table first',
   },
   {
+    id: 'charts.new',
+    title: 'New statistics chart (box / bar / strip, with tests)',
+    group: 'Tables',
+    view: 'tables',
+    unavailable: 'Create or select a table first',
+  },
+  {
     id: 'layout.create',
     title: 'Create layout from current gating plot',
     group: 'Layout',
@@ -158,6 +166,8 @@ export const REMOTE_COMMANDS: Remote[] = [
     unavailable: NEED_SAMPLES,
   },
 ]
+
+installChartCommands()
 
 /** Switch view, wait for its command to be registered and available, then run it. */
 export function runInView(

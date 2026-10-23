@@ -1,17 +1,28 @@
 import type { Engine } from '@flowstate/engine'
 import { gateColor, OKABE_ITO, quadSplit } from '@flowstate/plot-engine'
 import type { Dim, Shape } from '@flowstate/schemas'
-import { descendants, populationPath, type SampleDoc, useWorkspace } from '@flowstate/state'
-import { useAtom, useSetAtom } from 'jotai'
+import {
+  CONTOUR_LIMITS,
+  type ContourOptions,
+  descendants,
+  populationPath,
+  resolveContour,
+  type SampleDoc,
+  useWorkspace,
+} from '@flowstate/state'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Trash2, Undo2, Users } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
+import { commands } from '../../commands/registry'
 import { useGateCounts } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
 import {
+  contourOptsAtom,
   DOT_SIZE_RANGE,
   dotSizeAtom,
   editForSampleAtom,
+  gateSelAtom,
   maxPointsAtom,
   pointShapeAtom,
   renamingGateAtom,
@@ -328,6 +339,7 @@ function GateProps() {
   const [selPop, setSelPop] = useAtom(selectedPopAtom)
   const [editSample, setEditSample] = useAtom(editForSampleAtom)
   const [, setRenaming] = useAtom(renamingGateAtom)
+  const gateSelRaw = useAtomValue(gateSelAtom)
   const sampleId = selSample && doc.samples[selSample] ? selSample : (doc.sampleOrder[0] ?? null)
   const sample = sampleId ? doc.samples[sampleId] : undefined
   const group = sample ? doc.groups[sample.groupId] : undefined
@@ -341,6 +353,34 @@ function GateProps() {
   const ext = useExtents(engine, sample, gate?.dims ?? [])
 
   if (!sample || !group) return <p className="fs-hint">Import a sample to start gating.</p>
+  const picked =
+    selGate && gateSelRaw.includes(selGate) ? gateSelRaw.filter((id) => group.gates[id]) : []
+  if (picked.length > 1) {
+    return (
+      <div className="fs-g-insp" data-testid="gate-multi">
+        <p className="fs-g-multi-title">{picked.length} gates selected</p>
+        <ul className="fs-g-multi-list">
+          {picked.slice(0, 12).map((id) => (
+            <li key={id}>{group.gates[id]?.name}</li>
+          ))}
+          {picked.length > 12 && <li className="fs-hint">{picked.length - 12} more</li>}
+        </ul>
+        <p className="fs-hint">
+          Arrow keys move the selected gates on the plot; Delete removes them. Click one gate to
+          edit it.
+        </p>
+        <div className="fs-g-actions">
+          <button
+            type="button"
+            className="fs-g-textbtn fs-g-danger"
+            onClick={() => void commands.run('gating.delete')}
+          >
+            <Trash2 size={12} /> Delete {picked.length} gates
+          </button>
+        </div>
+      </div>
+    )
+  }
   if (!gate) {
     const n = group.gateOrder.length
     return (
@@ -837,11 +877,90 @@ function PlotStyle() {
   )
 }
 
+/** Options of contour plots: levels, smoothing, outlier dots, line width, colour, fill. */
+function ContourStyle() {
+  const [raw, setRaw] = useAtom(contourOptsAtom)
+  const o = resolveContour(raw)
+  const set = (p: ContourOptions) => setRaw({ ...o, ...p })
+  const slider = (
+    label: string,
+    title: string,
+    key: 'contourLevels' | 'contourSmooth' | 'contourWidth',
+    [min, max]: readonly [number, number],
+    step: number,
+    digits: number,
+  ) => (
+    <label className="fs-g-field fs-g-field-wide">
+      <span>{label}</span>
+      <span className="fs-g-slider">
+        <input
+          type="range"
+          aria-label={label}
+          title={title}
+          min={min}
+          max={max}
+          step={step}
+          value={o[key]}
+          onChange={(e) => set({ [key]: Number(e.target.value) })}
+        />
+        <span className="fs-num">{o[key].toFixed(digits)}</span>
+      </span>
+    </label>
+  )
+  return (
+    <section className="fs-g-insp" aria-label="Contour plots" data-testid="contour-options">
+      <h3 className="fs-g-insp-h">Contour plots</h3>
+      {slider('Levels', 'Number of contour levels', 'contourLevels', CONTOUR_LIMITS.levels, 1, 0)}
+      {slider(
+        'Smoothing',
+        'Blur in density bins (0 = none)',
+        'contourSmooth',
+        CONTOUR_LIMITS.smooth,
+        0.5,
+        1,
+      )}
+      {slider('Line width', 'Contour line width', 'contourWidth', CONTOUR_LIMITS.width, 0.1, 1)}
+      <label className="fs-g-field fs-g-field-wide">
+        <span>Line colour</span>
+        <select
+          aria-label="Contour colour"
+          value={o.contourColorBy}
+          onChange={(e) => set({ contourColorBy: e.target.value as 'single' | 'level' })}
+        >
+          <option value="single">Single colour</option>
+          <option value="level">By level</option>
+        </select>
+      </label>
+      <label className="fs-g-field fs-g-field-wide">
+        <span>Outliers as dots</span>
+        <input
+          type="checkbox"
+          aria-label="Contour outliers"
+          data-testid="contour-outliers"
+          checked={o.contourOutliers}
+          onChange={(e) => set({ contourOutliers: e.target.checked })}
+        />
+      </label>
+      <label className="fs-g-field fs-g-field-wide">
+        <span>Filled contours</span>
+        <input
+          type="checkbox"
+          aria-label="Contour fill"
+          data-testid="contour-fill"
+          checked={o.contourFill}
+          onChange={(e) => set({ contourFill: e.target.checked })}
+        />
+      </label>
+    </section>
+  )
+}
+
 export function GatingInspector() {
   return (
     <>
       <GateProps />
       <PlotStyle />
+      <ContourStyle />
     </>
   )
 }

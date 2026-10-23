@@ -1,4 +1,10 @@
-import { densityScaleMax, type EdgeClamp, edgeClampOf, smooth2d } from '@flowstate/plot-engine'
+import {
+  contourOutliers,
+  contourPlan,
+  densityScaleMax,
+  type EdgeClamp,
+  edgeClampOf,
+} from '@flowstate/plot-engine'
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
@@ -13,6 +19,7 @@ import {
   type LayoutTextItem,
   pageDims,
   populationPath,
+  resolveContour,
   sheetSample,
 } from '@flowstate/state'
 import {
@@ -27,7 +34,7 @@ import {
 } from '../views/gating/lib'
 import { fitSamplesOf, popFittedRange } from '../views/gating/popFit'
 import { formatStat } from '../views/tables/compute'
-import { colorMapLut, dotColor } from './colormaps'
+import { colorMapLut, contourColors, contourFillAlpha, dotColor } from './colormaps'
 import {
   type AxisInfoLite,
   cachedFragment,
@@ -46,9 +53,11 @@ import {
 import { MISSING_ATTR, MISSING_POP, missingIn, resolveItem } from './resolve'
 import { esc, n2 } from './svgText'
 import {
+  INK,
   labelSvg,
   type OverlaySeriesSpec,
   overlayTileSvg,
+  type PlotTileSpec,
   placeholderSvg,
   plotBoxOf,
   plotTileSvg,
@@ -336,7 +345,14 @@ async function renderPlot(
     return out.subarray(0, k)
   }
   let imageHref: string | null = null
-  let grid: { counts: ArrayLike<number>; nx: number; ny: number; max: number } | null = null
+  let grid: {
+    counts: ArrayLike<number>
+    nx: number
+    ny: number
+    max: number
+    levels?: number[]
+  } | null = null
+  let contour: PlotTileSpec['contour']
   if (it.plotKind === 'dot') {
     const pts = await loadPoints(
       env,
@@ -358,11 +374,53 @@ async function renderPlot(
       color: dotColor(style.colorMap),
     })
   } else if (it.plotKind === 'contour') {
+    const co = resolveContour(style, it)
+    const plan = contourPlan(capped, h.data, h.nx, h.ny, ex, ey, {
+      levels: co.contourLevels,
+      smooth: co.contourSmooth,
+    })
     grid = {
-      counts: smooth2d(capped, h.nx, h.ny, 2),
+      counts: plan.field,
       nx: h.nx,
       ny: h.ny,
-      max: densityScaleMax(h.data, h.nx, h.ny, ex, ey, 2),
+      max: plan.levels.at(-1) ?? 0,
+      levels: plan.levels,
+    }
+    contour = {
+      width: co.contourWidth,
+      colors: contourColors(co.contourColorBy, style.colorMap, plan.levels.length, INK),
+      fill: co.contourFill,
+      fillAlpha: contourFillAlpha(co.contourColorBy, plan.levels.length),
+    }
+    const lowest = plan.levels[0]
+    if (co.contourOutliers && lowest !== undefined) {
+      const pts = await loadPoints(
+        env,
+        c,
+        it.x_dim,
+        yDim,
+        chain,
+        it.population,
+        sc < 1 ? 8000 : 30000,
+      )
+      imageHref = await env.raster.dots({
+        points: contourOutliers(
+          onScale(pts.data),
+          plan.field,
+          h.nx,
+          h.ny,
+          xInfo.range,
+          yInfo.range,
+          lowest,
+        ),
+        xr: xInfo.range,
+        yr: yInfo.range,
+        outW,
+        outH,
+        size: Math.max(MIN_DOT, dotSize * 0.6) * sc,
+        shape: it.pointShape ?? style.pointShape ?? 'circle',
+        color: '#6b7280',
+      })
     }
   } else {
     // Pseudocolour: events drawn in the chosen shape and size, coloured by their bin's density.
@@ -403,6 +461,7 @@ async function renderPlot(
     y: yAxis,
     imageHref,
     grid,
+    contour,
     hist: null,
     occupancy,
     gates: overlays,

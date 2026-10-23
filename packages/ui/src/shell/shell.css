@@ -1086,3 +1086,77 @@ body:has(dialog[open]) .fs-toast {
   color: var(--fs-fg-faint);
   margin-right: 12px;
 }
+
+/* ---- Text selection ----
+   The application is chrome, not a document: labels, buttons, tabs, tree rows, toolbars, axis text
+   and canvases cannot be highlighted (Ctrl+A or a drag never paints the whole window). Data and
+   prose opt back in below. Add the class `fs-selectable` to any other text worth copying. */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+img,
+svg {
+  -webkit-user-drag: none;
+}
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]),
+.fs-selectable,
+/* Tables, stats and values */
+.fsx-tbl-grid,
+.fs-an-table,
+.fsx-matrix,
+.fsx-ws-table,
+.fsx-controls-table,
+.fsx-ws-kwtable,
+.fs-preset-table,
+.fs-g-stat,
+.fs-g-statpath,
+.fsx-stathelp,
+.fsx-wsp-note,
+.fsx-tbl-foot,
+code,
+pre,
+kbd,
+/* Prose: help, about, getting started, toasts, errors, reports */
+.fs-about,
+.fs-gs-body,
+.fs-toast-text,
+.fs-crash-card,
+.fsx-ws-report,
+.fsx-warnlist,
+.fsx-warndetails,
+.fs-preset-warn,
+.fsq-warnings,
+[class*="error"],
+[class*="fielderr"],
+[class*="errtext"],
+/* Dialog body text (native <dialog>); controls inside keep the chrome rule */
+dialog {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fsx-ws-table-wrap .fsx-ws-table,
+.fsx-ws-table-wrap .fsx-ws-table *,
+.fs-g-tree,
+.fs-g-tree *,
+dialog button,
+dialog label,
+dialog summary,
+dialog th,
+dialog .fs-modal-title,
+dialog .fs-modal-grip,
+button,
+[role="tab"],
+[role="treeitem"],
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+  user-select: text;
+  -webkit-user-select: text;
+}

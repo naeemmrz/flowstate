@@ -520,6 +520,33 @@ export function checkDoc(raw: unknown): CheckedDoc {
   if ('pdfAuthor' in doc && !isStr(doc.pdfAuthor)) delete doc.pdfAuthor
   if ('presetIds' in doc)
     doc.presetIds = Array.isArray(doc.presetIds) ? doc.presetIds.filter(isStr) : []
+  if ('charts' in doc) {
+    // keep readable charts of tables that still exist
+    const charts = Object.fromEntries(
+      Object.entries(isObj(raw.charts) ? raw.charts : {}).flatMap(([id, c]) =>
+        isObj(c) &&
+        isStr(c.tableId) &&
+        c.tableId in tables &&
+        isStr(c.kind) &&
+        Array.isArray(c.columnIds)
+          ? [
+              [
+                id,
+                {
+                  ...c,
+                  id,
+                  name: isStr(c.name) ? c.name : 'Chart',
+                  columnIds: c.columnIds.filter(isStr),
+                  groupBy: isStr(c.groupBy) ? c.groupBy : 'group',
+                },
+              ],
+            ]
+          : [],
+      ),
+    )
+    doc.charts = charts
+    doc.chartOrder = order(raw.chartOrder, Object.keys(charts))
+  }
   if ('tableTemplates' in doc)
     doc.tableTemplates = Object.fromEntries(
       Object.entries(isObj(raw.tableTemplates) ? raw.tableTemplates : {}).filter(

@@ -12,7 +12,7 @@ import { Copy, Download, ListPlus, PanelLeftClose, PanelLeftOpen, Plus, Table2 }
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
 import { copyTextOrSave } from '../../design-system/clipboard'
-import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
+import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
 import {
@@ -22,6 +22,8 @@ import {
   selectedSampleAtom,
   viewAtom,
 } from '../../shell/atoms'
+import { ChartsPanel } from '../charts/ChartsPanel'
+import { defaultChart } from '../charts/data'
 import { ColumnPicker } from './ColumnPicker'
 import {
   buildRows,
@@ -57,7 +59,7 @@ import {
   uniqueTableName,
 } from './compute'
 import { KeywordPicker } from './KeywordPicker'
-import { selectedTableAtom } from './state'
+import { selectedChartAtom, selectedTableAtom, tablesModeAtom } from './state'
 import './tables.css'
 import { groupLabel } from '../workspace/samples'
 import { useTableStats } from './useTableStats'
@@ -74,6 +76,8 @@ export function TablesView() {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const [selected, setSelected] = useAtom(selectedTableAtom)
+  const [mode, setMode] = useAtom(tablesModeAtom)
+  const setSelectedChart = useSetAtom(selectedChartAtom)
   const table = selected ? doc.tables[selected] : undefined
   const group = table ? doc.groups[table.groupId] : undefined
   const [sort, setSort] = useState<{ col: number | null; dir: 'asc' | 'desc' }>({
@@ -188,6 +192,20 @@ export function TablesView() {
     setSelected(id)
   }
 
+  /** A new chart of the selected table, shown in the Charts tab. */
+  const newChart = () => {
+    if (!table) return
+    const id = newId()
+    const n = (doc.chartOrder ?? []).filter((c) => doc.charts?.[c]?.tableId === table.id).length
+    dispatch({
+      type: 'addChart',
+      chart: defaultChart(id, `Chart ${n + 1}`, table, multi),
+    })
+    setSelectedChart(id)
+    setMode('charts')
+  }
+  const groupName = useMemo(() => (id: string) => groupLabel(groups[id]?.name ?? id), [groups])
+
   useEffect(() => {
     if (!focusNew.current || !table) return
     focusNew.current = false
@@ -274,8 +292,8 @@ export function TablesView() {
   }
 
   // Palette commands while this view is open (the shell navigates here and runs them).
-  const live = useRef({ create, exportCsv, table })
-  live.current = { create, exportCsv, table }
+  const live = useRef({ create, exportCsv, table, newChart })
+  live.current = { create, exportCsv, table, newChart }
   useEffect(
     () =>
       commands.registerAll([
@@ -291,6 +309,13 @@ export function TablesView() {
           group: 'Workspace',
           when: () => !!live.current.table,
           run: () => live.current.exportCsv('csv'),
+        },
+        {
+          id: 'charts.new',
+          title: 'New statistics chart (box / bar / strip, with tests)',
+          group: 'Tables',
+          when: () => !!live.current.table,
+          run: () => live.current.newChart(),
         },
       ]),
     [],
@@ -378,283 +403,338 @@ export function TablesView() {
           />
         ) : (
           <>
-            <AddColumnBar
-              gates={gates}
-              gateOrder={group?.gateOrder ?? []}
-              paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
-              paramLabels={pl}
-              keywords={rankKeywords(samples)}
-              tags={[...new Set(samples.flatMap((s) => Object.keys(s.tags)))].sort()}
-              columns={table.columns}
-              onAdd={addColumn}
-              onMany={() => setPicking(true)}
-            />
-            {picking && (
-              <ColumnPicker
-                gates={gates}
-                gateOrder={group?.gateOrder ?? []}
-                paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
-                paramLabels={pl}
-                existing={table.columns}
-                newId={newId}
-                onAdd={addColumns}
-                onClose={() => setPicking(false)}
-              />
-            )}
-            <div className="fsx-toolbar">
+            <div className="fsx-toolbar fsx-tbl-modes">
               {collapsed && (
                 <IconButton icon={PanelLeftOpen} label="Show tables list" onClick={toggleLeft} />
               )}
-              <label className="fsx-muted" htmlFor="tbl-decimals">
-                Decimals
-              </label>
-              <select
-                id="tbl-decimals"
-                className="fsx-select"
-                value={table.decimals ?? 'auto'}
-                title="Places after the decimal point in the table and every export; counts are whole numbers. Auto: 4 significant digits."
-                onChange={(e) => {
-                  const { decimals: _, ...rest } = table
-                  const v = e.target.value
-                  dispatch({
-                    type: 'updateTable',
-                    table: v === 'auto' ? rest : { ...rest, decimals: Number(v) },
-                  })
-                }}
-              >
-                <option value="auto">Auto</option>
-                {DECIMALS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="fsx-btn" onClick={() => void copyTsv()}>
-                <Copy size={14} /> {copied ? 'Copied' : 'Copy as TSV'}
-              </button>
-              <button
-                type="button"
-                className="fsx-btn"
-                onClick={() => exportCsv('csv')}
-                title="One row per sample, one column per statistic"
-              >
-                <Download size={14} /> CSV
-              </button>
-              <select
-                className="fsx-select fsx-tbl-export"
-                aria-label="Export in another format"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) exportCsv(e.target.value as ExportFormat)
-                }}
-              >
-                <option value="">More formats…</option>
-                <option value="excel">CSV for Excel (UTF-8 with BOM)</option>
-                <option value="long">Long CSV (one row per sample and statistic)</option>
-                <option value="prism">
-                  Prism (grouped tables: one CSV per statistic, zipped if several)
-                </option>
-              </select>
-              <span className="fsx-spacer" />
-              <span className="fsx-muted fs-num">
-                {stats.total > 0 && stats.done < stats.total
-                  ? `Computing ${stats.done}/${stats.total}…`
-                  : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
-              </span>
-            </div>
-            {stats.total > 0 && stats.done < stats.total && (
-              <div
-                className="fsx-tbl-progress"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={stats.total}
-                aria-valuenow={stats.done}
-                style={{ transform: `scaleX(${stats.done / stats.total})` }}
+              <TabStrip
+                label="Table view"
+                value={mode}
+                onChange={setMode}
+                tabs={[
+                  ['table', 'Table'],
+                  ['charts', 'Charts'],
+                ]}
+                idPrefix="tbl-mode"
               />
-            )}
-            {Object.keys(stats.errors).length > 0 && (
-              <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
-                {Object.entries(stats.errors).map(([id, m]) => (
-                  <div key={id}>
-                    {doc.samples[id]?.name}: {m}
+            </div>
+            {mode === 'charts' ? (
+              <>
+                {stats.total > 0 && stats.done < stats.total && (
+                  <div
+                    className="fsx-tbl-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={stats.total}
+                    aria-valuenow={stats.done}
+                    style={{ transform: `scaleX(${stats.done / stats.total})` }}
+                  />
+                )}
+                {Object.keys(stats.errors).length > 0 && (
+                  <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
+                    {Object.entries(stats.errors).map(([id, m]) => (
+                      <div key={id}>
+                        {doc.samples[id]?.name}: {m}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-            <section
-              className="fsx-scroll"
-              style={{ flex: 1 }}
-              ref={gridRef}
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling table must be reachable by keyboard
-              tabIndex={0}
-              aria-label={`Table ${table.name}`}
-              data-testid="table-scroll"
-            >
-              {table.columns.length === 0 ? (
-                <EmptyState
-                  title="No columns yet"
-                  hint="Pick a population, a statistic and (for medians and so on) a parameter above."
-                  style={{ height: 200 }}
+                )}
+                <ChartsPanel
+                  table={table}
+                  samples={samples}
+                  rows={rows}
+                  gates={gates}
+                  pl={pl}
+                  groupName={groupName}
+                  multiGroup={multi}
+                  busy={stats.total > 0 && stats.done < stats.total}
+                  onNew={newChart}
                 />
-              ) : samples.length === 0 ? (
-                <EmptyState
-                  title={`The group “${group?.name}” has no samples`}
-                  hint="Add samples to the group in the Workspace."
-                  action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
-                  style={{ height: 200 }}
+              </>
+            ) : (
+              <>
+                <AddColumnBar
+                  gates={gates}
+                  gateOrder={group?.gateOrder ?? []}
+                  paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
+                  paramLabels={pl}
+                  keywords={rankKeywords(samples)}
+                  tags={[...new Set(samples.flatMap((s) => Object.keys(s.tags)))].sort()}
+                  columns={table.columns}
+                  onAdd={addColumn}
+                  onMany={() => setPicking(true)}
                 />
-              ) : (
-                <table className="fsx-tbl-grid" aria-label={table.name}>
-                  <thead>
-                    <tr>
-                      <th
-                        onClick={() =>
-                          setSort((s) => ({
-                            col: -1,
-                            dir: s.col === -1 && s.dir === 'asc' ? 'desc' : 'asc',
-                          }))
-                        }
-                      >
-                        Sample
-                      </th>
-                      {multi && (
-                        <th
-                          onClick={() =>
-                            setSort((s) => ({
-                              col: -2,
-                              dir: s.col === -2 && s.dir === 'asc' ? 'desc' : 'asc',
-                            }))
-                          }
-                          aria-sort={
-                            sort.col === -2
-                              ? sort.dir === 'asc'
-                                ? 'ascending'
-                                : 'descending'
-                              : 'none'
-                          }
-                          title="Sort rows by group"
-                        >
-                          Group{sort.col === -2 ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                        </th>
-                      )}
-                      {table.columns.map((c, i) => {
-                        const missing = isMissingColumn(c, gates)
-                        return (
+                {picking && (
+                  <ColumnPicker
+                    gates={gates}
+                    gateOrder={group?.gateOrder ?? []}
+                    paramNames={[...new Set(samples.flatMap((s) => s.params.map((p) => p.name)))]}
+                    paramLabels={pl}
+                    existing={table.columns}
+                    newId={newId}
+                    onAdd={addColumns}
+                    onClose={() => setPicking(false)}
+                  />
+                )}
+                <div className="fsx-toolbar">
+                  <label className="fsx-muted" htmlFor="tbl-decimals">
+                    Decimals
+                  </label>
+                  <select
+                    id="tbl-decimals"
+                    className="fsx-select"
+                    value={table.decimals ?? 'auto'}
+                    title="Places after the decimal point in the table and every export; counts are whole numbers. Auto: 4 significant digits."
+                    onChange={(e) => {
+                      const { decimals: _, ...rest } = table
+                      const v = e.target.value
+                      dispatch({
+                        type: 'updateTable',
+                        table: v === 'auto' ? rest : { ...rest, decimals: Number(v) },
+                      })
+                    }}
+                  >
+                    <option value="auto">Auto</option>
+                    {DECIMALS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="fsx-btn" onClick={() => void copyTsv()}>
+                    <Copy size={14} /> {copied ? 'Copied' : 'Copy as TSV'}
+                  </button>
+                  <button
+                    type="button"
+                    className="fsx-btn"
+                    onClick={() => exportCsv('csv')}
+                    title="One row per sample, one column per statistic"
+                  >
+                    <Download size={14} /> CSV
+                  </button>
+                  <select
+                    className="fsx-select fsx-tbl-export"
+                    aria-label="Export in another format"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) exportCsv(e.target.value as ExportFormat)
+                    }}
+                  >
+                    <option value="">More formats…</option>
+                    <option value="excel">CSV for Excel (UTF-8 with BOM)</option>
+                    <option value="long">Long CSV (one row per sample and statistic)</option>
+                    <option value="prism">
+                      Prism (grouped tables: one CSV per statistic, zipped if several)
+                    </option>
+                  </select>
+                  <span className="fsx-spacer" />
+                  <span className="fsx-muted fs-num">
+                    {stats.total > 0 && stats.done < stats.total
+                      ? `Computing ${stats.done}/${stats.total}…`
+                      : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+                {stats.total > 0 && stats.done < stats.total && (
+                  <div
+                    className="fsx-tbl-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={stats.total}
+                    aria-valuenow={stats.done}
+                    style={{ transform: `scaleX(${stats.done / stats.total})` }}
+                  />
+                )}
+                {Object.keys(stats.errors).length > 0 && (
+                  <div className="fsx-error" role="alert" style={{ padding: '6px 12px' }}>
+                    {Object.entries(stats.errors).map(([id, m]) => (
+                      <div key={id}>
+                        {doc.samples[id]?.name}: {m}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <section
+                  className="fsx-scroll"
+                  style={{ flex: 1 }}
+                  ref={gridRef}
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling table must be reachable by keyboard
+                  tabIndex={0}
+                  aria-label={`Table ${table.name}`}
+                  data-testid="table-scroll"
+                >
+                  {table.columns.length === 0 ? (
+                    <EmptyState
+                      title="No columns yet"
+                      hint="Pick a population, a statistic and (for medians and so on) a parameter above."
+                      style={{ height: 200 }}
+                    />
+                  ) : samples.length === 0 ? (
+                    <EmptyState
+                      title={`The group “${group?.name}” has no samples`}
+                      hint="Add samples to the group in the Workspace."
+                      action={{ label: 'Go to Workspace', onClick: () => setView('workspace') }}
+                      style={{ height: 200 }}
+                    />
+                  ) : (
+                    <table className="fsx-tbl-grid" aria-label={table.name}>
+                      <thead>
+                        <tr>
                           <th
-                            key={c.id}
-                            data-missing={missing || undefined}
-                            title={
-                              missing
-                                ? `Missing population: ${c.missing ?? 'its gate'} was deleted`
-                                : [
-                                    columnPath(c, gates, pl),
-                                    c.stat !== 'count' ? STAT_HELP[c.stat] : undefined,
-                                    c.stat === 'geomean' && gmean.per[i]
-                                      ? `Geometric mean ${gmean.per[i]}`
-                                      : undefined,
-                                    c.space === 'scale'
-                                      ? 'Computed on the displayed (transformed) scale'
-                                      : undefined,
-                                  ]
-                                    .filter(Boolean)
-                                    .join('\n')
-                            }
                             onClick={() =>
                               setSort((s) => ({
-                                col: i,
-                                dir: s.col === i && s.dir === 'asc' ? 'desc' : 'asc',
+                                col: -1,
+                                dir: s.col === -1 && s.dir === 'asc' ? 'desc' : 'asc',
                               }))
                             }
-                            aria-sort={
-                              sort.col === i
-                                ? sort.dir === 'asc'
-                                  ? 'ascending'
-                                  : 'descending'
-                                : 'none'
-                            }
                           >
-                            {columnTitle(c, gates, pl)}
-                            {sort.col === i ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                            {(c.label || missing) && (
-                              <span className="fsx-th-sub">
-                                {missing ? 'missing population' : columnIdentity(c, gates, pl)}
-                              </span>
-                            )}
+                            Sample
                           </th>
-                        )
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r) => (
-                      <tr key={r.sample.id}>
-                        <td
-                          title={
-                            r.sample.every
-                              ? `${r.sample.name}: subsample, ${subsampleText(r.sample.every)}`
-                              : r.sample.name
-                          }
-                        >
-                          {r.sample.name}
-                          {r.sample.every && (
-                            <sup className="fsx-tbl-tailored" data-testid="table-subsample">
-                              ‡
-                            </sup>
-                          )}
-                        </td>
-                        {multi && <td data-meta>{r.group}</td>}
-                        {table.columns.map((c, i) => {
-                          const v = r.cells[i] ?? null
-                          const absent = r.absent?.[i]
-                          if (absent)
-                            return (
-                              <td key={c.id} data-absent title={absent} aria-label={absent}>
-                                —
-                              </td>
-                            )
-                          if (isMissingColumn(c, gates) && !r.group)
-                            return <td key={c.id} data-missing aria-label="missing population" />
-                          const mine = r.tailored?.[i] ?? []
-                          const cc = views?.[r.sample.groupId]?.columns[i] ?? c
-                          const gnote = geomeanCellNote(cc, stats.data[r.sample.id])
-                          const tip = [
-                            mine.length > 0
-                              ? `Gate tailored for this sample: ${mine.join(', ')}`
-                              : undefined,
-                            gnote ?? undefined,
-                          ]
-                            .filter(Boolean)
-                            .join('\n')
-                          return (
-                            <td
-                              key={c.id}
-                              data-meta={isMetaColumn(c)}
-                              data-tailored={mine.length > 0 || undefined}
-                              data-geomean-excluded={gnote ? true : undefined}
-                              title={tip || undefined}
+                          {multi && (
+                            <th
+                              onClick={() =>
+                                setSort((s) => ({
+                                  col: -2,
+                                  dir: s.col === -2 && s.dir === 'asc' ? 'desc' : 'asc',
+                                }))
+                              }
+                              aria-sort={
+                                sort.col === -2
+                                  ? sort.dir === 'asc'
+                                    ? 'ascending'
+                                    : 'descending'
+                                  : 'none'
+                              }
+                              title="Sort rows by group"
                             >
-                              {isMetaColumn(c)
-                                ? String(v ?? '')
-                                : formatCell(c, typeof v === 'number' ? v : null, table.decimals)}
-                              {mine.length > 0 && (
-                                <sup className="fsx-tbl-tailored" data-testid="table-tailored">
-                                  †
+                              Group{sort.col === -2 ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            </th>
+                          )}
+                          {table.columns.map((c, i) => {
+                            const missing = isMissingColumn(c, gates)
+                            return (
+                              <th
+                                key={c.id}
+                                data-missing={missing || undefined}
+                                title={
+                                  missing
+                                    ? `Missing population: ${c.missing ?? 'its gate'} was deleted`
+                                    : [
+                                        columnPath(c, gates, pl),
+                                        c.stat !== 'count' ? STAT_HELP[c.stat] : undefined,
+                                        c.stat === 'geomean' && gmean.per[i]
+                                          ? `Geometric mean ${gmean.per[i]}`
+                                          : undefined,
+                                        c.space === 'scale'
+                                          ? 'Computed on the displayed (transformed) scale'
+                                          : undefined,
+                                      ]
+                                        .filter(Boolean)
+                                        .join('\n')
+                                }
+                                onClick={() =>
+                                  setSort((s) => ({
+                                    col: i,
+                                    dir: s.col === i && s.dir === 'asc' ? 'desc' : 'asc',
+                                  }))
+                                }
+                                aria-sort={
+                                  sort.col === i
+                                    ? sort.dir === 'asc'
+                                      ? 'ascending'
+                                      : 'descending'
+                                    : 'none'
+                                }
+                              >
+                                {columnTitle(c, gates, pl)}
+                                {sort.col === i ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                                {(c.label || missing) && (
+                                  <span className="fsx-th-sub">
+                                    {missing ? 'missing population' : columnIdentity(c, gates, pl)}
+                                  </span>
+                                )}
+                              </th>
+                            )
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((r) => (
+                          <tr key={r.sample.id}>
+                            <td
+                              title={
+                                r.sample.every
+                                  ? `${r.sample.name}: subsample, ${subsampleText(r.sample.every)}`
+                                  : r.sample.name
+                              }
+                            >
+                              {r.sample.name}
+                              {r.sample.every && (
+                                <sup className="fsx-tbl-tailored" data-testid="table-subsample">
+                                  ‡
                                 </sup>
                               )}
                             </td>
-                          )
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {gmean.all && (
-                <p className="fsx-tbl-foot fsx-faint" data-testid="table-footnote">
-                  Geometric mean {gmean.all}; events at or below 0 are left out.
-                </p>
-              )}
-            </section>
+                            {multi && <td data-meta>{r.group}</td>}
+                            {table.columns.map((c, i) => {
+                              const v = r.cells[i] ?? null
+                              const absent = r.absent?.[i]
+                              if (absent)
+                                return (
+                                  <td key={c.id} data-absent title={absent} aria-label={absent}>
+                                    —
+                                  </td>
+                                )
+                              if (isMissingColumn(c, gates) && !r.group)
+                                return (
+                                  <td key={c.id} data-missing aria-label="missing population" />
+                                )
+                              const mine = r.tailored?.[i] ?? []
+                              const cc = views?.[r.sample.groupId]?.columns[i] ?? c
+                              const gnote = geomeanCellNote(cc, stats.data[r.sample.id])
+                              const tip = [
+                                mine.length > 0
+                                  ? `Gate tailored for this sample: ${mine.join(', ')}`
+                                  : undefined,
+                                gnote ?? undefined,
+                              ]
+                                .filter(Boolean)
+                                .join('\n')
+                              return (
+                                <td
+                                  key={c.id}
+                                  data-meta={isMetaColumn(c)}
+                                  data-tailored={mine.length > 0 || undefined}
+                                  data-geomean-excluded={gnote ? true : undefined}
+                                  title={tip || undefined}
+                                >
+                                  {isMetaColumn(c)
+                                    ? String(v ?? '')
+                                    : formatCell(
+                                        c,
+                                        typeof v === 'number' ? v : null,
+                                        table.decimals,
+                                      )}
+                                  {mine.length > 0 && (
+                                    <sup className="fsx-tbl-tailored" data-testid="table-tailored">
+                                      †
+                                    </sup>
+                                  )}
+                                </td>
+                              )
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {gmean.all && (
+                    <p className="fsx-tbl-foot fsx-faint" data-testid="table-footnote">
+                      Geometric mean {gmean.all}; events at or below 0 are left out.
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
           </>
         )}
       </div>

@@ -21,6 +21,8 @@ interface Props {
   missing?: ReadonlyMap<string, string[]>
   /** Gate highlighted in the tree / on the plot. */
   selectedGate: string | null
+  /** Gates picked together with Ctrl+A on the plot (two or more); all rows show selected. */
+  selectedGates?: readonly string[]
   /** Population whose events the plot shows (null = all events). */
   viewing: string | null
   /** Populations picked together; ids, with `__root__` for All events. */
@@ -238,7 +240,10 @@ export function PopulationTree(p: Props) {
       </div>
       {rows.map(({ gate: g, depth }, k) => {
         const kids = childrenOf(p.gates, g.id).length > 0
-        const isSel = p.multi.length > 0 ? p.multi.includes(g.id) : p.selectedGate === g.id
+        const isSel =
+          p.multi.length > 0
+            ? p.multi.includes(g.id)
+            : p.selectedGate === g.id || !!p.selectedGates?.includes(g.id)
         const color = g.color ?? gateColor(k)
         return (
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handling lives on the tree container (roving focus)

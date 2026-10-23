@@ -62,6 +62,8 @@ interface Shared {
   dotSize: number
   tool: GateTool
   selectedGate: string | null
+  /** Gates picked together (two or more). */
+  selectedGates?: ReadonlySet<string> | undefined
   renamingGate: string | null
   /** Population whose plot is active (null = All events). */
   activePop: string | null
@@ -243,6 +245,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             parentCount={pop ? s.counts?.[pop] : s.total}
             tool={active ? s.tool : 'select'}
             selectedId={s.selectedGate}
+            selectedIds={s.selectedGates}
             renamingId={s.renamingGate}
             onSelect={h.onSelect}
             onDrill={h.onDrill}

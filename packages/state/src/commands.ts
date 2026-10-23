@@ -1,6 +1,7 @@
 import type { CompSpec, Dim, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import { applyPatches, enablePatches, type Patch, produceWithPatches } from 'immer'
 import {
+  type ChartDoc,
   type CompDoc,
   DEFAULT_GROUP_ID,
   type GateDoc,
@@ -111,6 +112,9 @@ export type Command =
   | { type: 'addTable'; table: TableDoc }
   | { type: 'updateTable'; table: TableDoc }
   | { type: 'removeTable'; id: string }
+  | { type: 'addChart'; chart: ChartDoc }
+  | { type: 'updateChart'; chart: ChartDoc }
+  | { type: 'removeChart'; id: string }
   /** Save (or replace, same id) a named set of table columns. */
   | { type: 'saveTableTemplate'; template: TableTemplate }
   | { type: 'removeTableTemplate'; id: string }
@@ -394,6 +398,26 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'removeTable':
       delete doc.tables[cmd.id]
       doc.tableOrder = doc.tableOrder.filter((t) => t !== cmd.id)
+      // charts of the table go with it
+      for (const c of Object.values(doc.charts ?? {}))
+        if (c.tableId === cmd.id) {
+          delete doc.charts?.[c.id]
+          if (doc.chartOrder) doc.chartOrder = doc.chartOrder.filter((x) => x !== c.id)
+        }
+      break
+    case 'addChart':
+      doc.charts ??= {}
+      doc.chartOrder ??= []
+      doc.charts[cmd.chart.id] = cmd.chart
+      doc.chartOrder.push(cmd.chart.id)
+      break
+    case 'updateChart':
+      doc.charts ??= {}
+      doc.charts[cmd.chart.id] = cmd.chart
+      break
+    case 'removeChart':
+      if (doc.charts) delete doc.charts[cmd.id]
+      if (doc.chartOrder) doc.chartOrder = doc.chartOrder.filter((c) => c !== cmd.id)
       break
     case 'saveTableTemplate':
       doc.tableTemplates ??= {}

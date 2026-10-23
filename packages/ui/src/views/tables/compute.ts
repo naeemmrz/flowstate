@@ -403,7 +403,7 @@ export function geomeanBasis(cells: [TableColumn, SampleStats | undefined][]): s
 /** Decimals choices: automatic, or 0-6 fixed. */
 export const DECIMALS = [0, 1, 2, 3, 4, 5, 6] as const
 
-const isPercent = (stat: TableColumn['stat']) =>
+export const isPercent = (stat: TableColumn['stat']) =>
   stat === 'percent_parent' ||
   stat === 'percent_total' ||
   stat === 'percent_grandparent' ||

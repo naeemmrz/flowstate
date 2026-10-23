@@ -6,6 +6,7 @@
   margin: auto;
   height: fit-content;
   max-height: calc(100vh - 32px);
+  max-width: calc(100vw - 32px);
   overflow: auto;
   box-sizing: border-box;
   width: min(460px, calc(100vw - 32px));
@@ -16,6 +17,42 @@
   border-radius: var(--fs-radius-lg);
   box-shadow: var(--fs-shadow);
   font: inherit;
+}
+/* A resized dialog may be taller than its content: the grip then stays at the bottom edge. */
+.fs-modal-sized[open] {
+  display: flex;
+  flex-direction: column;
+}
+.fs-modal-sized > .fs-modal-grip {
+  flex: none;
+  margin-top: auto;
+}
+/* Resize grip: sticks to the visible bottom-right corner of the dialog. */
+.fs-modal-grip {
+  position: sticky;
+  bottom: -10px;
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: -4px -12px -10px auto;
+  padding: 0;
+  border: 0;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 50%,
+    var(--fs-fg-faint) 50% 58%,
+    transparent 58% 72%,
+    var(--fs-fg-faint) 72% 80%,
+    transparent 80%
+  );
+  border-radius: 0 0 var(--fs-radius-lg) 0;
+}
+.fs-modal-grip:hover,
+.fs-modal-grip:focus-visible {
+  background-color: var(--fs-accent-soft);
+  outline: none;
 }
 .fs-modal::backdrop {
   background: rgb(0 0 0 / 0.35);

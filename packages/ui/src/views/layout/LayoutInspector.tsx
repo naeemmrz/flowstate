@@ -1,6 +1,8 @@
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import {
+  CONTOUR_LIMITS,
   type ColorMapName,
+  type ContourOptions,
   type HistNorm,
   type LayoutItem,
   type LayoutOverlayItem,
@@ -11,6 +13,7 @@ import {
   type PageSizeName,
   type PlotKind,
   pageDims,
+  resolveContour,
   scopeGroups,
   scopeSamples,
   transformFor,
@@ -18,7 +21,7 @@ import {
 } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
-import { COLOR_MAP_LABELS } from '../../export'
+import { COLOR_MAP_LABELS, colorMapLabel, normalizeColorMap } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { shortName } from '../tables/compute'
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
@@ -138,7 +141,72 @@ const STAT_OPTIONS: LayoutStat[] = [
   'min',
   'max',
 ]
-const COLOR_MAPS = Object.keys(COLOR_MAP_LABELS) as ColorMapName[]
+const COLOR_MAPS = Object.keys(COLOR_MAP_LABELS) as Exclude<ColorMapName, 'rainbow'>[]
+
+/** Contour plot options (levels, smoothing, outlier dots, line width, colour, fill). */
+function ContourFields({
+  value,
+  onChange,
+}: {
+  value: Required<ContourOptions>
+  onChange: (patch: ContourOptions) => void
+}) {
+  return (
+    <fieldset className="fs-lay-contour" aria-label="Contour options" data-testid="contour-options">
+      <legend>Contour plots</legend>
+      <Num
+        label="Levels"
+        value={value.contourLevels}
+        min={CONTOUR_LIMITS.levels[0]}
+        max={CONTOUR_LIMITS.levels[1]}
+        integer
+        title="Number of contour levels (3 to 20)"
+        onChange={(v) => onChange({ contourLevels: v })}
+      />
+      <Num
+        label="Smoothing"
+        value={value.contourSmooth}
+        min={CONTOUR_LIMITS.smooth[0]}
+        max={CONTOUR_LIMITS.smooth[1]}
+        step={0.5}
+        title="Blur in density bins (0 to 4)"
+        onChange={(v) => onChange({ contourSmooth: v })}
+      />
+      <Num
+        label="Line width"
+        value={value.contourWidth}
+        min={CONTOUR_LIMITS.width[0]}
+        max={CONTOUR_LIMITS.width[1]}
+        step={0.1}
+        title="Line width in points (0.5 to 3)"
+        onChange={(v) => onChange({ contourWidth: v })}
+      />
+      <Field label="Line colour">
+        <select
+          value={value.contourColorBy}
+          aria-label="Contour colour"
+          onChange={(e) => onChange({ contourColorBy: e.target.value as 'single' | 'level' })}
+        >
+          <option value="single">Single colour</option>
+          <option value="level">By level</option>
+        </select>
+      </Field>
+      <Check
+        label="Outliers as dots"
+        value={value.contourOutliers}
+        title="Show events below the lowest level as dots"
+        testId="contour-outliers"
+        onChange={(v) => onChange({ contourOutliers: v })}
+      />
+      <Check
+        label="Filled contours"
+        value={value.contourFill}
+        testId="contour-fill"
+        onChange={(v) => onChange({ contourFill: v })}
+      />
+    </fieldset>
+  )
+}
 
 function ParamSelect({
   params,
@@ -315,6 +383,12 @@ function PlotEditor({
       </Field>
       {item.y_dim === null && (
         <HistNormField value={item.histNorm} onChange={(v) => patch({ histNorm: v })} />
+      )}
+      {item.y_dim !== null && item.plotKind === 'contour' && (
+        <ContourFields
+          value={resolveContour(layout.style, item)}
+          onChange={(c) => patch({ ...c })}
+        />
       )}
       {item.y_dim !== null && (item.plotKind === 'dot' || item.plotKind === 'density') && (
         <>
@@ -867,7 +941,7 @@ function LimitsEditor({ layout, items }: { layout: LayoutSheet; items: AxisItem[
 function PlotDisplayEditor({ layout, items }: { layout: LayoutSheet; items: LayoutPlotItem[] }) {
   const ids = items.map((i) => i.id)
   const s = layout.style
-  const cmap = common(items.map((i) => i.colorMap ?? null))
+  const cmap = common(items.map((i) => (i.colorMap ? normalizeColorMap(i.colorMap) : null)))
   return (
     <>
       <Field label="Colour map">
@@ -880,7 +954,7 @@ function PlotDisplayEditor({ layout, items }: { layout: LayoutSheet; items: Layo
           }
         >
           {cmap === 'mixed' && <option value="__mixed">Mixed</option>}
-          <option value="">Page default ({COLOR_MAP_LABELS[s.colorMap]})</option>
+          <option value="">Page default ({colorMapLabel(s.colorMap)})</option>
           {COLOR_MAPS.map((c) => (
             <option key={c} value={c}>
               {COLOR_MAP_LABELS[c]}
@@ -962,6 +1036,18 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
             ))}
           </select>
         </Field>
+      )}
+      {twoD.length > 0 && kind === 'contour' && (
+        <ContourFields
+          value={resolveContour(layout.style, twoD[0])}
+          onChange={(c) =>
+            patchItems(
+              layout,
+              twoD.map((p) => p.id),
+              { ...c },
+            )
+          }
+        />
       )}
       {twoD.length > 0 && (
         <Num
@@ -1228,7 +1314,7 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
       )}
       <Field label="Colour map">
         <select
-          value={s.colorMap}
+          value={normalizeColorMap(s.colorMap)}
           aria-label="Colour map"
           onChange={(e) => setStyle({ colorMap: e.target.value as ColorMapName })}
         >
@@ -1239,6 +1325,7 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
           ))}
         </select>
       </Field>
+      <ContourFields value={resolveContour(s)} onChange={(c) => setStyle(c)} />
       <Field label="Font">
         <select
           value={s.fontFamily}

@@ -27,18 +27,6 @@ const CIVIDIS: Stops = [
   '#e4cf5b',
   '#ffea46',
 ]
-/** Classic blue-to-red pseudocolour ramp. */
-const RAINBOW: Stops = [
-  '#1a1aa6',
-  '#1f5bff',
-  '#12c4ff',
-  '#17e58a',
-  '#9be61c',
-  '#f5d90a',
-  '#ff8a00',
-  '#e8260c',
-  '#8a0000',
-]
 /** Logo palette: deep blue through teal and green to gold, orange and magenta; visible on navy. */
 const FLOWSTATE: Stops = [
   '#2b5fb8',
@@ -75,16 +63,25 @@ function ramp(stops: Stops): (t: number) => [number, number, number] {
   }
 }
 
-export const COLOR_MAP_LABELS: Record<ColorMapName, string> = {
+/** Colour maps offered in pickers (the retired `rainbow` is not among them). */
+export const COLOR_MAP_LABELS: Record<Exclude<ColorMapName, 'rainbow'>, string> = {
   viridis: 'Viridis',
   inferno: 'Inferno',
   cividis: 'Cividis',
-  rainbow: 'Legacy rainbow',
   grayscale: 'Greyscale (print)',
   flowstate: 'FlowState',
 }
 
-export function colorMapFn(name: ColorMapName): (t: number) => [number, number, number] {
+/** The retired `rainbow` (old projects and settings) reads as `flowstate`. */
+export const normalizeColorMap = (name: ColorMapName): Exclude<ColorMapName, 'rainbow'> =>
+  name === 'rainbow' ? 'flowstate' : name
+
+/** Picker label of a colour map. */
+export const colorMapLabel = (name: ColorMapName): string =>
+  COLOR_MAP_LABELS[normalizeColorMap(name)]
+
+export function colorMapFn(map: ColorMapName): (t: number) => [number, number, number] {
+  const name = normalizeColorMap(map)
   switch (name) {
     case 'viridis':
       return viridis
@@ -92,8 +89,6 @@ export function colorMapFn(name: ColorMapName): (t: number) => [number, number, 
       return ramp(INFERNO)
     case 'cividis':
       return ramp(CIVIDIS)
-    case 'rainbow':
-      return ramp(RAINBOW)
     case 'grayscale':
       return ramp(GRAYSCALE)
     case 'flowstate':
@@ -101,9 +96,10 @@ export function colorMapFn(name: ColorMapName): (t: number) => [number, number, 
   }
 }
 
-const luts = new Map<ColorMapName, Uint8Array>()
+const luts = new Map<string, Uint8Array>()
 /** 256-entry RGB lookup table (cached). */
-export function colorMapLut(name: ColorMapName): Uint8Array {
+export function colorMapLut(map: ColorMapName): Uint8Array {
+  const name = normalizeColorMap(map)
   let l = luts.get(name)
   if (!l) {
     l = makeLut(colorMapFn(name))
@@ -117,3 +113,22 @@ export function dotColor(name: ColorMapName): string {
   const [r, g, b] = colorMapFn(name)(0.25)
   return `rgb(${r},${g},${b})`
 }
+
+/** Line/fill colours of `n` contour levels: one ink colour, or stepped along the colour map. */
+export function contourColors(
+  colorBy: 'single' | 'level',
+  map: ColorMapName,
+  n: number,
+  ink: string,
+): string[] {
+  if (colorBy !== 'level') return Array.from({ length: n }, () => ink)
+  const f = colorMapFn(map)
+  return Array.from({ length: n }, (_, i) => {
+    const [r, g, b] = f(0.12 + 0.88 * (i / Math.max(1, n - 1)))
+    return `rgb(${r},${g},${b})`
+  })
+}
+
+/** Opacity of each stacked fill layer: the densest core ends up dark without hiding the lines. */
+export const contourFillAlpha = (colorBy: 'single' | 'level', n: number): number =>
+  colorBy === 'level' ? 0.3 : Math.min(0.3, 1.1 / Math.max(1, n))

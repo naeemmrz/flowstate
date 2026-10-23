@@ -2,6 +2,9 @@ import type { Shape } from '@flowstate/schemas'
 import { describe, expect, it } from 'vitest'
 import {
   contourLevels,
+  contourLoops,
+  contourOutliers,
+  contourPlan,
   contourSegments,
   densityImage,
   distToSegment,
@@ -12,6 +15,7 @@ import {
   ellipseFromDrag,
   ellipsePolygon,
   gateColor,
+  gaussianBlur2d,
   gridFromPoints,
   hitTestQuad,
   hitTestShape,
@@ -107,6 +111,52 @@ describe('density', () => {
     const lv = contourLevels(1000, 5)
     expect(lv).toHaveLength(5)
     expect(lv[0] as number).toBeLessThan(lv[4] as number)
+  })
+  it('gaussian blur keeps the total, spreads a spike symmetrically, sigma 0 is a copy', () => {
+    const nx = 21
+    const a = new Float32Array(nx * nx)
+    a[10 * nx + 10] = 100
+    const b = gaussianBlur2d(a, nx, nx, 1.5)
+    expect(b.reduce((x, y) => x + y, 0)).toBeCloseTo(100, 3)
+    expect(b[10 * nx + 10] as number).toBeLessThan(100)
+    expect(b[10 * nx + 9] as number).toBeCloseTo(b[10 * nx + 11] as number, 5)
+    expect(b[9 * nx + 10] as number).toBeCloseTo(b[10 * nx + 11] as number, 5)
+    const copy = gaussianBlur2d(a, nx, nx, 0)
+    expect([...copy]).toEqual([...a])
+    // more smoothing lowers the peak
+    const c = gaussianBlur2d(a, nx, nx, 3)
+    expect(c[10 * nx + 10] as number).toBeLessThan(b[10 * nx + 10] as number)
+  })
+  it('contour plan: requested number of levels, rising, below the peak; smoothing lowers the peak', () => {
+    const nx = 32
+    const raw = new Float32Array(nx * nx)
+    for (let y = 14; y <= 17; y++) for (let x = 14; x <= 17; x++) raw[y * nx + x] = 50
+    for (const n of [3, 9, 20]) {
+      const { levels } = contourPlan(raw, raw, nx, nx, {}, {}, { levels: n, smooth: 1 })
+      expect(levels).toHaveLength(n)
+      for (let i = 1; i < n; i++)
+        expect(levels[i] as number).toBeGreaterThan(levels[i - 1] as number)
+      expect(levels[n - 1] as number).toBeLessThan(50)
+    }
+    const sharp = contourPlan(raw, raw, nx, nx, {}, {}, { levels: 5, smooth: 0 })
+    const soft = contourPlan(raw, raw, nx, nx, {}, {}, { levels: 5, smooth: 3 })
+    expect(soft.levels[4] as number).toBeLessThan(sharp.levels[4] as number)
+  })
+  it('contour loops close around a plateau; outliers are events below the lowest level', () => {
+    const nx = 9
+    const field = new Float32Array(nx * nx)
+    for (let y = 3; y <= 5; y++) for (let x = 3; x <= 5; x++) field[y * nx + x] = 1
+    const loops = contourLoops(field, nx, nx, 0.5)
+    expect(loops).toHaveLength(1)
+    const l = loops[0] as number[]
+    expect(l[0]).toBeCloseTo(l[l.length - 2] as number, 5)
+    expect(l[1]).toBeCloseTo(l[l.length - 1] as number, 5)
+    // a plateau touching the border still closes
+    const edge = new Float32Array(nx * nx).fill(1)
+    expect(contourLoops(edge, nx, nx, 0.5)).toHaveLength(1)
+    const pts = Float32Array.from([4.5, 4.5, 0.5, 0.5, 8.5, 8.5])
+    const out = contourOutliers(pts, field, nx, nx, [0, 9], [0, 9], 0.5)
+    expect([...out]).toEqual([0.5, 0.5, 8.5, 8.5])
   })
 })
 

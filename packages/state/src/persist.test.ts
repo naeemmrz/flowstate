@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { apply } from './commands'
-import { newWorkspace } from './document'
+import { DEFAULT_CONTOUR, DEFAULT_LAYOUT_STYLE, newWorkspace, resolveContour } from './document'
 import {
   autosaveOverflow,
   exportBundle,
@@ -29,6 +29,32 @@ describe('migrate', () => {
     expect(l?.style.pointShape).toBe('circle')
     expect(l?.style.dotSize).toBe(1)
     expect(l?.style.fontFamily).toBe('X')
+  })
+  it('new layouts default to 2.5 pt points; a stored size (the old 0.7) is kept, a missing one filled', () => {
+    expect(DEFAULT_LAYOUT_STYLE.dotSize).toBe(2.5)
+    const old = {
+      schemaVersion: 2,
+      layouts: {
+        a: { id: 'a', style: { dotSize: 0.7 }, items: [] },
+        b: { id: 'b', style: {}, items: [] },
+      },
+    }
+    const d = migrate(old)
+    expect(d.layouts.a?.style.dotSize).toBe(0.7)
+    expect(d.layouts.b?.style.dotSize).toBe(2.5)
+    expect(d.layouts.b?.style.contourLevels).toBe(9)
+  })
+  it('resolves contour options: plot over page over defaults, clamped to the ranges', () => {
+    expect(resolveContour()).toEqual(DEFAULT_CONTOUR)
+    const r = resolveContour(
+      { contourLevels: 5, contourFill: true },
+      { contourLevels: 40, contourWidth: -2, contourSmooth: null },
+    )
+    expect(r.contourLevels).toBe(20)
+    expect(r.contourWidth).toBe(0.5)
+    expect(r.contourSmooth).toBe(1)
+    expect(r.contourFill).toBe(true)
+    expect(resolveContour({ contourLevels: 1 }).contourLevels).toBe(3)
   })
   it('single-page layouts become one-page layouts', () => {
     const item = { id: 't', kind: 'text', x: 0, y: 0, w: 1, h: 1 }

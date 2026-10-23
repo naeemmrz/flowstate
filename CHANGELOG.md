@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.1
+
+Layout
+- Dialogs: the "Gating strategy" dialog has a fixed width (640 px at most, 92% of the window) and never scrolls sideways; long sample, group and population names are shortened in the middle with the full name in the tooltip.
+- Every dialog can be resized from a grip at its bottom-right corner (arrow keys on the grip resize by 16 px, double-click resets). The size is remembered per dialog. Confirmation dialogs stay fixed.
+- New layouts draw points at 2.5 pt (was 0.7). Saved layouts keep the point size they stored.
+- The "Legacy rainbow" colour map is gone from Settings, the layout style, the plot inspector and the exports; projects and settings that used it show FlowState.
+- Contour plots have options, per plot and as page defaults in the layout editor, and in the Gating inspector: number of levels (3-20), smoothing (0-4 bins), outliers as dots below the lowest level, line width, line colour (one colour or by level along the colour map) and filled contours. PDF, SVG and PNG exports match the screen.
+
+Charts
+- Tables has a Charts tab: box, bar (mean with SD or SEM), strip and violin charts of table columns (several columns = several panels), grouped by group, an FCS keyword or a tag, with the samples drawn as points. Axes start at 0 for percentages and counts; log scale option.
+- Optional statistics: Welch t-test and Mann-Whitney U for two groups; one-way ANOVA or Kruskal-Wallis with pairwise tests adjusted by Benjamini-Hochberg or Holm for more; paired t-test and Wilcoxon signed-rank when samples are paired by a keyword. Brackets (ns, *, **, ***, ****) with the p value on hover, and a table of every comparison. Tests are checked against scipy.
+- Copy as PNG, Save SVG, Save PDF, Copy data (TSV) and Copy stats table. Charts are saved in the project, can be undone and are listed in the command palette. The user guide has a Charts page (docs/guide/charts.md).
+
+Selection
+- Ctrl+A or a drag no longer highlights the whole window: the application chrome (rail, tree rows, toolbars, labels, plot text, status bar) cannot be selected, while data and prose still can (table cells, stats, keyword and matrix values, inputs, dialog text, help and About, errors, toasts).
+- Gating: Ctrl+A selects every gate drawn on the plot (the inspector lists them; Delete asks once and removes them in one undo step; arrow keys move them together); pressed again it selects every gate of the sample. Text fields keep their own select-all. Listed in the shortcut sheet.
+- Workspace: Ctrl+A selects all samples from anywhere in the view.
+- Gating plot: copy, cut and paste never reach the browser while the plot has focus; Escape clears the gate selection first, then the tool.
+
+Scales
+- Logicle is again the default scale for fluorescence channels of newly imported files (Settings > Fluorescence scale). A log axis clamps the 5-10 % of compensated events at or below zero; the "% below axis" marker stays for anyone who prefers log. Settings saved with the previous default follow the change; an explicit choice is kept, and existing samples are never re-scaled.
+
 ## 0.7.0
 
 First hour

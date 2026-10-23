@@ -171,8 +171,84 @@ export interface TableDoc {
   prismGroupBy?: string
 }
 
+/** A statistics chart (box, bar, strip or violin per group) of columns of a table. */
+export interface ChartDoc {
+  id: string
+  name: string
+  /** Table whose columns (and rows: one per sample) feed the chart. */
+  tableId: string
+  /** Ids of the table's columns drawn, one panel each. */
+  columnIds: string[]
+  kind: 'box' | 'bar' | 'strip' | 'violin'
+  /** `none` (all samples one group), `group`, `kw:<keyword>` or `tag:<tag>`. */
+  groupBy: string
+  /** Bars: mean +/- SD or SEM. */
+  error?: 'sd' | 'sem'
+  /** Samples drawn as points over boxes, bars and violins (default on). */
+  points?: boolean
+  log?: boolean
+  /** Tests between groups, with brackets (default off). */
+  stats?: boolean
+  test?: 'parametric' | 'nonparametric'
+  adjust?: 'bh' | 'holm'
+  /** `kw:<keyword>` or `tag:<tag>` matching samples across groups for paired tests. */
+  pairBy?: string
+}
+
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
+/** `'rainbow'` is a retired name still accepted from old files and settings; it is read as `'flowstate'`. */
 export type ColorMapName = 'viridis' | 'inferno' | 'cividis' | 'rainbow' | 'grayscale' | 'flowstate'
+
+/** Contour plot options; unset fields take `DEFAULT_CONTOUR`. */
+export interface ContourOptions {
+  /** Number of levels (3-20). */
+  contourLevels?: number
+  /** Smoothing as a Gaussian sigma in density bins (0-4). */
+  contourSmooth?: number
+  /** Events below the lowest level are drawn as dots. */
+  contourOutliers?: boolean
+  /** Line width in points (0.5-3). */
+  contourWidth?: number
+  /** One colour (ink) or lines coloured along the plot's colour map. */
+  contourColorBy?: 'single' | 'level'
+  /** Fill between levels. */
+  contourFill?: boolean
+}
+
+export const DEFAULT_CONTOUR: Required<ContourOptions> = {
+  contourLevels: 9,
+  contourSmooth: 1,
+  contourOutliers: true,
+  contourWidth: 1,
+  contourColorBy: 'single',
+  contourFill: false,
+}
+export const CONTOUR_LIMITS = {
+  levels: [3, 20],
+  smooth: [0, 4],
+  width: [0.5, 3],
+} as const
+
+/** Contour options with a plot's overrides over the page style, defaults for the rest, ranges enforced. */
+export function resolveContour(
+  style?: ContourOptions | null,
+  item?: { [K in keyof ContourOptions]?: ContourOptions[K] | null } | null,
+): Required<ContourOptions> {
+  const pick = <K extends keyof ContourOptions>(k: K): Required<ContourOptions>[K] =>
+    (item?.[k] ?? style?.[k] ?? DEFAULT_CONTOUR[k]) as Required<ContourOptions>[K]
+  const lim = (v: number, [lo, hi]: readonly [number, number], d: number) =>
+    Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d
+  return {
+    contourLevels: Math.round(
+      lim(pick('contourLevels'), CONTOUR_LIMITS.levels, DEFAULT_CONTOUR.contourLevels),
+    ),
+    contourSmooth: lim(pick('contourSmooth'), CONTOUR_LIMITS.smooth, DEFAULT_CONTOUR.contourSmooth),
+    contourOutliers: pick('contourOutliers'),
+    contourWidth: lim(pick('contourWidth'), CONTOUR_LIMITS.width, DEFAULT_CONTOUR.contourWidth),
+    contourColorBy: pick('contourColorBy') === 'level' ? 'level' : 'single',
+    contourFill: pick('contourFill'),
+  }
+}
 
 /** Page geometry in points (1/72 inch); the same unit is used for item boxes and SVG user units. */
 export interface LayoutPage {
@@ -183,7 +259,7 @@ export interface LayoutPage {
   height: number
 }
 
-export interface LayoutStyle {
+export interface LayoutStyle extends ContourOptions {
   fontFamily: string
   axisFont: number
   tickFont: number
@@ -248,6 +324,13 @@ export interface LayoutPlotItem extends LayoutItemBase, LayoutAxisToggles {
   histNorm?: HistNorm | null
   /** Gate names from the root to `population`: samples of other groups resolve it by this path. */
   path?: string[]
+  /** Contour plot options; unset (or null) follows the layout style. */
+  contourLevels?: number | null
+  contourSmooth?: number | null
+  contourOutliers?: boolean | null
+  contourWidth?: number | null
+  contourColorBy?: 'single' | 'level' | null
+  contourFill?: boolean | null
 }
 
 export interface OverlaySeries {
@@ -393,11 +476,12 @@ export const DEFAULT_LAYOUT_STYLE: LayoutStyle = {
   axisFont: 10,
   tickFont: 8,
   gateLabelFont: 8,
-  dotSize: 0.7,
+  dotSize: 2.5,
   pointShape: 'circle',
   colorMap: 'viridis',
   showGates: true,
   showGateLabels: true,
+  ...DEFAULT_CONTOUR,
 }
 
 export function newLayout(id: string, name: string, groupId: string): LayoutDoc {
@@ -438,6 +522,9 @@ export interface WorkspaceDoc {
   tableOrder: string[]
   /** Saved table column sets (unset in older documents). */
   tableTemplates?: Record<string, TableTemplate>
+  /** Statistics charts and their order (unset in older documents). */
+  charts?: Record<string, ChartDoc>
+  chartOrder?: string[]
   /** Saved layout pages (unset in older documents). */
   layoutTemplates?: Record<string, LayoutTemplate>
   layouts: Record<string, LayoutDoc>

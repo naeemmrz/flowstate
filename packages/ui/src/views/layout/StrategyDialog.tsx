@@ -1,7 +1,7 @@
 import { type GroupDoc, scopeGroups, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useMemo, useState } from 'react'
-import { Modal } from '../../design-system/components'
+import { Modal, middleEllipsis } from '../../design-system/components'
 import { selectedSampleAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
 import { addStrategyPage } from './actions'
@@ -14,6 +14,9 @@ import {
 } from './atoms'
 import { DEFAULT_STRATEGY, orderedGates, type StrategyOptions, strategyPlots } from './strategy'
 import { useActive } from './useActive'
+
+/** Longest name shown in full in this dialog; longer ones keep their start and end. */
+const NAME_CHARS = 48
 
 /** Gates at or below `start` (all gates for null). */
 function under(group: GroupDoc, start: string | null): Set<string> {
@@ -111,6 +114,7 @@ export function StrategyDialog() {
         <select
           value={sample.id}
           aria-label="Strategy sample"
+          title={sample.name}
           data-no-tip
           onChange={(e) => {
             setPicked(e.target.value)
@@ -120,10 +124,10 @@ export function StrategyDialog() {
           {doc.groupOrder.map((g) => {
             const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
             return ids.length === 0 ? null : (
-              <optgroup key={g} label={doc.groups[g]?.name ?? g}>
+              <optgroup key={g} label={middleEllipsis(doc.groups[g]?.name ?? g, NAME_CHARS)}>
                 {ids.map((id) => (
-                  <option key={id} value={id}>
-                    {doc.samples[id]?.name ?? id}
+                  <option key={id} value={id} title={doc.samples[id]?.name ?? id}>
+                    {middleEllipsis(doc.samples[id]?.name ?? id, NAME_CHARS)}
                   </option>
                 ))}
               </optgroup>
@@ -145,8 +149,8 @@ export function StrategyDialog() {
         >
           <option value="">All events</option>
           {rows.map(({ gate, depth }) => (
-            <option key={gate.id} value={gate.id}>
-              {`${'· '.repeat(depth)}${gate.name}`}
+            <option key={gate.id} value={gate.id} title={gate.name}>
+              {`${'· '.repeat(depth)}${middleEllipsis(gate.name, NAME_CHARS)}`}
             </option>
           ))}
         </select>
@@ -176,7 +180,8 @@ export function StrategyDialog() {
         )}
         {group.gateOrder.length === 0 && (
           <span className="fs-hint" data-testid="strategy-no-gates">
-            The group “{group.name}” has no gates. Pick a sample from a gated group above.
+            The group “{middleEllipsis(group.name, NAME_CHARS)}” has no gates. Pick a sample from a
+            gated group above.
           </span>
         )}
       </fieldset>

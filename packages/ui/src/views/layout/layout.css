@@ -440,6 +440,25 @@
   flex-direction: column;
   gap: 4px;
 }
+.fs-lay-contour {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 0 0;
+  border: 0;
+  border-top: 1px solid var(--fs-border);
+}
+.fs-lay-contour > legend {
+  padding: 0 4px 0 0;
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+}
+.fs-lay-contour > .fs-lay-field,
+.fs-lay-contour > .fs-lay-check {
+  grid-column: 1 / -1;
+}
 .fs-lay-numgrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -572,8 +591,22 @@ fieldset.fs-lay-swatches {
 }
 /* gating strategy options */
 .fs-lay-strategy {
-  width: min(380px, calc(100vw - 32px));
+  width: min(640px, 92vw);
+  overflow-x: hidden;
   font-size: 12px;
+}
+.fs-lay-strategy select {
+  min-width: 0;
+  max-width: 100%;
+}
+.fs-lay-strategy .fs-lay-check {
+  min-width: 0;
+}
+.fs-lay-strategy .fs-lay-check > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fs-lay-strategy > label,
 .fs-lay-strategy > fieldset {

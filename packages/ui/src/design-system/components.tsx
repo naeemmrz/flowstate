@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type FocusEvent as RFocusEvent,
+  type PointerEvent as RPointerEvent,
   useCallback,
   useEffect,
   useId,
@@ -151,6 +152,51 @@ export function refocus(el: Element | null | undefined): void {
   }, 0)
 }
 
+/** Middle ellipsis so names that differ at the end (donor1.fcs / donor2.fcs) stay distinguishable. */
+export function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max || max < 5) return text
+  const keep = max - 1
+  const tail = Math.ceil(keep / 2)
+  return `${text.slice(0, keep - tail)}…${text.slice(text.length - tail)}`
+}
+
+type DialogSize = { w: number; h: number }
+const DIALOG_MIN: DialogSize = { w: 320, h: 180 }
+const DIALOG_STEP = 16
+const dialogKey = (name: string) => `flowstate.dialog.${name}`
+
+function loadDialogSize(name: string): DialogSize | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(dialogKey(name)) ?? 'null') as Partial<DialogSize>
+    if (v && Number.isFinite(v.w) && Number.isFinite(v.h))
+      return { w: v.w as number, h: v.h as number }
+  } catch {
+    /* unavailable or corrupt: default size */
+  }
+  return null
+}
+
+function saveDialogSize(name: string, size: DialogSize | null): void {
+  try {
+    if (size) localStorage.setItem(dialogKey(name), JSON.stringify(size))
+    else localStorage.removeItem(dialogKey(name))
+  } catch {
+    /* private mode: size is not remembered */
+  }
+}
+
+const clampSize = (s: DialogSize): DialogSize => ({
+  w: Math.round(
+    Math.max(Math.min(DIALOG_MIN.w, window.innerWidth - 32), Math.min(s.w, window.innerWidth - 32)),
+  ),
+  h: Math.round(
+    Math.max(
+      Math.min(DIALOG_MIN.h, window.innerHeight - 32),
+      Math.min(s.h, window.innerHeight - 32),
+    ),
+  ),
+})
+
 /**
  * Modal on top of the app (native <dialog>: centred, focus trapped, Esc closes). Focus goes back
  * to the element that had it when the modal opened. Styles in project/dialogs.css.
@@ -163,6 +209,8 @@ export function Modal({
   role,
   testId,
   className,
+  name,
+  resizable,
 }: {
   title: string
   onClose: () => void
@@ -171,9 +219,54 @@ export function Modal({
   role?: 'dialog' | 'alertdialog'
   testId?: string
   className?: string
+  /** Key of the remembered size (default: the test id, else the title). */
+  name?: string
+  /** A handle at the bottom-right corner resizes the dialog (default on; off for alert dialogs). */
+  resizable?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
+  const canResize = resizable ?? role !== 'alertdialog'
+  const key = name ?? testId ?? title.replace(/[^\w]+/g, '-').slice(0, 32)
+  const [size, setSize] = useState<DialogSize | null>(() =>
+    canResize ? loadDialogSize(key) : null,
+  )
+  const drag = useRef<{ x: number; y: number; w: number; h: number } | null>(null)
+  const apply = (s: DialogSize | null, save: boolean) => {
+    const c = s && clampSize(s)
+    setSize(c)
+    if (save) saveDialogSize(key, c)
+  }
+  const current = (): DialogSize => {
+    const r = ref.current?.getBoundingClientRect()
+    return size ?? { w: r?.width ?? DIALOG_MIN.w, h: r?.height ?? DIALOG_MIN.h }
+  }
+  const onHandleDown = (e: RPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const c = current()
+    drag.current = { x: e.clientX, y: e.clientY, ...c }
+  }
+  const onHandleMove = (e: RPointerEvent<HTMLElement>) => {
+    const d = drag.current
+    // The dialog stays centred, so each edge moves half the size change: double it to follow the pointer.
+    if (d) apply({ w: d.w + 2 * (e.clientX - d.x), h: d.h + 2 * (e.clientY - d.y) }, false)
+  }
+  const onHandleUp = () => {
+    if (!drag.current) return
+    drag.current = null
+    if (size) saveDialogSize(key, size)
+  }
+  const onHandleKey = (e: KeyboardEvent<HTMLElement>) => {
+    const dx = e.key === 'ArrowRight' ? DIALOG_STEP : e.key === 'ArrowLeft' ? -DIALOG_STEP : 0
+    const dy = e.key === 'ArrowDown' ? DIALOG_STEP : e.key === 'ArrowUp' ? -DIALOG_STEP : 0
+    if (!dx && !dy) return
+    e.preventDefault()
+    e.stopPropagation()
+    const c = current()
+    apply({ w: c.w + dx, h: c.h + dy }, true)
+  }
   useEffect(() => {
     const opener = document.activeElement
     const d = ref.current
@@ -206,8 +299,14 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={className ? `fs-modal ${className}` : 'fs-modal'}
-      style={wide ? { width: 'min(720px, calc(100vw - 32px))' } : undefined}
+      className={`${className ? `fs-modal ${className}` : 'fs-modal'}${size ? ' fs-modal-sized' : ''}`}
+      style={
+        size
+          ? { width: size.w, height: size.h }
+          : wide
+            ? { width: 'min(720px, calc(100vw - 32px))' }
+            : undefined
+      }
       aria-labelledby={id}
       role={role === 'alertdialog' ? 'alertdialog' : undefined}
       data-testid={testId}
@@ -221,6 +320,22 @@ export function Modal({
         {title}
       </h2>
       {children}
+      {canResize && (
+        <button
+          type="button"
+          className="fs-modal-grip"
+          aria-label="Resize dialog (arrow keys)"
+          data-testid="modal-grip"
+          data-no-tip
+          title="Drag to resize; double-click to reset"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+          onKeyDown={onHandleKey}
+          onDoubleClick={() => apply(null, true)}
+        />
+      )}
     </dialog>
   )
 }

@@ -33,6 +33,7 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { modalOpen } from '../../shell/useShortcuts'
 import { type GateTool, labelOffsetsAtom } from './atoms'
 import {
   clampBodyDrag,
@@ -123,6 +124,8 @@ export interface GateLayerProps {
   parentCount: number | undefined
   tool: GateTool
   selectedId: string | null
+  /** Gates picked together (two or more): all drawn selected, arrows move them as one. */
+  selectedIds?: ReadonlySet<string> | undefined
   renamingId: string | null
   host: HTMLElement | null
   onSelect: (id: string | null) => void
@@ -147,6 +150,10 @@ export interface GateLayerProps {
   /** Accessible name of the focusable plot surface, e.g. "Plot: FSC-A vs SSC-A". */
   label?: string
 }
+
+/** Busy checks of every mounted layer, and the Escape decision made once per key press. */
+const layerBusy = new Set<() => boolean>()
+const escDecision = new WeakMap<KeyboardEvent, { clear: boolean; done: boolean }>()
 
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
 
@@ -265,6 +272,14 @@ export function GateLayer(props: GateLayerProps) {
     setPoly({ pts: [], hover: null })
   }, [])
 
+  // Whether a drag, a drawing rectangle or a half-drawn polygon is under way here.
+  const busyRef = useRef(false)
+  busyRef.current = !!draw || poly.pts.length > 0
+  useEffect(() => {
+    const f = () => !!gesture.current || busyRef.current
+    layerBusy.add(f)
+    return () => void layerBusy.delete(f)
+  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target
@@ -274,9 +289,23 @@ export function GateLayer(props: GateLayerProps) {
       )
         return
       if (e.key === 'Escape') {
+        // A grid has several layers hearing the same key: decide once per press.
+        let d = escDecision.get(e)
+        if (!d) {
+          const sel = !!P.current.selectedId || !!P.current.selectedIds?.size
+          const busy = [...layerBusy].some((f) => f())
+          d = { clear: sel && !busy && !modalOpen(), done: false }
+          escDecision.set(e, d)
+        }
         gesture.current = null
         setDraw(null)
         setPoly({ pts: [], hover: null })
+        // Esc clears a gate selection first; the tool goes on the next press.
+        if (d.clear) {
+          if (!d.done) P.current.onSelect(null)
+          d.done = true
+          return
+        }
         P.current.onCancelTool()
       } else if (tool === 'polygon' && poly.pts.length > 0) {
         if (e.key === 'Enter') closePoly(poly.pts, e.shiftKey)
@@ -685,14 +714,35 @@ export function GateLayer(props: GateLayerProps) {
     }
     const d = dir[e.key]
     if (!d || tool !== 'select' || !selectedId || e.altKey || e.metaKey || e.ctrlKey) return
-    const g = gates.find((x) => x.id === selectedId)
-    if (!g || g.shape.kind === 'boolean') return
-    e.preventDefault()
     const step = e.shiftKey ? 20 : 2
     const c: Pt = [box.x + box.w / 2, box.y + box.h / 2]
     const from = m.toVal(c)
     const to = m.toVal([c[0] + d[0] * step, c[1] + d[1] * step])
     const delta: Pt = [to[0] - from[0], props.histogram ? 0 : to[1] - from[1]]
+    if (multiSel) {
+      // Every selected gate on this plot moves by the same step; a quadrant moves once.
+      const key = `nudge-multi-${[...multiSel].sort().join(',')}`
+      const updates: { id: string; shape: Shape }[] = []
+      const doneQuads = new Set<string>()
+      for (const g of gates) {
+        if (!multiSel.has(g.id) || g.shape.kind === 'boolean') continue
+        const qs = quadSplit(g.shape)
+        if (g.quadId && qs) {
+          if (doneQuads.has(g.quadId)) continue
+          doneQuads.add(g.quadId)
+          const ids = gates.filter((x) => x.quadId === g.quadId).map((x) => x.id)
+          updates.push(...quadUpdates(ids, qs.x + delta[0], qs.y + delta[1]))
+        } else
+          updates.push({ id: g.id, shape: dragShape(g.shape, { part: 'body' }, [0, 0], delta) })
+      }
+      if (updates.length === 0) return
+      e.preventDefault()
+      onEdit(updates, key)
+      return
+    }
+    const g = gates.find((x) => x.id === selectedId)
+    if (!g || g.shape.kind === 'boolean') return
+    e.preventDefault()
     const key = `nudge-${g.id}`
     const qs = quadSplit(g.shape)
     if (g.quadId && qs) {
@@ -776,7 +826,8 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   const stroke = (g: GateDoc) => g.color ?? 'var(--fs-accent)'
-  const selected = (g: GateDoc) => g.id === selectedId
+  const multiSel = (props.selectedIds?.size ?? 0) > 1 ? props.selectedIds : undefined
+  const selected = (g: GateDoc) => g.id === selectedId || !!multiSel?.has(g.id)
   const common = (g: GateDoc) => ({
     stroke: stroke(g),
     strokeWidth: selected(g) ? 2.4 : 1.6,
@@ -856,7 +907,7 @@ export function GateLayer(props: GateLayerProps) {
   const drawGate = (g: GateDoc) => {
     const s = g.shape
     const sel = selected(g)
-    const hs = sel ? handlesOf(g).map((h) => handle(h.key, h.at, h.round)) : null
+    const hs = sel && !multiSel ? handlesOf(g).map((h) => handle(h.key, h.at, h.round)) : null
     // Far-out vertices (open stretches of a polygon) do not pull the label off the plot.
     // An open rect is labelled like a closed one (not in a corner, as quadrants are).
     const anchorShape: Shape =
@@ -1004,7 +1055,7 @@ export function GateLayer(props: GateLayerProps) {
     const cx = m.px(s.x)
     const cy = m.py(s.y)
     const { x, y, w, h } = m.box
-    const sel = list.some((g) => g.id === selectedId)
+    const sel = list.some(selected)
     const col = list[0]?.color ?? 'var(--fs-accent)'
     const c = pin([cx, cy])
     return (
@@ -1196,6 +1247,10 @@ export function GateLayer(props: GateLayerProps) {
         aria-label={props.label ?? 'Plot'}
         aria-roledescription="plot"
         onKeyDown={onKeyDown}
+        // The plot is not text: copy / cut / paste here never reach the browser.
+        onCopy={(e) => e.preventDefault()}
+        onCut={(e) => e.preventDefault()}
+        onPaste={(e) => e.preventDefault()}
         x={m.box.x}
         y={m.box.y}
         width={m.box.w}

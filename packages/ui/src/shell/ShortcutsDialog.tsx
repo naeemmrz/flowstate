@@ -41,6 +41,12 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
     keys: ['Delete', 'Backspace'],
     covers: ['gating.delete'],
   },
+  {
+    group: 'Gating',
+    title: 'Select all gates on the plot (again: every gate of the sample)',
+    keys: [k('mod+a')],
+    covers: ['gating.selectAll'],
+  },
   { group: 'Gating', title: 'Rename selected gate', keys: ['F2'], covers: ['gating.rename'] },
   {
     group: 'Gating',
