@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Brand
+- The logo keeps its illustration and wordmark but its backdrop now sits in the Graphite palette: the navy-to-teal gradient becomes the theme's greys with a faint accent-teal haze, and "Flow" takes the accent hue. All derived icons (rail tile, favicons, touch icon, desktop installer icons) regenerated from it; `brand/recolor.py` and `brand/make-assets.py` reproduce them from `brand/logo-original.png`.
+
 ## 0.7.4
 
 Charts
