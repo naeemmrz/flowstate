@@ -3,7 +3,7 @@
 ## Unreleased
 
 Brand
-- The logo keeps its illustration and wordmark but its backdrop now sits in the Graphite palette: the navy-to-teal gradient becomes the theme's greys with a faint accent-teal haze, and "Flow" takes the accent hue. All derived icons (rail tile, favicons, touch icon, desktop installer icons) regenerated from it; `brand/recolor.py` and `brand/make-assets.py` reproduce them from `brand/logo-original.png`.
+- New artwork: the Oxford skyline, the cell stream through the laser and the gated plot, now drawn on the Graphite charcoal with the theme's cyan, and a FlowState wordmark whose w flows into the S. The rail tile, favicons, touch icon and desktop installer icons are cut from it (`brand/make-assets.py`); the previous illustration is kept as `brand/logo-previous.png`.
 
 ## 0.7.4
 

@@ -1,4 +1,4 @@
-"""Derive every shipped icon from brand/logo.png.
+"""Derive every shipped icon from brand/logo.png (the artwork tile, square, transparent corners).
 
 Writes: packages/ui/src/assets/logo-{128,384}.png, logo-mark-128.png (square crop of the
 illustration without the wordmark, rounded corners), apps/web/public/favicon-{32,64}.png and
@@ -36,14 +36,17 @@ def fit(im, size):
 
 def main():
     logo = Image.open(SRC).convert("RGBA")
-    assert logo.size == (2000, 2000), logo.size
+    assert logo.size[0] == logo.size[1], logo.size
+    S = logo.size[0]
 
     # Full logo (with wordmark) for About / onboarding.
     fit(logo, 384).save(f"{UI}/logo-384.png", optimize=True)
     fit(logo, 128).save(f"{UI}/logo-128.png", optimize=True)
 
     # Mark: square crop around the stream and skyline, wordmark excluded.
-    mark = logo.crop((300, 0, 1700, 1400))
+    # Mark: the centre scene (stream, beam, gated plot), skyline edge included, wordmark excluded.
+    mark = logo.crop((int(S * 0.162), int(S * 0.125), int(S * 0.775), int(S * 0.738)))
+    mark = mark.resize((mark.size[0], mark.size[0]), Image.LANCZOS)
     mark = rounded(mark)
     fit(mark, 128).save(f"{UI}/logo-mark-128.png", optimize=True)
     fit(mark, 32).save(f"{WEB}/favicon-32.png", optimize=True)
