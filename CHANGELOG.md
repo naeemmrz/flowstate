@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.5
 
 Brand
 - New artwork: the Oxford skyline, the cell stream through the laser and the gated plot, now drawn on the Graphite charcoal with the theme's cyan, and a FlowState wordmark whose w flows into the S. The rail tile, favicons, touch icon and desktop installer icons are cut from it (`brand/make-assets.py`); the previous illustration is kept as `brand/logo-previous.png`.
+
+Shell
+- The command palette (Ctrl+K) sits above the Workspace sample table: its sticky header row and the Name and Status columns no longer show through the palette's input and list.
 
 ## 0.7.4
 

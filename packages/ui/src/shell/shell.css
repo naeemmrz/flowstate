@@ -390,13 +390,17 @@ body:has(dialog[open]) .fs-toast {
 }
 
 /* command palette (cmdk) */
+/* Above every in-view sticky header (the workspace table's th cells sit at z-index 1–2),
+   below the tooltip (1000). */
 .fs-palette-overlay {
   position: fixed;
   inset: 0;
+  z-index: 950;
   background: rgb(0 0 0 / 0.35);
 }
 .fs-palette-content {
   position: fixed;
+  z-index: 951;
   top: 12vh;
   left: 50%;
   transform: translateX(-50%);
