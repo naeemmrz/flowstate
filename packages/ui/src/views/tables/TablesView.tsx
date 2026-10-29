@@ -11,7 +11,15 @@ import {
 import { zipSync } from 'fflate'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Copy, Download, ListPlus, PanelLeftClose, PanelLeftOpen, Plus, Table2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type KeyboardEvent as RKeyboardEvent,
+  type MouseEvent as RMouseEvent,
+  type PointerEvent as RPointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { commands } from '../../commands/registry'
 import { copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
@@ -22,6 +30,7 @@ import {
   leftWidthsAtom,
   selectedGroupAtom,
   selectedSampleAtom,
+  toastAtom,
   viewAtom,
 } from '../../shell/atoms'
 import { ChartsPanel } from '../charts/ChartsPanel'
@@ -64,13 +73,108 @@ import {
 import { KeywordPicker } from './KeywordPicker'
 import { selectedChartAtom, selectedTableAtom, tablesModeAtom } from './state'
 import './tables.css'
-import { groupLabel } from '../workspace/samples'
+import { groupLabel, rangeBetween } from '../workspace/samples'
 import { type TableStatsState, useTableStats } from './useTableStats'
 
 type ExportFormat = 'csv' | 'excel' | 'long' | 'prism'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
 const LEFT_PREV_KEY = 'fs.tables.leftPrev'
 const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
+/** Column widths of a table (by column id; `sample` and `group` for the fixed columns). */
+const widthsKey = (tableId: string) => `fs.tables.widths.${tableId}`
+const MIN_COL_W = 48
+const MAX_COL_W = 800
+/** Width of a column added after the widths were set by hand. */
+const NEW_COL_W = 110
+const clampW = (w: number) => Math.min(MAX_COL_W, Math.max(MIN_COL_W, Math.round(w)))
+const readWidths = (tableId: string): Record<string, number> => {
+  try {
+    const raw = localStorage.getItem(widthsKey(tableId))
+    const v: unknown = raw ? JSON.parse(raw) : null
+    if (!v || typeof v !== 'object') return {}
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>).flatMap(([k, w]) =>
+        typeof w === 'number' && Number.isFinite(w) ? [[k, clampW(w)]] : [],
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+const typing = () => {
+  const a = document.activeElement
+  return (
+    a instanceof HTMLElement && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+  )
+}
+
+/**
+ * Drag handle on a column header's right edge. Dragging sets the column's width (Shift+arrows
+ * when focused: 40 px steps); double-click gives the column its default width.
+ */
+function ColumnResizer({
+  label,
+  width,
+  onChange,
+  onReset,
+}: {
+  label: string
+  width: number | undefined
+  onChange: (w: number) => void
+  onReset: () => void
+}) {
+  const start = useRef<{ x: number; w: number } | null>(null)
+  const [drag, setDrag] = useState(false)
+  const measured = (el: HTMLElement) =>
+    width ?? el.parentElement?.getBoundingClientRect().width ?? NEW_COL_W
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a focusable splitter has no native element
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuenow={width}
+      aria-valuemin={MIN_COL_W}
+      aria-valuemax={MAX_COL_W}
+      tabIndex={0}
+      title="Drag to resize the column · double-click to reset"
+      className={`fsx-tbl-rz${drag ? ' is-dragging' : ''}`}
+      data-testid="column-resizer"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        onReset()
+      }}
+      onPointerDown={(e: RPointerEvent<HTMLSpanElement>) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        start.current = { x: e.clientX, w: measured(e.currentTarget) }
+        setDrag(true)
+      }}
+      onPointerMove={(e) => {
+        if (!start.current) return
+        onChange(clampW(start.current.w + e.clientX - start.current.x))
+      }}
+      onPointerUp={() => {
+        start.current = null
+        setDrag(false)
+      }}
+      onPointerCancel={() => {
+        start.current = null
+        setDrag(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        e.stopPropagation()
+        const step = (e.shiftKey ? 40 : 10) * (e.key === 'ArrowLeft' ? -1 : 1)
+        onChange(clampW(measured(e.currentTarget) + step))
+      }}
+    />
+  )
+}
 /** `Counts and % parent`, or a numbered copy of it. */
 const isCountsName = (n: string) =>
   n.startsWith(COUNTS_TABLE_NAME) && /^( \(\d+\))?$/.test(n.slice(COUNTS_TABLE_NAME.length))
@@ -116,6 +220,18 @@ export function TablesView() {
   /** A table was just created: move focus to it once it is on screen. */
   const focusNew = useRef(false)
   const gridRef = useRef<HTMLElement>(null)
+  const toast = useSetAtom(toastAtom)
+  /** Selected rows (sample ids) and the row a Shift+click ranges from. */
+  const [selRows, setSelRows] = useState<string[]>([])
+  const anchor = useRef<string | null>(null)
+  /** Column widths set by hand (by column id, `sample`, `group`); empty = automatic layout. */
+  const [widths, setWidths] = useState<Record<string, number>>({})
+  const tableId = table?.id
+  useEffect(() => {
+    setSelRows([])
+    anchor.current = null
+    setWidths(tableId ? readWidths(tableId) : {})
+  }, [tableId])
 
   // The last table shown in this workspace comes back after a reload; else (a project just
   // opened, say) its first table is shown.
@@ -171,6 +287,84 @@ export function TablesView() {
     [table, samples, stats.data, gates, group?.tailored, sort, views],
   )
   const [picking, setPicking] = useState(false)
+
+  // Row selection: click, Shift+click for a range, Ctrl+click to toggle, Ctrl+A for every row
+  // (the rows, not the page's text); Ctrl+C copies the selected rows as tab-separated text.
+  const rowIds = useMemo(() => rows.map((r) => r.sample.id), [rows])
+  const visibleSel = useMemo(() => selRows.filter((id) => rowIds.includes(id)), [selRows, rowIds])
+  const clickRow = (e: RMouseEvent, id: string) => {
+    if (e.shiftKey && anchor.current) setSelRows(rangeBetween(rowIds, anchor.current, id))
+    else if (e.metaKey || e.ctrlKey) {
+      setSelRows(selRows.includes(id) ? selRows.filter((x) => x !== id) : [...selRows, id])
+      anchor.current = id
+    } else {
+      setSelRows([id])
+      anchor.current = id
+    }
+  }
+  const selectAllRows = () => setSelRows(rowIds)
+  const copyRows = async (ids: string[]) => {
+    if (!table) return
+    const picked = rows.filter((r) => ids.includes(r.sample.id))
+    const tsv = serializeTable(table, picked, gates, '\t', pl)
+    const ok = await copyTextOrSave(tsv, { fileName: `${safeFileName(table.name || 'table')}.tsv` })
+    if (ok)
+      toast({
+        id: Date.now(),
+        text: `Copied ${picked.length} row${picked.length === 1 ? '' : 's'} as tab-separated text`,
+      })
+  }
+  const gridKey = (e: RKeyboardEvent) => {
+    if (typing()) return
+    if (e.key === 'Escape' && visibleSel.length > 0) {
+      e.preventDefault()
+      setSelRows([])
+    } else if (
+      (e.metaKey || e.ctrlKey) &&
+      e.key.toLowerCase() === 'c' &&
+      visibleSel.length > 0 &&
+      !window.getSelection()?.toString()
+    ) {
+      // Highlighted text keeps the native copy; otherwise the selected rows are copied.
+      e.preventDefault()
+      void copyRows(visibleSel)
+    }
+  }
+
+  // Column widths: automatic until a header edge is dragged; from then on every column keeps a
+  // fixed width (the ones it had), remembered per table in this browser.
+  const fixed = Object.keys(widths).length > 0
+  const colKeys = [
+    'sample',
+    ...(multi ? ['group'] : []),
+    ...(table?.columns ?? []).map((c) => c.id),
+  ]
+  const colW = (k: string) => widths[k] ?? NEW_COL_W
+  const totalW = colKeys.reduce((a, k) => a + colW(k), 0)
+  const setWidth = (key: string, w: number | null) => {
+    if (!table) return
+    const next = { ...widths }
+    if (!fixed)
+      for (const th of gridRef.current?.querySelectorAll<HTMLElement>('.fsx-tbl-grid thead th') ??
+        [])
+        if (th.dataset.col) next[th.dataset.col] = clampW(th.getBoundingClientRect().width)
+    if (w === null) delete next[key]
+    else next[key] = w
+    setWidths(next)
+    try {
+      localStorage.setItem(widthsKey(table.id), JSON.stringify(next))
+    } catch {
+      // storage unavailable: the widths last for this session
+    }
+  }
+  const resizer = (key: string, name: string) => (
+    <ColumnResizer
+      label={`Width of ${name}`}
+      width={widths[key]}
+      onChange={(w) => setWidth(key, w)}
+      onReset={() => setWidth(key, null)}
+    />
+  )
   /** Geometric-mean basis ("of events > 0 (n = …, 94.9 %)") over the samples, per column and overall. */
   const gmean = useMemo(() => {
     const cellsOf = (i: number) =>
@@ -333,11 +527,20 @@ export function TablesView() {
   }
 
   // Palette commands while this view is open (the shell navigates here and runs them).
-  const live = useRef({ create, exportCsv, table, newChart })
-  live.current = { create, exportCsv, table, newChart }
+  const live = useRef({ create, exportCsv, table, newChart, rowIds, selectAllRows, mode })
+  live.current = { create, exportCsv, table, newChart, rowIds, selectAllRows, mode }
   useEffect(
     () =>
       commands.registerAll([
+        {
+          id: 'tables.selectAll',
+          title: 'Select all rows of the table',
+          group: 'Tables',
+          shortcut: 'mod+a',
+          // Text fields keep the native select-all.
+          when: () => !typing() && live.current.mode === 'table' && live.current.rowIds.length > 0,
+          run: () => live.current.selectAllRows(),
+        },
         {
           id: 'tables.create',
           title: `Create table (${COUNTS_TABLE_NAME})`,
@@ -572,7 +775,9 @@ export function TablesView() {
                   <span className="fsx-muted fs-num">
                     {stats.total > 0 && stats.done < stats.total
                       ? `Computing ${stats.done}/${stats.total}…`
-                      : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
+                      : visibleSel.length > 0
+                        ? `${visibleSel.length} of ${samples.length} rows selected`
+                        : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
                 {stats.total > 0 && stats.done < stats.total && (
@@ -594,6 +799,7 @@ export function TablesView() {
                   tabIndex={0}
                   aria-label={`Table ${table.name}`}
                   data-testid="table-scroll"
+                  onKeyDown={gridKey}
                 >
                   {table.columns.length === 0 ? (
                     <EmptyState
@@ -609,10 +815,23 @@ export function TablesView() {
                       style={{ height: 200 }}
                     />
                   ) : (
-                    <table className="fsx-tbl-grid" aria-label={table.name}>
+                    <table
+                      className="fsx-tbl-grid"
+                      aria-label={table.name}
+                      data-fixed={fixed || undefined}
+                      style={fixed ? { tableLayout: 'fixed', width: totalW } : undefined}
+                    >
+                      {fixed && (
+                        <colgroup>
+                          {colKeys.map((k) => (
+                            <col key={k} style={{ width: colW(k) }} />
+                          ))}
+                        </colgroup>
+                      )}
                       <thead>
                         <tr>
                           <th
+                            data-col="sample"
                             onClick={() =>
                               setSort((s) => ({
                                 col: -1,
@@ -621,9 +840,11 @@ export function TablesView() {
                             }
                           >
                             Sample
+                            {resizer('sample', 'Sample')}
                           </th>
                           {multi && (
                             <th
+                              data-col="group"
                               onClick={() =>
                                 setSort((s) => ({
                                   col: -2,
@@ -640,6 +861,7 @@ export function TablesView() {
                               title="Sort rows by group"
                             >
                               Group{sort.col === -2 ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                              {resizer('group', 'Group')}
                             </th>
                           )}
                           {table.columns.map((c, i) => {
@@ -647,6 +869,7 @@ export function TablesView() {
                             return (
                               <th
                                 key={c.id}
+                                data-col={c.id}
                                 data-missing={missing || undefined}
                                 title={
                                   missing
@@ -685,6 +908,7 @@ export function TablesView() {
                                     {missing ? 'missing population' : columnIdentity(c, gates, pl)}
                                   </span>
                                 )}
+                                {resizer(c.id, columnTitle(c, gates, pl))}
                               </th>
                             )
                           })}
@@ -692,7 +916,14 @@ export function TablesView() {
                       </thead>
                       <tbody>
                         {rows.map((r) => (
-                          <tr key={r.sample.id}>
+                          <tr
+                            key={r.sample.id}
+                            data-id={r.sample.id}
+                            aria-selected={visibleSel.includes(r.sample.id)}
+                            // Shift+click extends the row range, not the browser's text selection.
+                            onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+                            onClick={(e) => clickRow(e, r.sample.id)}
+                          >
                             <td
                               title={
                                 r.sample.every

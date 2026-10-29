@@ -98,6 +98,18 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
   },
   { group: 'Layout', title: 'Drag without snapping', keys: [k('alt')] },
   { group: 'Layout', title: 'Resize keeping the aspect ratio', keys: [k('shift')] },
+  {
+    group: 'Tables',
+    title: 'Select all rows (Shift+click: a range, Ctrl+click: one more; Esc clears)',
+    keys: [k('mod+a')],
+    covers: ['tables.selectAll'],
+  },
+  { group: 'Tables', title: 'Copy the selected rows as tab-separated text', keys: [k('mod+c')] },
+  {
+    group: 'Tables',
+    title: 'Resize a column (its header edge focused; Shift: 40 px)',
+    keys: ['← →'],
+  },
 ]
 
 /** Sections in the order the sheet shows them. */

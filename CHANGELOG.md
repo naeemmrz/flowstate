@@ -8,6 +8,11 @@ Brand
 Shell
 - The command palette (Ctrl+K) sits above the Workspace sample table: its sticky header row and the Name and Status columns no longer show through the palette's input and list.
 
+Tables
+- Rows can be selected: click a row, Shift+click for a range, Ctrl+click to add one, Ctrl+A for every row (Esc clears). The toolbar says how many are selected. Ctrl+A no longer highlights the page's text; a text field keeps its own select-all.
+- Ctrl+C with rows selected copies them as tab-separated text with the header line (highlighted text is still copied as text).
+- Column widths: drag a header's right edge to resize the column (the handle is focusable: arrow keys, Shift for 40 px steps; double-click resets). Widths are remembered per table in the browser.
+
 ## 0.7.4
 
 Charts

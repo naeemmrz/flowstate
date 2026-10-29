@@ -100,6 +100,64 @@
   text-align: left;
   color: var(--fs-fg-muted);
 }
+/* Row selection (click, Shift+click, Ctrl+click, Ctrl+A); the sticky name cell follows. */
+.fsx-tbl-grid tbody tr:hover td {
+  background: var(--fs-bg-sunken);
+}
+.fsx-tbl-grid tbody tr[aria-selected="true"] td {
+  background: var(--fs-selection);
+}
+/* Column widths set by hand: the header's edge is a drag handle. */
+.fsx-tbl-rz {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* inside the cell: the next sticky header would cover an overhang */
+  right: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 1;
+  touch-action: none;
+}
+.fsx-tbl-rz::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: 1px;
+  background: transparent;
+  transition:
+    background var(--fs-motion),
+    width var(--fs-motion),
+    left var(--fs-motion);
+}
+.fsx-tbl-rz:hover::after,
+.fsx-tbl-rz:focus-visible::after,
+.fsx-tbl-rz.is-dragging::after {
+  left: 5px;
+  width: 3px;
+  background: var(--fs-accent);
+}
+.fsx-tbl-rz:focus-visible {
+  outline: none;
+}
+/* The inspector's panel divider overlaps the stage edge: keep the last column's handle clear of it. */
+.fsx-tbl-main > .fsx-scroll {
+  padding-right: 10px;
+  box-sizing: border-box;
+}
+.fsx-tbl-grid[data-fixed] th {
+  min-width: 0;
+  max-width: none;
+}
+.fsx-tbl-grid[data-fixed] td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fsx-tbl-grid[data-fixed] td:first-child {
+  max-width: none;
+}
 .fsx-tbl-progress {
   height: 2px;
   background: var(--fs-accent);
