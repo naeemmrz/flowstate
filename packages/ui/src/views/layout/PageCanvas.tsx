@@ -144,7 +144,7 @@ export function PageCanvas({
     const l = layoutRef.current
     const items = l.items.map((it) => {
       const b = boxes[it.id]
-      return b ? ({ ...it, x: b.x, y: b.y, w: b.w, h: b.h } as LayoutItem) : it
+      return b ? ({ ...it, x: b.x, y: b.y, w: b.w, h: b.h, placed: true } as LayoutItem) : it
     })
     setItems(l, items, token)
   }, [])

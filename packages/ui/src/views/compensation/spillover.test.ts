@@ -61,6 +61,17 @@ describe('spillover matrices', () => {
     const r = parseMatrixText(',A,B\nB,0.2,1\nA,1,0.1')
     expect(r.ok && r.spec.values).toEqual([1, 0.1, 0.2, 1])
   })
+  it('reads detector names from a commented header line (FlowKit, numpy.savetxt)', () => {
+    const r = parseMatrixText('# FITC A,PE A\n1.000000,0.014139\n0.000000,1.000000\n')
+    expect(r.ok && r.headerless).toBe(false)
+    expect(r.ok && r.spec.detectors).toEqual(['FITC A', 'PE A'])
+    expect(r.ok && r.spec.values).toEqual([1, 0.014139, 0, 1])
+    // prose comments are not taken for names
+    const p = parseMatrixText('# values in fraction, rows = fluorochrome\n1,0.1\n0,1', {
+      detectors: ['A', 'B'],
+    })
+    expect(p.ok && p.headerless).toBe(true)
+  })
   it('maps a headerless square block to the given detectors, or explains why not', () => {
     const block = '100,5,0\n6,100,3\n0,4,100'
     expect(parseMatrixText(block)).toMatchObject({

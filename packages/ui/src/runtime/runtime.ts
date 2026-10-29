@@ -10,10 +10,11 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { getDefaultStore } from 'jotai'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { selectedSampleAtom } from '../shell/atoms'
 import { preferredTransformDefaults } from '../shell/settings'
+import { useWaitingGates, waitingSignature } from './waiting'
 
 export type SampleStatus = 'loading' | 'ready' | 'missing' | 'error'
 
@@ -905,7 +906,9 @@ export function useGateCounts(sampleId: string | null): {
   const compV = useRuntime((s) => (sampleId ? (s.compVersion[sampleId] ?? 0) : 0))
   const doc = useWorkspace((s) => s.doc)
   const gates = sampleId ? toEngineGates(gatesForSample(doc, sampleId)) : []
-  const key = `${eid}|${compV}|${JSON.stringify(gates)}`
+  // gates on a run's columns count 0 until it is ready: its finishing makes the counts new
+  const waiting = useWaitingGates()
+  const key = `${eid}|${compV}|${JSON.stringify(gates)}|${waitingSignature(waiting)}`
   const [state, setState] = useState<{
     key: string
     data: CountsResult | null
@@ -935,5 +938,12 @@ export function useGateCounts(sampleId: string | null): {
     return () => clearTimeout(t)
   }, [engine, eid, key])
 
-  return { data: state.data, pending: state.key !== key, error: state.error }
+  // numbers of populations waiting for a run are left out (shown as pending, not as 0)
+  const data = useMemo(() => {
+    if (!state.data || waiting.size === 0) return state.data
+    const counts = { ...state.data.counts }
+    for (const id of waiting.keys()) delete counts[id]
+    return { ...state.data, counts }
+  }, [state.data, waiting])
+  return { data, pending: state.key !== key, error: state.error }
 }

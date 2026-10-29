@@ -182,7 +182,7 @@ test('applying a preset whose gates already exist warns: replace, add as copies,
   const save = page.getByTestId('preset-save')
   await save.getByTestId('preset-name').fill('One gate')
   await save.getByTestId('preset-save-confirm').click()
-  await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy')
+  await expect(page.getByTestId('toast')).toContainText('Saved the gating preset')
 
   const apply = async (choice: RegExp | null) => {
     await page.getByTestId('preset-apply-open').click()

@@ -61,7 +61,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     [doc.stepOrder, doc.steps],
   )
 
-  // Every sample of the current group (never a group of compensation controls), so multi-sample
+  // Every sample of the current group and the groups with its panel (never compensation controls), so multi-sample
   // runs compare like with like by default.
   const initialSamples = useMemo(
     () => defaultRunSamples(doc, doc.samples[selectedSample ?? '']?.groupId ?? selectedGroup),

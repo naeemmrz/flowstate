@@ -25,42 +25,10 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { hashInputs, loadRun, peekRun, restoreRun, type StoredRun, saveRun } from './resultCache'
 import { registerEngineReset, useRuntime } from './runtime'
+import { type StepResult, setSteps, useSteps } from './stepsStore'
+import { replayOrder } from './waiting'
 
-export type StepStatus = 'pending' | 'running' | 'ready' | 'error'
-
-/** Result payloads by step kind, recomputed on replay (also persisted in `StepDoc.summary` for quick display). */
-export type StepResult =
-  | { kind: 'analysis'; value: AnalysisResult; cached?: boolean }
-  | { kind: 'qc'; value: { name: string; report: QcReport }[] }
-  | { kind: 'bead'; value: { sampleId: string; result: BeadNormResult }[] }
-  | { kind: 'debarcode'; value: { sampleId: string; result: DebarcodeResult }[] }
-  | { kind: 'gauss'; value: { sampleId: string; n_keep: number }[] }
-
-export interface StepProgress {
-  /** 0..1 */
-  fraction: number
-  startedAt: number
-}
-interface StepsState {
-  status: Record<string, StepStatus>
-  results: Record<string, StepResult>
-  errors: Record<string, string>
-  /** Live progress of running analysis steps. */
-  progress: Record<string, StepProgress>
-  /**
-   * Analysis steps computed again because the app was reloaded: 'restarted' when the run had not
-   * finished, 'recomputed' when its saved result could not be reused.
-   */
-  restarted: Record<string, 'restarted' | 'recomputed'>
-}
-export const useSteps = create<StepsState>(() => ({
-  status: {},
-  results: {},
-  errors: {},
-  progress: {},
-  restarted: {},
-}))
-const setSteps = useSteps.setState
+export { type StepProgress, type StepResult, type StepStatus, useSteps } from './stepsStore'
 
 interface Materialised {
   sampleIds: string[]
@@ -765,6 +733,21 @@ export function stepsIdle(): Promise<void> {
   })
 }
 
+/**
+ * Test hook: while `flowstate.test.holdRuns` is set in sessionStorage (it survives a reload in the
+ * same tab), recorded runs wait before they are computed, so the pending state can be observed.
+ */
+async function testHold(): Promise<void> {
+  const held = () => {
+    try {
+      return globalThis.sessionStorage?.getItem('flowstate.test.holdRuns') === '1'
+    } catch {
+      return false
+    }
+  }
+  while (held()) await new Promise((r) => setTimeout(r, 100))
+}
+
 function reconcile(): void {
   // a run that left the document (undone) stops computing now, not after the queue
   const now = useWorkspace.getState().doc
@@ -784,7 +767,8 @@ function reconcile(): void {
       await release(m, id, pending)
     }
     // steps in the document run in order once all their samples are loaded
-    for (const id of doc.stepOrder) {
+    if (replayOrder(doc).some((id) => !materialised.has(id))) await testHold()
+    for (const id of replayOrder(doc)) {
       const step = doc.steps[id]
       if (!step || materialised.has(id)) continue
       const status = useSteps.getState().status[id]

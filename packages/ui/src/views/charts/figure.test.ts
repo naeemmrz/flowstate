@@ -303,3 +303,36 @@ describe('stroke colours keep 3:1 against white', () => {
     expect(strokeColor('currentColor')).toBe('currentColor')
   })
 })
+
+describe('long text is never truncated', () => {
+  const long = 'B cells · Median · pBtk(Er166)Dd'
+  const textOf = (svg: string, id: string) =>
+    [...svg.matchAll(new RegExp(`<text data-testid="${id}"[^>]*>(.*?)</text>`, 'g'))].map((m) =>
+      (m[1] ?? '').replace(/<title>.*?<\/title>/g, '').replace(/<[^>]+>/g, ' '),
+    )
+  it('wraps the axis title of every panel and keeps all its words', () => {
+    const three: ChartData = {
+      series: ['x', 'y', 'z'].map((id) => series({ id, title: long, label: long })),
+    }
+    const svg = renderChartSvg(spec({ stats: false, columnIds: ['x', 'y', 'z'] }), three)
+    expect(svg).not.toContain('…')
+    const titles = textOf(svg, 'chart-ylabel')
+    expect(titles).toHaveLength(3)
+    for (const t of titles) expect(t.replace(/\s+/g, ' ')).toContain('pBtk(Er166)Dd')
+    expect(svg).toContain('<tspan x="0" y=')
+  })
+  it('a custom y label of a single panel is drawn in full', () => {
+    const svg = renderChartSvg(spec({ stats: false, yLabel: 'My custom label' }), data())
+    expect(textOf(svg, 'chart-ylabel').join('')).toContain('My custom')
+    expect(svg).not.toContain('…')
+  })
+  it('rotated group names shrink instead of being cut', () => {
+    const g = series().groups.map((x, i) => ({
+      ...x,
+      name: `${x.name} a very long group name number ${i} that goes on and on`,
+    }))
+    const svg = renderChartSvg(spec({ stats: false }), data(series({ groups: g })))
+    expect(svg).not.toContain('…')
+    expect(svg).toContain('number 1 that goes on and on')
+  })
+})

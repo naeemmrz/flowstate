@@ -295,11 +295,28 @@ export function strokeColor(hex: string): string {
 /** Estimated text width (points) for layout; label placement does not need exact metrics. */
 const textW = (s: string, size: number) => s.length * size * 0.56
 
-function ellipsis(s: string, maxW: number, size: number): string {
-  if (textW(s, size) <= maxW) return s
-  const n = Math.max(1, Math.floor(maxW / (size * 0.56)) - 1)
-  return `${s.slice(0, n)}…`
+/**
+ * Text that fits `maxW` without losing a character: word-wrapped onto up to `maxLines` lines, and
+ * a little smaller when a word is still too long (down to half the size, then it just wraps).
+ */
+function fitLines(
+  text: string,
+  maxW: number,
+  size: number,
+  maxLines = 3,
+): { lines: string[]; size: number } {
+  let s = size
+  for (;;) {
+    const lines = wrap(text, maxW, s)
+    const widest = Math.max(...lines.map((l) => textW(l, s)))
+    if ((widest <= maxW && lines.length <= maxLines) || s <= size * 0.5) return { lines, size: s }
+    s = Math.max(size * 0.5, s * 0.92)
+  }
 }
+
+/** Font size at which `text` fits on one line `maxW` points wide (never larger than `size`). */
+const fitSize = (text: string, maxW: number, size: number): number =>
+  Math.min(size, (size * maxW) / Math.max(1, textW(text, size)))
 
 /** Greedy word wrap to `maxW` points (an over-long word stays whole on its line). */
 function wrap(text: string, maxW: number, size: number): string[] {
@@ -539,20 +556,25 @@ function panelSvg(
 
   // margins
   const maxTick = Math.max(...axis.ticks.map((t) => textW(tickText(t, axis.log), fs)), fs)
-  const left = ax * 1.6 + maxTick + 8 * k
   const right = 6 * k
   const top = 6 * k + topNote + bracketRoom
   const nSlots = Math.max(1, nG)
   const names = base.groups.map((g) => g.name)
-  const slot0 = (box.w - left - right) / nSlots
+  const left0 = ax * 1.6 + maxTick + 8 * k
+  const slot0 = (box.w - left0 - right) / nSlots
   const rotate = names.some((n) => textW(n, fs) > slot0 - 4 * k)
   const nLabel = (g: ChartGroup) => `n=${g.points.length}`
   const longest = Math.max(...base.groups.map((g) => textW(`${g.name} (${nLabel(g)})`, fs)), 0)
   const bottom = rotate
     ? Math.min(longest * 0.72 + 8 * k, box.h * 0.4)
     : fs * (grouped ? 1.9 : 2.9) + 5 * k
-  const pw = box.w - left - right
   const ph = box.h - top - bottom
+  // the axis title wraps (or shrinks) to the plot height, and the margin grows with its lines
+  const label = grouped ? spec.yLabel?.trim() || sharedLabel(sers) : axisTitle(spec, base)
+  const title = fitLines(label, Math.max(ax * 2, ph) * 0.97, ax)
+  const lineH = title.size * 1.1
+  const left = ax * 1.6 + (title.lines.length - 1) * lineH + maxTick + 8 * k
+  const pw = box.w - left - right
   const px = box.x + left
   const py = box.y + top
   const slot = pw / nSlots
@@ -582,10 +604,11 @@ function panelSvg(
   out.push(line(px, py, px, py + ph, 0.9 * k))
   out.push(line(px, py + ph, px + pw, py + ph, 0.9 * k))
 
-  // axis title (rotated), truncated to the plot height
-  const label = grouped ? spec.yLabel?.trim() || sharedLabel(sers) : axisTitle(spec, base)
+  // axis title (rotated), wrapped onto as many lines as the plot height needs
   out.push(
-    `<text data-testid="chart-ylabel" transform="translate(${n2(box.x + ax * 0.95)} ${n2(py + ph / 2)}) rotate(-90)" font-size="${n2(ax)}" text-anchor="middle" fill="${ink}"><title>${esc(label)}</title>${labelTspans(ellipsis(label, ph, ax), ax)}</text>`,
+    `<text data-testid="chart-ylabel" transform="translate(${n2(box.x + ax * 0.95)} ${n2(py + ph / 2)}) rotate(-90)" font-size="${n2(title.size)}" text-anchor="middle" fill="${ink}"><title>${esc(label)}</title>${title.lines
+      .map((l, i) => `<tspan x="0" y="${n2(i * lineH)}">${labelTspans(l, title.size)}</tspan>`)
+      .join('')}</text>`,
   )
 
   // marks
@@ -763,8 +786,10 @@ function panelSvg(
     const x0 = px + slot * (gi + 0.5)
     const nn = nLabel(g)
     if (rotate) {
+      const text = `${g.name}${grouped ? '' : ` (${nn})`}`
+      const lfs = fitSize(text, Math.max(fs * 2, (bottom - 8 * k) / 0.72), fs)
       out.push(
-        `<text transform="translate(${n2(x0 + fs * 0.3)} ${n2(py + ph + 7 * k)}) rotate(-40)" font-size="${n2(fs)}" text-anchor="end" fill="${ink}">${esc(`${ellipsis(g.name, bottom * 1.2, fs)}${grouped ? '' : ` (${nn})`}`)}</text>`,
+        `<text transform="translate(${n2(x0 + fs * 0.3)} ${n2(py + ph + 7 * k)}) rotate(-40)" font-size="${n2(lfs)}" text-anchor="end" fill="${ink}">${esc(text)}</text>`,
       )
     } else {
       out.push(
@@ -793,7 +818,7 @@ function panelSvg(
   if (omni) {
     const text = `${omni.test.replace('(Greenhouse-Geisser)', '(GG)')}: p = ${formatP(omni.p)}`
     out.push(
-      `<text x="${n2(px)}" y="${n2(box.y + 6 * k + fs)}" font-size="${n2(fs)}" fill="${ink}" fill-opacity="0.8" data-testid="chart-omnibus"><title>${esc(rowTip(omni))}</title>${esc(ellipsis(text, pw, fs))}</text>`,
+      `<text x="${n2(px)}" y="${n2(box.y + 6 * k + fs)}" font-size="${n2(fitSize(text, pw, fs))}" fill="${ink}" fill-opacity="0.8" data-testid="chart-omnibus"><title>${esc(rowTip(omni))}</title>${esc(text)}</text>`,
     )
   }
   for (const it of placed) {
@@ -978,7 +1003,7 @@ export function renderChartSvg(
     ? []
     : grouped
       ? data.series.map((s, si) => ({
-          name: ellipsis(s.title, maxW * 0.8, fs),
+          name: s.title,
           color: palette(si),
           marker: 'circle' as ChartMarker,
         }))

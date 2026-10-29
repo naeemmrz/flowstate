@@ -1071,11 +1071,14 @@ export function pickTableGroup(doc: GroupSource, preferred: (string | null | und
  * (the home group alone) when no other group qualifies.
  */
 export function defaultScope(
-  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder'>,
+  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder'> & Partial<Pick<WorkspaceDoc, 'samples'>>,
   home: string,
   columns: TableColumn[],
 ): TableDoc['scope'] {
-  const cands = doc.groupOrder.filter((g) => doc.groups[g] && !doc.groups[g]?.controls)
+  // an empty group (the "All samples" left behind by a keyword rule) neither counts nor blocks 'all'
+  const all = Object.values(doc.samples ?? {})
+  const filled = (g: string) => all.length === 0 || g === home || all.some((s) => s.groupId === g)
+  const cands = doc.groupOrder.filter((g) => doc.groups[g] && !doc.groups[g]?.controls && filled(g))
   const share = cands.filter(
     (g) =>
       g === home || groupView(doc, { groupId: home, columns }, g).absent.every((a) => a === null),

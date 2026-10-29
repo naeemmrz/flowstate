@@ -778,16 +778,29 @@ export function populationOptions(group: GroupDoc | undefined): PopulationOption
 type SampleGroups = Pick<WorkspaceDoc, 'groups' | 'groupOrder' | 'samples' | 'sampleOrder'>
 
 /**
- * Samples a new run starts with: the current group's, unless it is a group of compensation
- * controls or empty; then the first group that is neither, else every sample outside control groups.
+ * Samples a new run starts with: those of the current group and of every other group with the same
+ * panel (same parameter names), in group order; groups of compensation controls and empty groups
+ * stay out. When the current group is unusable: the first group that is neither (with its panel
+ * mates), else every sample outside control groups.
  */
 export function defaultRunSamples(doc: SampleGroups, groupId: string | null | undefined): string[] {
   const of = (g: string) => doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
   const usable = (g: string | null | undefined): g is string =>
     !!g && !!doc.groups[g] && !doc.groups[g]?.controls && of(g).length > 0
-  if (usable(groupId)) return of(groupId)
+  const panel = (g: string) =>
+    JSON.stringify(
+      of(g)
+        .flatMap((id) => (doc.samples[id]?.params ?? []).map((p) => p.name))
+        .filter((n, i, all) => all.indexOf(n) === i)
+        .sort(),
+    )
+  const withMates = (g: string) => {
+    const key = panel(g)
+    return doc.groupOrder.filter((x) => usable(x) && panel(x) === key).flatMap(of)
+  }
+  if (usable(groupId)) return withMates(groupId)
   const first = doc.groupOrder.find(usable)
-  if (first) return of(first)
+  if (first) return withMates(first)
   return doc.sampleOrder.filter((id) => !doc.groups[doc.samples[id]?.groupId ?? '']?.controls)
 }
 

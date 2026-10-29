@@ -486,7 +486,8 @@ describe('run form defaults', () => {
     tailored: {},
     ...(controls ? { controls } : {}),
   })
-  const sample = (id: string, groupId: string) => ({ id, groupId }) as never
+  const sample = (id: string, groupId: string, names = ['A', 'B']) =>
+    ({ id, groupId, params: names.map((name) => ({ name })) }) as never
   const doc = {
     groups: {
       comp: group('comp', 'Comp', [], true),
@@ -499,14 +500,17 @@ describe('run form defaults', () => {
       c1: sample('c1', 'comp'),
       a: sample('a', 'u'),
       b: sample('b', 's'),
-      c: sample('c', 'o'),
+      c: sample('c', 'o', ['A', 'C']),
     },
     sampleOrder: ['c1', 'a', 'b', 'c'],
   }
-  it('starts from the current group, never from the controls', () => {
-    expect(defaultRunSamples(doc, 's')).toEqual(['b'])
-    expect(defaultRunSamples(doc, 'comp')).toEqual(['a'])
-    expect(defaultRunSamples(doc, null)).toEqual(['a'])
+  it('takes the groups with the same panel, never the controls', () => {
+    // Unstim and Stim share a panel; Other has another and stays separate
+    expect(defaultRunSamples(doc, 's')).toEqual(['a', 'b'])
+    expect(defaultRunSamples(doc, 'u')).toEqual(['a', 'b'])
+    expect(defaultRunSamples(doc, 'o')).toEqual(['c'])
+    expect(defaultRunSamples(doc, 'comp')).toEqual(['a', 'b'])
+    expect(defaultRunSamples(doc, null)).toEqual(['a', 'b'])
   })
   it('matches populations by path across groups', () => {
     const opts = sharedPopulations(doc, ['a', 'b', 'c'])

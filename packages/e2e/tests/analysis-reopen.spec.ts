@@ -184,9 +184,8 @@ test('run form defaults, cluster gates in every group, results saved in the proj
   const form = page.getByRole('form', { name: /FlowSOM settings/ })
   await expect(form.getByRole('checkbox', { name: 'All samples of Unstim' })).toBeChecked()
   await expect(form.getByRole('checkbox', { name: 'All samples of Comp' })).not.toBeChecked()
-  await expect(form.getByRole('checkbox', { name: 'All samples of Stim' })).not.toBeChecked()
-  await form.getByRole('checkbox', { name: 'All samples of Stim' }).check()
-  clicks++
+  // groups with the same panel start ticked together
+  await expect(form.getByRole('checkbox', { name: 'All samples of Stim' })).toBeChecked()
   await form.getByLabel('Population for all samples').selectOption({ label: '/Cells/CD3+' })
   clicks += 2
   await expect(form.getByLabel('Population for Stim_D1')).toHaveValue('stim-cd3')

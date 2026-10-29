@@ -522,6 +522,11 @@ export function checkDoc(raw: unknown): CheckedDoc {
   if ('pdfAuthor' in doc && !isStr(doc.pdfAuthor)) delete doc.pdfAuthor
   if ('presetIds' in doc)
     doc.presetIds = Array.isArray(doc.presetIds) ? doc.presetIds.filter(isStr) : []
+  if ('wsColumns' in doc) {
+    if (Array.isArray(doc.wsColumns))
+      doc.wsColumns = [...new Set(doc.wsColumns.filter((c) => isStr(c) && /^(kw|tag):./.test(c)))]
+    else delete doc.wsColumns
+  }
   if ('charts' in doc) {
     // keep readable charts of tables that still exist
     const charts = Object.fromEntries(

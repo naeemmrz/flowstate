@@ -80,7 +80,7 @@ test('save a gating strategy, export it, apply it to another panel at other volt
   await expect(save.getByTestId('preset-marker-CD3')).toHaveValue('CD3')
   await expect(save.getByTestId('preset-marker-FSC-A')).toHaveValue('FSC-A')
   await save.getByTestId('preset-save-confirm').click()
-  await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy “Lymph CD3”')
+  await expect(page.getByTestId('toast')).toContainText('Saved the gating preset “Lymph CD3”')
 
   // Export it to a file.
   await page.getByTestId('preset-apply-open').click()
@@ -165,7 +165,7 @@ test('apply dialog: last used preset, root parent, samples lacking channels, ren
     const save = page.getByTestId('preset-save')
     await save.getByTestId('preset-name').fill(name)
     await save.getByTestId('preset-save-confirm').click()
-    await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy')
+    await expect(page.getByTestId('toast')).toContainText('Saved the gating preset')
   }
   await saveAs('First')
   await saveAs('Second')
@@ -248,7 +248,7 @@ test('apply anyway (default): samples lacking a channel get 0 events and a warni
   await page.getByTestId('preset-save-open').click()
   await page.getByTestId('preset-name').fill('Anyway')
   await page.getByTestId('preset-save-confirm').click()
-  await expect(page.getByTestId('toast')).toContainText('Saved the gating strategy')
+  await expect(page.getByTestId('toast')).toContainText('Saved the gating preset')
   await page.getByTestId('preset-apply-open').click()
   const apply = page.getByTestId('preset-apply')
   const lacking = apply.getByTestId('preset-lacking')

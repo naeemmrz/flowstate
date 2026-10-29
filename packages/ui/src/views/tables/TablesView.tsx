@@ -775,9 +775,11 @@ export function TablesView() {
                   <span className="fsx-muted fs-num">
                     {stats.total > 0 && stats.done < stats.total
                       ? `Computing ${stats.done}/${stats.total}…`
-                      : visibleSel.length > 0
-                        ? `${visibleSel.length} of ${samples.length} rows selected`
-                        : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
+                      : stats.waitingRuns.length > 0
+                        ? `Waiting for ${stats.waitingRuns.join(', ')}…`
+                        : visibleSel.length > 0
+                          ? `${visibleSel.length} of ${samples.length} rows selected`
+                          : `${samples.length} sample${samples.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
                 {stats.total > 0 && stats.done < stats.total && (
@@ -955,7 +957,9 @@ export function TablesView() {
                               const mine = r.tailored?.[i] ?? []
                               const cc = views?.[r.sample.groupId]?.columns[i] ?? c
                               const gnote = geomeanCellNote(cc, stats.data[r.sample.id])
+                              const wait = stats.waitingFor(r.sample.id, c.id)
                               const tip = [
+                                wait,
                                 mine.length > 0
                                   ? `Gate tailored for this sample: ${mine.join(', ')}`
                                   : undefined,
@@ -969,6 +973,7 @@ export function TablesView() {
                                   data-meta={isMetaColumn(c)}
                                   data-tailored={mine.length > 0 || undefined}
                                   data-geomean-excluded={gnote ? true : undefined}
+                                  data-waiting={wait ? '' : undefined}
                                   title={tip || undefined}
                                 >
                                   {isMetaColumn(c)

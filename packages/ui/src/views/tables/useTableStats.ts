@@ -6,7 +6,14 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useEffect, useMemo, useState } from 'react'
-import { ensureLoaded, useRuntime } from '../../runtime'
+import {
+  ensureLoaded,
+  useRuntime,
+  useWaitingGates,
+  type WaitingRun,
+  waitingSignature,
+  waitingText,
+} from '../../runtime'
 import {
   type GroupView,
   type MissingCell,
@@ -30,6 +37,10 @@ export interface TableStatsState {
   errors: Record<string, string>
   /** Cells that have no value because their sample has no statistics (yet), with the reason. */
   missing: MissingCell[]
+  /** Names of the runs whose populations have no numbers yet (their cells are empty). */
+  waitingRuns: string[]
+  /** Why a cell has no value although its sample has statistics: its population waits for a run. */
+  waitingFor: (sampleId: string, columnId: string) => string | undefined
   /** Run the failed samples again. */
   retry: () => void
 }
@@ -129,6 +140,8 @@ export function useTableStats(
     errors: Record<string, string>
   }>({ data: {}, errors: {} })
   const [round, setRound] = useState(0)
+  const waiting = useWaitingGates()
+  const waitSig = waitingSignature(waiting)
 
   const group = table ? doc.groups[table.groupId] : undefined
   const needed = useMemo(() => {
@@ -159,6 +172,7 @@ export function useTableStats(
         n.stats,
         scaleParams,
         n.scaleStats,
+        waitSig,
       ])
       return [
         {
@@ -174,7 +188,7 @@ export function useTableStats(
         },
       ]
     })
-  }, [table, needed, sampleIds, engineIds, compVersion, doc])
+  }, [table, needed, sampleIds, engineIds, compVersion, doc, waitSig])
 
   const sig = jobs.map((j) => j.key).join('#')
   // Samples whose data is not in the engine yet are loaded here; they count towards the total.
@@ -244,8 +258,33 @@ export function useTableStats(
     reasons,
     group?.gates,
   )
+  // populations waiting for a run count 0 events in the engine: their cells stay empty, not 0
+  const data = useMemo(() => {
+    if (waiting.size === 0) return state.data
+    const out: Record<string, SampleStats | undefined> = {}
+    for (const [id, r] of Object.entries(state.data)) {
+      if (!r) continue
+      const results = { ...r.results }
+      for (const g of waiting.keys()) delete results[g]
+      out[id] = { ...r, results }
+    }
+    return out
+  }, [state.data, waiting])
+  const waitingFor = (sampleId: string, columnId: string): string | undefined => {
+    const s = doc.samples[sampleId]
+    const cols = (s && views?.[s.groupId]?.columns) || table?.columns || []
+    const c = cols.find((x) => x.id === columnId)
+    const w: WaitingRun | undefined =
+      c &&
+      [c.population, c.stat === 'percent_ancestor' ? c.ancestor : undefined]
+        .map((p) => (p ? waiting.get(p) : undefined))
+        .find(Boolean)
+    return w ? waitingText(w) : undefined
+  }
   return {
-    data: state.data,
+    data,
+    waitingRuns: [...new Set([...waiting.values()].filter((w) => !w.failed).map((w) => w.run))],
+    waitingFor,
     done: doneJobs + failed.length,
     total,
     errors,

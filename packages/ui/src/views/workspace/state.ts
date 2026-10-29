@@ -1,9 +1,39 @@
+import { useWorkspace } from '@flowstate/state'
 import { atom } from 'jotai'
+import { useCallback } from 'react'
 
 /** Multi-selection in the sample table (ephemeral). */
 export const wsSelectionAtom = atom<string[]>([])
-/** Extra table columns: `kw:$DATE` for a keyword, `tag:Condition` for a user tag. */
-export const wsColumnsAtom = atom<string[]>(['kw:$DATE'])
+/** Columns a workspace starts with. */
+export const DEFAULT_WS_COLUMNS = ['kw:$DATE']
+const EMPTY: string[] = []
+/**
+ * Extra columns of the sample table (`kw:$DATE` for a keyword, `tag:Condition` for a tag). They are
+ * part of the project: saved with it, autosaved, and an add or remove is one undo step.
+ */
+export function useWsColumns(): [
+  string[],
+  /** `coalesce`: the key of an undo step this change joins (else it is a step of its own). */
+  (next: string[] | ((cur: string[]) => string[]), coalesce?: string) => void,
+] {
+  const stored = useWorkspace((s) => s.doc.wsColumns)
+  const dispatch = useWorkspace((s) => s.dispatch)
+  const columns = stored ?? DEFAULT_WS_COLUMNS
+  const set = useCallback(
+    (next: string[] | ((cur: string[]) => string[]), coalesce?: string) => {
+      const cur = useWorkspace.getState().doc.wsColumns ?? DEFAULT_WS_COLUMNS
+      const cols = typeof next === 'function' ? next(cur) : next
+      if (cols.length === cur.length && cols.every((c, i) => c === cur[i])) return
+      dispatch(
+        { type: 'setWsColumns', columns: cols.length ? cols : EMPTY },
+        coalesce,
+        coalesce ? undefined : { label: 'Workspace columns' },
+      )
+    },
+    [dispatch],
+  )
+  return [columns, set]
+}
 
 export interface ImportReport {
   at: number

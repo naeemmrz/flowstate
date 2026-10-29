@@ -190,10 +190,55 @@ fn classify(name: &str) -> ParamKind {
     ) {
         return ParamKind::Other;
     }
-    if is_mass_like(name) {
+    if is_mass_like(name) || has_mass_tag(name) {
         return ParamKind::Mass;
     }
     ParamKind::Fluor
+}
+
+/// A metal tag inside a longer name: `pS6(Yb172)Dd`, `CD3(110:114)Dd` (HDCytoData, CATALYST),
+/// `141Pr_CD3`, `CD3_Pr141Di`, `Yb172Di-pS6`. A tag in brackets may be a mass range of a
+/// mass-cytometry channel group (110–114 Cd isotopes).
+fn has_mass_tag(name: &str) -> bool {
+    let mass = |s: &str| s.parse::<u32>().is_ok_and(|m| (60..=240).contains(&m));
+    if let (Some(open), Some(close)) = (name.find('('), name.rfind(')'))
+        && open < close
+    {
+        let inner = &name[open + 1..close];
+        let after = &name[close + 1..];
+        let range = inner.split(':').all(|p| p.len() >= 2 && mass(p));
+        if (after.is_empty() || after == "Di" || after == "Dd") && (is_mass_like(inner) || range) {
+            return true;
+        }
+    }
+    name.split(['_', ' ', '-', '/'])
+        .filter(|t| !t.is_empty() && t.len() < name.len())
+        .any(|t| {
+            if is_mass_like(t) {
+                return true;
+            }
+            // mass first: 141Pr, 89Y, 191IrDi
+            let d = t.bytes().take_while(u8::is_ascii_digit).count();
+            if !(2..=3).contains(&d) || !mass(&t[..d]) {
+                return false;
+            }
+            let rest = &t[d..];
+            let rest = rest
+                .strip_suffix("Di")
+                .or_else(|| rest.strip_suffix("Dd"))
+                .unwrap_or(rest);
+            is_mass_like(&format!("{rest}{}", &t[..d]))
+        })
+}
+
+/// Acquired on a mass cytometer (`$CYT` CyTOF, Helios, Hyperion, XT).
+pub(crate) fn mass_cytometer(cyt: Option<&str>) -> bool {
+    cyt.is_some_and(|c| {
+        let c = c.to_ascii_lowercase();
+        ["cytof", "helios", "hyperion"]
+            .iter()
+            .any(|k| c.contains(k))
+    })
 }
 
 /// `classify`, plus: a low-resolution channel (`$PnR` <= 1024) whose name does not look like a
@@ -610,7 +655,11 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             range,
-            kind: classify_param(&name, kw.get(&format!("$P{n}S")), range),
+            kind: match classify_param(&name, kw.get(&format!("$P{n}S")), range) {
+                // every marker channel of a mass cytometer is a mass channel, whatever its name
+                ParamKind::Fluor if mass_cytometer(kw.get("$CYT")) => ParamKind::Mass,
+                k => k,
+            },
             log_decoded: log.is_some(),
         });
     }
@@ -771,9 +820,42 @@ mod tests {
         for n in ["Eu151Di", "Ir191Di", "Pt195", "Gd155Di", "Y89Di"] {
             assert_eq!(classify(n), ParamKind::Mass, "{n}");
         }
-        for n in ["CD3", "FITC-A", "PE", "Alexa 488", "CD45RA", "B220"] {
+        for n in [
+            "pS6(Yb172)Dd",
+            "CD3(110:114)Dd",
+            "CD45(In115)Dd",
+            "DNA-1(Ir191)Dd",
+            "141Pr_CD3",
+            "89Y_CD45",
+            "CD3_Pr141Di",
+            "Yb172Di-pS6",
+        ] {
+            assert_eq!(classify(n), ParamKind::Mass, "{n}");
+        }
+        for n in [
+            "CD3",
+            "FITC-A",
+            "PE",
+            "Alexa 488",
+            "CD45RA",
+            "B220",
+            "BV421-A",
+            "IL2 BV421 FLR-A",
+            "PE-Cy5.5-A",
+            "Qdot605-A",
+            "BUV395-A",
+            "CD8 PerCP-Cy55 FLR-A",
+            "AF647",
+            "APC-R700-A",
+            "V500-A",
+            "CD4 (clone RPA-T4)",
+        ] {
             assert_eq!(classify(n), ParamKind::Fluor, "{n}");
         }
+        assert!(mass_cytometer(Some("CyTOF")));
+        assert!(mass_cytometer(Some("Helios 2")));
+        assert!(!mass_cytometer(Some("LSRII")));
+        assert!(!mass_cytometer(None));
         assert_eq!(classify("FSC-A"), ParamKind::Scatter);
         assert_eq!(classify("Time"), ParamKind::Time);
         assert_eq!(classify("Event_length"), ParamKind::Other);

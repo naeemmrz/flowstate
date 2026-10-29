@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useWaitingGates, waitingText } from '../../runtime'
 import { childrenOf, fmtCount, fmtPct, NAME_MAX, treeRows } from './lib'
 
 interface Props {
@@ -42,6 +43,7 @@ interface Props {
 const ROOT = '__root__'
 
 export function PopulationTree(p: Props) {
+  const waiting = useWaitingGates()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string>(ROOT)
@@ -245,6 +247,7 @@ export function PopulationTree(p: Props) {
             ? p.multi.includes(g.id)
             : p.selectedGate === g.id || !!p.selectedGates?.includes(g.id)
         const color = g.color ?? gateColor(k)
+        const wait = waiting.get(g.id)
         return (
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handling lives on the tree container (roving focus)
           <div
@@ -360,8 +363,23 @@ export function PopulationTree(p: Props) {
                 †
               </span>
             )}
-            <span className="fs-g-rowcount fs-num">{fmtCount(p.counts?.[g.id])}</span>
-            <span className="fs-g-rowpct fs-num">{fmtPct(p.counts?.[g.id], parentCount(g))}</span>
+            {wait ? (
+              <span
+                className="fs-g-rowcount fs-num"
+                data-testid="tree-waiting"
+                data-tip={waitingText(wait)}
+                style={{ fontStyle: 'italic' }}
+              >
+                {wait.failed ? '–' : 'computing…'}
+              </span>
+            ) : (
+              <>
+                <span className="fs-g-rowcount fs-num">{fmtCount(p.counts?.[g.id])}</span>
+                <span className="fs-g-rowpct fs-num">
+                  {fmtPct(p.counts?.[g.id], parentCount(g))}
+                </span>
+              </>
+            )}
             <button
               type="button"
               className="fs-g-rowdel"

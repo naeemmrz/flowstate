@@ -52,6 +52,8 @@ export function rectToPolygon(shape: Shape): Shape | null {
 export type Command =
   | { type: 'renameWorkspace'; name: string }
   | { type: 'setPdfAuthor'; author: string }
+  /** Keyword and tag columns of the Workspace sample table (saved with the project). */
+  | { type: 'setWsColumns'; columns: string[] }
   /** Remember gating presets used in this project (they are saved with it). */
   | { type: 'trackPresets'; ids: string[] }
   | {
@@ -170,6 +172,9 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       break
     case 'setPdfAuthor':
       doc.pdfAuthor = cmd.author
+      break
+    case 'setWsColumns':
+      doc.wsColumns = [...new Set(cmd.columns)]
       break
     case 'trackPresets': {
       const have = new Set(doc.presetIds ?? [])

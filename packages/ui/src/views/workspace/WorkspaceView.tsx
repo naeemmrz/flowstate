@@ -57,7 +57,7 @@ import {
 } from './samples'
 import {
   importReportAtom,
-  wsColumnsAtom,
+  useWsColumns,
   wsDialogAtom,
   wsInspectAtom,
   wsSelectionAtom,
@@ -120,7 +120,7 @@ export function WorkspaceView() {
   const [groupId, setGroupId] = useAtom(selectedGroupAtom)
   const [selection, setSelection] = useAtom(wsSelectionAtom)
   const [selected, setSelected] = useAtom(selectedSampleAtom)
-  const [columns, setColumns] = useAtom(wsColumnsAtom)
+  const [columns, setColumns] = useWsColumns()
   const [report, setReport] = useAtom(importReportAtom)
   const setView = useSetAtom(viewAtom)
   const setInspect = useSetAtom(wsInspectAtom)

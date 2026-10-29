@@ -617,7 +617,16 @@ export function verificationCsv(rows: VerifyRow[]): string {
       r.flowstate,
       r.diff,
       r.pct === null ? null : r.pct.toFixed(4),
-      r.status === 'skipped' ? `not evaluated (${r.note ?? 'skipped'})` : r.status,
+      // the words of the on-screen badges
+      r.status === 'skipped'
+        ? `not evaluated (${r.note ?? 'skipped'})`
+        : r.status === 'within'
+          ? 'differs slightly'
+          : r.status === 'fail'
+            ? 'differs'
+            : r.status === 'unknown'
+              ? 'no FlowJo count'
+              : r.status,
     ]
       .map(esc)
       .join(','),

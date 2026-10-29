@@ -115,6 +115,23 @@ export function AxisControl({
   )
 }
 
+/**
+ * How well a parameter matches the typed text (lower is better): a whole word of its name or
+ * marker ("CD4" in "CD4(Nd145)Dd" or "CD4 PE-Cy7 FLR-A"), then a word that starts with it
+ * ("CD45"), then anything containing it. Enter picks the best, so "cd4" never lands on CD45.
+ */
+export function matchRank(
+  p: { name: string; stain?: string | null | undefined },
+  t: string,
+): number {
+  const fields = [p.name, p.stain ?? ''].map((s) => s.toLowerCase())
+  if (fields.some((f) => f === t)) return 0
+  const words = fields.flatMap((f) => f.split(/[^a-z0-9+]+/).filter(Boolean))
+  if (!/\s/.test(t) && words.includes(t)) return 1
+  if (fields.some((f) => f.startsWith(t)) || words.some((w) => w.startsWith(t))) return 2
+  return 3
+}
+
 function ParamPicker({
   axis,
   params,
@@ -131,7 +148,12 @@ function ParamPicker({
   const id = useId()
   const list = useMemo(() => {
     const t = q.trim().toLowerCase()
-    return params.filter((p) => !t || `${p.name} ${p.stain ?? ''}`.toLowerCase().includes(t))
+    if (!t) return params
+    const hits = params.filter((p) => `${p.name} ${p.stain ?? ''}`.toLowerCase().includes(t))
+    return hits
+      .map((p, i) => ({ p, i, r: matchRank(p, t) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.p)
   }, [params, q])
   const idx = Math.min(hi, Math.max(0, list.length - 1))
   return (

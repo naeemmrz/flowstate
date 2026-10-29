@@ -290,6 +290,27 @@ describe('new table rows and missing cells', () => {
     if (d.groups.S) d.groups.S.controls = true
     expect(defaultScope(d, 'U', cols)).toBeUndefined()
   })
+  it('default scope: an empty group does not stop the table taking every group', () => {
+    const d = only(doc())
+    const cols = [col({ population: 'c', path: ['Cells'] })]
+    d.groups.E = {
+      ...(d.groups.S as NonNullable<typeof d.groups.S>),
+      id: 'E',
+      name: 'Empty',
+      gates: {},
+      gateOrder: [],
+    }
+    d.groupOrder = ['E', 'U', 'S']
+    for (const [id, groupId] of [
+      ['u1', 'U'],
+      ['s1', 'S'],
+    ] as const)
+      d.samples[id] = { id, groupId } as WorkspaceDoc['samples'][string]
+    expect(defaultScope(d, 'U', cols)).toBe('all')
+    // without the empty group's exemption it would list U and S only
+    delete d.samples.s1
+    expect(defaultScope(d, 'U', cols)).toBeUndefined()
+  })
   it('lists the cells of a sample with no statistics, with the reason', () => {
     const d = doc()
     const table = {

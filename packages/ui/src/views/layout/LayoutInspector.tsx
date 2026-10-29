@@ -322,7 +322,7 @@ function PopSelect({
 
 function Geometry({ layout, item }: { layout: LayoutSheet; item: LayoutItem }) {
   const set = (k: 'x' | 'y' | 'w' | 'h') => (v: number) =>
-    patchItem(layout, item.id, { [k]: k === 'w' || k === 'h' ? Math.max(20, v) : v })
+    patchItem(layout, item.id, { [k]: k === 'w' || k === 'h' ? Math.max(20, v) : v, placed: true })
   return (
     <div className="fs-lay-numgrid">
       <Num label="X" value={item.x} onChange={set('x')} />

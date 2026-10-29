@@ -345,6 +345,8 @@ export interface LayoutItemBase {
   y: number
   w: number
   h: number
+  /** Moved or resized by hand: a full page is then never re-tiled automatically (Tidy clears it). */
+  placed?: boolean
 }
 
 /** Plot of a population (the events inside it). `sample: null` means "the sample being iterated". */
@@ -595,6 +597,8 @@ export interface WorkspaceDoc {
   pdfAuthor?: string
   /** Gating presets saved or applied in this project; their bodies travel in project.json. */
   presetIds?: string[]
+  /** Keyword (`kw:NAME`) and tag (`tag:NAME`) columns shown in the Workspace sample table. */
+  wsColumns?: string[]
 }
 
 export function newGroup(id: string, name: string): GroupDoc {

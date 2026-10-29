@@ -44,7 +44,7 @@ function withoutGates(group: GroupDoc, roots: string[]): GroupDoc {
   }
 }
 
-/** "Save gating strategy…": name the strategy and the marker on each channel it uses. */
+/** "Save as gating preset…": name the preset and the marker on each channel it uses. */
 export function SavePresetDialog({
   engine,
   engineId,
@@ -96,7 +96,7 @@ export function SavePresetDialog({
       existing &&
       !(await askConfirm({
         title: `Replace the preset “${existing.name}”?`,
-        message: 'The saved preset with this name is replaced by this gating strategy.',
+        message: 'The saved preset with this name is replaced by this gating.',
         confirmLabel: 'Replace',
         danger: true,
       }))
@@ -125,7 +125,7 @@ export function SavePresetDialog({
   }
 
   return (
-    <Modal title="Save gating strategy" onClose={onClose} testId="preset-save" wide>
+    <Modal title="Save gating preset" onClose={onClose} testId="preset-save" wide>
       <form
         className="fs-preset"
         onSubmit={(e) => {
@@ -750,7 +750,7 @@ export function ApplyPresetDialog({
         <div className="fs-preset-body">
           {presets.length === 0 ? (
             <p className="fs-hint">
-              No saved presets yet. Gate a sample, then use “Save gating strategy…” under the
+              No saved presets yet. Gate a sample, then use “Save as gating preset…” under the
               population tree, or import a preset file.
             </p>
           ) : (

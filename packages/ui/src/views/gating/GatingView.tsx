@@ -893,7 +893,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       },
       {
         label: 'Apply gating preset under this population…',
-        hint: 'Add a saved gating strategy inside this population',
+        hint: 'Add a saved gating preset inside this population',
         icon: <BookOpen size={13} />,
         onSelect: () => {
           setPresetUnder(id)
@@ -1368,7 +1368,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       },
       {
         id: 'gating.savePreset',
-        title: 'Save gating strategy as a preset…',
+        title: 'Save the gating as a preset…',
         group: 'Gating',
         when: () => Object.keys(S.current.group.gates).length > 0,
         run: () => setPresetDialog('save'),
@@ -1511,13 +1511,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 data-testid="preset-save-open"
                 onClick={() => setPresetDialog('save')}
               >
-                <BookmarkPlus size={13} /> Save gating strategy…
+                <BookmarkPlus size={13} /> Save as gating preset…
               </button>
             )}
             <button
               type="button"
               className="fs-g-textbtn fs-g-boolbtn"
-              title="Add the gates of a saved gating strategy, matched to this experiment's channels"
+              title="Add the gates of a saved gating preset, matched to this experiment's channels"
               data-testid="preset-apply-open"
               onClick={() => {
                 setPresetUnder(null)
@@ -1744,7 +1744,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onSaved={(p) => {
             setPresetDialog(null)
             say(
-              `Saved the gating strategy “${p.name}” (${p.gates.length} gate${p.gates.length === 1 ? '' : 's'})`,
+              `Saved the gating preset “${p.name}” (${p.gates.length} gate${p.gates.length === 1 ? '' : 's'})`,
             )
           }}
           onClose={() => setPresetDialog(null)}

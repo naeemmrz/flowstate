@@ -596,3 +596,14 @@
   color: var(--fs-warning);
   font-size: 11.5px;
 }
+
+/* Long detector names on the rows ("CD8 PerCP-Cy55 FLR-A") are cut, the full name is the tooltip:
+   an 8 × 8 matrix then fits beside a 320 px pair plot at 1440 px. */
+.fsx-matrix tbody .fsx-det-h {
+  max-width: 116px;
+}
+.fsx-matrix tbody .fsx-det-h .fsx-det,
+.fsx-matrix tbody .fsx-det-h .fsx-stain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

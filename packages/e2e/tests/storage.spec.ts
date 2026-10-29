@@ -507,7 +507,7 @@ test('a second tab never takes over a project open in another tab, and nothing i
   await c.waitForTimeout(1500)
   await a.reload()
   await expect(rowOf(a, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
-  await a.getByLabel('Show tag column').selectOption('Donor')
+  // the tag column is part of A's project: still shown after the reloads, with its value
   await expect(a.getByLabel('Donor for demo_pbmc')).toHaveValue('D1')
   expect(errors).toEqual([])
 })

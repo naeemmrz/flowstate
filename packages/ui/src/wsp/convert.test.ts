@@ -283,6 +283,22 @@ describe('matching and verification', () => {
     ])
     expect(csv).toContain('"a,b",P,1,1,0,0.0000,exact')
   })
+  it('labels statuses with the words of the on-screen badges', () => {
+    const row = (status: 'within' | 'fail' | 'unknown') => ({
+      sampleName: 's',
+      population: 'P',
+      flowjo: status === 'unknown' ? null : 100,
+      flowstate: 99,
+      diff: status === 'unknown' ? null : -1,
+      pct: status === 'unknown' ? null : -1,
+      status,
+    })
+    const csv = verificationCsv([row('within'), row('fail'), row('unknown')])
+    expect(csv).toContain(',differs slightly')
+    expect(csv).toMatch(/,differs\n|,differs$/m)
+    expect(csv).toContain(',no FlowJo count')
+    expect(csv).not.toContain('fail')
+  })
 })
 
 describe('FlowJo groups', () => {

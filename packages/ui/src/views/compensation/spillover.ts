@@ -121,6 +121,30 @@ function parseTable(text: string): RawMatrix | string {
       ? 'fraction'
       : null
   let lines = all.map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  // A header row written as a comment ("# FITC-A,PE-A,…", as FlowKit and numpy.savetxt write it):
+  // the last comment line just above the values, when it names one detector per column and is
+  // not prose (FlowState's own "# … values in percent …" line has words, not a list).
+  const firstData = all.findIndex((l) => l.trim() !== '' && !l.trim().startsWith('#'))
+  const above = firstData > 0 ? (all[firstData - 1] ?? '').trim() : ''
+  const top = lines[0]
+  const sep = top ? ['\t', ';', ','].find((d) => top.includes(d)) : undefined
+  if (top && sep && above.startsWith('#')) {
+    const names = above.replace(/^#\s*/, '').split(sep).map(clean)
+    const cells = splitRow(top)
+    if (
+      names.length > 1 &&
+      names.length === cells.length &&
+      names.every(
+        (s) =>
+          s !== '' &&
+          !isNum(s) &&
+          !/[=;()]/.test(s) &&
+          !/\b(values?|rows?|columns?|percent|fractions?|matrix|units?)\b/i.test(s),
+      ) &&
+      cells.every((c) => isNum(c))
+    )
+      lines = [names.join(sep), ...lines]
+  }
   // FlowJo 9 text .mtx starts with name/prefix/suffix lines that lack the table's delimiter.
   const last = lines[lines.length - 1] ?? ''
   const delim = ['\t', ';', ','].find((d) => last.includes(d))

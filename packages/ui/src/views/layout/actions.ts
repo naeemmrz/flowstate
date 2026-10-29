@@ -144,7 +144,9 @@ export function setGroupBox(
   const next = scaleBoxes(Object.fromEntries(sel.map((i) => [i.id, boxOf(i)])), from, target)
   setItems(
     sheet,
-    sheet.items.map((i) => (next[i.id] ? ({ ...i, ...next[i.id] } as LayoutItem) : i)),
+    sheet.items.map((i) =>
+      next[i.id] ? ({ ...i, ...next[i.id], placed: true } as LayoutItem) : i,
+    ),
     coalesce ?? `layout-group-${ids.join(',')}`,
   )
 }
@@ -164,9 +166,19 @@ export function addItem(layout: LayoutSheet, item: LayoutItem) {
 const MARGIN = 36
 
 /**
- * Add an item at the first free slot after the page's content. When the page is full, a new plot
- * or overlay re-tiles every plot and overlay into a grid below any heading items; anything else
- * cascades. Returns the item's id.
+ * Whether the page is still arranged automatically: no plot or overlay on it was moved or resized
+ * by hand since it was added or tidied. Only such a page is re-tiled when it is full.
+ */
+export function isAutoTiled(items: LayoutItem[]): boolean {
+  const tiles = items.filter((i) => i.kind === 'plot' || i.kind === 'overlay')
+  return tiles.length > 0 && !items.some((i) => i.placed)
+}
+
+/**
+ * Add an item at the first free slot after the page's content. When the page is full and still
+ * tiled automatically, a new plot or overlay re-tiles the plots and overlays into a grid below any
+ * heading items, and a table or chart gets the foot of the page; on a page arranged by hand (or
+ * with nothing to tile) the item cascades on top and nothing else moves. Returns the item's id.
  */
 export function addItemAuto(layout: LayoutSheet, made: LayoutItem): string {
   const page = pageDims(layout.page)
@@ -175,26 +187,34 @@ export function addItemAuto(layout: LayoutSheet, made: LayoutItem): string {
     addItem(layout, { ...made, ...slot } as LayoutItem)
     return made.id
   }
+  if (!isAutoTiled(layout.items)) {
+    addItem(layout, { ...made, ...findFreeSlot(layout.items, made.w, made.h, page, MARGIN) })
+    return made.id
+  }
   if (made.kind !== 'plot' && made.kind !== 'overlay') {
     // no room: re-tile the plots to leave the foot of the page (a third) for it
-    const hasTiles = layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')
-    if (hasTiles) {
-      const h = made.kind === 'table' ? Math.max(made.h, tableMinHeight(page)) : made.h
-      const at = { x: MARGIN, y: Math.max(MARGIN, page.height - MARGIN - h), h }
-      setItems(
-        layout,
-        tidyItems([...layout.items, { ...made, ...at } as LayoutItem], page, MARGIN, [made.id]),
-      )
-    } else addItem(layout, { ...made, ...findFreeSlot(layout.items, made.w, made.h, page, MARGIN) })
+    const h = made.kind === 'table' ? Math.max(made.h, tableMinHeight(page)) : made.h
+    const at = { x: MARGIN, y: Math.max(MARGIN, page.height - MARGIN - h), h }
+    setItems(
+      layout,
+      tidyItems([...layout.items, { ...made, ...at } as LayoutItem], page, MARGIN, [made.id]),
+    )
     return made.id
   }
   setItems(layout, tidyItems([...layout.items, made], page, MARGIN))
   return made.id
 }
 
-/** Tidy the page: plots and overlays into a grid below the headings (one undo step). */
+/**
+ * Tidy the page: plots and overlays into a grid below the headings (one undo step). The page is
+ * then arranged automatically again, so a full page re-tiles when more is added.
+ */
 export function arrangeItems(layout: LayoutSheet) {
-  setItems(layout, tidyItems(layout.items, pageDims(layout.page), MARGIN))
+  const tidy = tidyItems(layout.items, pageDims(layout.page), MARGIN)
+  setItems(
+    layout,
+    tidy.map(({ placed: _, ...i }) => i as LayoutItem),
+  )
 }
 
 /**
@@ -234,7 +254,17 @@ export function addPlotGrid(
     } as LayoutItem)
   }
   const page = pageDims(layout.page)
-  setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
+  // an empty or still auto-tiled page is tiled again with the new plots; one arranged by hand keeps
+  // its items where they are and each new plot goes to the next free slot
+  if (layout.items.length === 0 || isAutoTiled(layout.items))
+    setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
+  else {
+    // existing items stay as they are: each new plot goes to the next free slot
+    const placed: LayoutItem[] = [...layout.items]
+    for (const m of made)
+      placed.push({ ...m, ...findFreeSlot(placed, m.w, m.h, page, MARGIN) } as LayoutItem)
+    setItems(layout, placed)
+  }
   return made.map((m) => m.id)
 }
 
@@ -334,13 +364,15 @@ export function pasteItems(layout: LayoutSheet, at?: { x: number; y: number }): 
 
 export function nudgeItems(layout: LayoutSheet, ids: string[], dx: number, dy: number) {
   const items = layout.items.map((i) =>
-    ids.includes(i.id) ? ({ ...i, x: i.x + dx, y: i.y + dy } as LayoutItem) : i,
+    ids.includes(i.id) ? ({ ...i, x: i.x + dx, y: i.y + dy, placed: true } as LayoutItem) : i,
   )
   setItems(layout, items, `layout-nudge-${ids.join(',')}`)
 }
 
 export function moveItemsTo(layout: LayoutSheet, pos: Record<string, { x: number; y: number }>) {
-  const items = layout.items.map((i) => (pos[i.id] ? ({ ...i, ...pos[i.id] } as LayoutItem) : i))
+  const items = layout.items.map((i) =>
+    pos[i.id] ? ({ ...i, ...pos[i.id], placed: true } as LayoutItem) : i,
+  )
   setItems(layout, items)
 }
 

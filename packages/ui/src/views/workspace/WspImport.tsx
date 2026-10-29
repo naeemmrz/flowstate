@@ -24,7 +24,7 @@ import {
 import { sniffFormat } from '../../wsp/sniff'
 import type { ImportedWorkspace } from '../../wsp/types'
 import '../../wsp/wsp.css'
-import { wsColumnsAtom } from './state'
+import { useWsColumns } from './state'
 import { WarningList } from './WarningList'
 import { shorten, summariseImporter, type WarningItem } from './warnings'
 import { wspImportAtom } from './wspState'
@@ -83,7 +83,7 @@ export function WspImportPanel() {
   const doc = useWorkspace((s) => s.doc)
   const engine = useRuntime((s) => s.engine)
   const setView = useSetAtom(viewAtom)
-  const setColumns = useSetAtom(wsColumnsAtom)
+  const [, setColumns] = useWsColumns()
   const drop = useRef<HTMLInputElement>(null)
   if (!st) return null
   const close = () => setSt(null)
@@ -258,7 +258,7 @@ export function WspImportPanel() {
         </p>
         {issues}
         <div className="fsx-wsp-table-wrap">
-          <table className="fsx-ws-table" aria-label="Verification">
+          <table className="fsx-ws-table fsx-wsp-verify" aria-label="Verification">
             <thead>
               <tr>
                 <th>Sample</th>
@@ -273,7 +273,7 @@ export function WspImportPanel() {
             <tbody>
               {sorted.map((r) => (
                 <tr key={`${r.sampleName}|${r.population}`}>
-                  <td>{r.sampleName}</td>
+                  <td title={r.sampleName}>{r.sampleName}</td>
                   <td>{r.population}</td>
                   <td className="fsx-r fs-num">{r.flowjo?.toLocaleString() ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.flowstate?.toLocaleString() ?? '–'}</td>
@@ -415,7 +415,8 @@ export function WspImportPanel() {
       const after = useWorkspace.getState().doc
       if (pairs.some((p) => after.samples[p.docSampleId]?.tags[FLOWJO_GROUPS_TAG])) {
         const col = `tag:${FLOWJO_GROUPS_TAG}`
-        setColumns((cols) => (cols.includes(col) ? cols : [...cols, col]))
+        // part of the import's undo step
+        setColumns((cols) => (cols.includes(col) ? cols : [...cols, col]), key)
       }
       const rows: VerifyRow[] = []
       for (const t of plan.verify) {

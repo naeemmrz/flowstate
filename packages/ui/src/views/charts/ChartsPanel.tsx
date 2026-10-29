@@ -81,21 +81,43 @@ function NameField({ chart }: { chart: ChartDoc }) {
 
 /** The y axis title, edited next to the figure it labels. */
 function YLabel(p: { chart: ChartDoc; patch: Patch; placeholder: string }) {
+  const stored = p.chart.yLabel ?? ''
+  const [draft, setDraft] = useState(stored)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const patchRef = useRef(p.patch)
+  patchRef.current = p.patch
+  const storedRef = useRef(stored)
+  storedRef.current = stored
+  const commit = (text: string) => {
+    clearTimeout(timer.current)
+    const v = text.trim()
+    if (v !== storedRef.current) patchRef.current({ yLabel: v || undefined })
+  }
+  // changed elsewhere (undo, another chart): show it
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reacts to the stored label only
+  useEffect(() => {
+    setDraft((d) => (d.trim() === stored ? d : stored))
+  }, [stored])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: unmount only
+  useEffect(() => () => clearTimeout(timer.current), [])
   return (
     <label className="fsx-chart-ylab">
       <span className="fsx-muted">Y label</span>
       <input
-        key={p.chart.yLabel ?? ''}
         type="text"
         className="fsx-input"
         aria-label="Y label"
         placeholder={p.placeholder}
         title="Title of the y axis; empty = the default for the column (statistic, population and unit)"
-        defaultValue={p.chart.yLabel ?? ''}
-        onBlur={(e) => {
-          const v = e.target.value.trim()
-          if (v !== (p.chart.yLabel ?? '')) p.patch({ yLabel: v || undefined })
+        value={draft}
+        onChange={(e) => {
+          const text = e.target.value
+          setDraft(text)
+          // the figure follows the typing
+          clearTimeout(timer.current)
+          timer.current = setTimeout(() => commit(text), 250)
         }}
+        onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
