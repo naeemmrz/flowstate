@@ -1,7 +1,7 @@
 import { gatesForSample, toEngineGates, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { AlertTriangle, CheckCircle2, Download, FileUp, XCircle } from 'lucide-react'
-import { useRef } from 'react'
+import { Fragment, useRef } from 'react'
 import { downloadBlob } from '../../export/download'
 import { ensureLoaded, importFiles, syncCompensation, useRuntime } from '../../runtime'
 import { viewAtom } from '../../shell/atoms'
@@ -274,7 +274,20 @@ export function WspImportPanel() {
               {sorted.map((r) => (
                 <tr key={`${r.sampleName}|${r.population}`}>
                   <td title={r.sampleName}>{r.sampleName}</td>
-                  <td>{r.population}</td>
+                  <td>
+                    {/* long paths wrap after a slash, never inside a gate name */}
+                    {r.population.split('/').map((part, k) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: path segments are positional
+                      <Fragment key={k}>
+                        {k > 0 && (
+                          <>
+                            /<wbr />
+                          </>
+                        )}
+                        {part}
+                      </Fragment>
+                    ))}
+                  </td>
                   <td className="fsx-r fs-num">{r.flowjo?.toLocaleString() ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.flowstate?.toLocaleString() ?? '–'}</td>
                   <td className="fsx-r fs-num">{r.diff === null ? '–' : signed(r.diff)}</td>

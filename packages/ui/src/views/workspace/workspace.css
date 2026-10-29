@@ -436,12 +436,18 @@
 }
 .fsx-wsp-verify td:nth-child(2) {
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   min-width: 160px;
 }
 /* With the verification open, the summary gets most of the height; the sample table stays below. */
-.fsx-wsp[aria-label="FlowJo import verification"] {
-  max-height: 72%;
+.fsx-ws-main:has(> .fsx-wsp[aria-label="FlowJo import verification"]) > .fsx-wsp {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}
+.fsx-ws-main:has(> .fsx-wsp[aria-label="FlowJo import verification"]) > .fsx-ws-table-wrap {
+  flex: 0 1 auto;
+  min-height: calc(var(--fs-row) * 3.5);
 }
 .fsx-wsp-list {
   list-style: none;

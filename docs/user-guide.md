@@ -9,6 +9,15 @@ FlowState runs in your browser or as a desktop app. Your data stay on your compu
 3. **Layout.** In the Layout editor create a page from the current plot, add plots, tables and text, and tidy them into a grid ("Tidy" or "2x2 plots of the population").
 4. **Export.** Layout pages export to PDF, SVG and PNG (PNG is cropped to the content unless you choose "Whole page"). Tables export to CSV, TSV or Prism.
 
+## Tutorials with public data
+
+Two complete analyses, step by step, with the numbers you should see:
+
+- [Conventional flow cytometry: 8-colour intracellular cytokine staining](guide/tutorial-facs-ics.md). Compensation, logicle scales, a gating hierarchy, a check against the FlowJo workspace, tables, a chart and a gating-strategy page (3 files, 50 MB).
+- [Mass cytometry: BCR-XL stimulation of PBMCs](guide/tutorial-cytof-bcrxl.md). Arcsinh scales, FlowSOM clustering and UMAP, naming cell types, signalling responses per cell type and paired tests across 8 donors (16 files, 24 MB).
+
+Get the data with `scripts/fetch-demo-data.sh`, or download `flowstate-demo-data.zip` from the latest release.
+
 ## Saving
 
 - "Save project…" (Ctrl+S) writes a `.flowstate` file. Browsers that cannot write to a chosen file download a copy to your Downloads folder instead, and say so.

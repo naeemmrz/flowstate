@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.6
+
+Tutorials
+- Two step-by-step tutorials with public data, every number from a real run: conventional flow cytometry (8-colour intracellular cytokine staining, FlowKit data, with a check against the FlowJo workspace) in `docs/guide/tutorial-facs-ics.md`, and mass cytometry (Bodenmiller BCR-XL, 16 PBMC samples, FlowSOM, UMAP and paired tests) in `docs/guide/tutorial-cytof-bcrxl.md`. `scripts/fetch-demo-data.sh` fetches the data; each release carries it as `flowstate-demo-data.zip`.
+
+Mass cytometry
+- Mass channels named with the metal tag in brackets (`pS6(Yb172)Dd`, `CD3(110:114)Dd`, as HDCytoData and CATALYST write them) or mass first (`141Pr_CD3`) are recognised as mass channels, and every marker channel of a file whose `$CYT` is CyTOF, Helios or Hyperion is too. They get arcsinh with cofactor 5 by default in plots and in the Analysis forms (it was Logicle, and cofactor 150 in the forms).
+
+Analysis
+- A new run starts with the samples of every group that shares the current group's panel (for example Stim and Unstim), not the current group alone. Compensation controls stay out.
+- After a reload or reopening a project, populations made from clusters say "computing…" (tree) or leave the cell empty with "Waiting for FlowSOM 1" (tables, charts, exports) until their run is recomputed, instead of showing 0. Runs that gates depend on are recomputed first.
+
+Gating
+- The parameter picker ranks whole words first: typing `CD4` and Enter picks CD4, not CD45.
+- "Save gating strategy…" is now "Save as gating preset…", so it is not confused with the Layout's gating strategy page.
+
+Layout and charts
+- Adding an item to a page never moves or resizes items placed or sized by hand; a page nobody has arranged still re-tiles when full, and **Tidy** re-arranges on request (and makes the page automatic again).
+- Chart text is never cut short: long axis titles wrap onto up to three lines, group labels and legend names shrink to fit, in the preview and every export. A Y label shows in the preview while you type it.
+
+Workspace and import
+- Keyword and tag columns of the sample table are saved with the project and survive a reload; adding or removing one is an undo step.
+- FlowJo import verification: the summary takes the free height and its table fits the panel (long file names are shortened, paths wrap at a slash), "Details" under a warning opens the full text, and the CSV uses the same words as the badges (exact, differs slightly, differs, no FlowJo count).
+- Compensation: a matrix file whose detector names are on a `#` comment line (FlowKit, numpy) is read by name, not by position. An 8 × 8 matrix fits beside the pair plot at 1440 px.
+- Tables: a new table takes every group that has its populations even when an empty group (left behind by a keyword rule) exists.
+
 ## 0.7.5
 
 Brand
