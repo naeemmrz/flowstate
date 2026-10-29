@@ -44,3 +44,6 @@ demo/beta/*
 !demo/beta/BRIEF.md
 apps/web/dist-*/
 packages/e2e/test-results-*/
+
+# public demo datasets (fetched by scripts/fetch-demo-data.sh, shipped as a release asset)
+demo/datasets/
