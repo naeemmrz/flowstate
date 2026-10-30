@@ -26,6 +26,7 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   BookmarkPlus,
   BookOpen,
+  ChevronDown,
   ClipboardCopy,
   ClipboardPaste,
   Combine,
@@ -39,7 +40,7 @@ import {
   Undo2,
   Users,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { commands, formatShortcut } from '../../commands/registry'
 import { EmptyState, PanelHeader } from '../../design-system/components'
 import { useGateCounts, useRuntime } from '../../runtime'
@@ -1419,6 +1420,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const statChain = useMemo(() => chainGates(engineGates, statPop), [engineGates, statPop])
   const path = statPop ? populationPath(group.gates, statPop) : 'All events'
   const sampleIdx = doc.sampleOrder.indexOf(sample.id)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const sampleSections = useMemo(() => {
+    const out: { groupId: string; name: string; ids: string[] }[] = []
+    for (const gid of doc.groupOrder) {
+      const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === gid)
+      if (ids.length > 0) out.push({ groupId: gid, name: doc.groups[gid]?.name ?? gid, ids })
+    }
+    return out
+  }, [doc.groupOrder, doc.sampleOrder, doc.samples, doc.groups])
+  const multiGroup = sampleSections.length > 1
   const params = sample.params
 
   if (status === 'missing' || status === 'error') {
@@ -1435,32 +1446,66 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       <aside className="fs-g-side" aria-label="Samples and populations">
         <PanelHeader title="Samples" />
         <ul className="fs-g-samples" aria-label="Samples">
-          {doc.sampleOrder.map((id) => {
-            const s = doc.samples[id]
-            if (!s) return null
-            return (
-              <li key={id}>
-                <button
-                  type="button"
-                  className="fs-g-samplebtn"
-                  aria-current={id === sample.id ? 'true' : undefined}
-                  onClick={() => {
-                    if (id === sample.id) return
-                    setSelSample(id)
-                    if (s.groupId !== sample.groupId) {
-                      setSelPop(null)
-                      setSelGate(null)
-                    }
-                  }}
+          {sampleSections.map((sec) => (
+            <Fragment key={sec.groupId}>
+              {multiGroup && (
+                <li
+                  className="fs-g-grouphead"
+                  data-current={sec.groupId === sample.groupId || undefined}
                 >
-                  <span className="fs-g-rowname" title={s.name}>
-                    {s.name}
-                  </span>
-                  <span className="fs-g-dim fs-num">{s.nEvents.toLocaleString()}</span>
-                </button>
-              </li>
-            )
-          })}
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed.has(sec.groupId)}
+                    title={`Gates drawn on one sample of ${sec.name} apply to all ${sec.ids.length} of its samples, unless a sample is edited on its own`}
+                    onClick={() =>
+                      setCollapsed((c) => {
+                        const n = new Set(c)
+                        if (n.has(sec.groupId)) n.delete(sec.groupId)
+                        else n.add(sec.groupId)
+                        return n
+                      })
+                    }
+                  >
+                    <ChevronDown
+                      size={12}
+                      style={{
+                        transform: collapsed.has(sec.groupId) ? 'rotate(-90deg)' : undefined,
+                      }}
+                    />
+                    <span className="fs-g-rowname">{sec.name}</span>
+                    <span className="fs-g-dim fs-num">{sec.ids.length}</span>
+                  </button>
+                </li>
+              )}
+              {(!multiGroup || !collapsed.has(sec.groupId)) &&
+                sec.ids.map((id) => {
+                  const s = doc.samples[id]
+                  if (!s) return null
+                  return (
+                    <li key={id} className={multiGroup ? 'fs-g-ingroup' : undefined}>
+                      <button
+                        type="button"
+                        className="fs-g-samplebtn"
+                        aria-current={id === sample.id ? 'true' : undefined}
+                        onClick={() => {
+                          if (id === sample.id) return
+                          setSelSample(id)
+                          if (s.groupId !== sample.groupId) {
+                            setSelPop(null)
+                            setSelGate(null)
+                          }
+                        }}
+                      >
+                        <span className="fs-g-rowname" title={s.name}>
+                          {s.name}
+                        </span>
+                        <span className="fs-g-dim fs-num">{s.nEvents.toLocaleString()}</span>
+                      </button>
+                    </li>
+                  )
+                })}
+            </Fragment>
+          ))}
         </ul>
         <PanelHeader title="Populations" />
         <PopulationTree

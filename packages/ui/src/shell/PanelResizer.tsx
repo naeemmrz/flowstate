@@ -68,7 +68,7 @@ export function PanelResizer({
       onDoubleClick={() => onChange(clamp(reset))}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10
-        const dir = side === 'right' ? -1 : 1
+        const dir = side === 'right' ? 1 : -1
         if (e.key === 'ArrowLeft') onChange(clamp(width + dir * step))
         if (e.key === 'ArrowRight') onChange(clamp(width - dir * step))
       }}

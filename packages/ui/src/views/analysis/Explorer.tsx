@@ -10,7 +10,7 @@ import {
 } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { AlertTriangle } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useState } from 'react'
 import { rerunAnalysis } from '../../runtime/steps'
 import {
   selectedGateAtom,
@@ -19,6 +19,7 @@ import {
   toastAtom,
   viewAtom,
 } from '../../shell/atoms'
+import { PanelResizer } from '../../shell/PanelResizer'
 import { clusterSelectedAtom, runSelectedAtom } from './atoms'
 import { ClusterBars } from './ClusterBars'
 import { Compare } from './Compare'
@@ -42,6 +43,7 @@ import {
 } from './lib'
 import { paramLabelMap, runCoverage } from './results'
 import type { Run } from './useRuns'
+import { useStoredSize } from './useStoredSize'
 
 /** Results of one run: embedding with selection to gates, cluster heatmap, sizes, tree, per-sample frequencies. */
 export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
@@ -58,6 +60,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const [madeIds, setMadeIds] = useState<string[]>([])
   const [made, setMade] = useState<{ added: number; kept: number; skipped: number } | null>(null)
   const [showEmpty, setShowEmpty] = useState(false)
+  const [sideW, setSideW] = useStoredSize('fs.an.sideW', 440)
   const [mergeSel, setMergeSel] = useState<number[]>([])
   const [mergeError, setMergeError] = useState<string | null>(null)
   const setRunSelected = useSetAtom(runSelectedAtom)
@@ -312,13 +315,29 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
         </span>
       </header>
 
-      <div className={summary || run.result.flowsom || ev ? 'fs-an-grid' : 'fs-an-grid is-single'}>
+      <div
+        className={summary || run.result.flowsom || ev ? 'fs-an-grid' : 'fs-an-grid is-single'}
+        style={{ '--an-side': `${sideW}px` } as CSSProperties}
+      >
         <EmbeddingPlot
           run={run}
           derived={derived}
           clusterColumns={clusterColumns}
           labels={labels}
         />
+
+        {(summary || run.result.flowsom || ev) && (
+          <PanelResizer
+            side="right"
+            inline
+            width={sideW}
+            onChange={setSideW}
+            min={260}
+            max={900}
+            reset={420}
+            label="Resize results panel"
+          />
+        )}
 
         {(summary || run.result.flowsom || ev) && (
           <div className="fs-an-side">

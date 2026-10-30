@@ -499,7 +499,7 @@
 }
 .fs-an-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(0, 1fr) 7px var(--an-side, 440px);
   gap: 18px;
   align-items: start;
 }
@@ -510,6 +510,36 @@
   .fs-an-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .fs-an-grid > .fs-resizer {
+    display: none;
+  }
+}
+.fs-an-grid > .fs-resizer {
+  align-self: stretch;
+  cursor: col-resize;
+}
+.fs-an-heightgrip {
+  height: 10px;
+  margin-top: -4px;
+  cursor: row-resize;
+  touch-action: none;
+  position: relative;
+}
+.fs-an-heightgrip::after {
+  content: "";
+  position: absolute;
+  left: 40%;
+  right: 40%;
+  top: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fs-border-strong);
+  transition: background var(--fs-motion);
+}
+.fs-an-heightgrip:hover::after,
+.fs-an-heightgrip.is-dragging::after,
+.fs-an-heightgrip:focus-visible::after {
+  background: var(--fs-accent);
 }
 .fs-an-side {
   display: flex;
@@ -531,8 +561,7 @@
 }
 .fs-an-plotwrap {
   position: relative;
-  height: min(60vh, 520px);
-  min-height: 300px;
+  min-height: 240px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
   background: var(--fs-plot-bg);

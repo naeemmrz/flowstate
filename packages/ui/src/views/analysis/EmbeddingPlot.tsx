@@ -22,6 +22,7 @@ import {
 import { useEngine } from '../../shell/EngineProvider'
 import { clampOf } from '../gating/usePlotData'
 import { clusterSelectedAtom } from './atoms'
+import { HeightGrip } from './HeightGrip'
 import { categoricalColor, middleEllipsis, niceTicks, populationOptions, simplifyPath } from './lib'
 import { type Clamp, colourRange, dataRange, edgePiles, loadCloud, type PointCloud } from './points'
 import {
@@ -33,6 +34,7 @@ import {
   sharedInputPopulation,
 } from './results'
 import type { Run } from './useRuns'
+import { useStoredSize } from './useStoredSize'
 
 const MARGIN = { left: 56, right: 14, top: 10, bottom: 38 }
 const MAX_POINTS = 40_000
@@ -144,6 +146,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
   // ---- geometry
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [plotH, setPlotH] = useStoredSize('fs.an.plotH', 480)
   const [size, setSize] = useState({ w: 560, h: 420 })
   useLayoutEffect(() => {
     const el = wrap.current
@@ -587,6 +590,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
 
       <div
         className="fs-an-plotwrap"
+        style={{ height: plotH }}
         ref={wrap}
         role="application"
         aria-label={`Plot of ${xParam} versus ${yParam}`}
@@ -757,6 +761,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           <p className="fs-hint fs-an-overlay-msg">No events with values for these parameters.</p>
         )}
       </div>
+      <HeightGrip height={plotH} onChange={setPlotH} label="Resize plot height" />
 
       <div className="fs-an-legend">
         {cloud && (

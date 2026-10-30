@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.8
+
+Gating
+- Gate outlines are thicker (unselected 2.4, selected 3.2) and have a thin halo in the plot colour, so they stay visible over dense events in the Slate (light) theme.
+- The Samples list lists the workspace groups: one collapsible header per group with its sample count (hover for how gates are shared). A gate drawn on one sample applies to every sample of its group; "Edit for this sample only" makes an exception.
+
+Analysis
+- The embedding plot can be resized: drag the handle under it (or use the Up and Down arrow keys when it is focused) to change its height, and drag the divider between the plot and the results panel to change the panel width. Double-click resets; both sizes are remembered.
+
+Interface
+- Arrow keys on a panel divider now move the divider in the direction of the key.
+
 ## 0.7.7
 
 Sample data

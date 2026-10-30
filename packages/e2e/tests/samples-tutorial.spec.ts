@@ -12,6 +12,14 @@ test('Try with sample data loads the tutorial data in two groups', async ({ page
   await expect(page.locator('.fsx-ws-count')).toHaveText('19 samples', { timeout: 200_000 })
   await expect(page.getByText('conventional_facs').first()).toBeVisible()
   await expect(page.getByText('cytof').first()).toBeVisible()
+  // The Gating sample list follows the workspace groups.
+  await page.keyboard.press('2')
+  const heads = page.locator('.fs-g-grouphead')
+  await expect(heads).toHaveCount(2)
+  await expect(heads.nth(1)).toContainText('cytof')
+  await heads.nth(1).getByRole('button').click()
+  await expect(page.locator('.fs-g-samplebtn')).toHaveCount(3)
+  await page.keyboard.press('1')
   // The CyTOF files carry Condition and Patient tags, shown as columns.
   await expect(page.getByRole('columnheader', { name: /Condition/ })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'BCR-XL', exact: true }).first()).toBeAttached()

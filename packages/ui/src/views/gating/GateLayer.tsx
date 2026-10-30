@@ -876,7 +876,7 @@ export function GateLayer(props: GateLayerProps) {
   const selected = (g: GateDoc) => g.id === selectedId || !!multiSel?.has(g.id)
   const common = (g: GateDoc) => ({
     stroke: stroke(g),
-    strokeWidth: selected(g) ? 2.4 : 1.6,
+    strokeWidth: selected(g) ? 3.2 : 2.4,
     strokeDasharray: props.tailored.has(g.id) ? '5 3' : undefined,
     fill: stroke(g),
     fillOpacity: selected(g) ? 0.14 : 0.07,
@@ -938,7 +938,7 @@ export function GateLayer(props: GateLayerProps) {
                 y2={by}
                 className="fs-g-openside"
                 stroke={stroke(g)}
-                strokeWidth={selected(g) ? 2.4 : 1.6}
+                strokeWidth={selected(g) ? 3.2 : 2.4}
               />
             )
           })}
@@ -1013,7 +1013,7 @@ export function GateLayer(props: GateLayerProps) {
                 y1={y}
                 y2={y + h}
                 stroke={stroke(g)}
-                strokeWidth={sel ? 2.4 : 1.6}
+                strokeWidth={sel ? 3.2 : 2.4}
                 className={s.x[0] === null ? 'fs-g-openside' : undefined}
               />
               <line
@@ -1022,7 +1022,7 @@ export function GateLayer(props: GateLayerProps) {
                 y1={y}
                 y2={y + h}
                 stroke={stroke(g)}
-                strokeWidth={sel ? 2.4 : 1.6}
+                strokeWidth={sel ? 3.2 : 2.4}
                 className={s.x[1] === null ? 'fs-g-openside' : undefined}
               />
             </g>
@@ -1058,7 +1058,7 @@ export function GateLayer(props: GateLayerProps) {
                       x2={q[0]}
                       y2={q[1]}
                       stroke={stroke(g)}
-                      strokeWidth={sel ? 2.4 : 1.6}
+                      strokeWidth={sel ? 3.2 : 2.4}
                       className={far ? 'fs-g-openside' : undefined}
                       strokeDasharray={!far && props.tailored.has(g.id) ? '5 3' : undefined}
                     />
@@ -1110,8 +1110,8 @@ export function GateLayer(props: GateLayerProps) {
     return (
       <g key={qid}>
         <g clipPath={clip}>
-          <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
-          <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 2.4 : 1.6} />
+          <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
+          <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
         </g>
         {isPinned([cx, cy], c) ? (
           handle('c', [cx, cy], true)
