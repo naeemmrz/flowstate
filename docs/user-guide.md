@@ -1,6 +1,6 @@
 # FlowState user guide
 
-FlowState runs in your browser or as a desktop app. Your data stay on your computer.
+FlowState runs in your browser or as a desktop app.
 
 ## A first analysis in four steps
 

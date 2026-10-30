@@ -142,7 +142,17 @@ impl FcsMeta {
                 len: bytes.len(),
             });
         }
-        let keywords = Keywords::parse(&bytes[b..=e])?;
+        let keywords = match Keywords::parse(&bytes[b..=e]) {
+            // Some writers (the CyTOF software among them) give a TEXT end that is also the first
+            // DATA byte, which then reads as a keyword with no value. TEXT cannot extend into
+            // DATA, so read it again up to one byte before.
+            Err(FcsError::DanglingKeyword(_))
+                if header.data_begin > b && e >= header.data_begin =>
+            {
+                Keywords::parse(&bytes[b..header.data_begin])?
+            }
+            other => other?,
+        };
         Ok(Self { header, keywords })
     }
 

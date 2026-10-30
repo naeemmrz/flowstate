@@ -2,15 +2,34 @@
 
 # FlowState
 
-A modern, open-access tool for analysing and visualising flow cytometry data. It runs on Windows,
-macOS and Linux, as a desktop app or in any modern browser. Files are read and analysed on your
-own computer; nothing is uploaded.
+**Fast, lightweight cytometry analysis for the desktop and the browser.**
+
+FlowState takes you from FCS files to figures in one window. Load data from fluorescence or mass
+cytometers, compensate, transform, gate, cluster and compare groups, then lay out publication
+figures and export the numbers. It is small to install, stays responsive on large files,
+and keeps every step visible, undoable and reproducible.
+
+- **Quick.** The analysis engine is written in Rust. Plots, gates and statistics update as you drag.
+- **Dependable.** Every action is an undoable command, projects autosave, and results are checked
+  against independent tools (flowCore and FlowKit) on public data.
+- **One tool for both worlds.** Conventional fluorescence with compensation, and CyTOF with arcsinh
+  scales, bead normalisation and debarcoding, side by side in the same project.
+- **From gates to groups.** Tag samples, group them, run FlowSOM, UMAP, t-SNE or PhenoGraph, and
+  test differences between conditions with paired and unpaired statistics.
+- **Open and portable.** Windows, macOS and Linux as a desktop app, or any modern browser from a
+  static folder. Projects are single `.flowstate` files.
+
+## Your data stay on your computer
+
+FlowState has no server and no account. In the browser the files are read by WebAssembly inside the
+page; in the desktop app they are read by native code. Nothing is uploaded and nothing is collected.
+The only network request the app can make is the version check you start yourself on the About page.
 
 ## What it does
 
 | Area | Features |
 |---|---|
-| Files | FCS 2.0/3.0/3.1 (int, float, double, all byte orders, `$PnE`/`$PnG`), spillover keywords, drag-drop of files and folders (a folder becomes a group), FCS/CSV export of any population |
+| Files | FCS 2.0/3.0/3.1 (int, float, double, all byte orders, `$PnE`/`$PnG`), spillover keywords, drag-drop of files and folders (a folder becomes a group), sample tables (CSV) that tag samples by file name, FCS/CSV export of any population |
 | Projects | `.flowstate` project files that carry the data with them, save in place, autosave, recent projects |
 | Transforms | linear, log, logicle, biexponential, arcsinh; per parameter and per sample, with live histograms |
 | Compensation | acquisition matrices per group, editable copies with live pair plots, CSV import/export, compensation from single-stain controls |
@@ -22,13 +41,24 @@ own computer; nothing is uploaded.
 | Mass cytometry | bead normalisation, single-cell debarcoding, Gaussian-parameter filtering |
 | Interoperability | import of FlowJo `.wsp` workspaces and Gating-ML 2.0, with a per-population count check |
 
-Open the app and press **Try with sample data**, or drop your own `.fcs` files. Press Ctrl/Cmd+K
-for the command palette. Number keys 1 to 7 switch screens.
+## Start in two minutes
+
+Open the app and press **Try with sample data**. It loads two public data sets in two groups:
+`conventional_facs` (8-colour intracellular cytokine staining) and `cytof` (BCR-XL stimulation of
+PBMCs, mass cytometry). Or drop your own `.fcs` files. Press Ctrl/Cmd+K for the command palette;
+number keys 1 to 7 switch screens.
+
+Two step-by-step tutorials use those data, from the FCS files to the results:
+
+- [Conventional flow cytometry: intracellular cytokine staining](docs/guide/tutorial-facs-ics.md)
+- [Mass cytometry: B-cell receptor signalling](docs/guide/tutorial-cytof-bcrxl.md)
 
 ## Install
 
-- **Windows:** download `FlowState_<version>_x64-setup.exe` from the Releases page. The installer is
-  unsigned, so choose "More info" then "Run anyway" if SmartScreen asks.
+- **Windows:** download `FlowState_<version>_x64-setup.exe` from the Releases page. It installs for
+  your user only, with no administrator rights. The installer is not code-signed yet, so Windows may
+  show "Windows protected your PC": choose "More info", then "Run anyway"
+  ([details](docs/engineering/windows-signing.md)).
 - **Any system, in the browser:** download `flowstate-web-<version>.zip` from the Releases page and
   serve the folder with any static web server.
 - **macOS and Linux desktop app:** build it from source on that system: set up the toolchain as

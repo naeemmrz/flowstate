@@ -8,7 +8,21 @@ export default defineConfig({
   fullyParallel: true,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
-  use: { baseURL: `http://localhost:${port}`, trace: 'retain-on-failure' },
+  use: {
+    baseURL: `http://localhost:${port}`,
+    trace: 'retain-on-failure',
+    // "Try with sample data" loads the 19 tutorial files; the suite uses the three small ones
+    // unless a test removes this key (samples-tutorial.spec.ts).
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://localhost:${port}`,
+          localStorage: [{ name: 'flowstate.samples', value: 'basic' }],
+        },
+      ],
+    },
+  },
   webServer: {
     command: `pnpm --filter @flowstate/web preview --port ${port} --strictPort${dist}`,
     port,

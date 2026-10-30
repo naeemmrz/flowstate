@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.7
+
+Sample data
+- **Try with sample data** loads the two tutorial data sets in two groups: `conventional_facs` (8-colour intracellular cytokine staining, 3 files) and `cytof` (BCR-XL stimulation of PBMCs, 16 files, with Condition and Patient tags). The desktop installer and the web build carry the files.
+
+Workspace
+- **Sample table…** adds tags to samples from a CSV or TSV file with one row per sample, matched by file name; the new tags show as columns and work in group rules. One undo step.
+
+Files
+- FCS files whose header gives a TEXT end that overlaps the first data byte (the original CyTOF acquisition software writes these) are read; they were refused with "Keyword has no value".
+
+Installer and documentation
+- The Windows installer installs for the current user without administrator rights, has branded installer images, a publisher name and a description. How to get a trusted signature, which removes the SmartScreen prompt, is in `docs/engineering/windows-signing.md`; `scripts/sign-windows.sh` signs a build once a certificate exists.
+- New README and About text; the repository description is updated.
+- The mass cytometry tutorial now starts from the original FCS files, with cleanup gating, a sample table and every step in the app.
+
 ## 0.7.6
 
 Tutorials

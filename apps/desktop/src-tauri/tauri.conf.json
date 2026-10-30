@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FlowState",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "identifier": "org.flowstate.app",
   "build": {
     "beforeDevCommand": "pnpm --filter @flowstate/web dev",
@@ -37,7 +37,12 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
-        "uninstallerIcon": "icons/icon.ico"
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "displayLanguageSelector": false
       }
     },
     "fileAssociations": [
@@ -48,6 +53,11 @@
         "mimeType": "application/x-flowstate",
         "role": "Editor"
       }
-    ]
+    ],
+    "publisher": "Naeem Abdul Ghafoor (TRIG lab, University of Oxford)",
+    "copyright": "Copyright (c) 2026 Naeem Abdul Ghafoor",
+    "category": "Productivity",
+    "shortDescription": "Fast, lightweight cytometry analysis",
+    "longDescription": "FlowState takes you from FCS files to figures in one window: compensate, transform, gate, cluster and compare groups for fluorescence and mass cytometry data. Every step is undoable and reproducible."
   }
 }

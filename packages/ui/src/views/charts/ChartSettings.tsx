@@ -219,6 +219,21 @@ export interface ChartSettingsProps {
 }
 
 /** Data, Statistics and Figure settings of a chart (Figure folded by default). */
+/** The key that most likely names the individual behind each sample (a tag like Patient, not a file GUID). */
+export function pairingPick<T extends readonly [string, ...unknown[]]>(cand: T[]): T | undefined {
+  const name = (k: string) => k.replace(/^(kw|tag):/, '')
+  const who = (k: string) => /donor|subject|patient|animal|mouse|individual/i.test(name(k))
+  const ident = (k: string) => /^(id|pid|sid)$|[_ ]id$/i.test(name(k))
+  return (
+    cand.find(([k]) => k.startsWith('tag:') && who(k)) ??
+    cand.find(([k]) => who(k)) ??
+    cand.find(([k]) => ident(k)) ??
+    cand.find(([k]) => k.startsWith('tag:')) ??
+    cand.find(([k]) => !/guid/i.test(k)) ??
+    cand[0]
+  )
+}
+
 export function ChartSettings(p: ChartSettingsProps) {
   const { chart, patch, groups } = p
   const statsOn = !!chart.stats
@@ -276,8 +291,10 @@ export function ChartSettings(p: ChartSettingsProps) {
 
   const setKind = (kind: ChartDoc['kind']) => {
     if (kind === 'paired' && !chart.pairBy) {
-      const cand = p.keyOptions.filter(([k]) => k.startsWith('kw:') && k !== chart.groupBy)
-      const pick = cand.find(([k]) => /donor|subject|patient|animal|mouse|id/i.test(k)) ?? cand[0]
+      const cand = p.keyOptions.filter(
+        ([k]) => (k.startsWith('kw:') || k.startsWith('tag:')) && k !== chart.groupBy,
+      )
+      const pick = pairingPick(cand)
       patch({ kind, ...(pick ? { pairBy: pick[0], stats: chart.stats ?? true } : {}) })
     } else patch({ kind })
   }

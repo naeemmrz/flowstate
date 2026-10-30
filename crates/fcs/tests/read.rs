@@ -800,3 +800,31 @@ fn csv_time_in_seconds_or_ticks() {
     assert_eq!(ticks.lines().next(), Some("Time,FSC-A"));
     assert_eq!(ticks.lines().nth(2), Some("12345,2"));
 }
+
+#[test]
+fn text_end_that_overlaps_the_first_data_byte_is_clamped() {
+    // The CyTOF software writes a TEXT end equal to the DATA begin; the first data byte must not
+    // be read as a dangling keyword.
+    let data: Vec<u8> = [1.5f32, 2.5].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut f = build(
+        "FCS3.0",
+        &[
+            ("$PAR", "1"),
+            ("$TOT", "2"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "1,2,3,4"),
+            ("$MODE", "L"),
+            ("$P1N", "A"),
+            ("$P1B", "32"),
+            ("$P1R", "10"),
+            ("$P1E", "0,0"),
+        ],
+        &data,
+        false,
+    );
+    // Header text_end (bytes 18..26) becomes the data begin (bytes 26..34).
+    let begin = f[26..34].to_vec();
+    f[18..26].copy_from_slice(&begin);
+    let ds = read(&f).unwrap();
+    assert_eq!(col(&ds, 0), &[1.5, 2.5]);
+}

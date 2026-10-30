@@ -11,4 +11,5 @@ pnpm run build:wasm
 pnpm exec biome check packages apps
 pnpm exec tsc -b
 pnpm --filter "./packages/**" --filter "!@flowstate/e2e" -r --if-present test
+scripts/stage-samples.sh
 pnpm --filter @flowstate/web build

@@ -4,11 +4,9 @@
 #   facs_ics/      8-colour intracellular cytokine staining, 3 FCS files + FlowJo workspace
 #                  (FlowKit test data, https://github.com/whitews/FlowKit, BSD-3-Clause)
 #   cytof_bcrxl/   Bodenmiller et al. 2012 BCR-XL stimulation, 16 CyTOF FCS files
-#                  (HDCytoData on Bioconductor ExperimentHub, EH2255; exported to FCS with R/flowCore)
+#                  (the original FCS files of Nowicka et al. 2017, as published by the authors)
 #
 # The same files are attached to each release as flowstate-demo-data.zip.
-# The CyTOF export needs R with flowCore (Bioconductor). Without it the script stops after the
-# download and prints the command to run where R is available.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$HERE/demo/datasets"
@@ -29,35 +27,12 @@ done
 get "$FK/8_color_ICS.wsp" "$OUT/facs_ics/8_color_ICS.wsp"
 get "$FK/den_comp.csv" "$OUT/facs_ics/den_comp.csv"
 
-echo "CyTOF: Bodenmiller BCR-XL (HDCytoData, ExperimentHub EH2255)"
-get https://experimenthub.bioconductor.org/fetch/2255 "$OUT/_src/Bodenmiller_BCR_XL_flowSet.rda"
-
-cat >"$OUT/_src/export_bcrxl.R" <<'EOF'
-# Writes one FCS file per sample with Condition and Patient keywords; drops HDCytoData's
-# bookkeeping columns (group_id, patient_id, sample_id, population_id).
-suppressPackageStartupMessages(library(flowCore))
-e <- new.env(); load("_src/Bodenmiller_BCR_XL_flowSet.rda", envir = e)
-fs <- get(ls(e)[1], envir = e)
-drop <- c("group_id", "patient_id", "sample_id", "population_id")
-for (i in seq_along(fs)) {
-  nm <- sampleNames(fs)[i]
-  ff <- fs[[i]]
-  ff <- ff[, setdiff(colnames(ff), drop)]
-  m <- regmatches(nm, regexec("patient(\\d)_(BCR-XL|Reference)", nm))[[1]]
-  keyword(ff) <- list(Condition = m[3], Patient = paste0("P", m[2]),
-                      `$CYT` = "CyTOF", `$FIL` = nm, `$SRC` = "Bodenmiller et al. 2012 (HDCytoData)")
-  write.FCS(ff, file.path("cytof_bcrxl", nm))
-}
-cat("wrote", length(fs), "FCS files\n")
-EOF
-
-if [ "$(ls "$OUT/cytof_bcrxl"/*.fcs 2>/dev/null | wc -l)" -ge 16 ]; then
-  echo "  cytof_bcrxl already exported"
-elif command -v Rscript >/dev/null && Rscript -e 'quit(status = !requireNamespace("flowCore", quietly = TRUE))'; then
-  (cd "$OUT" && Rscript _src/export_bcrxl.R)
-else
-  echo "  R with flowCore not found. Export the CyTOF files where it is available:"
-  echo "    cd $OUT && Rscript _src/export_bcrxl.R"
-  echo "  (needs R with Bioconductor)"
+echo "CyTOF: Bodenmiller BCR-XL (the original FCS files of the CyTOF workflow)"
+# The authors' download page is offline; the Internet Archive keeps a copy.
+WB=https://web.archive.org/web/2023id_/http://imlspenticton.uzh.ch/robinson_lab/cytofWorkflow
+get "$WB/PBMC8_fcs_files.zip" "$OUT/_src/PBMC8_fcs_files.zip"
+get "$WB/PBMC8_metadata.xlsx" "$OUT/_src/PBMC8_metadata.xlsx"
+if [ "$(ls "$OUT/cytof_bcrxl"/*.fcs 2>/dev/null | wc -l)" -lt 16 ]; then
+  unzip -oq "$OUT/_src/PBMC8_fcs_files.zip" -d "$OUT/cytof_bcrxl"
 fi
 echo "done: $OUT"

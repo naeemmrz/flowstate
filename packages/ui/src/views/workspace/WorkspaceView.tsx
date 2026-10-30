@@ -42,6 +42,7 @@ import { moveSamplesTo, WorkspaceDialogs } from './GroupDialogs'
 import { describeRule } from './groupRules'
 import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
 import { nameList } from './MemoryPrompt'
+import { loadSampleSet } from './sampleData'
 import {
   findDuplicates,
   groupLabel,
@@ -55,6 +56,7 @@ import {
   tagNames,
   uniqueName,
 } from './samples'
+import { matchSampleTable, parseSampleTable } from './sampleTable'
 import {
   importReportAtom,
   useWsColumns,
@@ -130,6 +132,7 @@ export function WorkspaceView() {
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; ids: string[] } | null>(null)
   const setDialog = useSetAtom(wsDialogAtom)
   const tableRef = useRef<HTMLTableElement>(null)
+  const tableInput = useRef<HTMLInputElement>(null)
   const [sort, setSort] = useState<Sort | null>(null)
   const [dropping, setDropping] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -188,21 +191,43 @@ export function WorkspaceView() {
 
   const loadSamples = useCallback(async () => {
     const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/'
-    const names = ['demo_pbmc.fcs', 'fortessa_fcs30.fcs', 'test_comp_example.fcs']
-    const files = await Promise.all(
-      names.map(
-        async (n) => new File([await (await fetch(`${base}samples/${n}`)).arrayBuffer()], n),
-      ),
+    let basic = false
+    try {
+      basic = localStorage.getItem('flowstate.samples') === 'basic'
+    } catch {
+      // storage unavailable: use the full sample data
+    }
+    toast('Loading the sample data…')
+    const set = await loadSampleSet(base, undefined, basic)
+    const startedAt = Date.now()
+    const { report: r } = await runGroupedImport(
+      { groups: set.groups, loose: set.loose, skipped: [] },
+      groupId ?? DEFAULT_GROUP_ID,
     )
-    const r = await doImport(files)
-    // The demo sample opens first in gating, fitted to its data.
+    if (!onlyWorkspaces(r)) setReport((prev) => mergeReports(prev, r, startedAt))
+    if (r.added > 0) focusFirstRow()
+    const st = useWorkspace.getState()
+    const key = `sample-tags:${startedAt}`
+    for (const id of st.doc.sampleOrder) {
+      const nm = st.doc.samples[id]?.name ?? ''
+      const tags = set.tags[nm] ?? set.tags[`${nm}.fcs`]
+      if (tags)
+        for (const [k, v] of Object.entries(tags))
+          st.dispatch({ type: 'setSampleTag', id, key: k, value: v }, key)
+    }
+    if (set.tagColumns.length > 0)
+      setColumns(
+        (cur) => [...cur, ...set.tagColumns.map((t) => `tag:${t}`).filter((c) => !cur.includes(c))],
+        key,
+      )
+    // The first sample opens in gating, fitted to its data.
     const first = useWorkspace.getState().doc.sampleOrder[0]
-    if (r && r.added > 0 && first) {
+    if (r.added > 0 && first) {
       setSelected(first)
       setSelection([first])
       fitWhenGatingOpens()
     }
-  }, [doImport, setSelected, setSelection])
+  }, [groupId, setReport, setColumns, toast, setSelected, setSelection])
 
   // "Move to group" (M) acts on the selected rows, or the current row.
   const moveIds =
@@ -327,6 +352,30 @@ export function WorkspaceView() {
     if (name !== raw) toast(`There is already a tag column "${raw}"; added "${name}"`)
     setColumns([...columns, `tag:${name}`])
   }
+  const importSampleTable = async (file: File) => {
+    const table = parseSampleTable(await file.text())
+    if (!table) {
+      toast(`${file.name} is not a sample table: it needs a header line and one line per sample`)
+      return
+    }
+    const m = matchSampleTable(
+      table,
+      doc.sampleOrder.map((id) => ({ id, name: doc.samples[id]?.name ?? '' })),
+    )
+    if (m.matched === 0) {
+      toast(`No sample name in the "${m.keyColumn}" column of ${file.name} matches this project`)
+      return
+    }
+    const key = `sample-table:${Date.now()}`
+    for (const a of m.assignments)
+      dispatch({ type: 'setSampleTag', id: a.id, key: a.key, value: a.value || null }, key)
+    const shown = new Set(columns)
+    setColumns([...columns, ...m.tags.map((t) => `tag:${t}`).filter((c) => !shown.has(c))], key)
+    toast(
+      `Added ${m.tags.join(', ')} to ${m.matched} sample${m.matched === 1 ? '' : 's'}` +
+        (m.unmatched.length > 0 ? `; ${m.unmatched.length} table rows matched no sample` : ''),
+    )
+  }
   const closeReport = useCallback(() => setReport(null), [setReport])
   const removeColumn = (col: string) => {
     setColumns(columns.filter((c) => c !== col))
@@ -444,6 +493,27 @@ export function WorkspaceView() {
               e.target.value = ''
             }}
           />
+          <button
+            type="button"
+            className="fsx-btn"
+            disabled={empty}
+            data-tip="Add tags to the samples from a CSV or TSV table: one row per sample, matched by file name"
+            onClick={() => tableInput.current?.click()}
+          >
+            <FileUp size={14} /> Sample table…
+          </button>
+          <input
+            ref={tableInput}
+            data-testid="table-input"
+            type="file"
+            accept=".csv,.tsv,.txt"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void importSampleTable(f)
+              e.target.value = ''
+            }}
+          />
           <KeywordColumnPicker
             names={availableKw}
             onPick={(k) => setColumns([...columns, `kw:${k}`])}
@@ -513,7 +583,7 @@ export function WorkspaceView() {
             <EmptyState
               icon={FileUp}
               title="Drop FCS files, folders, a FlowJo workspace or a .flowstate project here"
-              hint="Files are parsed locally in the engine; nothing is uploaded."
+              hint="FCS 2.0 to 3.1, from fluorescence or mass cytometers."
               action={{ label: 'Import FCS files…', onClick: () => fileInput.current?.click() }}
               secondary={
                 <>

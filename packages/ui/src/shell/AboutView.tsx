@@ -22,10 +22,10 @@ export function AboutView() {
         Version <strong data-testid="app-version">{APP_VERSION}</strong>
       </p>
       <p>
-        A modern, open-access tool for analysing and visualising flow cytometry data, from
-        conventional fluorescence to mass cytometry: gating, compensation, statistics, figures,
-        dimensionality reduction, clustering and QC. Runs on Windows, macOS and Linux, and in the
-        browser; your data stay on your computer.
+        Fast, lightweight cytometry analysis. Go from FCS files to figures in one window:
+        compensate, transform, gate, cluster and compare groups, from conventional fluorescence to
+        mass cytometry. Every step is undoable and reproducible. Runs as a desktop app on Windows,
+        macOS and Linux, and in the browser.
       </p>
       <h2>Credits</h2>
       <p>
