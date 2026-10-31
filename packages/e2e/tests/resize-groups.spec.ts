@@ -30,19 +30,18 @@ test('the analysis plot and its side panel can be resized, and the sizes are rem
 
   const plot = res.locator('.fs-an-plotwrap')
   const h0 = (await plot.boundingBox())?.height ?? 0
-  const grip = res.getByRole('separator', { name: 'Resize plot height' })
+  const grip = res.getByRole('separator', { name: 'Resize plot' })
+  // the plot is square
+  const b0 = await plot.boundingBox()
+  expect(Math.abs((b0?.width ?? 0) - h0)).toBeLessThan(3)
   await grip.focus()
-  await page.keyboard.press('Shift+ArrowDown')
-  await page.keyboard.press('Shift+ArrowDown')
-  await expect.poll(async () => (await plot.boundingBox())?.height ?? 0).toBeGreaterThan(h0 + 100)
-  const gb = await grip.boundingBox()
-  if (!gb) throw new Error('no grip')
-  await page.mouse.move(gb.x + gb.width / 2, gb.y + 4)
-  await page.mouse.down()
-  await page.mouse.move(gb.x + gb.width / 2, gb.y - 120, { steps: 6 })
-  await page.mouse.up()
-  const h1 = (await plot.boundingBox())?.height ?? 0
-  expect(h1).toBeLessThan(h0 + 100)
+  await page.keyboard.press('Shift+ArrowUp')
+  await page.keyboard.press('Shift+ArrowUp')
+  await expect.poll(async () => (await plot.boundingBox())?.height ?? 0).toBeLessThan(h0 - 100)
+  const b1 = await plot.boundingBox()
+  expect(Math.abs((b1?.width ?? 0) - (b1?.height ?? 1))).toBeLessThan(3)
+  await grip.dblclick()
+  await expect.poll(async () => (await plot.boundingBox())?.height ?? 0).toBeGreaterThan(h0 - 5)
 
   const side = res.getByRole('separator', { name: 'Resize results panel' })
   const w0 = (await res.locator('.fs-an-side').boundingBox())?.width ?? 0
@@ -70,4 +69,19 @@ test('the Gating sample list has no group headers when there is one group', asyn
   // one group: no headers
   await page.keyboard.press('2')
   await expect(page.locator('.fs-g-grouphead')).toHaveCount(0)
+  // gates can be applied to all groups, once there is another group and a gate
+  await page.getByTestId('gating-more').click()
+  await expect(
+    page.getByRole('menuitem', { name: /Apply selected gates to all groups/ }),
+  ).toBeDisabled()
+})
+
+test('the status bar shows an estimate of the memory the loaded data takes', async ({ page }) => {
+  await page.goto('/')
+  const meter = page.getByTestId('resource-meter')
+  await expect(meter).toContainText(/Memory ~/)
+  await page.getByTestId('load-samples').click()
+  await expect(page.locator('.fsx-ws-count')).toHaveText('3 samples')
+  await expect(meter).toContainText(/Memory ~\d/)
+  await expect(meter).toHaveAttribute('data-level', /ok|warn|high/)
 })

@@ -14,6 +14,63 @@ fn engine_version() -> String {
     flowstate_core::ENGINE_VERSION.to_string()
 }
 
+/// Memory and CPU use of this app and the computer, for the status bar.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Resources {
+    /// Resident memory of this process, bytes.
+    app_bytes: u64,
+    /// Total and available memory of the computer, bytes.
+    total_bytes: u64,
+    available_bytes: u64,
+    /// CPU use of this process, percent of the whole computer (0 to 100).
+    app_cpu: f32,
+    /// CPU use of the whole computer, percent.
+    system_cpu: f32,
+}
+
+#[tauri::command]
+async fn resource_usage() -> Resources {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    static SYS: Mutex<Option<System>> = Mutex::new(None);
+    let mut guard = SYS.lock().unwrap_or_else(|e| e.into_inner());
+    let sys = guard.get_or_insert_with(System::new);
+    sys.refresh_memory();
+    sys.refresh_cpu_usage();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+    );
+    let cores = sys.cpus().len().max(1) as f32;
+    // This process and everything it started: the window (WebView2 and WebKit run as child processes).
+    let me = sysinfo::get_current_pid().ok();
+    let mut mine: Vec<Pid> = me.into_iter().collect();
+    let mut i = 0;
+    while i < mine.len() {
+        let parent = mine[i];
+        for (pid, p) in sys.processes() {
+            if p.parent() == Some(parent) && !mine.contains(pid) {
+                mine.push(*pid);
+            }
+        }
+        i += 1;
+    }
+    let (app_bytes, cpu) = mine
+        .iter()
+        .filter_map(|p| sys.process(*p))
+        .fold((0u64, 0f32), |(m, c), p| {
+            (m + p.memory(), c + p.cpu_usage())
+        });
+    Resources {
+        app_bytes,
+        total_bytes: sys.total_memory(),
+        available_bytes: sys.available_memory(),
+        app_cpu: (cpu / cores).min(100.0),
+        system_cpu: sys.global_cpu_usage(),
+    }
+}
+
 /// The first `.flowstate` path among command-line arguments (double-clicked project file).
 fn project_arg(args: &[String]) -> Option<String> {
     args.iter()
@@ -82,7 +139,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![engine_version, initial_file, rpc])
+        .invoke_handler(tauri::generate_handler![
+            engine_version,
+            initial_file,
+            rpc,
+            resource_usage
+        ])
         .run(tauri::generate_context!())
         .expect("error while running FlowState");
 }

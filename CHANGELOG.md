@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.9
+
+Analysis
+- **Differential analysis** in the results of every clustering run (FlowSOM, k-means, PhenoGraph): compare two levels of a tag, keyword or group, optionally paired (for example by patient). Abundance: the percentage of each sample's events in each cluster. State: the median of a marker in each cluster (markers the clustering did not use by default; barcode, DNA and acquisition channels are left out). Paired or Welch t-test, or Wilcoxon or Mann-Whitney; Benjamini-Hochberg adjusted p values over all rows; rows carry the names of the cluster gates; click a column to sort, click a row to select the cluster; a warning when fewer than 3 pairs back a row; CSV export with a descriptive file name.
+- The embedding plot (PCA, UMAP, t-SNE, clusters) is square, not stretched to the window. Drag the handle under it (or press Up and Down when it is focused) to resize it, and drag the divider between the plot and the results panel; double-click resets, sizes are remembered. The plot keeps a minimum width however wide the panel is.
+
+Gating
+- **Apply to all groups:** gate context menu, and More > "Apply selected gates to all groups". Copies the selected gates with the gates above and below them (boolean gates bring the gates they combine, quadrants come together) to every other group with the channels, replaces the same gate where it exists, and renames cluster gates to match. One undo step.
+- The Samples list shows one collapsible header per workspace group (folding is remembered), can be resized, follows the current sample, moves with the Up and Down keys, and the next and previous sample shortcuts follow the grouped order.
+- Groups made from a keyword rule now start with a copy of the gate tree (they started empty).
+- Gate outlines are thicker with a thin halo (from 0.7.8).
+
+Workspace
+- Sample table: the delimiter is found from every line, a File column wins over a Name column to its left, paths and exact-case names are matched, empty cells no longer erase tags, repeated rows are reported, and a column "patient" fills the existing tag "Patient".
+
+Interface
+- Status bar: memory readout. In a browser it estimates what the loaded data takes in the engine (files being imported count while they load); in the desktop app it shows measured RAM (the app and its window) and CPU, and rates pressure by the memory taken on the whole computer. The bar turns amber and red as memory fills; it gives way to other items in a narrow window. "Autosaved" is no longer announced to screen readers every few seconds.
+- Tooltips no longer run off the bottom of the window. On a small window the Getting started card moves into the page instead of covering "Try with sample data".
+- Arrow keys on a panel divider move it in the direction of the key. The charts' "Paired by" lists no longer show per-channel keywords.
+
+Documentation
+- The mass cytometry tutorial now reproduces the published analysis of this data set (Nowicka et al. 2017) step by step and compares the FlowState results with the paper's.
+
 ## 0.7.8
 
 Gating

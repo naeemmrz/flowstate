@@ -187,7 +187,8 @@ export function ChartsPanel(p: ChartsPanelProps) {
       new Set(p.samples.map((s) => s.keywords[k]).filter((v) => v !== undefined)).size
     return allKw.filter((k) => {
       const n = distinct(k)
-      return !k.startsWith('$') || (n >= 2 && n <= 20)
+      // per-parameter keywords ($P3R ...) are not sample properties
+      return !/^\$P\d+[A-Z]+$/.test(k) && (!k.startsWith('$') || (n >= 2 && n <= 20))
     })
   }, [allKw, p.samples])
   const keyOptions: [string, string][] = [

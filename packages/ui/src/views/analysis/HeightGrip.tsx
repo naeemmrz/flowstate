@@ -1,13 +1,14 @@
-import { type PointerEvent as RPointerEvent, useRef, useState } from 'react'
+import { type CSSProperties, type PointerEvent as RPointerEvent, useRef, useState } from 'react'
 
-/** Drag handle under a plot: changes its height (arrow keys too, Shift for big steps, double-click resets). */
+/** Drag handle under a plot: changes its size (the plot stays square) (arrow keys too, Shift for big steps, double-click resets). */
 export function HeightGrip({
   height,
   onChange,
-  min = 240,
+  min = 280,
   max = 1400,
-  reset = 480,
+  reset = 560,
   label,
+  style,
 }: {
   height: number
   onChange: (h: number) => void
@@ -15,6 +16,7 @@ export function HeightGrip({
   max?: number
   reset?: number
   label: string
+  style?: CSSProperties
 }) {
   const start = useRef({ y: 0, h: 0 })
   const [drag, setDrag] = useState(false)
@@ -38,6 +40,7 @@ export function HeightGrip({
       tabIndex={0}
       data-tip="Drag to resize · double-click to reset"
       className={`fs-an-heightgrip${drag ? ' is-dragging' : ''}`}
+      style={style}
       onPointerDown={down}
       onPointerMove={(e) => drag && onChange(clamp(start.current.h + e.clientY - start.current.y))}
       onPointerUp={() => setDrag(false)}

@@ -44,4 +44,34 @@ describe('matchSampleTable', () => {
       { id: 'b', key: 'Dose', value: '10' },
     ])
   })
+  it('prefers the file column over a name column to its left, and matches paths', () => {
+    const t = parseSampleTable('Name,File,Dose\nfoo,C:\\data\\P1_Reference.fcs,5')
+    if (!t) throw new Error('table')
+    const m = matchSampleTable(t, samples)
+    expect(m.keyColumn).toBe('File')
+    expect(m.assignments).toContainEqual({ id: 'b', key: 'Name', value: 'foo' })
+  })
+  it('skips empty cells and counts repeated rows', () => {
+    const t = parseSampleTable('file,A,B\nP1_Reference,x,\nP1_Reference,,y')
+    if (!t) throw new Error('table')
+    const m = matchSampleTable(t, samples)
+    expect(m.duplicates).toBe(1)
+    expect(m.assignments).toEqual([
+      { id: 'b', key: 'A', value: 'x' },
+      { id: 'b', key: 'B', value: 'y' },
+    ])
+  })
+  it('exact case wins over a case-only match', () => {
+    const t = parseSampleTable('file,A\ndup,1')
+    if (!t) throw new Error('table')
+    const m = matchSampleTable(t, [
+      { id: 'u', name: 'DUP.fcs' },
+      { id: 'l', name: 'dup.fcs' },
+    ])
+    expect(m.assignments).toEqual([{ id: 'l', key: 'A', value: '1' }])
+  })
+  it('a comma inside a tab-separated header does not change the delimiter', () => {
+    const t = parseSampleTable('file\tNote, long\tDose\nx.fcs\ta\t1')
+    expect(t?.header).toEqual(['file', 'Note, long', 'Dose'])
+  })
 })

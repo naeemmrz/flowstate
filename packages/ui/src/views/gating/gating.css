@@ -20,7 +20,6 @@
   list-style: none;
   margin: 0;
   padding: 4px;
-  max-height: 28%;
   overflow: auto;
   flex: none;
 }

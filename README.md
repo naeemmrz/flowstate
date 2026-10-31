@@ -16,8 +16,8 @@ and keeps every step visible, undoable and reproducible.
   scales, bead normalisation and debarcoding, side by side in the same project.
 - **From gates to groups.** Tag samples, group them, run FlowSOM, UMAP, t-SNE or PhenoGraph, and
   test differences between conditions with paired and unpaired statistics.
-- **Open and portable.** Windows, macOS and Linux as a desktop app, or any modern browser from a
-  static folder. Projects are single `.flowstate` files.
+- **Open and portable.** A Windows installer, a desktop build for macOS and Linux from source, or any
+  modern browser from a static folder. Projects are single `.flowstate` files.
 
 ## Your data stay on your computer
 
@@ -59,6 +59,7 @@ Two step-by-step tutorials use those data, from the FCS files to the results:
   your user only, with no administrator rights. The installer is not code-signed yet, so Windows may
   show "Windows protected your PC": choose "More info", then "Run anyway"
   ([details](docs/engineering/windows-signing.md)).
+- **Browser limit:** the browser build holds about 1.6 GB of event data (a WebAssembly limit) and says so before loading more; the desktop app has no such limit.
 - **Any system, in the browser:** download `flowstate-web-<version>.zip` from the Releases page and
   serve the folder with any static web server.
 - **macOS and Linux desktop app:** build it from source on that system: set up the toolchain as

@@ -52,8 +52,10 @@ export function TooltipLayer() {
         if (el.getAttribute('data-tip-side') === 'right')
           return setTip({ text, key, x: r.right + 8, y: r.top + r.height / 2 - 12 })
         const x = Math.min(window.innerWidth - 290, Math.max(8, r.left + r.width / 2 - 100))
-        const below = r.bottom + 40 < window.innerHeight
-        setTip({ text, key, x, y: below ? r.bottom + 6 : r.top - 30 })
+        // the tip is about 36 characters wide per line, 16 px per line
+        const h = Math.ceil(text.length / 36) * 16 + 16
+        const below = r.bottom + h + 12 < window.innerHeight
+        setTip({ text, key, x, y: below ? r.bottom + 6 : Math.max(4, r.top - h - 6) })
       }, delay)
     }
     const over = (e: Event) => show(e.target, 450)

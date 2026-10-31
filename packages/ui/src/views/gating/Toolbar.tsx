@@ -13,6 +13,7 @@ import {
   Plus,
   Ruler,
   Square,
+  Users,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
@@ -57,6 +58,8 @@ interface Props {
   onKind: (k: PlotKindLite) => void
   editForSample: boolean
   onEditForSample: (v: boolean) => void
+  canApplyToGroups: boolean
+  onApplyToGroups: () => void
   onFit: () => void
   /** Zoom the plot axes in or out around the centre; reset returns to the default ranges. */
   onZoom: (dir: 'in' | 'out' | 'reset') => void
@@ -254,6 +257,18 @@ function MoreMenu(p: Props) {
             }}
           >
             <Link2Off size={13} /> Edit gates for this sample only
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!p.canApplyToGroups}
+            title="Copy the selected gates to every other group (replaces the same gate where it exists)"
+            onClick={() => {
+              menu.close()
+              p.onApplyToGroups()
+            }}
+          >
+            <Users size={13} /> Apply selected gates to all groups
           </button>
           <button
             type="button"

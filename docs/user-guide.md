@@ -14,7 +14,7 @@ FlowState runs in your browser or as a desktop app.
 Two complete analyses, step by step, with the numbers you should see:
 
 - [Conventional flow cytometry: 8-colour intracellular cytokine staining](guide/tutorial-facs-ics.md). Compensation, logicle scales, a gating hierarchy, a check against the FlowJo workspace, tables, a chart and a gating-strategy page (3 files, 50 MB).
-- [Mass cytometry: BCR-XL stimulation of PBMCs](guide/tutorial-cytof-bcrxl.md). Arcsinh scales, FlowSOM clustering and UMAP, naming cell types, signalling responses per cell type and paired tests across 8 donors (16 files, 24 MB).
+- [Mass cytometry: reproducing a published analysis of BCR-XL stimulation of PBMCs](guide/tutorial-cytof-bcrxl.md). Arcsinh scales, FlowSOM clustering with consensus metaclustering, merging into named cell types, differential abundance and differential state with paired tests across 8 donors (16 files, 24 MB), compared step by step with the published result (Nowicka et al. 2017).
 
 Get the data with `scripts/fetch-demo-data.sh`, or download `flowstate-demo-data.zip` from the latest release.
 

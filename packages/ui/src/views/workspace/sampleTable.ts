@@ -35,18 +35,28 @@ export function parseSampleTable(text: string): SampleTable | null {
     .filter((l) => l.trim() !== '')
   const first = lines[0]
   if (!first || lines.length < 2) return null
-  const count = (d: string) => first.split(d).length
-  const d = [',', '\t', ';'].reduce((best, x) => (count(x) > count(best) ? x : best), ',')
+  // the delimiter that splits every line into the same number of cells (a comma inside a text
+  // cell of a tab-separated file must not win); else the one that splits the header most
+  const sample = lines.slice(0, 12)
+  const counts = (d: string) => sample.map((l) => splitLine(l, d).length)
+  const consistent = ['\t', ';', ','].filter((d) => {
+    const c = counts(d)
+    return (c[0] ?? 0) > 1 && c.every((n) => n === c[0])
+  })
+  const d =
+    consistent.sort((x, y) => (counts(y)[0] ?? 0) - (counts(x)[0] ?? 0))[0] ??
+    [',', '\t', ';'].reduce(
+      (best, x) => ((counts(x)[0] ?? 0) > (counts(best)[0] ?? 0) ? x : best),
+      ',',
+    )
   const header = splitLine(first, d)
   if (header.length < 2) return null
   return { header, rows: lines.slice(1).map((l) => splitLine(l, d)) }
 }
 
+/** Name without folders and extension, lower case. */
 const norm = (s: string) =>
-  s
-    .trim()
-    .toLowerCase()
-    .replace(/\.(fcs|lmd)$/, '')
+  (s.trim().split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.(fcs|lmd)$/, '')
 
 const KEY_NAMES = ['file', 'filename', 'file name', 'file_name', 'sample', 'sample name', 'name']
 
@@ -57,6 +67,8 @@ export interface TableMatch {
   tags: string[]
   assignments: { id: string; key: string; value: string }[]
   matched: number
+  /** Rows naming a sample already named by an earlier row (the later one wins). */
+  duplicates: number
   /** Table rows naming no sample in the project. */
   unmatched: string[]
 }
@@ -69,30 +81,44 @@ export function matchSampleTable(
   table: SampleTable,
   samples: { id: string; name: string }[],
 ): TableMatch {
-  const named = table.header.findIndex((h) => KEY_NAMES.includes(h.trim().toLowerCase()))
-  const keyIdx = named >= 0 ? named : 0
+  // the most specific key name wins ("file" before "sample" before "name"), not the leftmost
+  const named = KEY_NAMES.map((k) =>
+    table.header.findIndex((h) => h.trim().toLowerCase() === k),
+  ).find((i) => i >= 0)
+  const keyIdx = named ?? 0
+  // a name that matches exactly (case included) beats one that matches only by case
+  const exact = new Map(samples.map((s) => [s.name.replace(/\.(fcs|lmd)$/i, ''), s.id]))
   const byName = new Map(samples.map((s) => [norm(s.name), s.id]))
+  const find = (label: string) => {
+    const base = (label.trim().split(/[\\/]/).pop() ?? '').replace(/\.(fcs|lmd)$/i, '')
+    return exact.get(base) ?? byName.get(norm(label))
+  }
   const tagIdx = table.header
     .map((h, i) => [h.trim(), i] as const)
     .filter(([h, i]) => i !== keyIdx && h !== '')
   const assignments: TableMatch['assignments'] = []
   const unmatched: string[] = []
   const seen = new Set<string>()
+  let duplicates = 0
   for (const row of table.rows) {
     const label = row[keyIdx] ?? ''
-    const id = byName.get(norm(label))
+    const id = find(label)
     if (!id) {
       if (label) unmatched.push(label)
       continue
     }
+    if (seen.has(id)) duplicates++
     seen.add(id)
-    for (const [h, i] of tagIdx) assignments.push({ id, key: h, value: row[i] ?? '' })
+    // an empty cell leaves the sample's tag as it is
+    for (const [h, i] of tagIdx)
+      if ((row[i] ?? '') !== '') assignments.push({ id, key: h, value: row[i] ?? '' })
   }
   return {
     keyColumn: table.header[keyIdx] ?? '',
     tags: tagIdx.map(([h]) => h),
     assignments,
     matched: seen.size,
+    duplicates,
     unmatched,
   }
 }

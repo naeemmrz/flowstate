@@ -39,3 +39,6 @@ export const multiPopsAtom = atom<string[]>([])
 export const zoomAtom = atom<
   Record<string, { xRange: [number, number] | null; yRange: [number, number] | null }>
 >({})
+
+/** Workspace groups folded in the Gating sample list (kept when the view remounts for another group). */
+export const gatingCollapsedAtom = atom<string[]>([])

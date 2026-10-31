@@ -367,13 +367,24 @@ export function WorkspaceView() {
       return
     }
     const key = `sample-table:${Date.now()}`
+    // a column "patient" next to an existing tag "Patient" fills that tag
+    const known = new Map(
+      [...new Set(doc.sampleOrder.flatMap((id) => Object.keys(doc.samples[id]?.tags ?? {})))].map(
+        (t) => [t.toLowerCase(), t],
+      ),
+    )
+    const tagName = (t: string) => known.get(t.toLowerCase()) ?? t
     for (const a of m.assignments)
-      dispatch({ type: 'setSampleTag', id: a.id, key: a.key, value: a.value || null }, key)
+      dispatch({ type: 'setSampleTag', id: a.id, key: tagName(a.key), value: a.value }, key)
     const shown = new Set(columns)
-    setColumns([...columns, ...m.tags.map((t) => `tag:${t}`).filter((c) => !shown.has(c))], key)
+    setColumns(
+      [...columns, ...m.tags.map((t) => `tag:${tagName(t)}`).filter((c) => !shown.has(c))],
+      key,
+    )
     toast(
       `Added ${m.tags.join(', ')} to ${m.matched} sample${m.matched === 1 ? '' : 's'}` +
-        (m.unmatched.length > 0 ? `; ${m.unmatched.length} table rows matched no sample` : ''),
+        (m.unmatched.length > 0 ? `; ${m.unmatched.length} table rows matched no sample` : '') +
+        (m.duplicates > 0 ? `; ${m.duplicates} repeated rows (the last one counts)` : ''),
     )
   }
   const closeReport = useCallback(() => setReport(null), [setReport])

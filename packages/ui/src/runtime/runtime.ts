@@ -126,6 +126,17 @@ function loadedBytes(except?: string): { bytes: number; n: number } {
   return { bytes, n }
 }
 
+/** Estimated memory the engine holds now (the browser build's heap is capped at `budget`). */
+export function memoryEstimate(): { bytes: number; budget: number; samples: number } {
+  const l = loadedBytes()
+  // files still being imported count at their peak: the tab grows while they decode
+  return {
+    bytes: BASE_RESIDENT + (l.bytes + reserved) * RESIDENT_FACTOR,
+    budget: budget(),
+    samples: l.n,
+  }
+}
+
 /** Why `need` bytes of event data cannot be loaded into the engine now, or null when they fit. */
 function capacityProblem(engine: Engine, need: number, except?: string): string | null {
   if (engine.kind !== 'wasm') return null

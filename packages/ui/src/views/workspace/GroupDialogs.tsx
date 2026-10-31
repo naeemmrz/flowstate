@@ -266,7 +266,8 @@ function RuleDialog({ groupId, onClose }: { groupId: string | null; onClose: () 
       dispatch({ type: 'setGroupOptions', id, rule: p.rule }, key, { label })
       if (p.moves.length) {
         const mv = p.moves.map((s) => s.id)
-        const plan = planTreeMove(doc, mv, id)
+        // read the store now: the group was added a moment ago, the render-time doc does not know it
+        const plan = planTreeMove(useWorkspace.getState().doc, mv, id)
         dispatch({ type: 'moveSamples', sampleIds: mv, groupId: id }, key, { label })
         applyTreeMove(plan, 'keep', (c) => dispatch(c, key), p.name)
       }

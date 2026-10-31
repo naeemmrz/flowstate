@@ -7,6 +7,7 @@ import { projectName, useDirty, useProjectFile } from '../project/fileState'
 import { cancelImport, useRuntime } from '../runtime'
 import { lastAutosaveAtom } from './atoms'
 import { useEngine } from './EngineProvider'
+import { ResourceMeter } from './ResourceMeter'
 import { APP_VERSION } from './version'
 
 /** "Autosaved just now / 12 s ago / 3 min ago". */
@@ -60,7 +61,7 @@ export function StatusBar() {
   const nSamples = doc.sampleOrder.length
   const nEvents = doc.sampleOrder.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
   return (
-    <footer className="fs-status" aria-live="polite">
+    <footer className="fs-status">
       <span
         className="fs-status-project"
         data-testid="project-name"
@@ -71,7 +72,7 @@ export function StatusBar() {
         {projectName(file, doc)}
       </span>
       {progress && (
-        <span className="fs-status-prompt" data-testid="import-status">
+        <span className="fs-status-prompt" data-testid="import-status" aria-live="polite">
           <span className="fs-dot fs-dot-busy" />
           {cancelling
             ? `Stopping after ${progress.name}…`
@@ -84,7 +85,7 @@ export function StatusBar() {
         </span>
       )}
       {loading && !progress && (
-        <span className="fs-status-prompt" data-testid="load-status">
+        <span className="fs-status-prompt" data-testid="load-status" aria-live="polite">
           <span className="fs-dot fs-dot-busy" />
           Loading {loading.name}
           {loading.total > 1 ? ` (${loading.index} of ${loading.total})` : ''}…
@@ -107,11 +108,12 @@ export function StatusBar() {
           </button>
         </span>
       )}
-      <span className="fs-num">
+      <span className="fs-num fs-status-counts">
         {nSamples} sample{nSamples === 1 ? '' : 's'} ·{' '}
         {`${nEvents.toLocaleString()} event${nEvents === 1 ? '' : 's'}`}
       </span>
       <span className="fs-status-spacer" />
+      <ResourceMeter />
       <AutosaveStatus />
       <span data-testid="engine-status" className="fs-status-engine">
         {engine ? (

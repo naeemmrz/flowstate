@@ -176,8 +176,35 @@
   color: var(--fs-fg-muted);
   font-size: 12px;
 }
-.fs-status-spacer {
-  flex: 1;
+.fs-status > * {
+  flex: 0 0 auto;
+}
+.fs-status > .fs-status-spacer {
+  flex: 1 1 0;
+}
+.fs-status > .fs-status-project {
+  flex: 0 1 auto;
+  min-width: 48px;
+}
+@media (max-width: 1100px) {
+  .fs-status-autosave {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .fs-status-counts,
+  .fs-status-res .fs-res-bar {
+    display: none;
+  }
+}
+/* narrow or short windows: the Getting started card moves into the flow instead of covering the buttons */
+@media (max-height: 720px), (max-width: 900px) {
+  .fs-gs {
+    position: static;
+    width: auto;
+    max-width: none;
+    margin: 8px 16px;
+  }
 }
 .fs-status-project {
   display: inline-flex;
@@ -1211,4 +1238,40 @@ textarea,
   max-width: 220px;
   min-width: 0;
   text-overflow: ellipsis;
+}
+
+/* memory and processor readout in the status bar */
+.fs-status-res {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fs-fg-muted);
+  white-space: nowrap;
+}
+.fs-res-bar {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fs-border);
+  overflow: hidden;
+}
+.fs-res-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--fs-accent);
+  transition: width var(--fs-motion);
+}
+.fs-status-res[data-level="warn"] .fs-res-bar > span {
+  background: var(--fs-warning, #e0a030);
+}
+.fs-status-res[data-level="high"] .fs-res-bar > span {
+  background: var(--fs-danger, #c0392b);
+}
+.fs-status-res[data-level="high"] {
+  color: var(--fs-danger, #c0392b);
+}
+@media (max-width: 900px) {
+  .fs-status-res .fs-res-bar {
+    display: none;
+  }
 }

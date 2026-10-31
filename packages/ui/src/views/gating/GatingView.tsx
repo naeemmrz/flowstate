@@ -52,13 +52,17 @@ import {
   viewAtom,
 } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
+import { HeightGrip } from '../analysis/HeightGrip'
+import { useStoredSize } from '../analysis/useStoredSize'
 import { AxisControl } from './AxisControl'
+import { planApplyToGroups } from './applyToGroups'
 import {
   axisPickerAtom,
   dotSizeAtom,
   editForSampleAtom,
   type GateTool,
   gateSelAtom,
+  gatingCollapsedAtom,
   MULTI_ROOT,
   maxPointsAtom,
   multiPopsAtom,
@@ -715,6 +719,53 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       `Pasted ${gates[0].name}${gates.length > 1 ? ` and ${gates.length - 1} child gates` : ''} into ${where}`,
     )
   }
+  /** Apply the selected gates (with the ones above and below them) to every other group. */
+  const applyToAllGroups = () => {
+    const s = S.current
+    const ids = gateSel.length > 0 ? gateSel : s.selGate ? [s.selGate] : []
+    if (ids.length === 0) return say('Select a gate first')
+    const plan = planApplyToGroups(s.doc, s.group.id, ids, newId)
+    const todo = plan.filter(
+      (p) => !p.skipped && (p.adds.length > 0 || p.updates.length > 0 || p.renames.length > 0),
+    )
+    if (todo.length === 0)
+      return say(
+        plan.length === 0
+          ? 'There is no other group to apply the gates to'
+          : plan.some((p) => p.skipped)
+            ? `Not applied: ${plan
+                .filter((p) => p.skipped)
+                .map((p) => `${p.name} (${p.skipped})`)
+                .join('; ')}`
+            : 'Every group already has these gates',
+      )
+    const key = `apply-all-groups-${Date.now()}`
+    const label = 'Apply gates to all groups'
+    for (const p of todo) {
+      if (p.adds.length > 0)
+        dispatch({ type: 'addGates', groupId: p.groupId, gates: p.adds }, key, { label })
+      for (const r of p.renames)
+        dispatch(
+          { type: 'updateGate', groupId: p.groupId, gateId: r.id, patch: { name: r.name } },
+          key,
+          { label },
+        )
+      for (const u of p.updates)
+        dispatch(
+          { type: 'updateGate', groupId: p.groupId, gateId: u.id, patch: { shape: u.shape } },
+          key,
+          { label },
+        )
+    }
+    const skipped = plan.filter((p) => p.skipped)
+    say(
+      `Applied to ${todo.length} group${todo.length === 1 ? '' : 's'}${
+        skipped.length > 0
+          ? `; left out ${skipped.map((p) => `${p.name} (${p.skipped})`).join(', ')}`
+          : ''
+      } · ${formatShortcut('mod+z')} to undo`,
+    )
+  }
   const applyPresetGates = (r: AppliedPreset, p: GatingPreset) => {
     const key = `preset-${p.id}-${Date.now()}`
     // Samples that cannot take the gates go to (or are alone in) a new group made in the same step.
@@ -884,6 +935,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           setSelGate(id)
           S.current.selGate = id
           pasteGates()
+        },
+      },
+      {
+        label: 'Apply to all groups',
+        hint: 'Copy this gate (with the gates above and below it) to every other group, replacing the same gate where it exists',
+        icon: <Users size={13} />,
+        onSelect: () => {
+          setSelGate(id)
+          S.current.selGate = id
+          applyToAllGroups()
         },
       },
       {
@@ -1203,7 +1264,11 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   // ---------- samples ----------
   const flip = useCallback(
     (delta: number) => {
-      const order = S.current.doc.sampleOrder
+      // the order of the grouped list, not the import order
+      const d = S.current.doc
+      const order = d.groupOrder.flatMap((g) =>
+        d.sampleOrder.filter((id) => d.samples[id]?.groupId === g),
+      )
       const i = order.indexOf(S.current.sample.id)
       const nid = order[i + delta]
       if (!nid) return
@@ -1420,7 +1485,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const statChain = useMemo(() => chainGates(engineGates, statPop), [engineGates, statPop])
   const path = statPop ? populationPath(group.gates, statPop) : 'All events'
   const sampleIdx = doc.sampleOrder.indexOf(sample.id)
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [collapsedIds, setCollapsedIds] = useAtom(gatingCollapsedAtom)
+  const collapsed = useMemo(() => new Set(collapsedIds), [collapsedIds])
+  const setCollapsed = (f: (c: Set<string>) => Set<string>) => setCollapsedIds([...f(collapsed)])
+  const [listH, setListH] = useStoredSize('fs.g.samplesH', 184)
+  const listRef = useRef<HTMLUListElement>(null)
+  // the current sample stays in view when it changes (flipping, a click elsewhere)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sample.id is the trigger
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [sample.id])
   const sampleSections = useMemo(() => {
     const out: { groupId: string; name: string; ids: string[] }[] = []
     for (const gid of doc.groupOrder) {
@@ -1445,7 +1519,22 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     <div className="fs-g-root">
       <aside className="fs-g-side" aria-label="Samples and populations">
         <PanelHeader title="Samples" />
-        <ul className="fs-g-samples" aria-label="Samples">
+        <ul
+          className="fs-g-samples"
+          aria-label="Samples"
+          ref={listRef}
+          style={{ maxHeight: listH, minHeight: Math.min(listH, 64) }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+            const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('.fs-g-samplebtn')]
+            const i = all.indexOf(document.activeElement as HTMLButtonElement)
+            const next = all[i + (e.key === 'ArrowDown' ? 1 : -1)]
+            if (i < 0 || !next) return
+            e.preventDefault()
+            next.focus()
+            next.click()
+          }}
+        >
           {sampleSections.map((sec) => (
             <Fragment key={sec.groupId}>
               {multiGroup && (
@@ -1507,6 +1596,14 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             </Fragment>
           ))}
         </ul>
+        <HeightGrip
+          height={listH}
+          onChange={setListH}
+          min={64}
+          max={640}
+          reset={184}
+          label="Resize the sample list"
+        />
         <PanelHeader title="Populations" />
         <PopulationTree
           gates={allGates}
@@ -1583,6 +1680,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onKind={setKind}
           editForSample={editSample}
           onEditForSample={setEditSample}
+          canApplyToGroups={doc.groupOrder.length > 1 && (!!selGate || gateSel.length > 0)}
+          onApplyToGroups={applyToAllGroups}
           onFit={() => void fitAxes()}
           onZoom={onZoom}
           onPrev={() => flip(-1)}

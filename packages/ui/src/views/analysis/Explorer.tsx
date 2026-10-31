@@ -23,6 +23,7 @@ import { PanelResizer } from '../../shell/PanelResizer'
 import { clusterSelectedAtom, runSelectedAtom } from './atoms'
 import { ClusterBars } from './ClusterBars'
 import { Compare } from './Compare'
+import { Differential } from './Differential'
 import { EmbeddingPlot } from './EmbeddingPlot'
 import { FlowSomTree } from './FlowSomTree'
 import { Heatmap } from './Heatmap'
@@ -551,6 +552,21 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           selected={clusterSel}
           onSelect={setClusterSel}
           hidden={hidden}
+        />
+      )}
+      {summary && clusterColumn && sampleIds.length > 1 && (
+        <Differential
+          column={clusterColumn}
+          runName={run.step.name}
+          stepId={run.step.id}
+          unit={Unit}
+          n={summary.n}
+          sampleIds={sampleIds}
+          hidden={hidden}
+          exclude={derived}
+          inputs={markers}
+          selected={clusterSel}
+          onSelect={setClusterSel}
         />
       )}
     </section>

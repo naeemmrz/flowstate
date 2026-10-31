@@ -499,7 +499,10 @@
 }
 .fs-an-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7px var(--an-side, 440px);
+  grid-template-columns: minmax(360px, 1fr) 7px minmax(
+      260px,
+      min(var(--an-side, 440px), calc(100% - 400px))
+    );
   gap: 18px;
   align-items: start;
 }
@@ -561,7 +564,6 @@
 }
 .fs-an-plotwrap {
   position: relative;
-  min-height: 240px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
   background: var(--fs-plot-bg);
@@ -1144,4 +1146,56 @@
 .fs-an-errbtns {
   display: flex;
   gap: 8px;
+}
+
+/* differential analysis */
+.fs-an-diffform {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.fs-an-diffmarkers > summary {
+  cursor: pointer;
+  color: var(--fs-fg-muted);
+  font-size: 12px;
+}
+.fs-an-diffmarkerlist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 6px 0;
+}
+.fs-an-tablewrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fs-an-tablewrap .fs-an-table th {
+  position: sticky;
+  top: 0;
+  background: var(--fs-bg-elev);
+}
+.fs-an-tablewrap tr[data-sig] td {
+  font-weight: 600;
+}
+.fs-an-tablewrap tbody tr {
+  cursor: pointer;
+}
+.fs-an-tablewrap tbody tr[aria-selected="true"] {
+  background: var(--fs-selection);
+}
+
+.fs-an-sorthead {
+  all: unset;
+  cursor: pointer;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+.fs-an-sorthead:hover,
+.fs-an-sorthead:focus-visible {
+  color: var(--fs-fg);
 }

@@ -146,7 +146,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
   // ---- geometry
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [plotH, setPlotH] = useStoredSize('fs.an.plotH', 480)
+  const [plotH, setPlotH] = useStoredSize('fs.an.plotH', 560)
   const [size, setSize] = useState({ w: 560, h: 420 })
   useLayoutEffect(() => {
     const el = wrap.current
@@ -590,7 +590,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
 
       <div
         className="fs-an-plotwrap"
-        style={{ height: plotH }}
+        style={{ width: `min(100%, ${plotH}px)`, aspectRatio: '1 / 1' }}
         ref={wrap}
         role="application"
         aria-label={`Plot of ${xParam} versus ${yParam}`}
@@ -761,7 +761,12 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
           <p className="fs-hint fs-an-overlay-msg">No events with values for these parameters.</p>
         )}
       </div>
-      <HeightGrip height={plotH} onChange={setPlotH} label="Resize plot height" />
+      <HeightGrip
+        height={Math.round(Math.min(plotH, size.w))}
+        onChange={setPlotH}
+        label="Resize plot"
+        style={{ width: `min(100%, ${plotH}px)` }}
+      />
 
       <div className="fs-an-legend">
         {cloud && (

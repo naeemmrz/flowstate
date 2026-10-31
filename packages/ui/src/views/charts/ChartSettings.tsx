@@ -220,7 +220,10 @@ export interface ChartSettingsProps {
 
 /** Data, Statistics and Figure settings of a chart (Figure folded by default). */
 /** The key that most likely names the individual behind each sample (a tag like Patient, not a file GUID). */
-export function pairingPick<T extends readonly [string, ...unknown[]]>(cand: T[]): T | undefined {
+export function pairingPick<T extends readonly [string, ...unknown[]]>(
+  cand: T[],
+  strict = false,
+): T | undefined {
   const name = (k: string) => k.replace(/^(kw|tag):/, '')
   const who = (k: string) => /donor|subject|patient|animal|mouse|individual/i.test(name(k))
   const ident = (k: string) => /^(id|pid|sid)$|[_ ]id$/i.test(name(k))
@@ -228,9 +231,9 @@ export function pairingPick<T extends readonly [string, ...unknown[]]>(cand: T[]
     cand.find(([k]) => k.startsWith('tag:') && who(k)) ??
     cand.find(([k]) => who(k)) ??
     cand.find(([k]) => ident(k)) ??
-    cand.find(([k]) => k.startsWith('tag:')) ??
-    cand.find(([k]) => !/guid/i.test(k)) ??
-    cand[0]
+    (strict ? undefined : cand.find(([k]) => k.startsWith('tag:'))) ??
+    (strict ? undefined : cand.find(([k]) => !/guid/i.test(k))) ??
+    (strict ? undefined : cand[0])
   )
 }
 
