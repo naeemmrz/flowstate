@@ -10,7 +10,6 @@ import {
   addPageForSample,
   addPlotGrid,
   arrangeItems,
-  copyItems,
   duplicateItems,
   hasCopiedItems,
   nudgeItems,
@@ -31,6 +30,7 @@ import {
 import { layoutFromPlot } from './items'
 import './layout.css'
 import { modalOpen } from '../../shell/useShortcuts'
+import { copyItemsWithImage } from './copyImage'
 import { PageCanvas } from './PageCanvas'
 import { PagesPanel } from './PagesPanel'
 import { Sidebar } from './Sidebar'
@@ -236,8 +236,8 @@ export function LayoutView() {
         shortcut: 'mod+c',
         when: () => need() && free(),
         run: () => {
-          const { layout: l, selection: sel } = S.current
-          if (l) copyItems(l, sel)
+          const { layout: l, selection: sel, env: e, iter: i } = S.current
+          if (l) copyItemsWithImage(l, sel, e, i)
         },
       },
       {
@@ -247,8 +247,8 @@ export function LayoutView() {
         shortcut: 'mod+x',
         when: () => need() && free(),
         run: () => {
-          const { layout: l, selection: sel } = S.current
-          if (l && copyItems(l, sel) > 0) removeItems(l, sel)
+          const { layout: l, selection: sel, env: e, iter: i } = S.current
+          if (l && copyItemsWithImage(l, sel, e, i) > 0) removeItems(l, sel)
         },
       },
       {

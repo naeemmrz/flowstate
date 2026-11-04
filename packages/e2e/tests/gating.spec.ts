@@ -887,7 +887,7 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await page.screenshot({ path: `${SHOTS}zoomedge_reset.png` })
   })
 
-  test('8 px inside the axis limit (or in the margin) opens a side, with a hint; 14 px does not', async ({
+  test('on the plot frame (or in the margin) opens a side, with a hint; 7 px inside does not', async ({
     page,
   }) => {
     await page.addInitScript(() =>
@@ -900,8 +900,8 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await setAxes(page, 'CD3', 'CD4')
     await expect(plot(page).getByLabel(/^X axis scale: Log/)).toBeVisible()
     const end = await at(page, 0.62, 0.62)
-    // b3-flow-1: a corner drag that starts a few px inside the frame
-    const a = await fromCorner(page, 7, 7)
+    // b3-flow-1: a corner drag that ends on the frame (a gate merely touching the axis stays closed)
+    const a = await fromCorner(page, 1, 1)
     await page.getByTestId('tool-rect').click()
     await page.mouse.move(end.x, end.y)
     await page.mouse.down()
@@ -920,8 +920,8 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await drawFrom(page, end, await fromCorner(page, -12, -12), 'LiveB')
     // Started in the axis margin.
     await drawFrom(page, await fromCorner(page, -10, -10), end, 'LiveC')
-    // Far enough inside: closed.
-    await drawFrom(page, await fromCorner(page, 14, 14), end, 'Inner')
+    // Near the axis but not on the frame: closed.
+    await drawFrom(page, await fromCorner(page, 7, 7), end, 'Inner')
     await expect.poll(() => treeCount(page, 'LiveA'), { timeout: 15_000 }).toBeGreaterThan(0)
     const liveA = await treeCount(page, 'LiveA')
     await expect.poll(() => treeCount(page, 'LiveB'), { timeout: 15_000 }).toBe(liveA)

@@ -38,7 +38,6 @@ import {
   applyPageToAllSamples,
   arrangeItems,
   cancelExport,
-  copyItems,
   duplicateItems,
   type ExportKind,
   hasCopiedItems,
@@ -59,6 +58,7 @@ import {
   strategyOpenAtom,
   zoomAtom,
 } from './atoms'
+import { copyItemsWithImage } from './copyImage'
 import { type AlignMode, align, distribute } from './geometry'
 import { samplesWithoutPage } from './items'
 
@@ -238,7 +238,7 @@ export function LayoutToolbar({
           aria-label="Copy"
           data-testid="layout-copy"
           aria-disabled={sel.length === 0}
-          onClick={() => sel.length > 0 && copyItems(layout, selection)}
+          onClick={() => sel.length > 0 && copyItemsWithImage(layout, selection, env, iter)}
         >
           <ClipboardCopy size={15} />
         </button>

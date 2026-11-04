@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.11
+
+Layout
+- Copying plots, charts, tables or text in the Layout editor (Ctrl+C, Cut, the Copy button or the right-click menu) now also puts a picture of the selected items on the system clipboard, so they paste into PowerPoint, Word or an e-mail as an image (cropped to the selection, drawn for the sample on show). Pasting inside FlowState still works as before.
+
+Gating
+- A gate touching the edge of an axis no longer turns into an unbounded gate. For every gate type (rectangle, range, polygon, magnetic), a side or vertex opens "to infinity" only when it is dragged to the plot frame or past it, where the frame reaches the end of the scale; being on or near the axis line (0 on FSC/SSC, or close to it) leaves it exactly where it is. 0.7.10 changed this for polygons only. Gates made earlier that were already open stay open: drag the side in to give it a value again.
+
 ## 0.7.10
 
 Gating

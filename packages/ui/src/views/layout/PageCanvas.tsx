@@ -20,7 +20,6 @@ import { useEngine } from '../../shell/EngineProvider'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
   addItemAuto,
-  copyItems,
   duplicateItems,
   hasCopiedItems,
   moveItemsTo,
@@ -30,6 +29,7 @@ import {
   zOrder,
 } from './actions'
 import { layoutSelectionAtom } from './atoms'
+import { copyItemsWithImage } from './copyImage'
 import {
   type AlignMode,
   align,
@@ -369,10 +369,14 @@ export function PageCanvas({
         label: 'Cut',
         hint: formatShortcut('mod+x'),
         onSelect: () => {
-          if (copyItems(layout, sel) > 0) removeItems(layout, sel)
+          if (copyItemsWithImage(layout, sel, env, iter) > 0) removeItems(layout, sel)
         },
       },
-      { label: 'Copy', hint: formatShortcut('mod+c'), onSelect: () => copyItems(layout, sel) },
+      {
+        label: 'Copy',
+        hint: formatShortcut('mod+c'),
+        onSelect: () => copyItemsWithImage(layout, sel, env, iter),
+      },
       ...(hasCopiedItems() ? [paste] : []),
       {
         label: 'Duplicate',

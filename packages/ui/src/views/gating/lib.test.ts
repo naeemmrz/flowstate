@@ -39,10 +39,8 @@ import {
   openAtEdges,
   opensAt,
   outsideView,
-  POLY_EDGE_PX,
   parseNumber,
   pasteInto,
-  polygonExtent,
   quadNames,
   resolveView,
   sidesOfHit,
@@ -541,7 +539,7 @@ describe('fitting to a population', () => {
 })
 
 describe('open-ended gates', () => {
-  // 0..100 visible on both axes over a 200 px box at (50, 10): 0.5 units per px, snap zone 4 units
+  // 0..100 visible on both axes over a 200 px box at (50, 10): 0.5 units per px, snap zone 1.5 px (0.75 units) inside the frame
   const m = {
     box: { x: 50, y: 10, w: 200, h: 200 },
     xr: [0, 100] as [number, number],
@@ -551,8 +549,8 @@ describe('open-ended gates', () => {
   }
   const full = { x: [0, 100] as [number, number], y: [0, 100] as [number, number] }
   const all = ['w', 'e', 's', 'n'] as const
-  it('a side in the snap zone at the full extent, or past it, becomes infinite', () => {
-    expect(openAtEdges({ kind: 'rect', x: [0.5, 40], y: [-3, 99.2] }, m, full, all)).toEqual({
+  it('a side on the plot frame at the full extent, or past it, becomes infinite', () => {
+    expect(openAtEdges({ kind: 'rect', x: [0.5, 40], y: [-3, 99.5] }, m, full, all)).toEqual({
       kind: 'rect',
       x: [null, 40],
       y: [null, null],
@@ -562,17 +560,23 @@ describe('open-ended gates', () => {
       x: [5, 40],
       y: [5, 60],
     })
+    // touching the axis line a few pixels from the frame edge does not open it
+    expect(openAtEdges({ kind: 'rect', x: [2, 40], y: [1.5, 60] }, m, full, all)).toEqual({
+      kind: 'rect',
+      x: [2, 40],
+      y: [1.5, 60],
+    })
     expect(openAtEdges({ kind: 'range', x: [-10, 120] }, m, full, all)).toEqual({
       kind: 'range',
       x: [null, null],
     })
   })
-  it('8 px inside the frame at the full extent opens, 9 px does not (b3-flow-1)', () => {
-    expect(opensAt('w', 4, m, full)).toBe(true)
-    expect(opensAt('w', 4.5, m, full)).toBe(false)
-    expect(opensAt('s', 4, m, full)).toBe(true)
-    expect(opensAt('n', 96, m, full)).toBe(true)
-    expect(opensAt('n', 95.5, m, full)).toBe(false)
+  it('within 1.5 px of the frame edge at the full extent opens, 2.5 px does not (b3-flow-1)', () => {
+    expect(opensAt('w', 0.7, m, full)).toBe(true)
+    expect(opensAt('w', 1.3, m, full)).toBe(false)
+    expect(opensAt('s', 0.7, m, full)).toBe(true)
+    expect(opensAt('n', 99.3, m, full)).toBe(true)
+    expect(opensAt('n', 98.7, m, full)).toBe(false)
     // released in the axis margin (20 px outside the frame)
     expect(opensAt('w', -10, m, full)).toBe(true)
   })
@@ -601,10 +605,13 @@ describe('open-ended gates', () => {
       y: [100000, 160000] as [number, number],
     }
     expect(openAtEdges(past, zm, scale, all)).toEqual(past)
-    // Past the scale's own limit: open.
-    expect(
-      openAtEdges({ kind: 'rect', x: [100000, 300000], y: [100000, 120000] }, zm, scale, all),
-    ).toEqual({ kind: 'rect', x: [100000, null], y: [100000, 120000] })
+    // Even past the scale's own limit: the zoomed frame does not reach it, so nothing opens.
+    const far = {
+      kind: 'rect' as const,
+      x: [100000, 300000] as [number, number],
+      y: [100000, 120000] as [number, number],
+    }
+    expect(openAtEdges(far, zm, scale, all)).toEqual(far)
     // A fitted root view (0..190K of 262K): its right edge is not the limit either.
     const fit = {
       ...zm,
@@ -635,7 +642,7 @@ describe('open-ended gates', () => {
   it('a polygon reaching the limit runs on beyond it, keeping its shape on the plot', () => {
     const tri: [number, number][] = [
       [20, 20],
-      [99, 50],
+      [99.5, 50],
       [20, 80],
     ]
     const ext = extendPolygon(tri, m, full)
@@ -664,7 +671,7 @@ describe('open-ended gates', () => {
     // a corner vertex (bottom-left) opens both ways
     const corner = extendPolygon(
       [
-        [1, 1],
+        [0.5, 0.5],
         [50, 10],
         [10, 50],
       ],
@@ -672,46 +679,9 @@ describe('open-ended gates', () => {
       full,
     )
     expect(pointInPolygon([-1e6, -1e6], corner)).toBe(true)
-    expect(pointInPolygon([-1e6, 3], corner)).toBe(true)
+    expect(pointInPolygon([-1e6, 0.2], corner)).toBe(true)
     expect(pointInPolygon([30, 20], corner)).toBe(true)
     expect(pointInPolygon([60, 60], corner)).toBe(false)
-  })
-  it('a polygon hugging an axis stays closed; only a vertex on the plot frame opens it', () => {
-    // the frame reaches 10 units beyond the data extent on every side
-    const fm = {
-      ...m,
-      xr: [-10, 110] as [number, number],
-      yr: [-10, 110] as [number, number],
-      px: (v: number) => 50 + ((v + 10) / 120) * 200,
-      py: (v: number) => 210 - ((v + 10) / 120) * 200,
-    }
-    const ext = polygonExtent(fm, full)
-    // lymphocyte-like gate around the origin: vertices near and just below 0, inside the frame
-    const hug: [number, number][] = [
-      [3, 2],
-      [40, 1],
-      [40, -4],
-      [2, -4],
-    ]
-    expect(extendPolygon(hug, fm, ext, POLY_EDGE_PX)).toEqual(hug)
-    // a vertex clicked outside the frame lands on its edge: that stretch runs on beyond the axis
-    const out: [number, number][] = [
-      [3, 2],
-      [40, 5],
-      [40, -10],
-      [3, -10],
-    ]
-    const opened = extendPolygon(out, fm, ext, POLY_EDGE_PX)
-    expect(opened.length).toBeGreaterThan(out.length)
-    expect(pointInPolygon([20, -1e6], opened)).toBe(true)
-    // a frame edge inside the full extent (zoomed view) never opens
-    const zoom = { ...fm, xr: [20, 60] as [number, number], yr: [20, 60] as [number, number] }
-    const zo: [number, number][] = [
-      [25, 25],
-      [60, 30],
-      [60, 60],
-    ]
-    expect(extendPolygon(zo, zoom, polygonExtent(zoom, full), POLY_EDGE_PX)).toEqual(zo)
   })
   it('notes an ellipse that crosses the axis limit', () => {
     const e = { kind: 'ellipse' as const, cx: 95, cy: 50, a: 10, b: 5, angle: 0 }

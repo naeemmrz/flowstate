@@ -835,10 +835,10 @@ export function capEdgePiles(
 /** A side of a rectangle or range gate: low / high x (w / e), low / high y (s / n). */
 export type GateSide = 'w' | 'e' | 's' | 'n'
 /**
- * Snap zone (px) inside the scale's full extent: a side dropped in it, or beyond the full extent,
- * becomes open-ended. The edge of a zoomed or fitted view is not the full extent.
+ * Snap zone (px) inside the plot frame: a side dropped in it, or beyond the frame, becomes
+ * open-ended, but only where the frame reaches the scale's full extent.
  */
-export const OPEN_SNAP_PX = 8
+export const OPEN_SNAP_PX = 1.5
 /** Polygon vertices past the full extent move this far out (scale units): events beyond the axis stay in. */
 export const FAR = 1e9
 /** Scale values at least this far out are "beyond the axis" (polygon vertices placed at ±FAR). */
@@ -869,7 +869,12 @@ export function sidesOfHit(hit: { part: string; which?: string }): GateSide[] {
   return []
 }
 
-/** The line (scale value) a side opens at: the full extent moved OPEN_SNAP_PX inwards. */
+/**
+ * The line (scale value) a side opens at: the plot frame's edge moved OPEN_SNAP_PX inwards, and
+ * only where the frame reaches the scale's full extent (the edge of a zoomed or fitted view is not
+ * the limit). A gate edge merely on or near the axis line stays as it is; dragging it out to the
+ * frame, or past it, opens the side.
+ */
 export function snapLine(
   side: GateSide,
   m: EdgeMapper,
@@ -880,9 +885,11 @@ export function snapLine(
   const ext = horiz ? full.x : full.y
   if (!ext) return null
   const [lo, hi] = ordered(ext)
-  const r = horiz ? m.xr : m.yr
-  const tol = (snapPx * Math.abs(r[1] - r[0])) / Math.max(1, horiz ? m.box.w : m.box.h)
-  return side === 'w' || side === 's' ? lo + tol : hi - tol
+  const r = ordered(horiz ? m.xr : m.yr)
+  const per = Math.abs(r[1] - r[0]) / Math.max(1, horiz ? m.box.w : m.box.h)
+  const tol = snapPx * per
+  if (side === 'w' || side === 's') return r[0] <= lo + 0.5 * per ? r[0] + tol : null
+  return r[1] >= hi - 0.5 * per ? r[1] - tol : null
 }
 
 /** Whether a side at scale value `v` is open-ended: in the snap zone of the full extent or past it. */
@@ -955,15 +962,10 @@ type P2 = [number, number]
  * on the plot is kept and every event beyond the axis on that stretch is inside (the polygon
  * counterpart of an open side). Already-extended polygons come back unchanged in shape.
  */
-export function extendPolygon(
-  points: readonly P2[],
-  m: EdgeMapper,
-  full: FullExtent,
-  snapPx = OPEN_SNAP_PX,
-): P2[] {
+export function extendPolygon(points: readonly P2[], m: EdgeMapper, full: FullExtent): P2[] {
   let pts = points.map((p): P2 => [p[0], p[1]])
   for (const side of ['w', 'e', 's', 'n'] as const) {
-    const line = snapLine(side, m, full, snapPx)
+    const line = snapLine(side, m, full)
     if (line === null) continue
     const ax = side === 'w' || side === 'e' ? 0 : 1
     const low = side === 'w' || side === 's'
@@ -1001,26 +1003,6 @@ export function extendPolygon(
     pts = next
   }
   return pts
-}
-
-/** How close to the plot frame (px) a polygon vertex must be to count as placed on it. */
-export const POLY_EDGE_PX = 1.5
-
-/**
- * Extent for opening a polygon: only a vertex on the plot frame, where the frame reaches the scale's
- * full extent, opens that side. A vertex merely near an axis, or in the margin inside the frame
- * (a gate around lymphocytes hugging the origin), stays where it was put. A side whose frame edge
- * lies inside the full extent (a zoomed or fitted view) never opens.
- */
-export function polygonExtent(m: EdgeMapper, full: FullExtent): FullExtent {
-  const eps = 0.5
-  const side = (ext: Span, r: Span, px: number): Span => {
-    const [lo, hi] = ordered(ext)
-    const [flo, fhi] = ordered(r)
-    const tol = (eps * (fhi - flo)) / Math.max(1, px)
-    return [flo <= lo + tol ? flo : -1e300, fhi >= hi - tol ? fhi : 1e300]
-  }
-  return { x: side(full.x, m.xr, m.box.w), y: full.y ? side(full.y, m.yr, m.box.h) : null }
 }
 
 /** Whether a polygon edge from `a` to `b` runs out to a FAR vertex (an open stretch). */
