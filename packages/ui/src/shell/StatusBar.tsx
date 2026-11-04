@@ -1,6 +1,9 @@
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
+import { ChevronUp } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { commands } from '../commands/registry'
+import { useMenu } from '../design-system/components'
 import { saveProject } from '../project/commands'
 import { savePromptAtom } from '../project/dialogs'
 import { projectName, useDirty, useProjectFile } from '../project/fileState'
@@ -41,6 +44,7 @@ export function StatusBar() {
   const [version, setVersion] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const doc = useWorkspace((s) => s.doc)
+  const menu = useMenu()
   const dirty = useDirty()
   const file = useProjectFile((s) => s.file)
   const [savePrompt, setSavePrompt] = useAtom(savePromptAtom)
@@ -62,14 +66,48 @@ export function StatusBar() {
   const nEvents = doc.sampleOrder.reduce((n, id) => n + (doc.samples[id]?.nEvents ?? 0), 0)
   return (
     <footer className="fs-status">
-      <span
-        className="fs-status-project"
-        data-testid="project-name"
-        data-dirty={dirty}
-        title={file?.path ?? file?.name ?? 'Not saved to a file yet'}
-      >
-        {dirty && <span className="fs-dot fs-dot-dirty" role="img" aria-label="Unsaved changes" />}
-        {projectName(file, doc)}
+      <span className="fs-status-projectwrap">
+        <button
+          type="button"
+          className="fs-status-project"
+          data-testid="project-name"
+          data-dirty={dirty}
+          title={file?.path ?? file?.name ?? 'Not saved to a file yet. Click for the project menu'}
+          {...menu.buttonProps}
+          onClick={() => menu.setOpen((o) => !o)}
+        >
+          {dirty && (
+            <span className="fs-dot fs-dot-dirty" role="img" aria-label="Unsaved changes" />
+          )}
+          {projectName(file, doc)}
+          <ChevronUp size={12} aria-hidden="true" />
+        </button>
+        {menu.open && (
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: menuProps sets role="menu"
+          <div className="fs-status-menu" {...menu.menuProps} aria-label="Project">
+            {(
+              [
+                ['project.new', 'New project'],
+                ['project.open', 'Open project…'],
+                ['project.recent', 'Open recent…'],
+                ['project.save', 'Save project'],
+                ['project.saveAs', 'Save project as…'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  menu.close(false)
+                  void commands.get(id)?.run()
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </span>
       {progress && (
         <span className="fs-status-prompt" data-testid="import-status" aria-live="polite">

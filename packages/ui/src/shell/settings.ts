@@ -27,6 +27,8 @@ export interface Settings {
   confirmDelete: boolean
   /** Gating stage: one large plot, or a 2×2 grid (selected population plus its children). */
   gatingLayout: 'single' | 'grid'
+  /** On start with a session to restore: ask what to do, or carry on where it was left. */
+  startup: 'ask' | 'continue'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autosaveMs: 800,
   confirmDelete: false,
   gatingLayout: 'grid',
+  startup: 'ask',
 }
 
 interface SettingsStore extends Settings {

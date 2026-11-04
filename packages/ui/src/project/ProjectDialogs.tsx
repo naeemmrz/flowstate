@@ -10,11 +10,12 @@ import {
   takeQuarantined,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtom } from 'jotai'
+import { useAtom, useSetAtom } from 'jotai'
 import { FileText, FileWarning, History, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { settings, useSettings } from '../shell/settings'
 import { autosaveRestored } from '../shell/useAutosave'
-import { downloadRaw, openAutosave, openRecent } from './commands'
+import { downloadRaw, newProject, openAutosave, openProject, openRecent } from './commands'
 import {
   heldProjectAtom,
   projectNotesAtom,
@@ -22,7 +23,7 @@ import {
   recentOpenAtom,
   unsavedAskAtom,
 } from './dialogs'
-import { stripExt } from './fileState'
+import { projectName, stripExt, useProjectFile } from './fileState'
 import { forgetRecent, recentKey, useRecent } from './recent'
 import './ui.css'
 import './dialogs.css'
@@ -380,9 +381,102 @@ function QuarantineNotice() {
   )
 }
 
+/** On start with a session from last time: continue it, start a new project, or open a file. */
+function StartDialog() {
+  const [open, setOpen] = useState(false)
+  const [always, setAlways] = useState(false)
+  const setRecent = useSetAtom(recentOpenAtom)
+  const doc = useWorkspace((s) => s.doc)
+  const file = useProjectFile((s) => s.file)
+  const startId = useRef<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void autosaveRestored.then(() => {
+      const d = useWorkspace.getState().doc
+      if (!live || settings().startup !== 'ask' || d.sampleOrder.length === 0) return
+      startId.current = d.id
+      setOpen(true)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  // another project took its place (a file opened from outside): nothing to ask any more
+  useEffect(() => {
+    if (open && startId.current && doc.id !== startId.current) setOpen(false)
+  }, [open, doc.id])
+  if (!open) return null
+  const done = () => {
+    if (always) useSettings.getState().set({ startup: 'continue' })
+    setOpen(false)
+  }
+  const n = doc.sampleOrder.length
+  return (
+    <Modal title="Welcome back" onClose={done}>
+      <p className="fs-modal-body" data-testid="start-dialog">
+        Your last session, <strong>{projectName(file, doc)}</strong>, has {n} sample
+        {n === 1 ? '' : 's'}
+        {file?.path
+          ? ` and is saved in ${file.path}`
+          : file?.name
+            ? ` (${file.name})`
+            : ' and is not saved to a file yet'}
+        . What would you like to do?
+      </p>
+      <label className="fs-modal-check">
+        <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
+        <span>Always continue where I left off (change it in Settings)</span>
+      </label>
+      <div className="fs-modal-actions">
+        <button
+          type="button"
+          className="fsx-btn"
+          onClick={() => {
+            done()
+            void newProject()
+          }}
+        >
+          New project
+        </button>
+        <button
+          type="button"
+          className="fsx-btn"
+          onClick={() => {
+            done()
+            void openProject()
+          }}
+        >
+          Open file…
+        </button>
+        <button
+          type="button"
+          className="fsx-btn"
+          onClick={() => {
+            done()
+            setRecent(true)
+          }}
+        >
+          Recent…
+        </button>
+        <span className="fsx-spacer" />
+        <button
+          type="button"
+          className="fsx-btn fsx-btn-primary"
+          // biome-ignore lint/a11y/noAutofocus: default action of a modal question
+          autoFocus
+          onClick={done}
+        >
+          Continue
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
 export function ProjectDialogs() {
   return (
     <>
+      <StartDialog />
       <UnsavedDialog />
       <RecentDialog />
       <HeldNotice />

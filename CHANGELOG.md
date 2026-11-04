@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.10
+
+Gating
+- A polygon is no longer opened into an endless strip just because a vertex is near an axis. A gate around lymphocytes on FSC against SSC hugs the axes and used to get a long strip running off the plot (the events beyond the axis were included). Now only a vertex placed on the plot frame, outside the axis, opens that stretch beyond the axis; vertices near or on the axis lines stay where you put them.
+
+Projects
+- A **project menu** in the status bar (click the project name): New project, Open project…, Open recent…, Save project, Save project as…. New project asks to save first when there is anything unsaved, which is where the save location is chosen.
+- On start, with a session from last time, a **Welcome back** question: continue it, start a new project, open a file or open a recent project. "Always continue where I left off" (and Settings > When FlowState starts) goes back to the old behaviour.
+
 ## 0.7.9
 
 Analysis

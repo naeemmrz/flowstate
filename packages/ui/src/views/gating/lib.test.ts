@@ -39,8 +39,10 @@ import {
   openAtEdges,
   opensAt,
   outsideView,
+  POLY_EDGE_PX,
   parseNumber,
   pasteInto,
+  polygonExtent,
   quadNames,
   resolveView,
   sidesOfHit,
@@ -673,6 +675,43 @@ describe('open-ended gates', () => {
     expect(pointInPolygon([-1e6, 3], corner)).toBe(true)
     expect(pointInPolygon([30, 20], corner)).toBe(true)
     expect(pointInPolygon([60, 60], corner)).toBe(false)
+  })
+  it('a polygon hugging an axis stays closed; only a vertex on the plot frame opens it', () => {
+    // the frame reaches 10 units beyond the data extent on every side
+    const fm = {
+      ...m,
+      xr: [-10, 110] as [number, number],
+      yr: [-10, 110] as [number, number],
+      px: (v: number) => 50 + ((v + 10) / 120) * 200,
+      py: (v: number) => 210 - ((v + 10) / 120) * 200,
+    }
+    const ext = polygonExtent(fm, full)
+    // lymphocyte-like gate around the origin: vertices near and just below 0, inside the frame
+    const hug: [number, number][] = [
+      [3, 2],
+      [40, 1],
+      [40, -4],
+      [2, -4],
+    ]
+    expect(extendPolygon(hug, fm, ext, POLY_EDGE_PX)).toEqual(hug)
+    // a vertex clicked outside the frame lands on its edge: that stretch runs on beyond the axis
+    const out: [number, number][] = [
+      [3, 2],
+      [40, 5],
+      [40, -10],
+      [3, -10],
+    ]
+    const opened = extendPolygon(out, fm, ext, POLY_EDGE_PX)
+    expect(opened.length).toBeGreaterThan(out.length)
+    expect(pointInPolygon([20, -1e6], opened)).toBe(true)
+    // a frame edge inside the full extent (zoomed view) never opens
+    const zoom = { ...fm, xr: [20, 60] as [number, number], yr: [20, 60] as [number, number] }
+    const zo: [number, number][] = [
+      [25, 25],
+      [60, 30],
+      [60, 60],
+    ]
+    expect(extendPolygon(zo, zoom, polygonExtent(zoom, full), POLY_EDGE_PX)).toEqual(zo)
   })
   it('notes an ellipse that crosses the axis limit', () => {
     const e = { kind: 'ellipse' as const, cx: 95, cy: 50, a: 10, b: 5, angle: 0 }

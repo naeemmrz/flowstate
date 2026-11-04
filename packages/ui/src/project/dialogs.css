@@ -189,3 +189,12 @@
   font-size: 11px;
   color: var(--fs-fg-muted);
 }
+
+.fs-modal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  color: var(--fs-fg-muted);
+  font-size: 12px;
+}

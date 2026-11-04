@@ -182,7 +182,7 @@
 .fs-status > .fs-status-spacer {
   flex: 1 1 0;
 }
-.fs-status > .fs-status-project {
+.fs-status > .fs-status-projectwrap {
   flex: 0 1 auto;
   min-width: 48px;
 }
@@ -999,10 +999,11 @@ body:has(dialog[open]) .fs-toast {
 }
 .fs-status {
   white-space: nowrap;
-  overflow: hidden;
+  /* visible: the project menu opens upwards out of the bar */
+  overflow: visible;
   min-width: 0;
 }
-.fs-status > :not(.fs-status-spacer) {
+.fs-status > :not(.fs-status-spacer):not(.fs-status-projectwrap) {
   flex: none;
 }
 .fs-narrow .fs-status-hint {
@@ -1274,4 +1275,58 @@ textarea,
   .fs-status-res .fs-res-bar {
     display: none;
   }
+}
+
+/* project menu in the status bar */
+.fs-status-projectwrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+button.fs-status-project {
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: var(--fs-radius);
+  cursor: pointer;
+}
+button.fs-status-project:hover {
+  background: var(--fs-bg-sunken);
+}
+.fs-status-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border-strong);
+  border-radius: var(--fs-radius-lg);
+  box-shadow: var(--fs-shadow);
+}
+.fs-status-menu > button {
+  font: inherit;
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg);
+  cursor: pointer;
+}
+.fs-status-menu > button:hover,
+.fs-status-menu > button:focus-visible {
+  background: var(--fs-bg-sunken);
+}
+/* the status bar's menu opens upwards over the stage and the rail */
+.fs-status {
+  position: relative;
+  z-index: 40;
+}
+.fs-status:has(.fs-status-menu) {
+  z-index: 960;
 }

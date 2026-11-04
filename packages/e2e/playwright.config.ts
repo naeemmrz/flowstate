@@ -18,7 +18,14 @@ export default defineConfig({
       origins: [
         {
           origin: `http://localhost:${port}`,
-          localStorage: [{ name: 'flowstate.samples', value: 'basic' }],
+          localStorage: [
+            { name: 'flowstate.samples', value: 'basic' },
+            // the suite reloads with data and expects the session back without a question
+            {
+              name: 'flowstate.settings',
+              value: JSON.stringify({ state: { startup: 'continue' }, version: 4 }),
+            },
+          ],
         },
       ],
     },

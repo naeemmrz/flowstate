@@ -231,6 +231,11 @@ test('a rename made just before the browser closes is still there on reopening',
       const ctx = await chromium.launchPersistentContext(dir, { baseURL: baseURL ?? undefined })
       // a tab that dies without unload events (crash, kill): only what was stored at the edit survives
       await ctx.addInitScript(() => {
+        // a session is picked up without the Welcome back question
+        localStorage.setItem(
+          'flowstate.settings',
+          JSON.stringify({ state: { startup: 'continue' }, version: 4 }),
+        )
         const on = window.addEventListener.bind(window) as (t: string, ...a: unknown[]) => void
         window.addEventListener = ((t: string, ...a: unknown[]) =>
           t === 'pagehide' || t === 'beforeunload' ? undefined : on(t, ...a)) as never

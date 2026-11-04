@@ -953,10 +953,11 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     const box = await page.getByTestId('gate-hitarea').boundingBox()
     if (!box) throw new Error('no plot')
     for (const p of [
-      { x: box.x + 3, y: box.y + box.height - 3 },
-      { x: box.x + box.width * 0.62, y: box.y + box.height - 3 },
+      // outside the plot frame: the stretch runs on beyond the axis (a vertex merely near an axis does not)
+      { x: box.x - 4, y: box.y + box.height + 4 },
+      { x: box.x + box.width * 0.62, y: box.y + box.height + 4 },
       { x: box.x + box.width * 0.62, y: box.y + box.height * 0.38 },
-      { x: box.x + 3, y: box.y + box.height * 0.38 },
+      { x: box.x - 4, y: box.y + box.height * 0.38 },
     ])
       await page.mouse.click(p.x, p.y)
     await page.keyboard.press('Enter')

@@ -194,6 +194,20 @@ export function SettingsView() {
           />
           <span className="fs-num fs-set-value">{s.pointSize.toFixed(1)}</span>
         </Row>
+        <Row
+          label="When FlowState starts"
+          hint="With a session from last time: ask whether to continue it, start a new project or open a file"
+        >
+          <select
+            className="fsx-select"
+            aria-label="When FlowState starts"
+            value={s.startup}
+            onChange={(e) => update({ startup: e.target.value as 'ask' | 'continue' })}
+          >
+            <option value="ask">Ask me</option>
+            <option value="continue">Continue where I left off</option>
+          </select>
+        </Row>
         <Row label="Events per plot" hint="Most events drawn in a dot plot (density plots bin all)">
           <select
             className="fsx-select"

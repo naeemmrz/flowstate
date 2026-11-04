@@ -52,6 +52,8 @@ import {
   openSides,
   opensAt,
   outsideView,
+  POLY_EDGE_PX,
+  polygonExtent,
   sidesOfHit,
   snapLine,
   viewIncluding,
@@ -270,7 +272,10 @@ export function GateLayer(props: GateLayerProps) {
     const { m: mm, full: f } = P.current
     if (pts.length >= 3)
       P.current.onCreate(
-        { kind: 'polygon', points: extendPolygon(pts, mm, f ?? NO_EXTENT) },
+        {
+          kind: 'polygon',
+          points: extendPolygon(pts, mm, polygonExtent(mm, f ?? NO_EXTENT), POLY_EDGE_PX),
+        },
         sticky,
       )
     setPoly({ pts: [], hover: null })
@@ -671,7 +676,10 @@ export function GateLayer(props: GateLayerProps) {
       const sides = sidesOfHit(g.hit)
       let shape = openAtEdges(moved, m, full, sides)
       if (shape.kind === 'polygon' && g.hit.part === 'vertex')
-        shape = { kind: 'polygon', points: extendPolygon(shape.points, m, full) }
+        shape = {
+          kind: 'polygon',
+          points: extendPolygon(shape.points, m, polygonExtent(m, full), POLY_EDGE_PX),
+        }
       const now = openSides(shape).filter((s) => sides.includes(s))
       setSnapping(g.hit.part === 'body' ? null : now)
       schedule([{ id: g.gateId, shape }], g.key)
@@ -714,7 +722,10 @@ export function GateLayer(props: GateLayerProps) {
       setMagnet(null)
       if (shape)
         props.onCreate(
-          { kind: 'polygon', points: extendPolygon(shape.points, m, full) },
+          {
+            kind: 'polygon',
+            points: extendPolygon(shape.points, m, polygonExtent(m, full), POLY_EDGE_PX),
+          },
           e.shiftKey,
         )
       return
