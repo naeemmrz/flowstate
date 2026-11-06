@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RpcEngine } from './rpc-engine'
+import { isWasmTrap, OUT_OF_MEMORY_RUN } from './trap'
 import type { AnalysisRequest, AnalysisRunOptions, RpcOut, Transport } from './types'
 
 const req: AnalysisRequest = {
@@ -55,5 +56,27 @@ describe('split analysis run', () => {
     const t = new SplitTransport(() => Promise.reject(new Error('Run cancelled.')))
     await expect(new RpcEngine(t).runAnalysis(req)).rejects.toThrow('Run cancelled.')
     expect(t.calls).toEqual(['analysis_prepare', 'analysis_discard'])
+  })
+  it('says what happened when the fit traps, not "unreachable"', async () => {
+    const trap = Object.assign(new Error('unreachable'), { name: 'RuntimeError' })
+    const t = new SplitTransport(() => Promise.reject(trap))
+    await expect(new RpcEngine(t).runAnalysis(req)).rejects.toThrow(OUT_OF_MEMORY_RUN)
+    expect(t.calls).toEqual(['analysis_prepare', 'analysis_discard'])
+  })
+  it('keeps other fit errors as they are', async () => {
+    const t = new SplitTransport(() => Promise.reject(new Error('Need at least 10 events')))
+    await expect(new RpcEngine(t).runAnalysis(req)).rejects.toThrow('Need at least 10 events')
+  })
+})
+
+describe('wasm trap detection', () => {
+  it('recognises traps and refused allocations only', () => {
+    expect(isWasmTrap(Object.assign(new Error('x'), { name: 'RuntimeError' }))).toBe(true)
+    expect(isWasmTrap(new Error('unreachable'))).toBe(true)
+    expect(isWasmTrap(new Error('RuntimeError: memory access out of bounds'))).toBe(true)
+    expect(isWasmTrap(new Error('Array buffer allocation failed'))).toBe(true)
+    expect(isWasmTrap(new Error('engine is busy (re-entrant call)'))).toBe(false)
+    expect(isWasmTrap(new Error('Run cancelled.'))).toBe(false)
+    expect(isWasmTrap('Neighbours must be between 2 and 9.')).toBe(false)
   })
 })

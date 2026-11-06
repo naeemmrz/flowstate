@@ -4,8 +4,11 @@ import { gatePath, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { loadedEventBytes, useRuntime } from '../../runtime'
+import { runMemoryProblem } from '../../runtime/runMemory'
 import { deleteRun, runAnalysis } from '../../runtime/steps'
 import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
+import { useEngine } from '../../shell/EngineProvider'
 import { launcherKindAtom, runSelectedAtom, runTimingsAtom } from './atoms'
 import {
   analysisTransform,
@@ -177,9 +180,25 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const validOptions = Object.fromEntries(
     Object.entries(options).filter(([k]) => !fieldErrors[k]),
   ) as Record<string, unknown>
-  const eta = estimateSeconds(kind, fitEvents, params.length, validOptions)
+  const eta = estimateSeconds(kind, fitEvents, params.length, validOptions, totalEvents)
   const allEta = estimateSeconds(kind, totalEvents, params.length, validOptions)
   const seedProblem = seedError(seed)
+  // what the browser engine cannot hold: refuse before the run traps (the desktop app has no limit)
+  const engine = useEngine()
+  useRuntime((s) => s.engineIds) // re-evaluated as samples load
+  const memProblem =
+    engine?.kind === 'wasm' && !capError && params.length > 0
+      ? runMemoryProblem(
+          {
+            kind,
+            total: totalEvents,
+            fit: fitEvents,
+            params: params.length,
+            options: validOptions,
+          },
+          loadedEventBytes(),
+        )
+      : null
   const mixedScales =
     params.some((p) => p.transform.type === 'linear') &&
     params.some((p) => p.transform.type !== 'linear')
@@ -201,6 +220,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
         ]
       : []),
     ...validateForm(form, { n: fitEvents, takenNames, paramNames, runNames }),
+    ...(memProblem ? [memProblem.message] : []),
   ]
   const heavyWarning = allEvents && allEta[1] > ALL_EVENTS_WARN_S
 
@@ -572,6 +592,28 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               estimated at {formatRange(allEta)} in the browser and needs a lot of memory.
               Downsampling to {meta.defaultMax.toLocaleString()}
               {meta.capTotal ? ' in total' : ' per sample'} is usually enough.
+            </p>
+          )}
+          {memProblem && (
+            <p className="fs-an-warn" role="alert" data-testid="run-memory-warning">
+              <AlertTriangle size={14} /> {memProblem.message}
+              {memProblem.suggest !== null && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="fs-an-btn fs-an-btn-quiet"
+                    data-testid="run-memory-use"
+                    onClick={() => {
+                      setAllEvents(false)
+                      setMaxEvents(memProblem.suggest ?? 0)
+                      setCapText(String(memProblem.suggest))
+                    }}
+                  >
+                    Use {memProblem.suggest.toLocaleString()} events
+                  </button>
+                </>
+              )}
             </p>
           )}
           <div className="fs-an-field">

@@ -94,7 +94,9 @@ export function MemoryPrompt() {
         )}
         {!single && c.fitFirst > 0 && (
           <button type="button" className="fsx-btn" onClick={() => done('first')}>
-            Load only the first {c.fitFirst}
+            {c.fitFirst === 1
+              ? 'Load only the first file'
+              : `Load only the first ${c.fitFirst} files`}
           </button>
         )}
         {c.every && (

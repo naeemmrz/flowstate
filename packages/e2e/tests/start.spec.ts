@@ -23,6 +23,9 @@ test('a session from last time asks what to do; the project menu starts a new on
   const ask = page.getByTestId('start-dialog')
   await expect(ask).toContainText('3 samples', { timeout: 30_000 })
   await expect(ask).toContainText('not saved to a file yet')
+  await expect(ask).toContainText('already open')
+  // the dialog says it; no restore toast behind it
+  await expect(page.getByText('Restored your last session')).toHaveCount(0)
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.locator('.fsx-ws-count')).toHaveText('3 samples')
 

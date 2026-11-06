@@ -17,6 +17,7 @@ import {
   clampBodyDrag,
   clampToView,
   cleanName,
+  closePolygon,
   closeSides,
   copyGates,
   defaultView,
@@ -32,6 +33,7 @@ import {
   gatesOnPlot,
   gridPops,
   intoViewOffset,
+  isFar,
   mergeSpreads,
   nextGateName,
   numberChanges,
@@ -41,6 +43,7 @@ import {
   outsideView,
   parseNumber,
   pasteInto,
+  polygonOpenStretches,
   quadNames,
   resolveView,
   sidesOfHit,
@@ -190,6 +193,8 @@ describe('formatting', () => {
     expect(fmtPct(1, 1000)).toBe('0.10%')
     expect(fmtPct(100, 100)).toBe('100%')
     expect(fmtPct(0, 100)).toBe('0%')
+    expect(fmtPct(2, 42_906)).toBe('0.0047%')
+    expect(fmtPct(1, 1e8)).toBe('<0.0001%')
     expect(fmtPct(1, 0)).toBe('–')
   })
 })
@@ -658,6 +663,16 @@ describe('open-ended gates', () => {
       [80, 70],
     ] as [number, number][])
       expect(pointInPolygon(p, ext)).toBe(pointInPolygon(p, tri))
+    // one open stretch, out of the east side, between the two cut points
+    const st = polygonOpenStretches(ext)
+    expect(st.map((x) => x.side)).toEqual(['e'])
+    expect(isFar(st[0]?.a[0] as number) || isFar(st[0]?.b[0] as number)).toBe(false)
+    expect(polygonOpenStretches(tri)).toEqual([])
+    // closed again: no far vertex, the cut moved inside the limit, and it stays closed
+    const closed = closePolygon(ext, full)
+    expect(closed.some((p) => isFar(p[0]) || isFar(p[1]))).toBe(false)
+    expect(Math.max(...closed.map((p) => p[0]))).toBeLessThan(100)
+    expect(extendPolygon(closed, m, full)).toEqual(closed)
     // already extended: same shape again
     const again = extendPolygon(ext, m, full)
     expect(again.length).toBe(ext.length)

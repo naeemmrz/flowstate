@@ -694,6 +694,9 @@
   font-size: 11px;
   cursor: pointer;
 }
+.fs-an-swatch-static {
+  cursor: default;
+}
 .fs-an-swatch[aria-pressed="true"] {
   border-color: var(--fs-accent);
   background: var(--fs-selection);
@@ -802,8 +805,35 @@
 .fs-an-barrow[aria-pressed="true"] {
   background: var(--fs-selection);
 }
+.fs-an-barrow.is-named {
+  grid-template-columns: 34px minmax(0, 11em) minmax(0, 1fr) 118px;
+}
 .fs-an-barlabel {
   color: var(--fs-fg-muted);
+}
+.fs-an-barname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.fs-an-treelabel {
+  fill: var(--fs-fg);
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: var(--fs-bg);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+.fs-an-selchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--fs-accent);
+  border-radius: 999px;
+  background: var(--fs-selection);
+  font-size: 12px;
 }
 .fs-an-bartrack {
   height: 10px;

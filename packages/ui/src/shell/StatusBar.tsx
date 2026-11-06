@@ -2,7 +2,7 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
 import { ChevronUp } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { commands } from '../commands/registry'
+import { commands, formatShortcut } from '../commands/registry'
 import { useMenu } from '../design-system/components'
 import { saveProject } from '../project/commands'
 import { savePromptAtom } from '../project/dialogs'
@@ -79,7 +79,7 @@ export function StatusBar() {
           {dirty && (
             <span className="fs-dot fs-dot-dirty" role="img" aria-label="Unsaved changes" />
           )}
-          {projectName(file, doc)}
+          <span className="fs-status-pname">{projectName(file, doc)}</span>
           <ChevronUp size={12} aria-hidden="true" />
         </button>
         {menu.open && (
@@ -93,28 +93,35 @@ export function StatusBar() {
                 ['project.save', 'Save project'],
                 ['project.saveAs', 'Save project as…'],
               ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  menu.close(false)
-                  void commands.get(id)?.run()
-                }}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([id, label]) => {
+              const chord = commands.get(id)?.shortcut
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="menuitem"
+                  aria-label={label}
+                  onClick={() => {
+                    menu.close(false)
+                    void commands.get(id)?.run()
+                  }}
+                >
+                  {label}
+                  {chord && <kbd className="fs-status-kbd">{formatShortcut(chord)}</kbd>}
+                </button>
+              )
+            })}
           </div>
         )}
       </span>
       {progress && (
         <span className="fs-status-prompt" data-testid="import-status" aria-live="polite">
           <span className="fs-dot fs-dot-busy" />
-          {cancelling
-            ? `Stopping after ${progress.name}…`
-            : `Importing ${progress.index} of ${progress.total}: ${progress.name}`}
+          <span className="fs-status-ptext">
+            {cancelling
+              ? `Stopping after ${progress.name}…`
+              : `Importing ${progress.index} of ${progress.total}: ${progress.name}`}
+          </span>
           {!cancelling && progress.index < progress.total && (
             <button type="button" className="fs-status-btn" onClick={cancelImport}>
               Cancel
@@ -125,9 +132,11 @@ export function StatusBar() {
       {loading && !progress && (
         <span className="fs-status-prompt" data-testid="load-status" aria-live="polite">
           <span className="fs-dot fs-dot-busy" />
-          Loading {loading.name}
-          {loading.total > 1 ? ` (${loading.index} of ${loading.total})` : ''}…
-          {loading.fraction > 0 ? ` ${Math.round(loading.fraction * 100)}%` : ''}
+          <span className="fs-status-ptext">
+            Loading {loading.name}
+            {loading.total > 1 ? ` (${loading.index} of ${loading.total})` : ''}…
+            {loading.fraction > 0 ? ` ${Math.round(loading.fraction * 100)}%` : ''}
+          </span>
         </span>
       )}
       {savePrompt && (

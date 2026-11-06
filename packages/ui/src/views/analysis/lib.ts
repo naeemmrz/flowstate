@@ -1,4 +1,4 @@
-import type { AnalysisKind, AnalysisResult } from '@flowstate/engine'
+import { type AnalysisKind, type AnalysisResult, OUT_OF_MEMORY_RUN } from '@flowstate/engine'
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import type { GateDoc, GroupDoc, StepDoc, WorkspaceDoc } from '@flowstate/state'
 import { findByPath, gatePath, pathText, populationPath } from '@flowstate/state'
@@ -14,6 +14,8 @@ export interface OptionField {
   /** `undefined` default = engine decides ("auto"). */
   default?: number | string | boolean
   min?: number
+  /** Shown instead of "Must be at least N." when the value is below `min`. */
+  minMsg?: string
   max?: number
   step?: number
   /** Whole numbers only. */
@@ -212,6 +214,8 @@ export const KINDS: KindMeta[] = [
         kind: 'number',
         default: 10,
         min: 2,
+        minMsg:
+          'Must be at least 2: one metacluster is the whole population. For an overall comparison, run with 2, merge them in Merge metaclusters, then use Differential.',
         step: 1,
         help: 'Final number of populations the nodes are merged into; at most the grid nodes.',
       },
@@ -308,7 +312,7 @@ export function optionErrors(
     }
     if (typeof x !== 'number' || !Number.isFinite(x)) e[f.key] = 'Enter a number.'
     else if (f.integer && !Number.isInteger(x)) e[f.key] = 'Use a whole number.'
-    else if (f.min !== undefined && x < f.min) e[f.key] = `Must be at least ${f.min}.`
+    else if (f.min !== undefined && x < f.min) e[f.key] = f.minMsg ?? `Must be at least ${f.min}.`
     else if (f.max !== undefined && x > f.max) e[f.key] = `Must be at most ${f.max}.`
   }
   const check = (key: string, ok: (x: number) => boolean, msg: string) => {
@@ -384,10 +388,45 @@ export function uniqueName(base: string, existing: Iterable<string>): string {
 
 /* ------------------------------------------------------------------ timing hints */
 
+/** Seconds per parameter value to gather the features of a run (transform, copy, scale). */
+const GATHER_S = 7.5e-8
+/** Seconds per event x node x parameter to label the events that were not fitted. */
+const LABEL_S = 2.1e-9
+/** Clusters assumed for PhenoGraph's labelling of unfitted events (its count is not known before). */
+const PHENOGRAPH_CLUSTERS = 15
+
+/**
+ * Seconds to give every event a cluster after the fit: the nearest centre of each event not fitted.
+ * Zero for methods that only embed (UMAP, t-SNE, PCA).
+ */
+export function labelSeconds(
+  kind: AnalysisKind,
+  total: number,
+  d: number,
+  options: Record<string, unknown> = {},
+): number {
+  const opt = (k: string, def: number) => {
+    const v = options[k]
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : def
+  }
+  const centres =
+    kind === 'flowsom'
+      ? opt('xdim', 10) * opt('ydim', 10)
+      : kind === 'kmeans'
+        ? opt('k', 8)
+        : kind === 'phenograph'
+          ? PHENOGRAPH_CLUSTERS
+          : 0
+  return total * centres * Math.max(1, d) * LABEL_S
+}
+
 /**
  * Wall-clock range in seconds for the browser (WASM) engine, from per-method power laws fitted to
  * measured runs with ~15 parameters on a busy node: UMAP 20k 25 s, 50k 72 s, 300k 455 s; t-SNE 20k
  * 102 s; FlowSOM 200k 8.4 s; k-means (k = 8) 200k 18 s; PhenoGraph 30k 4.7 s; PCA 100k 0.4 s.
+ * On top of the fit come gathering the features of all `total` events of the population (at least
+ * `n`, the events fitted) and, for the clustering methods, labelling the events that were not
+ * fitted (FlowSOM 2M x 30: 4.4 s + 17 s + 12 s; 5M x 40: 16 s + 21 s + 38 s).
  * While a run is going, `remainingSeconds` from live progress is more reliable.
  */
 export function estimateSeconds(
@@ -395,7 +434,24 @@ export function estimateSeconds(
   n: number,
   d: number,
   options: Record<string, unknown> = {},
+  total: number = n,
 ): [number, number] {
+  const all = Math.max(total, n)
+  const base =
+    fitSeconds(kind, n, d, options) +
+    all * Math.max(1, d) * GATHER_S +
+    labelSeconds(kind, Math.max(0, all - n), d, options)
+  const lo = Math.max(0.2, base * 0.7)
+  return [lo, Math.max(lo * 1.5, base * 2.2)]
+}
+
+/** Seconds of the fit itself on `n` events (see `estimateSeconds`). */
+export function fitSeconds(
+  kind: AnalysisKind,
+  n: number,
+  d: number,
+  options: Record<string, unknown> = {},
+): number {
   const dd = Math.max(1, d) / 15
   const opt = (k: string, def: number) => {
     const v = options[k]
@@ -432,8 +488,7 @@ export function estimateSeconds(
       base = 4.7 * (n / 30_000) ** 1.2 * dd ** 0.5 * (opt('k', 30) / 30) ** 0.7
       break
   }
-  const lo = Math.max(0.2, base * 0.7)
-  return [lo, Math.max(lo * 1.5, base * 1.5)]
+  return base
 }
 
 /**
@@ -443,6 +498,49 @@ export function estimateSeconds(
 export function remainingSeconds(fraction: number, elapsedMs: number): number | null {
   if (!(fraction >= 0.1) || elapsedMs < 2000) return null
   return ((elapsedMs / 1000) * (1 - fraction)) / fraction
+}
+
+/** Progress at which the fit ends and the unfitted events are labelled, and where that ends. */
+export const FIT_END = 0.95
+export const LABEL_END = 0.98
+
+/**
+ * Seconds left in a run that labels every event after the fit. The fit's rate says how long it still
+ * takes; labelling then takes `labelRatio` times as long as the fit (`labelSeconds` / `fitSeconds`
+ * of the estimate), and once it is going its own progress (`labelMs` in) gives the rest. Null where
+ * there is too little to go on (and for the short summary step after labelling).
+ */
+export function runRemainingSeconds(
+  fraction: number,
+  elapsedMs: number,
+  labelRatio = 0,
+  labelMs = 0,
+): number | null {
+  if (fraction >= LABEL_END) return null
+  if (fraction < FIT_END) {
+    if (!(fraction >= 0.1) || elapsedMs < 2000) return null
+    const fitTotal = elapsedMs / 1000 / (fraction / FIT_END)
+    return fitTotal - elapsedMs / 1000 + fitTotal * labelRatio + 1
+  }
+  const p = (fraction - FIT_END) / (LABEL_END - FIT_END)
+  if (p >= 0.1 && labelMs >= 1500) return (labelMs / 1000) * ((1 - p) / p) + 1
+  const fitMs = elapsedMs - labelMs
+  return Math.max(1, (fitMs / 1000) * labelRatio - labelMs / 1000) + 1
+}
+
+/** How long labelling every event takes relative to the fit, from the run's request (0 if none). */
+export function labelRatio(step: StepDoc, events: (sampleId: string) => number): number {
+  const r = step.request as unknown as Partial<StoredRequest>
+  const kind = r.kind
+  if (!kind) return 0
+  const sizes = (r.inputs ?? []).map((i) => events(i.sample))
+  const total = sizes.reduce((a, b) => a + b, 0)
+  const cap = r.max_events_per_sample
+  const fit = typeof cap === 'number' ? sizes.reduce((a, n) => a + Math.min(cap, n), 0) : total
+  const d = r.params?.length ?? 0
+  const opts = r.options ?? {}
+  const f = fitSeconds(kind, fit, d, opts)
+  return f > 0 ? labelSeconds(kind, Math.max(0, total - fit), d, opts) / f : 0
 }
 
 export interface Eta {
@@ -610,6 +708,9 @@ export function engineMessage(message: string): string {
     )
   )
     return 'The engine could not read these settings. Check the values and run again.'
+  // a wasm trap that reached the form unmapped (an engine that is not the browser's)
+  if (/^(runtime ?error: )?(unreachable|memory access out of bounds)/i.test(message.trim()))
+    return OUT_OF_MEMORY_RUN
   return message
 }
 
@@ -1292,6 +1393,39 @@ export function addMerge(groups: number[][], ids: number[]): number[][] {
   const out = [...rest, [...merged].sort((a, b) => a - b)].filter((g) => g.length > 1)
   return out.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
 }
+
+/**
+ * The names given to a run's cluster gates, by cluster id: the most common name across groups.
+ * Only gates bound to the run (`stepId`) on its cluster column count. Default names ("Cluster 3",
+ * "Metacluster 3") are left out: an id already says that.
+ */
+export function clusterNames(
+  groups: Record<string, GroupDoc>,
+  stepId: string,
+  column: string,
+): Map<number, string> {
+  const votes = new Map<number, Map<string, number>>()
+  for (const g of Object.values(groups))
+    for (const x of Object.values(g.gates)) {
+      if (x.stepId !== stepId || x.dims[0]?.param !== column || x.shape.kind !== 'range') continue
+      const [lo, hi] = x.shape.x
+      if (lo === null || hi === null) continue
+      const c = Math.round((lo + hi) / 2)
+      const m = votes.get(c) ?? new Map<string, number>()
+      m.set(x.name, (m.get(x.name) ?? 0) + 1)
+      votes.set(c, m)
+    }
+  const out = new Map<number, string>()
+  for (const [c, m] of votes) {
+    const name = [...m].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''
+    if (name && !/^(meta)?cluster \d+$/i.test(name)) out.set(c, name)
+  }
+  return out
+}
+
+/** `text` cut to `max` characters with an ellipsis. */
+export const clip = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, Math.max(1, max - 1))}…` : text
 
 /**
  * Pairs of clusters (1-based ids) whose median phenotypes are much closer to each other than

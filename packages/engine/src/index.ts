@@ -4,6 +4,7 @@ import { TauriEngine } from './tauri-engine'
 import type { Engine, EngineCapabilities, Transport } from './types'
 import { WasmEngine } from './wasm-engine'
 
+export { isWasmTrap, OUT_OF_MEMORY, OUT_OF_MEMORY_RUN } from './trap'
 export type {
   AnalysisInput,
   AnalysisKind,

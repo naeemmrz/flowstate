@@ -177,3 +177,12 @@ export const subsampleNote = (every: number): string =>
   `Subsample: every ${ordinal(every)} event of the file is loaded; counts are from ${
     every === 2 ? 'half' : `1/${every.toLocaleString()} of`
   } the events`
+
+/** Parameters of a file, without the columns analysis runs add to it. */
+export function measuredParams(
+  params: readonly { name: string }[],
+  steps: Record<string, { columns?: string[] }>,
+): number {
+  const derived = new Set(Object.values(steps).flatMap((st) => st.columns ?? []))
+  return params.filter((p) => !derived.has(p.name)).length
+}

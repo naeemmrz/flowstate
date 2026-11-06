@@ -143,6 +143,9 @@ fn wants_scaling(params: &[DimT], o: &Value) -> bool {
     }
 }
 
+/// Events from which a run drops the column caches it fills (they would be a second copy of the file).
+const BIG_SAMPLE: usize = 1_000_000;
+
 fn prepare_chunks(
     sess: &mut Session,
     req: &RunReq,
@@ -158,62 +161,79 @@ fn prepare_chunks(
         let s = sess.sample(&input.sample)?;
         let sets = Session::sets(s, &input.gates)?;
         let mask = Session::mask(&sets, &input.population)?;
-        let (cols, lin) = {
+        let n = s.data.frame.n_events();
+        let members: Vec<u32> = match mask {
+            Some(m) => m.iter_ones().map(|i| i as u32).collect(),
+            None => (0..n as u32).collect(),
+        };
+        // one column at a time: the transformed copy of every parameter is never held at once
+        // (a 5M x 40 file would otherwise need two more copies of itself next to the features)
+        let mut all_feat = vec![0f32; members.len() * d];
+        let mut ok = vec![true; members.len()];
+        {
             let mut src = Source {
                 data: &s.data,
                 caches: &mut s.caches,
             };
-            let mut v = Vec::with_capacity(d);
-            let mut lin = Vec::with_capacity(d);
-            for dim in &req.params {
-                v.push(src.column(dim).map_err(|e| RpcError::new("column", e))?);
+            for (k, dim) in req.params.iter().enumerate() {
+                let col = src.column(dim).map_err(|e| RpcError::new("column", e))?;
+                for (j, &i) in members.iter().enumerate() {
+                    let v = col[i as usize];
+                    ok[j] &= v.is_finite();
+                    all_feat[j * d + k] = v;
+                }
+                drop(col);
+                if n >= BIG_SAMPLE {
+                    // the cache may hold it; do not keep a transformed copy per parameter
+                    src.caches.clear_columns();
+                }
+            }
+        }
+        // keep the finite rows, in place
+        let mut finite: Vec<u32> = Vec::with_capacity(members.len());
+        for (j, &i) in members.iter().enumerate() {
+            if ok[j] {
+                let at = finite.len();
+                if at != j {
+                    all_feat.copy_within(j * d..(j + 1) * d, at * d);
+                }
+                finite.push(i);
+            }
+        }
+        all_feat.truncate(finite.len() * d);
+        all_feat.shrink_to_fit();
+        drop((members, ok));
+        let pick: Vec<u32> = if finite.len() > max {
+            flowstate_stats::subsample_indices(finite.len(), max, req.spec.seed ^ (ci as u64 + 1))
+        } else {
+            (0..finite.len() as u32).collect()
+        };
+        let mut mem_feat = vec![0f32; pick.len() * d];
+        {
+            let mut src = Source {
+                data: &s.data,
+                caches: &mut s.caches,
+            };
+            for (k, dim) in req.params.iter().enumerate() {
                 let raw = DimT {
                     param: dim.param.clone(),
                     transform: TransformSpec::Linear,
                 };
-                lin.push(src.column(&raw).map_err(|e| RpcError::new("column", e))?);
-            }
-            (v, lin)
-        };
-        let cofactors: Vec<f32> = req
-            .params
-            .iter()
-            .map(|dim| {
                 let kind = s
                     .data
                     .params
                     .iter()
                     .find(|p| p.name == dim.param)
                     .map(|p| p.kind);
-                mem_cofactor(kind.unwrap_or(ParamKind::Fluor))
-            })
-            .collect();
-        let n = s.data.frame.n_events();
-        let members: Vec<u32> = match mask {
-            Some(m) => m.iter_ones().map(|i| i as u32).collect(),
-            None => (0..n as u32).collect(),
-        };
-        let finite: Vec<u32> = members
-            .into_iter()
-            .filter(|&i| cols.iter().all(|c| c[i as usize].is_finite()))
-            .collect();
-        let mut all_feat = Vec::with_capacity(finite.len() * d);
-        for &i in &finite {
-            for c in &cols {
-                all_feat.push(c[i as usize]);
+                let cof = mem_cofactor(kind.unwrap_or(ParamKind::Fluor));
+                let col = src.column(&raw).map_err(|e| RpcError::new("column", e))?;
+                for (j, &p) in pick.iter().enumerate() {
+                    let v = (col[finite[p as usize] as usize] / cof).asinh();
+                    mem_feat[j * d + k] = if v.is_finite() { v } else { 0.0 };
+                }
             }
-        }
-        let pick: Vec<u32> = if finite.len() > max {
-            flowstate_stats::subsample_indices(finite.len(), max, req.spec.seed ^ (ci as u64 + 1))
-        } else {
-            (0..finite.len() as u32).collect()
-        };
-        let mut mem_feat = Vec::with_capacity(pick.len() * d);
-        for &p in &pick {
-            let i = finite[p as usize] as usize;
-            for (c, &cof) in lin.iter().zip(&cofactors) {
-                let v = (c[i] / cof).asinh();
-                mem_feat.push(if v.is_finite() { v } else { 0.0 });
+            if n >= BIG_SAMPLE {
+                src.caches.clear_columns();
             }
         }
         chunks.push(FitChunk {
@@ -787,16 +807,23 @@ fn read_u32(bin: &[u8], at: &mut usize, n: usize) -> Result<Vec<u32>, RpcError> 
 pub(crate) fn prepare(sess: &mut Session, req: RunReq) -> Result<RpcOut, RpcError> {
     let (chunks, pending, scaled) = prepare_chunks(sess, &req)?;
     let d = req.params.len();
-    let mut bin = Vec::new();
+    let total: usize = chunks
+        .iter()
+        .map(|c| (c.all_feat.len() + c.pick.len() + c.mem_feat.len()) * 4)
+        .sum();
+    let mut bin = Vec::with_capacity(total);
     let mut meta = Vec::new();
-    for (c, (sample, _, _)) in chunks.iter().zip(&pending.chunks) {
+    // each chunk is freed as soon as it is in `bin`: the features never exist three times
+    for (mut c, (sample, _, _)) in chunks.into_iter().zip(&pending.chunks) {
         push_f32(&mut bin, &c.all_feat);
+        let n_all = c.all_feat.len() / d;
+        c.all_feat = Vec::new();
         for p in &c.pick {
             bin.extend_from_slice(&p.to_le_bytes());
         }
         push_f32(&mut bin, &c.mem_feat);
         meta.push(json!({
-            "sample": sample, "n_all": c.all_feat.len() / d, "n_pick": c.pick.len(),
+            "sample": sample, "n_all": n_all, "n_pick": c.pick.len(),
             "n_mem": c.mem_feat.len(),
         }));
     }

@@ -389,3 +389,19 @@ describe('group options', () => {
     expect(d.groups.g).toMatchObject({ controls: true, rule: { op: 'contains' } })
   })
 })
+
+describe('setDiffSettings', () => {
+  it('stores the settings per run', () => {
+    const doc = newWorkspace('x')
+    reduce(doc, {
+      type: 'setDiffSettings',
+      stepId: 's1',
+      settings: { measure: 'state', test: 'rank' },
+    })
+    reduce(doc, { type: 'setDiffSettings', stepId: 's2', settings: { pairBy: 'none' } })
+    expect(doc.diffSettings).toEqual({
+      s1: { measure: 'state', test: 'rank' },
+      s2: { pairBy: 'none' },
+    })
+  })
+})

@@ -846,4 +846,17 @@ test.describe('layout editor: focus, validation and exports', () => {
     await expect(fresh.getByLabel('PDF author')).toHaveValue('B3 Flow', { timeout: 20_000 })
     await ctx.close()
   })
+
+  test('a table lists every population; All and None set its rows', async ({ page }) => {
+    await loadDemo(page)
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
+    await page.getByTestId('layout-create').click()
+    await page.getByRole('button', { name: 'Table', exact: true }).click()
+    const events = page.getByLabel('All events')
+    await expect(events).toBeChecked()
+    await page.getByRole('button', { name: 'None', exact: true }).click()
+    await expect(events).not.toBeChecked()
+    await page.getByTestId('layout-table-all').click()
+    await expect(events).toBeChecked()
+  })
 })

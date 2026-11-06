@@ -1038,4 +1038,19 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await expect(badge).toBeVisible()
     await expect(badge).toHaveAttribute('data-tip', /Edited for this sample/)
   })
+  test('after Enter in an Inspector number field, shortcuts act instead of typing into it', async ({
+    page,
+  }) => {
+    await single(page)
+    await drawFrom(page, await at(page, 0.27, 0.1), await at(page, 0.52, 0.26), 'Lymph')
+    await page.getByTestId('tree-Lymph').click()
+    const max = page.getByLabel('FSC-A max')
+    await max.fill('130000')
+    await page.keyboard.press('Enter')
+    await expect(max).not.toBeFocused()
+    await expect(max).toHaveValue('130,000')
+    await page.keyboard.press('x')
+    await expect(page.getByRole('dialog', { name: 'Choose parameter' })).toBeVisible()
+    await expect(max).toHaveValue('130,000')
+  })
 })

@@ -166,6 +166,11 @@ pub(crate) struct Source<'a> {
 }
 
 impl Caches {
+    /// Drop the copies of columns (raw and transformed), keeping the rest.
+    pub(crate) fn clear_columns(&mut self) {
+        self.raw.clear();
+        self.scale.clear();
+    }
     /// Invalidate everything keyed on column contents (after derived columns change).
     pub(crate) fn clear_derived(&mut self) {
         self.raw.clear();

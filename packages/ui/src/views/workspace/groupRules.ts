@@ -129,6 +129,26 @@ export function ruleMoves(
   return out
 }
 
+/**
+ * Rule-group moves after samples' tags or keywords changed: samples in the default group or in a
+ * rule group whose rule they no longer match go to the first rule group they match. Samples placed
+ * in a hand-made group stay put.
+ */
+export function ruleResort(
+  doc: WorkspaceDoc,
+  sampleIds: string[],
+  defaultGroupId: string,
+): Map<string, string[]> {
+  const free = sampleIds.filter((id) => {
+    const s = doc.samples[id]
+    if (!s) return false
+    const rule = doc.groups[s.groupId]?.rule
+    if (rule) return ruleError(rule) !== null || !ruleMatcher(rule)(s)
+    return s.groupId === defaultGroupId
+  })
+  return ruleMoves(doc, free)
+}
+
 const CONTROL_NAME = /(^|[^a-z])(comp|compensation|single[ _-]?stains?|ss|bead|beads)([^a-z]|$)/i
 
 /** Every sample of a group is named like a compensation control (single stain or unstained). */

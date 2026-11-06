@@ -4,6 +4,7 @@ import {
   type ChartDoc,
   type CompDoc,
   DEFAULT_GROUP_ID,
+  type DiffSettings,
   type GateDoc,
   type GroupRule,
   type LayoutDoc,
@@ -54,6 +55,8 @@ export type Command =
   | { type: 'setPdfAuthor'; author: string }
   /** Keyword and tag columns of the Workspace sample table (saved with the project). */
   | { type: 'setWsColumns'; columns: string[] }
+  /** Differential analysis panel settings of a run (saved with the project). */
+  | { type: 'setDiffSettings'; stepId: string; settings: DiffSettings }
   /** Remember gating presets used in this project (they are saved with it). */
   | { type: 'trackPresets'; ids: string[] }
   | {
@@ -175,6 +178,9 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       break
     case 'setWsColumns':
       doc.wsColumns = [...new Set(cmd.columns)]
+      break
+    case 'setDiffSettings':
+      doc.diffSettings = { ...doc.diffSettings, [cmd.stepId]: cmd.settings }
       break
     case 'trackPresets': {
       const have = new Set(doc.presetIds ?? [])

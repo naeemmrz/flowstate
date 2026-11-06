@@ -692,6 +692,19 @@ function TableEditor({
       </Field>
       <Field label="Populations">
         <div className="fs-lay-checks">
+          <span>
+            <button
+              type="button"
+              className="fsx-btn"
+              data-testid="layout-table-all"
+              onClick={() => setPops([null, ...gates.map((g) => g.id)])}
+            >
+              All
+            </button>{' '}
+            <button type="button" className="fsx-btn" onClick={() => setPops([])}>
+              None
+            </button>
+          </span>
           <label className="fs-lay-check">
             <input
               type="checkbox"

@@ -1,15 +1,22 @@
 import * as Comlink from 'comlink'
 import type { FitMessage } from './fit-worker'
 import { RpcEngine } from './rpc-engine'
+import { isWasmTrap, OUT_OF_MEMORY } from './trap'
 import type { AnalysisRunOptions, RpcOut, Transport } from './types'
 import type { WorkerApi } from './worker'
 
 export class WasmTransport implements Transport {
   readonly kind = 'wasm' as const
-  private worker: Worker
-  private api: Comlink.Remote<WorkerApi>
+  private worker!: Worker
+  private api!: Comlink.Remote<WorkerApi>
+  /** Calls waiting on the engine worker: all fail when it is replaced. */
+  private waiting = new Set<(e: Error) => void>()
+  private restartListeners = new Set<() => void>()
 
   constructor() {
+    this.spawn()
+  }
+  private spawn() {
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), {
       type: 'module',
       name: 'flowstate-engine',
@@ -19,10 +26,40 @@ export class WasmTransport implements Transport {
   engineVersion() {
     return this.api.engineVersion()
   }
+  onRestart(cb: () => void) {
+    this.restartListeners.add(cb)
+    return () => void this.restartListeners.delete(cb)
+  }
+  /**
+   * After a trap the wasm instance (and its engine session, locked mid-call) is unusable: start a
+   * fresh worker. Loaded samples are gone with the old one; listeners reload them.
+   */
+  private restart() {
+    if (this.disposed) return
+    this.worker.terminate()
+    this.spawn()
+    const err = new Error('The engine was restarted after running out of memory; try again.')
+    for (const rej of [...this.waiting]) rej(err)
+    this.waiting.clear()
+    this.preloadFitter()
+    for (const cb of [...this.restartListeners]) cb()
+  }
   async rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut> {
     const payload = bin ?? new Uint8Array(0)
     const arg = bin && bin.byteLength > 0 ? Comlink.transfer(payload, [payload.buffer]) : payload
-    return this.api.rpc(method, json, arg)
+    const api = this.api
+    return new Promise<RpcOut>((resolve, reject) => {
+      this.waiting.add(reject)
+      api
+        .rpc(method, json, arg)
+        .then(resolve, (e) => {
+          if (api === this.api && isWasmTrap(e)) {
+            this.restart()
+            reject(new Error(OUT_OF_MEMORY))
+          } else reject(e)
+        })
+        .finally(() => this.waiting.delete(reject))
+    })
   }
   /**
    * Analysis fits run in their own worker, terminated to cancel. One is started (and its wasm
@@ -74,8 +111,13 @@ export class WasmTransport implements Transport {
         if (m.id !== id) return
         if (m.type === 'progress') return opts.onProgress?.(m.p)
         done()
-        if (m.type === 'done') resolve({ json: m.json, bin: m.bin })
-        else reject(new Error(m.message))
+        if (m.type === 'done') return resolve({ json: m.json, bin: m.bin })
+        // a trapped wasm instance must not run again: next run gets a fresh worker
+        if (m.trap) {
+          drop()
+          this.preloadFitter()
+        }
+        reject(new Error(m.message))
       }
       const onError = () => {
         done()

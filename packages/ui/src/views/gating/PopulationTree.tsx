@@ -1,5 +1,5 @@
 import { gateColor } from '@flowstate/plot-engine'
-import type { GateDoc } from '@flowstate/state'
+import { type GateDoc, useWorkspace } from '@flowstate/state'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import type React from 'react'
 import {
@@ -44,6 +44,13 @@ const ROOT = '__root__'
 
 export function PopulationTree(p: Props) {
   const waiting = useWaitingGates()
+  const steps = useWorkspace((s) => s.doc.steps)
+  // cluster gates of several runs: say which run each belongs to
+  const multiRun = useMemo(
+    () =>
+      new Set(p.gates.map((g) => g.stepId).filter((x): x is string => !!x && !!steps[x])).size > 1,
+    [p.gates, steps],
+  )
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string>(ROOT)
@@ -339,6 +346,15 @@ export function PopulationTree(p: Props) {
             ) : (
               <span className="fs-g-rowname" data-tip={g.name.length > 24 ? g.name : undefined}>
                 {g.name}
+              </span>
+            )}
+            {multiRun && g.stepId && steps[g.stepId] && (
+              <span
+                className="fs-g-runbadge"
+                data-testid="run-badge"
+                data-tip={`Cluster gate of ${steps[g.stepId]?.name}`}
+              >
+                {steps[g.stepId]?.name}
               </span>
             )}
             {p.missing?.has(g.id) && (

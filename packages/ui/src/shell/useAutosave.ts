@@ -82,7 +82,8 @@ export function useAutosave(): void {
             savedDoc: meta && !meta.dirty ? doc : null,
             prompted: true,
           })
-          if (doc.sampleOrder.length > 0)
+          // With startup = ask the Welcome back dialog says it instead.
+          if (doc.sampleOrder.length > 0 && settings().startup !== 'ask')
             getDefaultStore().set(toastAtom, { id: Date.now(), text: 'Restored your last session' })
         }
       } catch {

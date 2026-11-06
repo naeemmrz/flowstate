@@ -5,6 +5,7 @@ import {
   docsOpenElsewhere,
   exportBundle,
   exportRawBundle,
+  fcsSource,
   gatesForSample,
   getStored,
   newId,
@@ -20,6 +21,7 @@ import {
   sweepFcs,
   toEngineGates,
   useWorkspace,
+  type WorkspaceDoc,
 } from '@flowstate/state'
 import { getDefaultStore } from 'jotai'
 import { commands } from '../commands/registry'
@@ -40,6 +42,7 @@ import {
 import { autosaveRestored } from '../shell/useAutosave'
 import { freeStorage } from '../views/workspace/freeStorage'
 import { runImport } from '../views/workspace/importFlow'
+import { nameList } from '../views/workspace/MemoryPrompt'
 import { importReportAtom } from '../views/workspace/state'
 import {
   askUnsaved,
@@ -81,8 +84,32 @@ async function unloadAll() {
   await Promise.all(ids.map((id) => removeSampleFromEngine(id)))
 }
 
+/** Names of the samples whose FCS data is not in the project store. */
+async function missingSamples(doc: WorkspaceDoc): Promise<string[]> {
+  const out: string[] = []
+  for (const id of doc.sampleOrder) {
+    const s = doc.samples[id]
+    if (!s) continue
+    if (!(await fcsSource(s.fcsKey).catch(() => undefined))) out.push(s.name)
+  }
+  return out
+}
+
+/** After opening: a warning toast naming samples without data, with a way to import them again. */
+async function warnMissing(doc: WorkspaceDoc, opened: string): Promise<boolean> {
+  const names = await missingSamples(doc)
+  if (names.length === 0) return false
+  store.set(toastAtom, {
+    id: Date.now(),
+    text: `${opened}, but the FCS data of ${names.length === 1 ? '1 sample is' : `${names.length} samples are`} missing: ${nameList(names, 3)}. Import the files again to restore them.`,
+    action: { label: 'Import files…', run: () => void importFcsDialog() },
+  })
+  return true
+}
+
 /** Selections and prompts that belonged to the previous project. */
 function clearProjectUi() {
+  store.set(importReportAtom, null)
   store.set(selectedSampleAtom, null)
   store.set(selectedGroupAtom, null)
   store.set(savePromptAtom, false)
@@ -160,10 +187,13 @@ export async function openProject(src?: OpenSource): Promise<boolean> {
     startProject(useWorkspace.getState().doc, picked.file)
     clearProjectUi()
     void rememberRecent(picked.file)
-    if (bundle.notes.length > 0) {
-      toast(`Opened ${name}, with repairs`)
-      store.set(projectNotesAtom, { name, notes: bundle.notes })
-    } else toast(`Opened ${name}`)
+    const repaired = bundle.notes.length > 0
+    const opened = repaired ? `Opened ${name}, with repairs` : `Opened ${name}`
+    if (repaired) store.set(projectNotesAtom, { name, notes: bundle.notes })
+    if (!(await warnMissing(bundle.doc, opened)))
+      toast(
+        repaired ? `${opened}: ${bundle.notes[0]}${bundle.notes.length > 1 ? ' …' : ''}` : opened,
+      )
     void afterReplace()
     return true
   } catch (e) {
@@ -225,7 +255,10 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   startProject(useWorkspace.getState().doc, file)
   clearProjectUi()
   store.set(heldProjectAtom, null)
-  toast(asCopy ? `Opened a copy of ${src.name || 'Untitled'}` : `Opened ${src.name || 'Untitled'}`)
+  const opened = asCopy
+    ? `Opened a copy of ${src.name || 'Untitled'}`
+    : `Opened ${src.name || 'Untitled'}`
+  if (!(await warnMissing(doc, opened))) toast(opened)
   await afterReplace()
   return true
 }

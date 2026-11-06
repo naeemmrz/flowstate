@@ -19,6 +19,7 @@ export function Compare({
   selected,
   onSelect,
   hidden = [],
+  clusterNames,
 }: {
   column: string
   runName: string
@@ -30,7 +31,11 @@ export function Compare({
   onSelect: (c: number | null) => void
   /** Cluster ids (1-based) left out of the table (near-empty clusters; the CSV keeps them). */
   hidden?: number[]
+  /** Names of the cluster gates, by cluster id. */
+  clusterNames?: ReadonlyMap<number, string> | undefined
 }) {
+  const nm = (id: number) => clusterNames?.get(id)
+  const full = (id: number) => `${unit} ${id}${nm(id) ? ` ${nm(id)}` : ''}`
   const hide = new Set(hidden)
   const engine = useEngine()
   const doc = useWorkspace((s) => s.doc)
@@ -78,7 +83,7 @@ export function Compare({
   const names = sampleIds.map((id) => doc.samples[id]?.name ?? id)
   const exportCsv = () => {
     if (!counts) return
-    const csv = abundanceCsv(names, counts, (id) => `${unit} ${id}`)
+    const csv = abundanceCsv(names, counts, full)
     const file = `${runName.replace(/[^\w.-]+/g, '_')}_abundance.csv`
     downloadBlob(file, new Blob([csv], { type: 'text/csv' }))
   }
@@ -136,8 +141,8 @@ export function Compare({
                         background: categoricalColor(ci),
                         opacity: selected === null || selected === cid ? 1 : 0.25,
                       }}
-                      title={`${names[si]}, ${unit} ${cid}: ${(f * 100).toFixed(1)}% (${(counts?.[si]?.[ci] ?? 0).toLocaleString()} events)`}
-                      aria-label={`${unit} ${cid}: ${(f * 100).toFixed(1)} percent`}
+                      title={`${names[si]}, ${full(cid)}: ${(f * 100).toFixed(1)}% (${(counts?.[si]?.[ci] ?? 0).toLocaleString()} events)`}
+                      aria-label={`${full(cid)}: ${(f * 100).toFixed(1)} percent`}
                       onClick={() => onSelect(selected === cid ? null : cid)}
                     />
                   )
@@ -157,7 +162,7 @@ export function Compare({
                 {Array.from({ length: n }, (_, ci) =>
                   hide.has(ci + 1) ? null : (
                     // biome-ignore lint/suspicious/noArrayIndexKey: clusters have a fixed order
-                    <th key={ci} scope="col" className="fs-num">
+                    <th key={ci} scope="col" className="fs-num" title={nm(ci + 1)}>
                       <span className="fs-an-dot" style={{ background: categoricalColor(ci) }} />
                       {ci + 1}
                     </th>

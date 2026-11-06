@@ -26,6 +26,10 @@ interface RuntimeState {
   errors: Record<string, string>
   /** Bumped whenever the compensation applied to a sample changes; data hooks key on it. */
   compVersion: Record<string, number>
+  /** Working memory (estimated bytes) of the analysis runs going now, by step id. */
+  runBytes: Record<string, number>
+  /** Times the engine was replaced after a crash (the sample sync keys on it). */
+  restarts: number
   importing: number
   /** The file being imported, as "index of total" over every import running now. */
   importProgress: { name: string; index: number; total: number } | null
@@ -43,6 +47,8 @@ export const useRuntime = create<RuntimeState>(() => ({
   status: {},
   errors: {},
   compVersion: {},
+  runBytes: {},
+  restarts: 0,
   importing: 0,
   importProgress: null,
   importFiles: [],
@@ -53,17 +59,45 @@ export const useRuntime = create<RuntimeState>(() => ({
 const set = useRuntime.setState
 const get = useRuntime.getState
 
+let unsubRestart: (() => void) | null = null
+
 export function setRuntimeEngine(engine: Engine | null) {
-  onEngineReset?.()
-  set({ engine, engineIds: {}, status: {}, errors: {}, compVersion: {} })
+  unsubRestart?.()
+  unsubRestart = engine?.onRestart?.(() => engineRestarted(engine)) ?? null
+  forgetEngineState(engine, false)
+}
+
+function forgetEngineState(engine: Engine | null, restart: boolean) {
+  onEngineReset?.(restart)
+  set((s) => ({
+    engine,
+    engineIds: {},
+    status: {},
+    errors: {},
+    compVersion: {},
+    restarts: s.restarts + (engine && engine === s.engine ? 1 : 0),
+  }))
   appliedComp.clear()
   failedComp.clear()
   compErrored.clear()
   inflight.clear()
 }
 
-let onEngineReset: (() => void) | null = null
-export function registerEngineReset(f: () => void) {
+/**
+ * The engine crashed (out of memory) and was replaced by a fresh instance: nothing is loaded in it
+ * any more. Forget the samples so the sync reloads them from the project store; recorded runs come
+ * back from the result cache, except the one that failed (it keeps its error).
+ */
+function engineRestarted(engine: Engine) {
+  // after the failed call has reported its error
+  setTimeout(() => {
+    if (get().engine === engine) forgetEngineState(engine, true)
+  }, 0)
+}
+
+let onEngineReset: ((restart: boolean) => void) | null = null
+/** `restart`: the same engine was replaced after a crash (failed steps keep their error). */
+export function registerEngineReset(f: (restart: boolean) => void) {
   onEngineReset = f
 }
 
@@ -127,11 +161,19 @@ function loadedBytes(except?: string): { bytes: number; n: number } {
 }
 
 /** Estimated memory the engine holds now (the browser build's heap is capped at `budget`). */
-export function memoryEstimate(): { bytes: number; budget: number; samples: number } {
+export function memoryEstimate(): {
+  bytes: number
+  budget: number
+  samples: number
+  /** Part of `bytes` that is the working memory of analysis runs going now. */
+  runs: number
+} {
   const l = loadedBytes()
+  const runs = Object.values(get().runBytes).reduce((a, b) => a + b, 0)
   // files still being imported count at their peak: the tab grows while they decode
   return {
-    bytes: BASE_RESIDENT + (l.bytes + reserved) * RESIDENT_FACTOR,
+    runs,
+    bytes: BASE_RESIDENT + (l.bytes + reserved) * RESIDENT_FACTOR + runs,
     budget: budget(),
     samples: l.n,
   }
@@ -882,12 +924,24 @@ export async function removeSampleFromEngine(sampleId: string): Promise<void> {
   if (engine && eid) await engine.unloadSample(eid)
 }
 
+/** Event data of the samples loaded in the engine now (for a run's memory estimate). */
+export const loadedEventBytes = (): number => loadedBytes().bytes
+
+/** Record (or with `null` clear) the working memory of a running analysis for the memory meter. */
+export function setRunBytes(stepId: string, bytes: number | null) {
+  set((s) => {
+    const { [stepId]: _, ...rest } = s.runBytes
+    return { runBytes: bytes === null ? rest : { ...rest, [stepId]: bytes } }
+  })
+}
+
 /** Mount once: loads samples that exist in the document but not yet in the engine, and keeps compensation in sync. */
 export function useRuntimeSync(): void {
   const engine = useRuntime((s) => s.engine)
+  const restarts = useRuntime((s) => s.restarts)
   const samples = useWorkspace((s) => s.doc.samples)
   const compensations = useWorkspace((s) => s.doc.compensations)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: compensations is the re-sync trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compensations and restarts are the re-sync triggers
   useEffect(() => {
     if (!engine) return
     // the sample on screen loads first
@@ -897,7 +951,7 @@ export function useRuntimeSync(): void {
       if (!get().engineIds[id]) void ensureLoaded(id)
       else syncCompensation(id).catch(() => {})
     }
-  }, [engine, samples, compensations])
+  }, [engine, samples, compensations, restarts])
 }
 
 export interface CountsResult {

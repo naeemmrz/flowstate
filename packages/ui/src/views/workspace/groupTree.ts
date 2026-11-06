@@ -37,7 +37,31 @@ export function planTreeMove(
   if (!source) return null
   const has = dest.gateOrder.length > 0
   if (has && treeSignature(source) === treeSignature(dest)) return null
+  if (!has && !othersHaveChannels(doc, source, destId, ids)) return null
   return { source, dest, copy: !has, conflict: has, ids }
+}
+
+/**
+ * Whether the samples already in `destId` have every channel the source gates use: a CyTOF tree
+ * copied into a group of FACS samples would only give them gates they cannot evaluate.
+ */
+function othersHaveChannels(
+  doc: WorkspaceDoc,
+  source: GroupDoc,
+  destId: string,
+  moved: string[],
+): boolean {
+  const used = new Set<string>()
+  // cluster and embedding gates read run columns, not file channels
+  for (const g of Object.values(source.gates))
+    if (!g.stepId) for (const d of g.dims ?? []) used.add(d.param)
+  if (used.size === 0) return true
+  return Object.values(doc.samples)
+    .filter((s) => s.groupId === destId && !moved.includes(s.id))
+    .every((s) => {
+      const names = new Set((s.params ?? []).map((p) => p.name))
+      return [...used].every((c) => names.has(c))
+    })
 }
 
 /**

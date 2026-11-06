@@ -63,6 +63,8 @@ There is no separate lymphocyte gate on FSC-A and SSC-A: the viability gate on S
 
 You should see 290,172, 283,969 and 285,290 events, 15 parameters each, cytometer LSRII, date 15-SEP-2017, and the COMPENSATION column showing "From file". The status bar says "3 samples · 859,431 events". All three files are in the group "All samples", which is what makes the gates in Part 4 apply to all of them at once.
 
+> **Using "Try with sample data" instead?** On an empty Workspace that button loads these same three files as the group **conventional_facs**, together with the 16 mass cytometry files of the other tutorial in the group **cytof** (19 samples, 1,032,222 events; the Patient and Condition columns belong to the CyTOF files). Everything below works the same: wherever this tutorial says "All samples", read "conventional_facs".
+
 **3. Add columns for what you want to see.**
 
 - Press **Keyword column**, type `BTIM` in the search box and pick `$BTIM`. A "START TIME" column appears. The runs are 105 and 104 seconds apart, so the wells were acquired one after another.

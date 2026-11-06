@@ -11,6 +11,7 @@ import type {
   TransformSpec,
 } from '@flowstate/schemas'
 import { SampleInfo } from '@flowstate/schemas'
+import { isWasmTrap, OUT_OF_MEMORY, OUT_OF_MEMORY_RUN } from './trap'
 import type {
   AnalysisRequest,
   AnalysisResult,
@@ -49,6 +50,9 @@ export class RpcEngine implements Engine {
   }
   engineVersion() {
     return this.t.engineVersion()
+  }
+  onRestart(cb: () => void) {
+    return this.t.onRestart?.(cb) ?? (() => undefined)
   }
   private async call<T>(method: string, req: unknown, bin?: Uint8Array) {
     const out = await this.t.rpc(method, JSON.stringify(req ?? {}), bin)
@@ -135,6 +139,19 @@ export class RpcEngine implements Engine {
    * then commit the outputs as derived columns. Otherwise a single in-process `run_analysis`.
    */
   async runAnalysis(req: AnalysisRequest, opts: AnalysisRunOptions = {}): Promise<AnalysisResult> {
+    try {
+      return await this.runAnalysisRaw(req, opts)
+    } catch (e) {
+      // a trap or a refused allocation reads as "unreachable": say what happened and what to do
+      if (isWasmTrap(e) || (e instanceof Error && e.message === OUT_OF_MEMORY))
+        throw new Error(OUT_OF_MEMORY_RUN)
+      throw e
+    }
+  }
+  private async runAnalysisRaw(
+    req: AnalysisRequest,
+    opts: AnalysisRunOptions,
+  ): Promise<AnalysisResult> {
     const cancelled = () => new Error('Run cancelled.')
     if (opts.signal?.aborted) throw cancelled()
     if (!this.t.fit) return (await this.call<AnalysisResult>('run_analysis', req)).value

@@ -414,14 +414,15 @@ function StartDialog() {
   return (
     <Modal title="Welcome back" onClose={done}>
       <p className="fs-modal-body" data-testid="start-dialog">
-        Your last session, <strong>{projectName(file, doc)}</strong>, has {n} sample
+        Your last session, <strong>{projectName(file, doc)}</strong>, is already open behind this
+        window: {n} sample
         {n === 1 ? '' : 's'}
         {file?.path
           ? ` and is saved in ${file.path}`
           : file?.name
             ? ` (${file.name})`
             : ' and is not saved to a file yet'}
-        . What would you like to do?
+        . Continue keeps it as it is, or start something else.
       </p>
       <label className="fs-modal-check">
         <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />

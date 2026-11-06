@@ -54,10 +54,36 @@ test('differential state finds the B-cell response to BCR-XL in the CyTOF sample
   await expect(diff.getByTestId('differential-table').locator('tbody tr').first()).toBeVisible({
     timeout: 60_000,
   })
+  // abundance defaults to the count-based mixed model, and the paired comparison finds changes
+  await expect(diff.getByLabel('Test')).toHaveValue('glmm')
+  const daAdj = diff
+    .getByTestId('differential-table')
+    .locator('tbody tr')
+    .first()
+    .locator('td')
+    .last()
+  expect(Number((await daAdj.innerText()).replace('<', ''))).toBeLessThan(0.05)
+  // a key that pairs nothing is not offered
+  await expect(diff.getByLabel('Paired by').locator('option')).toHaveText([
+    'Not paired',
+    'Tag Patient',
+  ])
   // state: pS6 is among the markers the clustering did not use, and a cluster changes strongly
   await diff.getByLabel('Measure').selectOption('state')
   const rows = diff.getByTestId('differential-table').locator('tbody tr')
   await expect(rows.first()).toContainText(/pS6|pPlcg2|pErk|pAkt|pNFkB|pBtk/, { timeout: 120_000 })
   const adj = Number((await rows.first().locator('td').last().innerText()).replace('<', ''))
   expect(adj).toBeLessThan(0.05)
+  await expect(diff.getByLabel('Test')).toHaveValue('parametric')
+  await diff.getByLabel('Test').selectOption('limma')
+  await expect(rows.first()).toContainText(/pS6|pPlcg2|pErk|pAkt|pNFkB|pBtk/, { timeout: 120_000 })
+  expect(
+    Number((await rows.first().locator('td').last().innerText()).replace('<', '')),
+  ).toBeLessThan(0.05)
+
+  // the plot can be coloured by a sample tag
+  await res.getByLabel('Colour by').selectOption({ label: 'Condition' })
+  const legend = res.getByTestId('tag-legend')
+  await expect(legend).toHaveAccessibleName('Condition')
+  await expect(legend.locator('li')).toHaveText(['BCR-XL', 'Reference'])
 })

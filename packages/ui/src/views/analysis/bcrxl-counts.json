@@ -1,0 +1,101 @@
+{
+  "clusters": [1, 2, 3, 5, 8, 10, 11, 16],
+  "samples": [
+    {
+      "name": "PBMC8_30min_patient1_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P1",
+      "counts": [101, 42, 134, 5, 1446, 48, 738, 324]
+    },
+    {
+      "name": "PBMC8_30min_patient2_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P2",
+      "counts": [192, 218, 1335, 145, 7514, 335, 5625, 1311]
+    },
+    {
+      "name": "PBMC8_30min_patient3_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P3",
+      "counts": [434, 317, 2055, 193, 3357, 306, 3924, 1666]
+    },
+    {
+      "name": "PBMC8_30min_patient4_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P4",
+      "counts": [291, 149, 1579, 141, 2531, 184, 2854, 1261]
+    },
+    {
+      "name": "PBMC8_30min_patient5_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P5",
+      "counts": [292, 173, 1180, 181, 3039, 168, 2771, 739]
+    },
+    {
+      "name": "PBMC8_30min_patient6_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P6",
+      "counts": [290, 148, 1337, 128, 2271, 247, 3696, 505]
+    },
+    {
+      "name": "PBMC8_30min_patient7_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P7",
+      "counts": [305, 400, 1092, 193, 5782, 286, 3852, 2860]
+    },
+    {
+      "name": "PBMC8_30min_patient8_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P8",
+      "counts": [242, 264, 1071, 145, 5005, 313, 3554, 1059]
+    },
+    {
+      "name": "PBMC8_30min_patient1_Reference",
+      "condition": "Reference",
+      "patient": "P1",
+      "counts": [125, 56, 220, 5, 795, 83, 1200, 255]
+    },
+    {
+      "name": "PBMC8_30min_patient2_Reference",
+      "condition": "Reference",
+      "patient": "P2",
+      "counts": [426, 280, 1985, 142, 4462, 403, 7991, 1036]
+    },
+    {
+      "name": "PBMC8_30min_patient3_Reference",
+      "condition": "Reference",
+      "patient": "P3",
+      "counts": [741, 350, 1559, 103, 1678, 207, 3700, 1096]
+    },
+    {
+      "name": "PBMC8_30min_patient4_Reference",
+      "condition": "Reference",
+      "patient": "P4",
+      "counts": [300, 110, 1902, 82, 1359, 100, 2282, 771]
+    },
+    {
+      "name": "PBMC8_30min_patient5_Reference",
+      "condition": "Reference",
+      "patient": "P5",
+      "counts": [478, 344, 2040, 185, 3347, 304, 4493, 771]
+    },
+    {
+      "name": "PBMC8_30min_patient6_Reference",
+      "condition": "Reference",
+      "patient": "P6",
+      "counts": [563, 312, 1080, 89, 2763, 430, 5308, 493]
+    },
+    {
+      "name": "PBMC8_30min_patient7_Reference",
+      "condition": "Reference",
+      "patient": "P7",
+      "counts": [639, 498, 1405, 138, 5657, 336, 4840, 2461]
+    },
+    {
+      "name": "PBMC8_30min_patient8_Reference",
+      "condition": "Reference",
+      "patient": "P8",
+      "counts": [462, 344, 1416, 118, 4790, 360, 5176, 1004]
+    }
+  ]
+}

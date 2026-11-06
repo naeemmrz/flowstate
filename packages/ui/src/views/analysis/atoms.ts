@@ -9,3 +9,11 @@ export const launcherKindAtom = atom<AnalysisKind | null>(null)
 export const runTimingsAtom = atom<Record<string, number>>({})
 /** Highlighted cluster (1-based id) shared by heatmap, bars, tree and embedding. */
 export const clusterSelectedAtom = atom<number | null>(null)
+/** Heatmap display options, kept when the run changes (e.g. after merging metaclusters). */
+export const heatmapOptionsAtom = atom({
+  mode: 'zscore' as 'zscore' | 'minmax' | 'mem',
+  order: true,
+  dendro: false,
+  values: false,
+  labelMin: 1,
+})

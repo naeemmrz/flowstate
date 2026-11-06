@@ -397,6 +397,9 @@ export const fmtCount = (n: number | undefined): string =>
 export function fmtPct(n: number | undefined, d: number | undefined): string {
   if (n === undefined || d === undefined || d <= 0) return '–'
   const p = (100 * n) / d
+  // rare populations keep two significant digits (0.0047%), never a misleading 0.00%
+  if (p > 0 && p < 0.0001) return '<0.0001%'
+  if (p > 0 && p < 0.1) return `${Number(p.toPrecision(2))}%`
   return `${p >= 99.95 || p === 0 ? p.toFixed(0) : p < 10 ? p.toFixed(2) : p.toFixed(1)}%`
 }
 export function fmtNum(v: number | null | undefined): string {
@@ -1003,6 +1006,60 @@ export function extendPolygon(points: readonly P2[], m: EdgeMapper, full: FullEx
     pts = next
   }
   return pts
+}
+
+/**
+ * Open stretches of an extended polygon: the cut points `a` (going out) and `b` (coming back) on
+ * the snap line, and the frame side the stretch runs out of.
+ */
+export function polygonOpenStretches(points: readonly P2[]): { a: P2; b: P2; side: GateSide }[] {
+  const n = points.length
+  const isOut = (p: P2) => isFar(p[0]) || isFar(p[1])
+  const out: { a: P2; b: P2; side: GateSide }[] = []
+  for (let i = 0; i < n; i++) {
+    const p = points[i] as P2
+    const q = points[(i + 1) % n] as P2
+    if (isOut(p) || !isOut(q)) continue
+    // p -> q leaves the plot; walk to the vertex where the outline comes back
+    let j = (i + 1) % n
+    while (isOut(points[j] as P2) && j !== i) j = (j + 1) % n
+    const side: GateSide = isFar(q[0]) ? (q[0] < 0 ? 'w' : 'e') : q[1] < 0 ? 's' : 'n'
+    out.push({ a: p, b: points[j] as P2, side })
+  }
+  return out
+}
+
+/** How far inside the axis limit (fraction of the full extent) "Close at the axis" puts a cut. */
+export const CLOSE_INSET = 0.01
+
+/**
+ * An extended polygon closed again: every stretch running out beyond the axis is replaced by its
+ * two cut points, moved just inside the axis limit so the next edit does not open it again.
+ */
+export function closePolygon(points: readonly P2[], full: FullExtent): P2[] {
+  const stretches = polygonOpenStretches(points)
+  if (stretches.length === 0) return points.map((p): P2 => [p[0], p[1]])
+  const inset = (side: GateSide, p: P2): P2 => {
+    const horiz = side === 'w' || side === 'e'
+    const ext = horiz ? full.x : full.y
+    if (!ext) return [p[0], p[1]]
+    const [lo, hi] = ordered(ext)
+    const d = CLOSE_INSET * (hi - lo)
+    const q: P2 = [p[0], p[1]]
+    const ax = horiz ? 0 : 1
+    q[ax] = side === 'w' || side === 's' ? Math.max(q[ax], lo + d) : Math.min(q[ax], hi - d)
+    return q
+  }
+  // a corner cut can belong to two stretches (open both ways)
+  const sidesOf = new Map<P2, GateSide[]>()
+  for (const st of stretches)
+    for (const p of [st.a, st.b]) sidesOf.set(p, [...(sidesOf.get(p) ?? []), st.side])
+  const out: P2[] = []
+  for (const p of points) {
+    if (isFar(p[0]) || isFar(p[1])) continue
+    out.push((sidesOf.get(p as P2) ?? []).reduce((q, side) => inset(side, q), [p[0], p[1]] as P2))
+  }
+  return out
 }
 
 /** Whether a polygon edge from `a` to `b` runs out to a FAR vertex (an open stretch). */

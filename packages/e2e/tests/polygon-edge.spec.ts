@@ -55,4 +55,12 @@ test('a polygon near the axis is not opened; one clicked outside the frame is', 
     [0.3, 0.5],
   ])
   await expect(page.getByText(/Drawn to the axis limit/)).toBeVisible()
+  // the open stretch is marked on the plot, like an open rectangle side
+  await expect(plot.getByTestId('open-side')).toHaveCount(1)
+  await expect(plot.getByTestId('open-side')).toHaveAttribute('data-side', 'w')
+  // and can be closed again in one step
+  await page.getByRole('button', { name: 'Close at the axis' }).click()
+  await expect(page.getByText(/Drawn to the axis limit/)).toHaveCount(0)
+  await expect(plot.getByTestId('open-side')).toHaveCount(0)
+  await expect(page.getByText('4 vertices')).toBeVisible()
 })

@@ -24,7 +24,8 @@ import {
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { hashInputs, loadRun, peekRun, restoreRun, type StoredRun, saveRun } from './resultCache'
-import { registerEngineReset, useRuntime } from './runtime'
+import { runMemory, shapeOfRequest } from './runMemory'
+import { registerEngineReset, setRunBytes, useRuntime } from './runtime'
 import { type StepResult, setSteps, useSteps } from './stepsStore'
 import { replayOrder } from './waiting'
 
@@ -221,6 +222,10 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
   }
   const ctrl = new AbortController()
   controllers.set(step.id, ctrl)
+  if (engine.kind === 'wasm') {
+    const shape = shapeOfRequest(req, (id) => useWorkspace.getState().doc.samples[id]?.nEvents ?? 0)
+    if (shape) setRunBytes(step.id, runMemory(shape).total)
+  }
   const startedAt = Date.now()
   const setProgress = (fraction: number) =>
     setSteps((s) => ({ progress: { ...s.progress, [step.id]: { fraction, startedAt } } }))
@@ -248,6 +253,7 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
     return { kind: 'analysis', value: r }
   } finally {
     controllers.delete(step.id)
+    setRunBytes(step.id, null)
   }
 }
 
@@ -796,12 +802,21 @@ export function useStepSync(): void {
 }
 
 /** Engine was replaced (e.g. restarted): forget what was materialised. */
-export function resetSteps(): void {
+export function resetSteps(keepFailed = false): void {
   materialised.clear()
   inherited.clear()
   parked.clear()
+  const { status, errors } = useSteps.getState()
+  // a run that crashed the engine must not replay by itself (it would crash it again)
+  const failed = Object.keys(status).filter((id) => keepFailed && status[id] === 'error')
   for (const c of controllers.values()) c.abort()
-  setSteps({ status: {}, results: {}, errors: {}, progress: {}, restarted: {} })
+  setSteps({
+    status: Object.fromEntries(failed.map((id) => [id, 'error' as const])),
+    results: {},
+    errors: Object.fromEntries(failed.flatMap((id) => (errors[id] ? [[id, errors[id]]] : []))),
+    progress: {},
+    restarted: {},
+  })
 }
 
 registerEngineReset(resetSteps)

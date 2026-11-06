@@ -181,3 +181,31 @@ describe('checkDoc', () => {
     expect(checkDoc(raw).doc.groups['all-samples']?.tailored).toEqual({ s: { a: shape } })
   })
 })
+
+describe('diffSettings', () => {
+  const step = {
+    id: 's1',
+    kind: 'analysis',
+    name: 'FlowSOM 1',
+    sampleIds: [],
+    request: {},
+    columns: [],
+    summary: null,
+    createdAt: 1,
+  }
+  it('keeps the settings of an existing step and drops bad fields and unknown steps', () => {
+    const raw = {
+      ...newWorkspace('x'),
+      steps: { s1: step },
+      stepOrder: ['s1'],
+      diffSettings: {
+        s1: { measure: 'state', test: 'limma', by: 'tag:Condition', markers: ['a', 3], junk: 1 },
+        gone: { measure: 'abundance' },
+      },
+    }
+    const { doc } = checkDoc(raw)
+    expect(doc.diffSettings).toEqual({
+      s1: { measure: 'state', test: 'limma', by: 'tag:Condition', markers: ['a'] },
+    })
+  })
+})

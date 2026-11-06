@@ -428,3 +428,55 @@ fn merge_option_folds_clusters_and_keeps_ids() {
         assert!(e.to_string().contains(msg), "{e}");
     }
 }
+
+#[test]
+fn prepared_features_are_the_finite_events_column_by_column() {
+    let mut s = Session::new();
+    let (id, _, fl, _) = setup(&mut s);
+    let names: Vec<String> = fl
+        .iter()
+        .map(|d| d["param"].as_str().unwrap().to_string())
+        .collect();
+    let raw: Vec<Vec<f32>> = names.iter().map(|n| column(&mut s, &id, n)).collect();
+    let r = req("kmeans", &id, &fl, 50, json!({"k":3,"scale":"none"}));
+    let (prep, bin) = call(&mut s, "analysis_prepare", &r, &[]);
+    let d = fl.len();
+    let c = &prep["chunks"][0];
+    let (n_all, n_pick) = (
+        c["n_all"].as_u64().unwrap() as usize,
+        c["n_pick"].as_u64().unwrap() as usize,
+    );
+    assert_eq!(n_pick, 50);
+    let feats = f32s(&bin[..n_all * d * 4]);
+    let finite: Vec<usize> = (0..raw[0].len())
+        .filter(|&i| raw.iter().all(|c| (c[i] / 150.0).asinh().is_finite()))
+        .collect();
+    assert_eq!(finite.len(), n_all);
+    for (row, &i) in finite.iter().enumerate().step_by(37) {
+        for k in 0..d {
+            let want = (raw[k][i] / 150.0).asinh();
+            assert!(
+                (feats[row * d + k] - want).abs() < 1e-3,
+                "row {row} dim {k}"
+            );
+        }
+    }
+    // the picked events' MEM values (asinh of the raw values) follow the indices
+    let at = n_all * d * 4;
+    let pick: Vec<u32> = bin[at..at + n_pick * 4]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect();
+    let mem = f32s(&bin[at + n_pick * 4..]);
+    assert_eq!(mem.len(), n_pick * d);
+    for (j, &p) in pick.iter().enumerate().step_by(7) {
+        let i = finite[p as usize];
+        for k in 0..d {
+            // the fixture's fluorescence channels use the 150 cofactor
+            let want = (raw[k][i] / 150.0).asinh();
+            assert!((mem[j * d + k] - want).abs() < 1e-3);
+        }
+    }
+}

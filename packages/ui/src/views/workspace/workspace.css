@@ -35,6 +35,10 @@
   background: var(--fs-selection);
   color: var(--fs-fg);
 }
+/* the default group when it is only the empty "not in any other group" bucket */
+.fsx-ws-group[data-empty="true"]:not([aria-selected="true"]) {
+  color: var(--fs-fg-faint);
+}
 .fsx-ws-group-every {
   border-bottom: 1px solid var(--fs-border);
   border-radius: var(--fs-radius) var(--fs-radius) 0 0;
@@ -190,6 +194,33 @@
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fsx-ws-table th.fsx-ws-comp,
+.fsx-ws-table td.fsx-ws-comp {
+  min-width: 128px;
+}
+.fsx-ws-table th.fsx-ws-status,
+.fsx-ws-table td.fsx-ws-status {
+  min-width: 84px;
+}
+.fsx-ws-table th.fsx-ws-extra {
+  min-width: 88px;
+}
+.fsx-ws-table td .fsx-ws-cell-input {
+  min-width: 72px;
+}
+/* A narrow table drops the least useful columns, so the tags and the status stay in view. */
+@container (max-width: 1100px) {
+  .fsx-ws-table th.fsx-ws-cyt,
+  .fsx-ws-table td.fsx-ws-cyt {
+    display: none;
+  }
+}
+@container (max-width: 860px) {
+  .fsx-ws-table th,
+  .fsx-ws-table td {
+    padding: 0 7px;
+  }
 }
 .fsx-ws-th-x {
   visibility: hidden;

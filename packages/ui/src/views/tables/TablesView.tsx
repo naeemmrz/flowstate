@@ -419,8 +419,12 @@ export function TablesView() {
 
   /** The groups a table's rows come from: the group's name, or how many groups and samples. */
   const spanText = (t: TableDoc) => {
-    const gs = scopeGroups(doc, t.groupId, t.scope)
-    const n = scopeSamples(doc, t.groupId, t.scope).length
+    const all = scopeGroups(doc, t.groupId, t.scope)
+    const ids = scopeSamples(doc, t.groupId, t.scope)
+    const n = ids.length
+    // an empty group (the default "All samples" once samples are split into groups) is not counted
+    const used = new Set(ids.map((id) => doc.samples[id]?.groupId))
+    const gs = all.filter((g) => used.has(g))
     const first = groupLabel(doc.groups[gs[0] ?? t.groupId]?.name ?? '?')
     return gs.length > 1
       ? `${gs.length} groups · ${n} sample${n === 1 ? '' : 's'}`

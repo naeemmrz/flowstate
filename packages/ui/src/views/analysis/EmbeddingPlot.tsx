@@ -23,7 +23,14 @@ import { useEngine } from '../../shell/EngineProvider'
 import { clampOf } from '../gating/usePlotData'
 import { clusterSelectedAtom } from './atoms'
 import { HeightGrip } from './HeightGrip'
-import { categoricalColor, middleEllipsis, niceTicks, populationOptions, simplifyPath } from './lib'
+import {
+  categoricalColor,
+  clip,
+  middleEllipsis,
+  niceTicks,
+  populationOptions,
+  simplifyPath,
+} from './lib'
 import { type Clamp, colourRange, dataRange, edgePiles, loadCloud, type PointCloud } from './points'
 import {
   EMBEDDED_SUFFIX,
@@ -50,11 +57,22 @@ export interface EmbeddingPlotProps {
   clusterColumns: Set<string>
   /** Display labels (`BUV395-A · CD3`) by parameter name. */
   labels?: Record<string, string>
+  /** Names of this run's cluster gates, by cluster id. */
+  clusterNames?: ReadonlyMap<number, string> | undefined
 }
 
 const NONE = '__none__'
+/** Colour by the sample each event comes from, or by one of the samples' tags. */
+const BY_SAMPLE = '__sample__'
+const BY_TAG = '__tag:'
 
-export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: EmbeddingPlotProps) {
+export function EmbeddingPlot({
+  run,
+  derived,
+  clusterColumns,
+  labels = {},
+  clusterNames,
+}: EmbeddingPlotProps) {
   const label = (p: string) => labels[p] ?? p
   const engine = useEngine()
   const doc = useWorkspace((s) => s.doc)
@@ -114,8 +132,34 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
       : (runDims.get(param) ?? { param, transform: transformFor(doc, refId, param) })
   const xDim = dimOf(xParam)
   const yDim = dimOf(yParam)
-  const cDim = colourBy === NONE ? null : dimOf(colourBy)
+  const byMeta = colourBy === BY_SAMPLE || colourBy.startsWith(BY_TAG)
+  const cDim = colourBy === NONE || byMeta ? null : dimOf(colourBy)
   const categorical = colourBy !== NONE && clusterColumns.has(colourBy)
+  const tagKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const id of sampleIds)
+      for (const k of Object.keys(doc.samples[id]?.tags ?? {})) keys.add(k)
+    return [...keys].sort((a, b) => a.localeCompare(b))
+  }, [doc.samples, sampleIds])
+  // Samples in the order loadCloud loads them (cloud.sample indexes this list).
+  const loadedIds = targets.filter((t) => engineIds[t])
+  const metaKey = JSON.stringify([
+    colourBy,
+    loadedIds.map((id) =>
+      colourBy === BY_SAMPLE
+        ? (doc.samples[id]?.name ?? id)
+        : (doc.samples[id]?.tags[colourBy.slice(BY_TAG.length)] ?? ''),
+    ),
+  ])
+  /** Legend levels and the level of every loaded sample, when colouring by sample or tag. */
+  const meta = useMemo(() => {
+    if (!byMeta) return null
+    const values = (JSON.parse(metaKey) as [string, string[]])[1].map((v) => v || '(no value)')
+    const levels = [...new Set(values)].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    )
+    return { levels, ofSample: values.map((v) => levels.indexOf(v)) }
+  }, [byMeta, metaKey])
 
   // ---- data
   const [cloud, setCloud] = useState<PointCloud | null>(null)
@@ -272,6 +316,7 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     const hasSel = categorical && clusterSel !== null
     const lut = new Map<number, string>()
     const colourAt = (i: number): string => {
+      if (meta) return categoricalColor(meta.ofSample[cloud.sample[i] ?? 0] ?? 0)
       const v = cloud.c?.[i]
       if (v === undefined || !Number.isFinite(v)) return 'rgba(128,128,128,0.45)'
       if (categorical) {
@@ -288,6 +333,15 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
       return `rgb(${R},${G},${B})`
     }
     const order = Array.from({ length: cloud.x.length }, (_, i) => i)
+    if (meta) {
+      // points come grouped by sample: draw them in a fixed shuffled order so no level hides the rest
+      let s = 1
+      for (let i = order.length - 1; i > 0; i--) {
+        s = (s * 1_103_515_245 + 12_345) >>> 0
+        const j = s % (i + 1)
+        ;[order[i], order[j]] = [order[j] as number, order[i] as number]
+      }
+    }
     const piled = edge?.piled
     const dim = (i: number) => hasSel && Math.round(cloud.c?.[i] ?? -1) !== clusterSel
     // dim points first so highlighted ones draw on top
@@ -300,12 +354,12 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
         const px = mm.px(cloud.x[i] as number)
         const py = mm.py(cloud.y[i] as number)
         if (!Number.isFinite(px) || !Number.isFinite(py)) continue
-        ctx.fillStyle = cloud.c ? colourAt(i) : 'rgba(120,130,150,0.8)'
+        ctx.fillStyle = cloud.c || meta ? colourAt(i) : 'rgba(120,130,150,0.8)'
         ctx.fillRect(px - r, py - r, r * 2, r * 2)
       }
     }
     ctx.restore()
-  }, [cloud, size, box, xr, yr, cRange, categorical, clusterSel, edge])
+  }, [cloud, size, box, xr, yr, cRange, categorical, clusterSel, edge, meta])
 
   // ---- selection tools
   const [tool, setTool] = useState<Tool>('none')
@@ -478,6 +532,9 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
     return [...s].sort((a, b) => a - b)
   }, [cloud, categorical])
 
+  // names only for this run's own cluster column
+  const ownNames = colourBy === run.columns?.cluster ? clusterNames : undefined
+
   const livePath = (pts: Pt[] | null, kind: 'lasso' | 'rect'): string => {
     if (!pts || pts.length === 0) return ''
     if (kind === 'rect' && pts.length === 2) {
@@ -566,6 +623,16 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
                   {label(p.name)}
                 </option>
               ))}
+            {sampleIds.length > 1 && (
+              <optgroup label="Samples">
+                <option value={BY_SAMPLE}>Sample</option>
+                {tagKeys.map((k) => (
+                  <option key={k} value={BY_TAG + k}>
+                    {k}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         {sampleIds.length > 1 && (
@@ -795,6 +862,20 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
             </span>
           </span>
         )}
+        {meta && (
+          <ul
+            className="fs-an-swatches"
+            aria-label={colourBy === BY_SAMPLE ? 'Samples' : colourBy.slice(BY_TAG.length)}
+            data-testid="tag-legend"
+          >
+            {meta.levels.map((v, i) => (
+              <li key={v} className="fs-an-swatch fs-an-swatch-static" title={v}>
+                <span className="fs-an-dot" style={{ background: categoricalColor(i) }} />
+                {middleEllipsis(v, 28)}
+              </li>
+            ))}
+          </ul>
+        )}
         {categorical && (
           <ul className="fs-an-swatches" aria-label="Clusters">
             {clusterIds.map((id) => (
@@ -803,10 +884,16 @@ export function EmbeddingPlot({ run, derived, clusterColumns, labels = {} }: Emb
                   type="button"
                   className="fs-an-swatch"
                   aria-pressed={clusterSel === id}
+                  title={ownNames?.get(id)}
                   onClick={() => setClusterSel(clusterSel === id ? null : id)}
                 >
                   <span className="fs-an-dot" style={{ background: categoricalColor(id - 1) }} />
                   {id}
+                  {ownNames?.get(id) && (
+                    <span className="fs-an-muted" data-testid="swatch-name">
+                      {clip(ownNames.get(id) ?? '', 18)}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}

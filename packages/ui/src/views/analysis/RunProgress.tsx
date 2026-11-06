@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from 'react'
 import { cancelStep, useSteps } from '../../runtime/steps'
 import {
   type Eta,
+  FIT_END,
   formatDuration,
+  labelRatio,
   progressPercent,
   progressStage,
-  remainingSeconds,
+  runRemainingSeconds,
   smoothEta,
   stepKind,
 } from './lib'
@@ -28,6 +30,12 @@ export function RunProgress({
     const st = s.doc.steps[stepId]
     return st ? stepKind(st) : null
   })
+  const ratio = useWorkspace((s) => {
+    const st = s.doc.steps[stepId]
+    return st ? labelRatio(st, (id) => s.doc.samples[id]?.nEvents ?? 0) : 0
+  })
+  // when labelling started (its own rate gives the time left in it)
+  const labelAt = useRef<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 500)
@@ -39,7 +47,17 @@ export function RunProgress({
   const stage = progress ? progressStage(kind, progress.fraction) : ''
   const finishing = stage === 'Finishing…'
   const eta = useRef<Eta | null>(null)
-  const raw = progress && !finishing ? remainingSeconds(progress.fraction, elapsed) : null
+  if (!progress || progress.fraction < FIT_END) labelAt.current = null
+  else labelAt.current ??= now
+  const raw =
+    progress && !finishing
+      ? runRemainingSeconds(
+          progress.fraction,
+          elapsed,
+          ratio,
+          labelAt.current === null ? 0 : now - labelAt.current,
+        )
+      : null
   const last = eta.current
   if (last?.at !== now) eta.current = smoothEta(last, raw, now)
   const left = eta.current?.s ?? null

@@ -16,6 +16,7 @@ import {
   plotItemFor,
   plotTileSize,
   samplesWithoutPage,
+  tableItemFor,
   tidyItems,
 } from './items'
 
@@ -350,5 +351,17 @@ describe('crop to content', () => {
     expect(c.items[0]?.x).toBe(10)
     expect(c.items[0]?.y).toBe(10)
     expect(cropSheet({ ...sheet, items: [] })).toEqual({ ...sheet, items: [] })
+  })
+})
+
+describe('table item', () => {
+  it('starts with every gate of the group, tall enough to show them all', () => {
+    const ids = Array.from({ length: 15 }, (_, i) => `g${i}`)
+    const doc = {
+      groups: { [DEFAULT_GROUP_ID]: { gateOrder: ids } },
+    } as unknown as Parameters<typeof tableItemFor>[0]
+    const t = tableItemFor(doc, { groupId: DEFAULT_GROUP_ID } as never, { x: 0, y: 0 })
+    expect(t.populations).toEqual([null, ...ids])
+    expect(t.h).toBeGreaterThanOrEqual(16 * 8 * 1.55)
   })
 })

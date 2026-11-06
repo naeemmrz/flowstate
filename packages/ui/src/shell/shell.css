@@ -279,6 +279,12 @@
   border-radius: var(--fs-radius);
   box-shadow: var(--fs-shadow);
   font-size: 13px;
+  /* the toast can sit over a plot: clicks on its text reach the plot (a polygon vertex near the
+     bottom axis must not be swallowed); its buttons still take clicks */
+  pointer-events: none;
+}
+.fs-toast button {
+  pointer-events: auto;
 }
 /* Clear of the gating stats strip along the bottom of the stage. */
 body:has(.fs-g-stats) .fs-toast {
@@ -314,6 +320,16 @@ body:has(.fs-g-stats) .fs-toast {
 .fs-toast-action:hover,
 .fs-toast-close:hover {
   background: var(--fs-bg-sunken);
+}
+/* Not over the Getting started card (bottom right) or the import report (bottom of Workspace). */
+body:has(.fs-gs) .fs-toast {
+  left: 60px;
+  translate: none;
+  max-width: min(460px, calc(100vw - 440px));
+}
+body:has(.fsx-ws-report) .fs-toast {
+  bottom: auto;
+  top: 56px;
 }
 /* Over a modal dialog the toast moves to the top centre, clear of its footer buttons. */
 body:has(dialog[open]) .fs-toast {
@@ -1329,4 +1345,45 @@ button.fs-status-project:hover {
 }
 .fs-status:has(.fs-status-menu) {
   z-index: 960;
+}
+
+/* status bar under pressure: the project name and the engine text stay whole; the progress text
+   shrinks with an ellipsis, then the lower-priority items go */
+.fs-status > .fs-status-prompt {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.fs-status-ptext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-status-pname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-status > .fs-status-engine {
+  flex: none;
+}
+.fs-status-menu > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+.fs-status-kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+}
+@media (max-width: 1280px) {
+  .fs-status:has(.fs-status-prompt) .fs-status-hint,
+  .fs-status:has(.fs-status-prompt) .fs-status-counts {
+    display: none;
+  }
+}
+@media (max-width: 1100px) {
+  .fs-status:has(.fs-status-prompt) .fs-status-res .fs-res-bar {
+    display: none;
+  }
 }

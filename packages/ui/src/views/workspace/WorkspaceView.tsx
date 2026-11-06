@@ -39,7 +39,7 @@ import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
 import { moveSamplesTo, WorkspaceDialogs } from './GroupDialogs'
-import { describeRule } from './groupRules'
+import { describeRule, ruleResort } from './groupRules'
 import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
 import { nameList } from './MemoryPrompt'
 import { loadSampleSet } from './sampleData'
@@ -48,6 +48,7 @@ import {
   groupLabel,
   keywordLabel,
   keywordNames,
+  measuredParams,
   rangeBetween,
   type Sort,
   type SortKey,
@@ -197,13 +198,15 @@ export function WorkspaceView() {
     } catch {
       // storage unavailable: use the full sample data
     }
-    toast('Loading the sample data…')
+    const loading = { id: Date.now(), text: 'Loading the sample data…' }
+    setToast(loading)
     const set = await loadSampleSet(base, undefined, basic)
     const startedAt = Date.now()
     const { report: r } = await runGroupedImport(
       { groups: set.groups, loose: set.loose, skipped: [] },
       groupId ?? DEFAULT_GROUP_ID,
     )
+    setToast((cur) => (cur?.id === loading.id ? null : cur))
     if (!onlyWorkspaces(r)) setReport((prev) => mergeReports(prev, r, startedAt))
     if (r.added > 0) focusFirstRow()
     const st = useWorkspace.getState()
@@ -227,7 +230,7 @@ export function WorkspaceView() {
       setSelection([first])
       fitWhenGatingOpens()
     }
-  }, [groupId, setReport, setColumns, toast, setSelected, setSelection])
+  }, [groupId, setReport, setColumns, setToast, setSelected, setSelection])
 
   // "Move to group" (M) acts on the selected rows, or the current row.
   const moveIds =
@@ -381,8 +384,19 @@ export function WorkspaceView() {
       [...columns, ...m.tags.map((t) => `tag:${tagName(t)}`).filter((c) => !shown.has(c))],
       key,
     )
+    // groups made from a tag rule follow the new values (same undo step)
+    const tagged = [...new Set(m.assignments.map((a) => a.id))]
+    const resort = ruleResort(useWorkspace.getState().doc, tagged, DEFAULT_GROUP_ID)
+    let regrouped = 0
+    for (const [gid, ids] of resort) {
+      moveSamplesTo(ids, gid, 'keep', key)
+      regrouped += ids.length
+    }
     toast(
       `Added ${m.tags.join(', ')} to ${m.matched} sample${m.matched === 1 ? '' : 's'}` +
+        (regrouped > 0
+          ? `; ${regrouped} sample${regrouped === 1 ? '' : 's'} moved to the group${resort.size === 1 ? '' : 's'} whose rule they now match`
+          : '') +
         (m.unmatched.length > 0 ? `; ${m.unmatched.length} table rows matched no sample` : '') +
         (m.duplicates > 0 ? `; ${m.duplicates} repeated rows (the last one counts)` : ''),
     )
@@ -651,7 +665,9 @@ export function WorkspaceView() {
                   <th className="fsx-r" onClick={() => headerSort('params')}>
                     Params{arrow('params')}
                   </th>
-                  <th onClick={() => headerSort('cyt')}>Cytometer{arrow('cyt')}</th>
+                  <th className="fsx-ws-cyt" onClick={() => headerSort('cyt')}>
+                    Cytometer{arrow('cyt')}
+                  </th>
                   {groupId === null && (
                     <th className="fsx-ws-groupcol" onClick={() => headerSort('group')}>
                       Group{arrow('group')}
@@ -685,8 +701,10 @@ export function WorkspaceView() {
                       </button>
                     </th>
                   ))}
-                  <th>Compensation</th>
-                  <th>Status</th>
+                  <th className="fsx-ws-comp" title="Compensation (spillover) matrix applied">
+                    Compensation
+                  </th>
+                  <th className="fsx-ws-status">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -842,6 +860,7 @@ function SampleRow(props: {
   const dispatch = useWorkspace((x) => x.dispatch)
   const comps = useWorkspace((x) => x.doc.compensations)
   const groups = useWorkspace((x) => x.doc.groups)
+  const steps = useWorkspace((x) => x.doc.steps)
   const status = useRuntime((x) => x.status[s.id])
   const error = useRuntime((x) => x.errors[s.id])
   const comp = s.compensationId ? comps[s.compensationId] : undefined
@@ -941,8 +960,10 @@ function SampleRow(props: {
           s.nEvents.toLocaleString()
         )}
       </td>
-      <td className="fsx-r">{s.params.length}</td>
-      <td>{s.keywords.$CYT ?? ''}</td>
+      <td className="fsx-r" title="Measured parameters (analysis columns not counted)">
+        {measuredParams(s.params, steps)}
+      </td>
+      <td className="fsx-ws-cyt">{s.keywords.$CYT ?? ''}</td>
       {props.showGroup && (
         <td className="fsx-ws-groupcell" title={groupLabel(groups[s.groupId]?.name ?? '')}>
           {groupLabel(groups[s.groupId]?.name ?? '')}
@@ -982,7 +1003,7 @@ function SampleRow(props: {
           </td>
         ),
       )}
-      <td>
+      <td className="fsx-ws-comp">
         {comp ? (
           <span className="fsx-chip fsx-chip-ok" title={comp.name}>
             {comp.origin === 'acquisition' ? 'From file' : comp.name}
@@ -993,7 +1014,7 @@ function SampleRow(props: {
           <span className="fsx-chip">none</span>
         )}
       </td>
-      <td>
+      <td className="fsx-ws-status">
         {status === 'ready' && <span className="fsx-chip fsx-chip-ok">ready</span>}
         {status === 'loading' && <span className="fsx-chip">loading…</span>}
         {status === 'missing' && (
@@ -1080,6 +1101,9 @@ function GroupsPane(props: {
       role="option"
       aria-selected={props.groupId === gid || (single && props.groupId === null)}
       {...(gid === null ? { 'data-tip': 'Show the samples of every group together' } : {})}
+      {...(gid === DEFAULT_GROUP_ID && !single
+        ? { 'data-tip': 'Samples that are not in any other group', 'data-empty': count(gid) === 0 }
+        : {})}
       tabIndex={0}
       data-drop={gid !== null && dropTarget === gid}
       onClick={() => props.setGroupId(gid)}

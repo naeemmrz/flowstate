@@ -26,6 +26,8 @@ export interface Transport {
   engineVersion(): Promise<string>
   /** Stateless analysis fit off the main engine (see `analysis_fit`); absent = run in-process. */
   fit?(json: string, bin: Uint8Array, opts: AnalysisRunOptions): Promise<RpcOut>
+  /** The engine was replaced after a crash (its samples are gone); returns an unsubscribe. */
+  onRestart?(cb: () => void): () => void
   dispose(): void
 }
 
@@ -207,6 +209,8 @@ export interface ByteSource {
  */
 export interface Engine {
   readonly kind: 'wasm' | 'tauri' | 'fake'
+  /** The engine was replaced after a crash (loaded samples are gone); returns an unsubscribe. */
+  onRestart?(cb: () => void): () => void
   engineVersion(): Promise<string>
   hello(name: string): Promise<string>
   loadFcs(name: string, bytes: Uint8Array): Promise<SampleInfo>

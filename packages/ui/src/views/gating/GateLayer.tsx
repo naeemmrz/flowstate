@@ -52,6 +52,7 @@ import {
   openSides,
   opensAt,
   outsideView,
+  polygonOpenStretches,
   sidesOfHit,
   snapLine,
   viewIncluding,
@@ -204,7 +205,10 @@ function chevron(side: GateSide, along: number, m: Mapper, color: string, key: s
       stroke={color}
       data-testid="open-side"
       data-side={side}
-    />
+      style={{ pointerEvents: 'visibleStroke' }}
+    >
+      <title>open: no limit</title>
+    </path>
   )
 }
 
@@ -914,7 +918,21 @@ export function GateLayer(props: GateLayerProps) {
     const arrow = `M${tip.join(',')}L${base[0] - uy * 4},${base[1] + ux * 4}L${base[0] + uy * 4},${base[1] - ux * 4}Z`
     return (
       <g key={key}>
-        <path d={arrow} className="fs-g-offarrow" />
+        <path
+          d={arrow}
+          className="fs-g-offarrow"
+          data-testid="beyond-view"
+          style={{
+            fill: 'none',
+            stroke: 'var(--fs-text-muted, #888)',
+            strokeWidth: 1.4,
+            strokeDasharray: '1 2',
+            strokeLinecap: 'round',
+            pointerEvents: 'visiblePainted',
+          }}
+        >
+          <title>continues outside the view</title>
+        </path>
         {shape}
       </g>
     )
@@ -1053,6 +1071,34 @@ export function GateLayer(props: GateLayerProps) {
               {...common(g)}
               {...(open ? { stroke: 'none' } : {})}
             />
+            {open &&
+              polygonOpenStretches(s.points).map(({ a, b, side }) => {
+                // the open stretch on the frame: dashed, with an outward chevron like an open side
+                const [ax, ay] = m.toPx(a)
+                const [bx, by] = m.toPx(b)
+                const horiz = side === 'w' || side === 'e'
+                const along = horiz ? (ay + by) / 2 : (ax + bx) / 2
+                const lo = horiz ? m.box.y : m.box.x
+                const hi = lo + (horiz ? m.box.h : m.box.w)
+                return (
+                  <g key={`o-${side}-${ax}-${ay}`}>
+                    <line
+                      x1={ax}
+                      y1={ay}
+                      x2={bx}
+                      y2={by}
+                      clipPath={clip}
+                      className="fs-g-openside"
+                      stroke={stroke(g)}
+                      strokeWidth={sel ? 3.2 : 2.4}
+                    />
+                    {Math.abs(horiz ? ay - by : ax - bx) >= 14 &&
+                      along > lo + 8 &&
+                      along < hi - 8 &&
+                      chevron(side, along, m, stroke(g), `c-${side}`)}
+                  </g>
+                )
+              })}
             {open && (
               <g clipPath={clip}>
                 {pts.map((p, i) => {

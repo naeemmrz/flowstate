@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import init, { analysis_fit } from '../wasm/flowstate.js'
+import { isWasmTrap } from './trap'
 
 /**
  * Dedicated worker for analysis fits, so the main engine worker keeps serving gating while a run
@@ -20,7 +21,7 @@ async function boot(): Promise<void> {
 export type FitMessage =
   | { id: number; type: 'progress'; p: number }
   | { id: number; type: 'done'; json: string; bin: Uint8Array }
-  | { id: number; type: 'error'; message: string }
+  | { id: number; type: 'error'; message: string; trap?: boolean }
 
 const post = (m: FitMessage, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer)
@@ -53,6 +54,11 @@ self.onmessage = async (
     post({ id, type: 'done', ...r }, [r.bin.buffer])
   } catch (err) {
     ready = null
-    post({ id, type: 'error', message: err instanceof Error ? err.message : String(err) })
+    post({
+      id,
+      type: 'error',
+      message: err instanceof Error ? err.message : String(err),
+      trap: isWasmTrap(err),
+    })
   }
 }

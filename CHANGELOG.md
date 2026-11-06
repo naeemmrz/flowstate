@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.12
+
+Analysis
+- **Differential analysis** now uses the methods of diffcyt and CATALYST: a binomial mixed model (GLMM) for abundance and a limma-style moderated t test for marker state, with the earlier t and rank tests still offered. Results were checked against R on the BCR-XL data set. The settings are saved with the project, pairing keys that cannot pair samples are left out of the list, and the CSV has every column of the table.
+- Cluster names (from the cluster gates) appear on the heatmap, bars, legend and FlowSOM tree. A selected cluster shows a "Showing cluster N · clear" chip, and the selection clears when the run changes. Merged clusters are no longer called near-empty. The population tree marks which run each cluster gate came from.
+- The embedding plot can be coloured by sample or by any sample tag (for example Condition), with a legend.
+- The heatmap keeps its options after a merge or a new run.
+- Large runs: FlowSOM on 5 million events with 40 parameters now finishes in the browser (it ran out of memory before). A run that would need more memory than the browser engine has is stopped before it starts, with a suggested number of events. If the engine does run out of memory, it says so, restarts and reloads the samples, so other runs keep working. Time estimates now include reading and labelling the events, and the time left counts down through labelling. The memory readout includes the analysis that is running.
+
+Gating
+- A polygon with a vertex on the plot frame now shows its open side in the plot (a dashed line with an arrow), and the Inspector has a **Close at the axis** button.- Very small percentages show as, for example, 0.0047% instead of 0.00%.
+- A marker that runs past the zoomed view looks different from one that is open to infinity.
+- The undo message no longer catches clicks on the plot under it (a polygon vertex clicked near the bottom of the plot could be lost). The Samples list is taller, and group names are no longer in capitals.
+- A gate tree is not moved onto a group whose samples lack the channels it uses.
+
+Workspace
+- Importing a sample table re-sorts samples into the groups whose keyword rules they now match, in the same undo step. The default group explains what it holds and is dimmed when empty.
+- Tag columns stay visible, the PARAMS column counts measured parameters only, and table headers and compensation labels are no longer cut off.
+- Opening a project whose data files are missing names the samples and offers "Import files…"; Gating keeps the sample list and population tree and marks the sample "data missing". A project with no sample list says so, and the "with repairs" message gives the first repair.
+
+Layout
+- Tables list every population (not just the first eight), with All and None buttons, and are no longer cut off in pictures and exports.
+
+Interface
+- The status bar fits at 1024 and 1280 px while importing. Messages from the previous project are cleared when another is opened, and messages no longer cover the Getting started card. The project menu shows its shortcuts, the memory dialog says how many files will load, and the memory readout shows "(over)" when you chose to load more than the budget.
+- The Welcome back question no longer appears together with a toast saying the session was restored.
+
 ## 0.7.11
 
 Layout

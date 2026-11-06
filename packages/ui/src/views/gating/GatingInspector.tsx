@@ -29,6 +29,7 @@ import {
 import { confirmGateDelete } from './confirmGate'
 import {
   checkName,
+  closePolygon,
   derivedRange,
   ellipseCrossesAxis,
   firstPasted,
@@ -722,7 +723,24 @@ function GateProps() {
       {shape.kind === 'polygon' && shape.points.some((p) => isFar(p[0]) || isFar(p[1])) && (
         <p className="fs-g-hint" data-testid="poly-open-note">
           Drawn to the axis limit: the dashed stretches run on beyond the axis, so events off the
-          scale there are inside the gate.
+          scale there are inside the gate.{' '}
+          {ext?.scale[0] && (
+            <button
+              type="button"
+              className="fs-g-linkbtn"
+              onClick={() =>
+                setShape({
+                  kind: 'polygon',
+                  points: closePolygon(shape.points, {
+                    x: ext.scale[0] as [number, number],
+                    y: ext.scale[1] ?? null,
+                  }),
+                })
+              }
+            >
+              Close at the axis
+            </button>
+          )}
         </p>
       )}
       {ext?.scale[0] && ellipseCrossesAxis(shape, { x: ext.scale[0], y: ext.scale[1] ?? null }) && (

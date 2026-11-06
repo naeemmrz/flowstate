@@ -30,6 +30,7 @@ import { Heatmap } from './Heatmap'
 import {
   addMerge,
   clusterGates,
+  clusterNames,
   clusterPhenotypes,
   clusterSummary,
   engineMessage,
@@ -72,9 +73,15 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     setParent(undefined)
     setMergeSel([])
     setMergeError(null)
+    setClusterSel(null)
   }, [run.step.id])
 
   const kind = stepKind(run.step)
+  const clusterColumn = run.columns?.cluster ?? null
+  const cnames = useMemo(
+    () => (clusterColumn ? clusterNames(doc.groups, run.step.id, clusterColumn) : undefined),
+    [doc.groups, run.step.id, clusterColumn],
+  )
   const summary = clusterSummary(run.result ?? undefined)
   const merges = ((run.step.request as { options?: { merge?: number[][] } }).options?.merge ??
     []) as number[][]
@@ -82,6 +89,15 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const mergedAway = new Set(merges.flatMap((g) => g.slice(1)))
   const tiny = summary ? tinyClusters(summary.counts).filter((c) => !mergedAway.has(c)) : []
   const hidden = [...mergedAway, ...(showEmpty ? [] : tiny)]
+  // a selection that no longer exists (merged away, beyond the cluster count) is dropped
+  const staleSel =
+    clusterSel !== null &&
+    summary !== null &&
+    (clusterSel > summary.n || mergedAway.has(clusterSel))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the flag matters
+  useEffect(() => {
+    if (staleSel) setClusterSel(null)
+  }, [staleSel])
   const unitWord = kind === 'flowsom' ? 'metacluster' : 'cluster'
   const Unit = kind === 'flowsom' ? 'Metacluster' : 'Cluster'
   const similar = summary ? similarPairs(summary.medians, summary.n, summary.d, summary.counts) : []
@@ -103,7 +119,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
         { dropClusters: sorted.slice(1), keepTime: true },
       )
       setRunSelected(id)
-      setClusterSel(sorted[0] ?? null)
+      setClusterSel(null)
       setToast({
         id: Date.now(),
         text: `${Unit}s ${sorted.join(', ')} merged into ${Unit.toLowerCase()} ${sorted[0]}.`,
@@ -120,7 +136,6 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
       } else setMergeError(msg)
     }
   }
-  const clusterColumn = run.columns?.cluster ?? null
   const markers = (run.step.request as { params?: Dim[] }).params?.map((d) => d.param) ?? []
   const labels = useMemo(
     () => paramLabelMap(run.step.sampleIds.flatMap((id) => doc.samples[id] ?? [])),
@@ -314,6 +329,19 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
             ' (other events have no embedding values)'}{' '}
           · {sampleIds.length} sample{sampleIds.length === 1 ? '' : 's'}
         </span>
+        {clusterSel !== null && !staleSel && summary && (
+          <span className="fs-an-selchip" role="status" data-testid="cluster-chip">
+            {`Showing ${unitWord} ${clusterSel}${cnames?.get(clusterSel) ? ` · ${cnames.get(clusterSel)}` : ''}`}
+            <button
+              type="button"
+              className="fs-an-link"
+              data-testid="cluster-chip-clear"
+              onClick={() => setClusterSel(null)}
+            >
+              clear
+            </button>
+          </span>
+        )}
       </header>
 
       <div
@@ -325,6 +353,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           derived={derived}
           clusterColumns={clusterColumns}
           labels={labels}
+          clusterNames={cnames}
         />
 
         {(summary || run.result.flowsom || ev) && (
@@ -440,7 +469,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                     const id = i + 1
                     if (c === 0 || hidden.includes(id)) return null
                     return (
-                      <label key={id} className="fs-an-check">
+                      <label key={id} className="fs-an-check" title={cnames?.get(id)}>
                         <input
                           type="checkbox"
                           aria-label={`${Unit} ${id}`}
@@ -492,12 +521,14 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                 nEmpty={tiny.length}
                 showEmpty={showEmpty}
                 onShowEmpty={setShowEmpty}
+                names={cnames}
                 unit={Unit}
               />
             )}
             {run.result.flowsom && (
               <FlowSomTree
                 som={run.result.flowsom}
+                names={cnames}
                 selected={clusterSel}
                 onSelect={setClusterSel}
               />
@@ -539,6 +570,8 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           selected={clusterSel}
           onSelect={setClusterSel}
           hidden={hidden}
+          merged={[...mergedAway]}
+          names={cnames}
           unit={Unit}
         />
       )}
@@ -552,6 +585,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           selected={clusterSel}
           onSelect={setClusterSel}
           hidden={hidden}
+          clusterNames={cnames}
         />
       )}
       {summary && clusterColumn && sampleIds.length > 1 && (

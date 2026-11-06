@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { adjustRows, compareLevels, diffCsv, log2Ratio } from './differential'
+import {
+  adjustRows,
+  compareCounts,
+  compareLevels,
+  diffCsv,
+  log2Ratio,
+  pairing,
+} from './differential'
 
 const lv = ['A', 'A', 'A', 'B', 'B', 'B']
 const pairs = ['p1', 'p2', 'p3', 'p1', 'p2', 'p3']
@@ -87,5 +94,82 @@ describe('helpers', () => {
     )
     expect(csv.split('\n')[0]).toContain('difference_BCR-XL_minus_Reference')
     expect(csv).toContain('B cells,1,2,1,8,8,paired t,0.01,0.02')
+  })
+})
+
+describe('pairing', () => {
+  it('counts the pairing values present in both levels', () => {
+    expect(pairing(lv, pairs, 'A', 'B')).toEqual({ complete: 3, total: 3 })
+    expect(pairing(lv, ['x', 'x', 'y', 'y', 'y', 'z'], 'A', 'B')).toEqual({ complete: 1, total: 3 })
+    // a key identical to the compared one pairs nothing
+    expect(pairing(lv, lv, 'A', 'B').complete).toBe(0)
+  })
+})
+
+describe('compareCounts', () => {
+  it('fits the mixed model and reports the percentages', () => {
+    const r = compareCounts({
+      y: [10, 12, 9, 25, 30, 22],
+      total: [100, 120, 90, 100, 120, 90],
+      levels: lv,
+      a: 'A',
+      b: 'B',
+      pairs,
+    })
+    expect(r.test).toMatch(/GLMM/)
+    expect(r.est).toBeGreaterThan(0.5)
+    expect(r.p).toBeLessThan(0.05)
+    expect(r.meanA).toBeCloseTo(10.0, 0)
+  })
+  it('says why there is no p value', () => {
+    const r = compareCounts({
+      y: [0, 0, 0, 0, 0, 0],
+      total: [10, 10, 10, 10, 10, 10],
+      levels: lv,
+      a: 'A',
+      b: 'B',
+      pairs: null,
+    })
+    expect(Number.isNaN(r.p)).toBe(true)
+    expect(r.note).toMatch(/no cells/)
+  })
+})
+
+describe('diffCsv columns', () => {
+  it('keeps the original columns first and adds ids, medians, log2 FC and per-sample values', () => {
+    const csv = diffCsv(
+      [
+        {
+          cluster: 'NK',
+          clusterId: 16,
+          meanA: 9,
+          meanB: 11,
+          medA: 8.5,
+          medB: 11.5,
+          diff: 2,
+          fold: 0.3,
+          nA: 2,
+          nB: 2,
+          p: 6.14954e-6,
+          adj: 0.05,
+          test: 't',
+          values: [1, undefined],
+          counts: [10, 20],
+        },
+      ],
+      'Ref',
+      'Stim',
+      false,
+      ['s1', 's2'],
+    )
+    const [h, row] = csv.split('\n')
+    expect(
+      h?.startsWith(
+        'cluster,mean_Ref,mean_Stim,difference_Stim_minus_Ref,n_Ref,n_Stim,test,p_value,p_adjusted_BH,cluster_id',
+      ),
+    ).toBe(true)
+    expect(h).toContain('value_s1,value_s2,count_s1,count_s2')
+    expect(row).toContain('6.14954e-6')
+    expect(row?.endsWith(',1,,10,20')).toBe(true)
   })
 })

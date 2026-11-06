@@ -89,6 +89,10 @@
   padding: 4px 12px;
   margin: 0;
 }
+.fs-g-samplebad {
+  color: var(--fs-danger);
+  font-size: 11px;
+}
 .fs-g-dim {
   color: var(--fs-fg-muted);
 }
@@ -1057,6 +1061,19 @@ fieldset.fs-g-swatches {
 .fs-g-tree .fs-g-row:focus-within .fs-g-rowdel {
   visibility: visible;
 }
+.fs-g-runbadge {
+  flex: none;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--fs-bg-sunken);
+  color: var(--fs-fg-muted);
+  font-size: 10px;
+  line-height: 14px;
+}
 .fs-g-tailbadge {
   flex: none;
   display: inline-flex;
@@ -1605,10 +1622,8 @@ fieldset.fs-g-swatches {
   background: transparent;
   color: var(--fs-fg-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   cursor: pointer;
 }
 .fs-g-grouphead[data-current] > button {

@@ -6,7 +6,7 @@ import { useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { compGroupAtom, compTabAtom } from '../compensation/state'
 import { describeRule, looksLikeControls } from './groupRules'
-import { groupLabel, ordinal } from './samples'
+import { groupLabel, measuredParams, ordinal } from './samples'
 import { wsDialogAtom, wsInspectAtom, wsSelectionAtom } from './state'
 import './workspace.css'
 
@@ -147,6 +147,8 @@ function SampleDetails({ id }: { id: string }) {
   /** Text being typed in Name; null shows the document's name. */
   const [draft, setDraft] = useState<string | null>(null)
   const comps = useWorkspace((s) => s.doc.compensations)
+  const steps = useWorkspace((s) => s.doc.steps)
+  const derivedCount = sample ? sample.params.length - measuredParams(sample.params, steps) : 0
   const compOrder = useWorkspace((s) => s.doc.compensationOrder)
   const setView = useSetAtom(viewAtom)
   const setCompTab = useSetAtom(compTabAtom)
@@ -210,7 +212,18 @@ function SampleDetails({ id }: { id: string }) {
         <dt>FCS version</dt>
         <dd>{sample.keywords.FCSVERSION ?? sample.keywords.$VERSION ?? '—'}</dd>
         <dt>Parameters</dt>
-        <dd className="fs-num">{sample.params.length}</dd>
+        <dd className="fs-num">
+          {sample.params.length - derivedCount}
+          {derivedCount > 0 && (
+            <span
+              className="fsx-muted"
+              title="Columns added by analysis runs (clusters, embeddings)"
+            >
+              {' '}
+              + {derivedCount} derived
+            </span>
+          )}
+        </dd>
         <dt>Status</dt>
         <dd className={status === 'ready' ? '' : 'fsx-error'}>{error ?? status ?? 'pending'}</dd>
       </dl>

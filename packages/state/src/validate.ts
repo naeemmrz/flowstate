@@ -1,6 +1,7 @@
 import {
   DEFAULT_GROUP_ID,
   DEFAULT_LAYOUT_STYLE,
+  type DiffSettings,
   type GroupDoc,
   type LayoutDoc,
   newGroup,
@@ -47,6 +48,7 @@ class Notes {
   }
   list(): string[] {
     return [...this.m.values()].map(({ say, items }) => {
+      if (items.every((s) => !s)) return say(items.length)
       const shown = items.slice(0, 3).map((s) => `“${s.slice(0, 40)}”`)
       return `${say(items.length)} (${shown.join(', ')}${items.length > 3 ? ', …' : ''})`
     })
@@ -321,6 +323,8 @@ export function checkDoc(raw: unknown): CheckedDoc {
   const notes = new Notes()
   const fresh = newWorkspace()
   const rawSamples = record(raw, 'samples', 'samples')
+  if (raw.samples === undefined || raw.samples === null)
+    notes.add('no-samples', () => 'The project had no sample list: it opened without samples', '')
   const rawGroups = record(raw, 'groups', 'groups')
   const rawComps = record(raw, 'compensations', 'compensation matrices')
 
@@ -526,6 +530,25 @@ export function checkDoc(raw: unknown): CheckedDoc {
     if (Array.isArray(doc.wsColumns))
       doc.wsColumns = [...new Set(doc.wsColumns.filter((c) => isStr(c) && /^(kw|tag):./.test(c)))]
     else delete doc.wsColumns
+  }
+  if ('diffSettings' in doc) {
+    const str = (x: unknown) => (isStr(x) ? x : undefined)
+    const out: Record<string, DiffSettings> = {}
+    for (const [id, d] of Object.entries(isObj(raw.diffSettings) ? raw.diffSettings : {})) {
+      if (!steps[id] || !isObj(d)) continue
+      const o: DiffSettings = {}
+      if (d.measure === 'abundance' || d.measure === 'state') o.measure = d.measure
+      if (str(d.by) !== undefined) o.by = d.by as string
+      if (str(d.a) !== undefined) o.a = d.a as string
+      if (str(d.b) !== undefined) o.b = d.b as string
+      if (str(d.pairBy) !== undefined) o.pairBy = d.pairBy as string
+      if (d.test === 'parametric' || d.test === 'rank' || d.test === 'glmm' || d.test === 'limma')
+        o.test = d.test
+      if (Array.isArray(d.markers)) o.markers = d.markers.filter(isStr)
+      out[id] = o
+    }
+    if (Object.keys(out).length) doc.diffSettings = out
+    else delete doc.diffSettings
   }
   if ('charts' in doc) {
     // keep readable charts of tables that still exist

@@ -561,6 +561,20 @@ export function newLayout(id: string, name: string, groupId: string): LayoutDoc 
   }
 }
 
+/** Settings of a run's Differential analysis panel (restored when the project is reopened). */
+export interface DiffSettings {
+  measure?: 'abundance' | 'state'
+  /** Compare-by key, e.g. `tag:Condition`. */
+  by?: string
+  a?: string
+  b?: string
+  /** Pairing key, or 'none'. */
+  pairBy?: string
+  test?: 'parametric' | 'rank' | 'glmm' | 'limma'
+  /** State markers tested (unset: the default set). */
+  markers?: string[]
+}
+
 /**
  * The saved document. Everything here is persisted; ephemeral UI state lives in Jotai atoms.
  * Entities are addressed by UUIDv7 and referenced by id, never by index (CRDT-ready).
@@ -599,6 +613,8 @@ export interface WorkspaceDoc {
   presetIds?: string[]
   /** Keyword (`kw:NAME`) and tag (`tag:NAME`) columns shown in the Workspace sample table. */
   wsColumns?: string[]
+  /** Differential analysis settings per analysis step id (unset in older documents). */
+  diffSettings?: Record<string, DiffSettings>
 }
 
 export function newGroup(id: string, name: string): GroupDoc {

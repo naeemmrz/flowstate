@@ -8,12 +8,14 @@ import {
   cellText,
   cleanOptions,
   clusterGates,
+  clusterNames,
   clusterPhenotypes,
   defaultOptions,
   defaultRunSamples,
   dendrogramSegments,
   engineMessage,
   estimateSeconds,
+  FIT_END,
   type FormState,
   formatDuration,
   formatRange,
@@ -21,6 +23,7 @@ import {
   hac,
   heatMatrix,
   heatValueToT,
+  labelSeconds,
   memLabel,
   minmaxColumns,
   niceTicks,
@@ -31,6 +34,7 @@ import {
   progressStage,
   rdbu,
   runHint,
+  runRemainingSeconds,
   seedError,
   sharedPopulations,
   similarPairs,
@@ -342,6 +346,33 @@ describe('beta round 2 fixes', () => {
     expect(formatRange([40_000, 200_000])).toBe('11 h to > 1 day')
     expect(formatRange([1e7, 2e7])).toBe('> 1 day')
   })
+  it('counts gathering and labelling every event in the FlowSOM estimate (measured 36 s on 2M x 30)', () => {
+    const small = estimateSeconds('flowsom', 200_000, 30)
+    const all = estimateSeconds('flowsom', 200_000, 30, {}, 2_000_000)
+    expect(small[1]).toBeLessThan(40)
+    // measured 37 s in the engine, 65 s in a busy browser
+    expect(all[0]).toBeLessThan(37)
+    expect(all[1]).toBeGreaterThan(65)
+    expect(labelSeconds('umap', 2_000_000, 30)).toBe(0)
+    // 5M x 40: gathering 16 s, fit 21 s, labelling 38 s
+    const huge = estimateSeconds('flowsom', 200_000, 40, {}, 5_000_000)
+    expect(huge[0]).toBeLessThan(75)
+    expect(huge[1]).toBeGreaterThan(75)
+  })
+  it('predicts the time left through the labelling phase', () => {
+    // fit 17 s took 95%; labelling is 0.7 of that again
+    expect(runRemainingSeconds(0.5, 9_000, 0.7)).toBeCloseTo(
+      9 * (0.95 / 0.5 - 1) + 9 * 1.9 * 0.7 + 1,
+      5,
+    )
+    expect(runRemainingSeconds(0.05, 9_000, 0.7)).toBeNull()
+    // labelling started 2 s ago and is at 30%: its own rate takes over
+    const p = FIT_END + 0.3 * 0.03
+    expect(runRemainingSeconds(p, 20_000, 0.7, 2_000)).toBeCloseTo(2 * (0.7 / 0.3) + 1, 5)
+    // just started: the ratio gives a prediction that is not "224 ms"
+    expect(runRemainingSeconds(FIT_END + 0.0001, 17_000, 0.7, 100)).toBeGreaterThan(5)
+    expect(runRemainingSeconds(0.985, 30_000, 0.7, 12_000)).toBeNull()
+  })
   it('includes perplexity in the t-SNE estimate', () => {
     const a = estimateSeconds('tsne', 20_000, 15, { perplexity: 30, iterations: 1000 })
     const b = estimateSeconds('tsne', 20_000, 15, { perplexity: 300, iterations: 1000 })
@@ -557,5 +588,30 @@ describe('events cap', () => {
     const one = form({ params: [{ param: 'CD3', transform: { type: 'linear' } }] })
     expect(runHint(one, validateForm(one))).toBe('Tick at least two markers.')
     expect(runHint(form(), [])).toBe('')
+  })
+})
+
+describe('clusterNames', () => {
+  const gate = (name: string, c: number, stepId = 's1') =>
+    ({
+      id: name,
+      name,
+      parent: null,
+      stepId,
+      dims: [{ param: 'col', transform: { type: 'linear' } }],
+      shape: { kind: 'range', x: [c - 0.5, c + 0.5] },
+    }) as never
+  it('takes gate names of the run, skipping default names and other runs', () => {
+    const groups = {
+      g: {
+        gates: {
+          a: gate('B cells', 1),
+          b: gate('Cluster 2', 2),
+          c: gate('Other run', 3, 's2'),
+        },
+      },
+    } as never
+    const names = clusterNames(groups, 's1', 'col')
+    expect([...names]).toEqual([[1, 'B cells']])
   })
 })

@@ -1,4 +1,4 @@
-import { type ClusterSummaryView, categoricalColor } from './lib'
+import { type ClusterSummaryView, categoricalColor, clip } from './lib'
 
 /** Horizontal bars of cluster sizes (share of the events that were clustered). */
 export function ClusterBars({
@@ -9,6 +9,7 @@ export function ClusterBars({
   nEmpty = 0,
   showEmpty = false,
   onShowEmpty,
+  names,
   unit = 'Cluster',
 }: {
   summary: ClusterSummaryView
@@ -20,6 +21,8 @@ export function ClusterBars({
   nEmpty?: number
   showEmpty?: boolean
   onShowEmpty?: (show: boolean) => void
+  /** Names of the cluster gates, by cluster id. */
+  names?: ReadonlyMap<number, string> | undefined
   unit?: string
 }) {
   const hide = new Set(hidden)
@@ -47,15 +50,22 @@ export function ClusterBars({
         {summary.counts.map((c, i) => {
           const id = i + 1
           if (hide.has(id)) return null
+          const name = names?.get(id)
           return (
             <li key={id}>
               <button
                 type="button"
-                className="fs-an-barrow"
+                className={`fs-an-barrow${names && names.size > 0 ? ' is-named' : ''}`}
+                title={name ? `${unit} ${id}: ${name}` : undefined}
                 aria-pressed={selected === id}
                 onClick={() => onSelect(selected === id ? null : id)}
               >
                 <span className="fs-an-barlabel fs-num">{id}</span>
+                {names && names.size > 0 && (
+                  <span className="fs-an-barname" data-testid="bar-name">
+                    {name ? clip(name, 26) : ''}
+                  </span>
+                )}
                 <span className="fs-an-bartrack">
                   <span
                     className="fs-an-barfill"
