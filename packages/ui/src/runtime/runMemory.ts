@@ -9,8 +9,8 @@ import type { AnalysisKind } from '@flowstate/engine'
  * 1.9 KB per fitted event at 30 parameters and 15 neighbours (200k events: 0.86 GB).
  */
 
-/** What an instance can safely use of its 4 GB heap (the rest is allocator slack and the module). */
-export const RUN_HEAP_LIMIT = 3.4e9
+/** What an instance can safely use of its 4 GB heap: the status bar's budget (runtime `MEMORY_BUDGET`), one figure everywhere. */
+export const RUN_HEAP_LIMIT = 3.2e9
 /** `RUN_HEAP_LIMIT`, or a localStorage override (hidden, for tests that must reach a real trap). */
 function heapLimit(): number {
   try {
@@ -98,9 +98,15 @@ export function runMemoryProblem(shape: RunShape, loaded = 0): RunMemoryProblem 
   const room = limit - featW
   const fixedOk = room > 0 && m.samples <= limit
   const fits = fixedOk ? Math.floor(room / per) : 0
+  // largest round number (3 significant digits) that still passes
   const round = (n: number) => {
-    const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1)
-    return Math.floor(n / p) * p
+    const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2)
+    let r = Math.floor(n / p) * p
+    for (let i = 0; i < 50 && r >= 1000; i++, r -= p) {
+      const t = runMemory({ ...shape, fit: r }, loaded)
+      if (t.samples <= limit && t.worker <= limit) break
+    }
+    return r
   }
   const head = `This run needs about ${gb(peak)} of memory; the browser engine can use about ${gb(limit)}.`
   if (fits >= 1000 && fits < shape.fit) {

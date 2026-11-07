@@ -97,12 +97,12 @@ export function MatrixEditor({
   onChange,
 }: {
   spec: CompSpec
-  /** Acquisition matrix to highlight differences against. */
+  /** Spillover matrix from the file to highlight differences against. */
   reference: CompSpec | null
   filter: ChannelFilter
   /** Marker/fluorophore per detector, shown under the detector name. */
   labels: Record<string, string>
-  /** Show the values without allowing edits (the acquisition matrix). */
+  /** Show the values without allowing edits (the spillover matrix from the file). */
   readOnly?: boolean
   /** The data use this matrix: edits that would make it singular are refused. */
   applied?: boolean
@@ -186,7 +186,7 @@ export function MatrixEditor({
                 checked={showDiff}
                 onChange={(e) => setShowDiff(e.target.checked)}
               />{' '}
-              highlight changes vs acquisition
+              highlight changes vs the file
             </label>
             <span className="fsx-chip">{diffs.length} changed</span>
             {diffs.length > 0 && (
@@ -195,7 +195,7 @@ export function MatrixEditor({
                 className="fsx-btn"
                 onClick={() => onChange(reference, 'reset')}
               >
-                Reset to acquisition
+                Reset to the file's matrix
               </button>
             )}
           </>

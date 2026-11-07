@@ -59,10 +59,14 @@ export type Severity = 'good' | 'warn' | 'bad'
 export const pctRemoved = (r: Pick<QcReport, 'n_events' | 'n_removed'>): number =>
   r.n_events === 0 ? 0 : (100 * r.n_removed) / r.n_events
 
-/** Traffic light on the share of events removed: under 5% good, under 20% worth a look, else bad. */
+/** Traffic light on the share of events flagged: under 5% good, under 20% worth a look, else bad. */
 export function severity(pct: number): Severity {
   return pct < 5 ? 'good' : pct < 20 ? 'warn' : 'bad'
 }
+
+/** QC flag of a sample for tables and reports: `pass` (under 5% of events flagged) or `review`. */
+export const qcFlag = (r: Pick<QcReport, 'n_events' | 'n_removed'>): 'pass' | 'review' =>
+  severity(pctRemoved(r)) === 'good' ? 'pass' : 'review'
 
 export interface Band {
   x0: number
@@ -115,6 +119,20 @@ export function latestQc(
     if (report) return { step, report }
   }
   return null
+}
+
+/** QC flag per sample id (only samples with a QC report). */
+export function qcFlags(
+  doc: WorkspaceDoc,
+  results: Record<string, StepResult>,
+  sampleIds: string[],
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const id of sampleIds) {
+    const q = latestQc(doc, results, id)
+    if (q) out[id] = qcFlag(q.report)
+  }
+  return out
 }
 
 /** Nice axis ticks (1, 2, 5 × 10^k). */
@@ -222,7 +240,7 @@ export function qcReportCsv(reports: { sample: string; report: QcReport }[]): st
     rows.push([
       'summary',
       sample,
-      'Removed (any reason)',
+      'Flagged (any reason)',
       r.n_removed,
       pct(r.n_removed),
       '',

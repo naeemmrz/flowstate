@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Summary of the selected, finite values. Fields are `None` when undefined (e.g. empty input).
 /// `sd` is the sample standard deviation, `cv` is `100 * sd / mean` (percent), `rcv` is FlowJo's
-/// robust CV `100 * 0.5 * (p84 - p16) / median`, percentiles use linear interpolation (numpy default),
+/// robust CV `100 * 0.5 * (p84.13 - p15.87) / median` (the percentiles at one normal sd either side), percentiles use linear interpolation (numpy default),
 /// `geomean` uses positive values only (`n_pos` of the `count`), `mode` is the centre of the fullest of 256 equal bins.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
@@ -160,7 +160,18 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         Some(lo as f64)
     };
 
-    let ps = [0.05, 0.10, 0.16, 0.25, 0.50, 0.75, 0.84, 0.90, 0.95, 0.99];
+    let ps = [
+        0.05,
+        0.10,
+        0.158_655_253_931_457,
+        0.25,
+        0.50,
+        0.75,
+        0.841_344_746_068_543,
+        0.90,
+        0.95,
+        0.99,
+    ];
     let q = quantiles(&mut v, &ps);
     let rcv = match (q[2], q[6], q[4]) {
         (Some(a), Some(b), Some(m)) if m != 0.0 => Some(100.0 * 0.5 * (b - a) / m.abs()),

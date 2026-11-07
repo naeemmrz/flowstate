@@ -34,6 +34,7 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
   { group: 'Gating', title: 'Zoom around the pointer', keys: [`${k('mod')}+wheel`] },
   { group: 'Gating', title: 'Focus the plot', keys: ['F6'], covers: ['gating.focusPlot'] },
   { group: 'Gating', title: 'Make a gate with the current tool (plot focused)', keys: ['Enter'] },
+  { group: 'Gating', title: 'Plot the population of the focused tree row', keys: ['Enter'] },
   { group: 'Gating', title: 'Move the selected gate (Shift: larger steps)', keys: [ARROWS] },
   {
     group: 'Gating',

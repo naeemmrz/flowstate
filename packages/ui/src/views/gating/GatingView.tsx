@@ -9,6 +9,7 @@ import {
 } from '@flowstate/plot-engine'
 import type { Dim, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import {
+  axisNotes,
   descendants,
   type GateDoc,
   type GroupDoc,
@@ -84,6 +85,7 @@ import {
   defaultView,
   derivedRange,
   fittedRange,
+  fmtCount,
   gatesMissingParams,
   gatesOnPlot,
   gridPops,
@@ -91,11 +93,13 @@ import {
   nextGateName,
   paramLabel,
   pasteInto,
+  plotLacking,
   popKey,
   quadNames,
   resolveView,
   sameDim,
   sameTransform,
+  unmapCommand,
   zoomKey,
 } from './lib'
 import { MultiPlots } from './MultiPlots'
@@ -226,7 +230,12 @@ const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) *
 function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const store = useStore()
   const doc = useWorkspace((s) => s.doc)
-  const dispatch = useWorkspace((s) => s.dispatch)
+  const rawDispatch = useWorkspace((s) => s.dispatch)
+  // views and gates belong to the group: keep a mapped sample's channel names out of them
+  const dispatch = useCallback<typeof rawDispatch>(
+    (cmd, coalesce, opts) => rawDispatch(unmapCommand(sample, cmd), coalesce, opts),
+    [rawDispatch, sample],
+  )
   const setToast = useSetAtom(toastAtom)
   const setSelSample = useSetAtom(selectedSampleAtom)
   const [selPop, setSelPop] = useAtom(selectedPopAtom)
@@ -1791,94 +1800,121 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               }}
             />
           ) : (
-            <div className="fs-g-plotwrap">
-              {loadingNow ? (
-                <LoadingPlot
-                  name={sample.name}
-                  x={view.x}
-                  y={isHist ? null : yDim}
-                  params={params}
-                  fraction={loadInfo?.name === sample.name ? loadInfo.fraction : null}
-                  waiting={status !== 'loading'}
-                />
-              ) : overlay ? (
-                <OverlayPlot
-                  doc={doc}
-                  sample={sample}
-                  pop={pop}
-                  x={view.x}
-                  xRange={xRange}
-                  overlay={overlay}
-                />
-              ) : (
-                <PlotSurface
-                  x={view.x}
-                  y={isHist ? null : yDim}
-                  kind={plotKind}
-                  xAxis={xAxis}
-                  yAxis={yAxis}
-                  data={data}
-                  busy={busy || counts.pending}
-                  error={error}
-                  label={`${path} plot`}
-                  onBox={onBox}
-                  dotSize={dotSize}
-                  contour={view.contour}
-                  flat={{ x: isFlatParam(sample, view.x), y: !isHist && isFlatParam(sample, yDim) }}
-                  xControl={
-                    <AxisControl
-                      axis="x"
-                      dim={view.x}
-                      params={params}
-                      onPick={(n) => setAxisParam('x', n)}
-                      onTransform={(t, d) => applyTransform('x', t, d)}
-                    />
-                  }
-                  yControl={
-                    <AxisControl
-                      axis="y"
-                      dim={yDim}
-                      params={params}
-                      {...(isHist ? { fixedLabel: '% of max' } : {})}
-                      onPick={(n) => setAxisParam('y', n)}
-                      onTransform={(t, d) => applyTransform('y', t, d)}
-                    />
-                  }
-                >
-                  {(m, host) => (
-                    <GateLayer
-                      m={m}
-                      host={host}
-                      histogram={isHist}
-                      gates={shownGates}
-                      tailored={tailored}
-                      counts={counts.data?.counts}
-                      total={counts.data?.total}
-                      parentCount={countOf(pop)}
-                      tool={tool}
-                      selectedId={selGate}
-                      selectedIds={gateSelSet}
-                      renamingId={renaming}
-                      onSelect={selectOnPlot}
-                      onDrill={drill}
-                      onCreate={createGate}
-                      onCreateQuad={createQuad}
-                      onEdit={editGates}
-                      onStartRename={(id) => setRenaming(id)}
-                      onRename={renameGate}
-                      onCancelTool={() => setTool('select')}
-                      onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
-                      magnetic={magnetic}
-                      {...(full ? { full } : {})}
-                      label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
-                      onShowRange={(xr, yr) =>
-                        setZooms((z) => ({ ...z, [zk]: { xRange: xr, yRange: yr ?? yRange } }))
-                      }
-                    />
-                  )}
-                </PlotSurface>
-              )}
-            </div>
+            <>
+              <div
+                className="fs-g-cellhead fs-g-singlehead"
+                data-testid="single-plot-head"
+                title="Plotting this population. Double-click a population in the tree to plot it."
+              >
+                <span className="fs-g-cellname">
+                  {pop ? populationPath(group.gates, pop).replace(/^\//, '') : 'All events'}
+                </span>
+                <span className="fs-g-dim fs-num">{fmtCount(countOf(pop))}</span>
+                <span className="fs-g-dim fs-g-headhint">
+                  Double-click a population in the tree to plot it
+                </span>
+              </div>
+              <div className="fs-g-plotwrap">
+                {loadingNow ? (
+                  <LoadingPlot
+                    name={sample.name}
+                    x={view.x}
+                    y={isHist ? null : yDim}
+                    params={params}
+                    fraction={loadInfo?.name === sample.name ? loadInfo.fraction : null}
+                    waiting={status !== 'loading'}
+                  />
+                ) : overlay ? (
+                  <OverlayPlot
+                    doc={doc}
+                    sample={sample}
+                    pop={pop}
+                    x={view.x}
+                    xRange={xRange}
+                    overlay={overlay}
+                  />
+                ) : (
+                  <PlotSurface
+                    x={view.x}
+                    y={isHist ? null : yDim}
+                    kind={plotKind}
+                    xAxis={xAxis}
+                    yAxis={yAxis}
+                    data={data}
+                    busy={busy || counts.pending}
+                    error={error}
+                    lacking={plotLacking(sample, pop ? missing.get(pop) : undefined, [
+                      view.x.param,
+                      isHist ? null : yDim.param,
+                    ])}
+                    notes={axisNotes(doc, sample, [
+                      view.x.param,
+                      ...(isHist ? [] : [yDim.param]),
+                    ]).map((n) => n.text)}
+                    sampleId={sample.id}
+                    label={`${path} plot`}
+                    onBox={onBox}
+                    dotSize={dotSize}
+                    contour={view.contour}
+                    flat={{
+                      x: isFlatParam(sample, view.x),
+                      y: !isHist && isFlatParam(sample, yDim),
+                    }}
+                    xControl={
+                      <AxisControl
+                        axis="x"
+                        dim={view.x}
+                        params={params}
+                        onPick={(n) => setAxisParam('x', n)}
+                        onTransform={(t, d) => applyTransform('x', t, d)}
+                      />
+                    }
+                    yControl={
+                      <AxisControl
+                        axis="y"
+                        dim={yDim}
+                        params={params}
+                        {...(isHist ? { fixedLabel: '% of max' } : {})}
+                        onPick={(n) => setAxisParam('y', n)}
+                        onTransform={(t, d) => applyTransform('y', t, d)}
+                      />
+                    }
+                  >
+                    {(m, host) => (
+                      <GateLayer
+                        m={m}
+                        host={host}
+                        histogram={isHist}
+                        gates={shownGates}
+                        tailored={tailored}
+                        counts={counts.data?.counts}
+                        total={counts.data?.total}
+                        parentCount={countOf(pop)}
+                        tool={tool}
+                        selectedId={selGate}
+                        selectedIds={gateSelSet}
+                        renamingId={renaming}
+                        onSelect={selectOnPlot}
+                        onDrill={drill}
+                        onCreate={createGate}
+                        onCreateQuad={createQuad}
+                        onEdit={editGates}
+                        onStartRename={(id) => setRenaming(id)}
+                        onRename={renameGate}
+                        onCancelTool={() => setTool('select')}
+                        onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
+                        magnetic={magnetic}
+                        {...(full ? { full } : {})}
+                        label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+                        onShowRange={(xr, yr) =>
+                          setZooms((z) => ({ ...z, [zk]: { xRange: xr, yRange: yr ?? yRange } }))
+                        }
+                      />
+                    )}
+                  </PlotSurface>
+                )}
+              </div>
+            </>
           )}
           <StatsStrip
             engine={engine}

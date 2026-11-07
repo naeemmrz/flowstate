@@ -5,7 +5,7 @@ import { normalSf } from '../charts/stats'
  *   logit(p_i) = x_i beta + a_patient(i) + e_i,  a ~ N(0, sp^2),  e ~ N(0, ss^2)
  * with an observation-level random effect e (overdispersion) and, when pairing, a random
  * intercept per patient. Likelihood by the Laplace approximation (glmer nAGQ = 1), Wald z for the
- * fixed effects with the covariance lme4 reports. Every observation has one sample effect and at
+ * fixed effects with the covariance summary(glmer) reports (Hessian over fixed and variance parameters). Every observation has one sample effect and at
  * most one patient effect, so the random-effect Hessian is solved in closed form (O(n)).
  */
 export interface GlmmInput {
@@ -379,6 +379,54 @@ function nelderMead(
   return best
 }
 
+/** Cholesky factorisation succeeds: the matrix is symmetric positive definite. */
+function isPosDef(a: number[][]): boolean {
+  const n = a.length
+  const l: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0))
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j <= i; j++) {
+      let sum = (a[i] as number[])[j] as number
+      for (let k = 0; k < j; k++)
+        sum -= ((l[i] as number[])[k] as number) * ((l[j] as number[])[k] as number)
+      if (i === j) {
+        if (!(sum > 1e-10)) return false
+        ;(l[i] as number[])[j] = Math.sqrt(sum)
+      } else (l[i] as number[])[j] = sum / ((l[j] as number[])[j] as number)
+    }
+  return true
+}
+
+/**
+ * Covariance of the first `p` parameters (the fixed effects) from the central-difference Hessian of
+ * the deviance `f` at `x`: 2 H^-1 (the deviance is -2 log L). Null when H is not positive definite.
+ */
+function hessianCov(p: number, x: number[], f: (x: number[]) => number): number[][] | null {
+  const d = x.length
+  const h = 1e-3
+  const f0 = f(x)
+  const at = (i: number, di: number, j = -1, dj = 0) => {
+    const v = x.slice()
+    v[i] = (v[i] as number) + di * h
+    if (j >= 0) v[j] = (v[j] as number) + dj * h
+    return f(v)
+  }
+  const H: number[][] = Array.from({ length: d }, () => new Array<number>(d).fill(0))
+  for (let i = 0; i < d; i++) {
+    ;(H[i] as number[])[i] = (at(i, 1) - 2 * f0 + at(i, -1)) / (h * h)
+    for (let j = 0; j < i; j++) {
+      const v =
+        (at(i, 1, j, 1) - at(i, 1, j, -1) - at(i, -1, j, 1) + at(i, -1, j, -1)) / (4 * h * h)
+      ;(H[i] as number[])[j] = v
+      ;(H[j] as number[])[i] = v
+    }
+  }
+  if (!H.every((r) => r.every(Number.isFinite)) || !isPosDef(H)) return null
+  const inv = invSmall(H)
+  if (!inv) return null
+  const cov = inv.slice(0, p).map((r) => r.slice(0, p).map((v) => 2 * v))
+  return cov.every((r, i) => (r[i] as number) > 0) ? cov : null
+}
+
 /** Fit the model; null when it cannot be fitted (no cells, singular design, no convergence). */
 export function fitBinomialGlmm(inp: GlmmInput): GlmmFit | null {
   const n = inp.y.length
@@ -423,8 +471,15 @@ export function fitBinomialGlmm(inp: GlmmInput): GlmmFit | null {
   const fin = laplace(md, beta, tp, ts)
   if (!fin.mode.ok || !Number.isFinite(fin.dev)) return null
   const S = schur(md, fin.mode.w, hessian(md, fin.mode.w, tp, ts), tp, ts).S
-  const cov = invSmall(S)
-  if (!cov) return null
+  const rx = invSmall(S)
+  if (!rx) return null
+  // as summary(glmer): covariance from the Hessian of the Laplace deviance over (beta, theta), so the
+  // uncertainty of the variance components counts; RX (fixed theta) only when it is not positive definite
+  const cov =
+    hessianCov(p, [...beta, ...(g ? [tp, ts] : [ts])], (v) => {
+      const [a, b] = thetas(v.slice(p))
+      return laplace(md, v.slice(0, p), a, b, fin.mode).dev
+    }) ?? rx
   const se = cov.map((r, i) => Math.sqrt(Math.max(r[i] as number, 0)))
   const z = beta.map((b, i) => b / (se[i] as number))
   const pv = z.map((v) =>

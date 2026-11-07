@@ -30,6 +30,10 @@ pub(crate) struct Input {
     #[serde(default)]
     gates: Vec<GateT>,
     population: Option<String>,
+    /// This sample's own channels for the run's parameters (same length and order as the
+    /// request's `params`): a sample of another panel measures the marker on another channel.
+    #[serde(default)]
+    params: Option<Vec<DimT>>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +162,15 @@ fn prepare_chunks(
     let mut chunks = Vec::new();
     let mut pending = Pending { chunks: Vec::new() };
     for (ci, input) in req.inputs.iter().enumerate() {
+        let dims: &[DimT] = match &input.params {
+            Some(p) if p.len() == d => p,
+            Some(_) => {
+                return Err(err(
+                    "An input's parameters must match the run's parameters.",
+                ));
+            }
+            None => &req.params,
+        };
         let s = sess.sample(&input.sample)?;
         let sets = Session::sets(s, &input.gates)?;
         let mask = Session::mask(&sets, &input.population)?;
@@ -175,7 +188,7 @@ fn prepare_chunks(
                 data: &s.data,
                 caches: &mut s.caches,
             };
-            for (k, dim) in req.params.iter().enumerate() {
+            for (k, dim) in dims.iter().enumerate() {
                 let col = src.column(dim).map_err(|e| RpcError::new("column", e))?;
                 for (j, &i) in members.iter().enumerate() {
                     let v = col[i as usize];
@@ -214,7 +227,7 @@ fn prepare_chunks(
                 data: &s.data,
                 caches: &mut s.caches,
             };
-            for (k, dim) in req.params.iter().enumerate() {
+            for (k, dim) in dims.iter().enumerate() {
                 let raw = DimT {
                     param: dim.param.clone(),
                     transform: TransformSpec::Linear,

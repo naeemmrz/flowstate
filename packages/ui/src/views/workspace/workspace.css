@@ -75,6 +75,8 @@
   background: var(--fs-accent-soft);
 }
 .fsx-ws-table-wrap {
+  scrollbar-width: auto;
+  scrollbar-color: var(--fs-border-strong) var(--fs-bg-sunken);
   flex: 1;
   overflow: auto;
   outline: none;
@@ -132,8 +134,9 @@
 .fsx-ws-table th.fsx-ws-groupcol {
   min-width: 96px;
 }
+/* 104px holds a full $DATE such as 15-SEP-2024 (it was clipped to "15-SEP-2"). */
 .fsx-ws-table td.fsx-ws-kwcell {
-  min-width: 72px;
+  min-width: 104px;
 }
 /* Checkbox and name stay in view while the extra columns scroll sideways. */
 .fsx-ws-table .fsx-ws-check {
@@ -198,19 +201,47 @@
 .fsx-ws-table th.fsx-ws-comp,
 .fsx-ws-table td.fsx-ws-comp {
   min-width: 128px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fsx-ws-table th.fsx-ws-status,
 .fsx-ws-table td.fsx-ws-status {
-  min-width: 84px;
+  box-sizing: border-box;
+  width: 112px;
+  min-width: 112px;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Compensation stays beside the sticky status (never scrolls under it, which cut its chip). */
+.fsx-ws-table-wrap > .fsx-ws-table th.fsx-ws-comp,
+.fsx-ws-table-wrap > .fsx-ws-table td.fsx-ws-comp {
+  position: sticky;
+  right: 112px;
+  background: var(--fs-bg);
+  /* shadow on the left edge: columns scroll under it, so more lie to the left */
+  box-shadow:
+    inset 1px 0 0 var(--fs-border),
+    -8px 0 8px -8px rgba(0, 0, 0, 0.35);
+}
+.fsx-ws-table-wrap > .fsx-ws-table th.fsx-ws-comp {
+  z-index: 2;
+}
+.fsx-ws-table-wrap > .fsx-ws-table tbody tr:hover td.fsx-ws-comp {
+  background: linear-gradient(var(--fs-bg-sunken), var(--fs-bg-sunken)), var(--fs-bg);
+}
+.fsx-ws-table-wrap > .fsx-ws-table tbody tr[aria-selected="true"] td.fsx-ws-comp {
+  background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
 }
 .fsx-ws-table th.fsx-ws-extra {
-  min-width: 88px;
+  min-width: 104px;
 }
 .fsx-ws-table td .fsx-ws-cell-input {
   min-width: 72px;
 }
 /* A narrow table drops the least useful columns, so the tags and the status stay in view. */
-@container (max-width: 1100px) {
+@container (max-width: 880px) {
   .fsx-ws-table th.fsx-ws-cyt,
   .fsx-ws-table td.fsx-ws-cyt {
     display: none;

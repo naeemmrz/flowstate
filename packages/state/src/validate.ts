@@ -151,6 +151,22 @@ function checkGroup(id: string, g: Obj, samples: Set<string>, notes: Notes): Gro
       notes.add('gate-bad', (n) => `Dropped ${plural(n, 'gate')} that could not be read`, label)
       continue
     }
+    // a rect or range with every bound null selects all events: damage, not a gate
+    const sh = x.shape as Obj
+    const bounds =
+      sh.kind === 'rect'
+        ? [...(sh.x as unknown[]), ...(sh.y as unknown[])]
+        : sh.kind === 'range'
+          ? (sh.x as unknown[])
+          : null
+    if (bounds?.every((b) => b === null)) {
+      notes.add(
+        'gate-empty',
+        (n) => `Dropped ${plural(n, 'gate')} with no geometry (every bound was empty)`,
+        label,
+      )
+      continue
+    }
     const gate: Obj = { ...x, id: gid, parent: x.parent ?? null }
     if (!isStr(x.name) || !x.name.trim()) {
       gate.name = 'Unnamed gate'
@@ -400,6 +416,25 @@ export function checkDoc(raw: unknown): CheckedDoc {
           label,
         )
       sample.compensationId = null
+    }
+    if ('paramMap' in sample) {
+      const have = new Set(params.map((q) => (isObj(q) ? q.name : undefined)))
+      const raw = isObj(s.paramMap) ? s.paramMap : {}
+      const taken = new Set<unknown>()
+      // two gate parameters on one channel: the first stays (the reverse map must be unambiguous)
+      const keep = Object.entries(raw).filter(([k, v]) => {
+        if (!(isStr(v) && v !== k && have.has(v)) || taken.has(v)) return false
+        taken.add(v)
+        return true
+      })
+      if (keep.length < Object.keys(raw).length || !isObj(s.paramMap))
+        notes.add(
+          'param-map',
+          (n) => `Dropped ${plural(n, 'channel mapping')} to a missing parameter`,
+          label,
+        )
+      if (keep.length > 0) sample.paramMap = Object.fromEntries(keep)
+      else delete sample.paramMap
     }
     if ('every' in sample && !(isNum(sample.every) && sample.every > 1)) delete sample.every
     samples[id] = sample

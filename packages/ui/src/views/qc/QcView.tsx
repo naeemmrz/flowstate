@@ -45,8 +45,9 @@ export function SeverityChip({ pct }: { pct: number }) {
   return (
     <span
       className={`fsx-chip ${s === 'good' ? 'fsx-chip-ok' : s === 'warn' ? 'fsx-chip-warn' : 'fsx-chip-bad'}`}
+      title="Share of events flagged by QC. Flagged events are kept; gate on the QC column to leave them out."
     >
-      <Icon size={12} aria-hidden /> {pct.toFixed(1)}% removed
+      <Icon size={12} aria-hidden /> {pct.toFixed(1)}% flagged
     </span>
   )
 }
@@ -333,8 +334,8 @@ function QcPanel(props: {
         <div className="fsq-empty">
           <p>
             QC looks for flow-rate disturbances, signal drift, saturated (margin) events and
-            doublets. It writes a<code> QC </code> column (1 keep, 0 flagged); nothing is deleted.
-            Settings are in the inspector.
+            doublets. It writes a<code> QC </code> column (1 keep, 0 flagged); nothing is deleted
+            (flagged events are kept). Settings are in the inspector.
           </p>
         </div>
       )}
@@ -390,7 +391,12 @@ function Report({
           <span className="fsq-card-v fs-num">{report.n_events.toLocaleString()}</span>
         </div>
         <div className="fsq-card">
-          <span className="fsq-card-k">Removed</span>
+          <span
+            className="fsq-card-k"
+            title="Events flagged for any reason; nothing is deleted. A reason can flag the same event as another, so the reasons below can add to more than this."
+          >
+            Flagged
+          </span>
           <span className="fsq-card-v fs-num">{report.n_removed.toLocaleString()}</span>
           <SeverityChip pct={pct} />
         </div>

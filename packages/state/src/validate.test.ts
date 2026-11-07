@@ -209,3 +209,30 @@ describe('diffSettings', () => {
     })
   })
 })
+
+describe('paramMap', () => {
+  it('keeps mappings onto existing parameters and drops the rest with a note', () => {
+    const raw = {
+      ...newWorkspace(),
+      samples: { s: sample('s', { paramMap: { X: 'A', Y: 'gone', A: 'A', Z: 5 } }) },
+    }
+    const r = checkDoc(raw)
+    expect(r.doc.samples.s?.paramMap).toEqual({ X: 'A' })
+    expect(r.notes.length).toBe(1)
+  })
+  it('keeps the first of two parameters mapped onto one channel', () => {
+    const raw = {
+      ...newWorkspace(),
+      samples: { s: sample('s', { paramMap: { X: 'A', W: 'A' } }) },
+    }
+    const r = checkDoc(raw)
+    expect(r.doc.samples.s?.paramMap).toEqual({ X: 'A' })
+    expect(r.notes.length).toBe(1)
+  })
+  it('opens projects without any mapping unchanged', () => {
+    const raw = { ...newWorkspace(), samples: { s: sample('s') } }
+    const r = checkDoc(raw)
+    expect(r.doc.samples.s?.paramMap).toBeUndefined()
+    expect(r.notes).toEqual([])
+  })
+})

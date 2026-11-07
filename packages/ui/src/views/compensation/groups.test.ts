@@ -69,7 +69,7 @@ describe('compensation groups', () => {
     doc.samples.a = sample('a', spec(0.1), 'x')
     let es = groupEntries(doc, 'g')
     expect(es.map((e) => [e.label, e.inUse])).toEqual([
-      ['Acquisition matrix', true],
+      ['Spillover matrix from the file', true],
       ['ed', false],
     ])
     doc.samples.a = sample('a', spec(0.1), 'e')

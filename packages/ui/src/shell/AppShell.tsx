@@ -51,6 +51,9 @@ const views: [View, string, string][] = [
 const LEFT_PANEL =
   '.fs-left-open > :is(.fsq, .fsx-comp, .fsx-tbl, .fs-lay, .fsx-ws, .fs-g-root) > :first-child'
 
+/** Skip links: focus the target region. */
+const skipTo = (id: string) => document.getElementById(id)?.focus()
+
 export function AppShell() {
   const setView = useSetAtom(viewAtom)
   const setPalette = useSetAtom(paletteOpenAtom)
@@ -297,6 +300,12 @@ export function AppShell() {
         } as CSSProperties
       }
     >
+      <button type="button" className="fs-skip" onClick={() => skipTo('fs-nav')}>
+        Skip to navigation
+      </button>
+      <button type="button" className="fs-skip" onClick={() => skipTo('fs-main')}>
+        Skip to main content
+      </button>
       <TooltipLayer />
       <FocusKeeper />
       <Rail />

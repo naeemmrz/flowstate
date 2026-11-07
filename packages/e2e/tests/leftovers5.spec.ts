@@ -265,7 +265,7 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
     const download = page.waitForEvent('download')
     await page.getByRole('button', { name: /^CSV$/ }).click()
     const name = (await download).suggestedFilename()
-    expect(name).toBe('50_ of _CD3+_CD4+_ αβ.csv')
+    expect(name).toBe('50pct of _CD3+_CD4+_ αβ.csv')
   })
 
   test('FlowJo quadrants import as one quadrant gate with a movable cross', async ({ page }) => {

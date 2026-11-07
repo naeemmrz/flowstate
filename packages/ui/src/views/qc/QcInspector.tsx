@@ -182,7 +182,8 @@ function QcSettings() {
         Reset to defaults
       </button>
       <p className="fsx-hint">
-        Changes apply the next time you run QC. Nothing is removed from your data.
+        Changes apply the next time you run QC. Nothing is deleted from your data; events are
+        flagged.
       </p>
     </div>
   )

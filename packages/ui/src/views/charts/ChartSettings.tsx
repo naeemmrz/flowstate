@@ -486,11 +486,11 @@ export function ChartSettings(p: ChartSettingsProps) {
                 {paired ? 'Wilcoxon / Friedman' : 'Mann-Whitney / Kruskal-Wallis'}
               </option>
             </select>
-            {nGroups > 2 && (
+            {(nGroups > 2 || chart.adjust === 'tukey' || chart.adjust === 'dunnett') && (
               <select
                 className="fsx-select"
                 aria-label="Multiple comparisons"
-                title="Adjustment of the pairwise p values when there are more than two groups"
+                title="Adjustment of the pairwise p values when there are more than two groups (with two groups Tukey and Dunnett are the Welch t-test)"
                 value={chart.adjust ?? 'bh'}
                 onChange={(e) => patch({ adjust: e.target.value as ChartDoc['adjust'] })}
               >

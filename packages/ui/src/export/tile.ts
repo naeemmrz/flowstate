@@ -357,7 +357,9 @@ export function placeGateLabels(
     const w = textWidth(text, font)
     const at = labelAnchor(g.shape, m)
     if (!at) continue
-    const cx = Math.min(bx + bw - pad - w / 2, Math.max(bx + pad + w / 2, at[0]))
+    // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
+    const half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
+    const cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, at[0]))
     const y = Math.min(by + bh - pad - font * 0.22, Math.max(by + pad + font * 0.8, at[1]))
     out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
   }
@@ -368,7 +370,7 @@ export function placeGateLabels(
       id: l.id,
       x: labelLeft(l) + l.w / 2,
       y: l.y - l.font * 0.95 + h / 2,
-      w: l.w + 2,
+      w: l.w * LABEL_SLACK + 2,
       h,
     }
   })
@@ -380,6 +382,9 @@ export function placeGateLabels(
   const dy = nudgeLabels(order, by + pad + font * 0.25, by + bh - pad - font * 0.6)
   return out.map((l) => ({ ...l, y: l.y + (dy[l.id] ?? 0) }))
 }
+
+/** Width allowance for screen fonts that run wider than the Helvetica metrics used here. */
+const LABEL_SLACK = 1.12
 
 /** Left edge of a placed label. */
 const labelLeft = (l: PlacedLabel) =>

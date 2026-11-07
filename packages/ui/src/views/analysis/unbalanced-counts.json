@@ -1,0 +1,74 @@
+{
+  "clusters": [
+    "Metacluster 6",
+    "Metacluster 4",
+    "Metacluster 1",
+    "Metacluster 5",
+    "Metacluster 3",
+    "Metacluster 2",
+    "Metacluster 7",
+    "Metacluster 8"
+  ],
+  "samples": [
+    {
+      "name": "PBMC8_30min_patient1_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P1",
+      "counts": [1594, 19, 175, 141, 27, 81, 756, 45]
+    },
+    {
+      "name": "PBMC8_30min_patient1_Reference",
+      "condition": "Reference",
+      "patient": "P1",
+      "counts": [956, 14, 212, 176, 26, 143, 1135, 77]
+    },
+    {
+      "name": "PBMC8_30min_patient2_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P2",
+      "counts": [7412, 410, 1356, 401, 153, 730, 5896, 317]
+    },
+    {
+      "name": "PBMC8_30min_patient2_Reference",
+      "condition": "Reference",
+      "patient": "P2",
+      "counts": [4586, 263, 2252, 649, 434, 801, 7368, 372]
+    },
+    {
+      "name": "PBMC8_30min_patient3_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P3",
+      "counts": [4010, 623, 1153, 744, 108, 1416, 3903, 295]
+    },
+    {
+      "name": "PBMC8_30min_patient3_Reference",
+      "condition": "Reference",
+      "patient": "P3",
+      "counts": [2227, 245, 1624, 1041, 168, 920, 3019, 190]
+    },
+    {
+      "name": "PBMC8_30min_patient4_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P4",
+      "counts": [3035, 578, 827, 439, 75, 1055, 2808, 173]
+    },
+    {
+      "name": "PBMC8_30min_patient4_Reference",
+      "condition": "Reference",
+      "patient": "P4",
+      "counts": [1735, 332, 761, 390, 165, 1450, 1975, 98]
+    },
+    {
+      "name": "PBMC8_30min_patient5_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P5",
+      "counts": [2920, 346, 692, 456, 94, 803, 3076, 156]
+    },
+    {
+      "name": "PBMC8_30min_patient6_BCR-XL",
+      "condition": "BCR-XL",
+      "patient": "P6",
+      "counts": [1990, 486, 691, 424, 296, 734, 3758, 243]
+    }
+  ]
+}

@@ -1172,6 +1172,11 @@ body:has(dialog[open]) .fs-toast {
   color: var(--fs-fg-muted);
   margin-right: 12px;
 }
+.fs-status-saved {
+  margin-left: 6px;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
 
 /* ---- Text selection ----
    The application is chrome, not a document: labels, buttons, tabs, tree rows, toolbars, axis text
@@ -1386,4 +1391,27 @@ button.fs-status-project:hover {
   .fs-status:has(.fs-status-prompt) .fs-status-res .fs-res-bar {
     display: none;
   }
+}
+
+/* Skip links: first in tab order, visible only while focused; no effect on the grid. */
+.fs-skip {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1000;
+  padding: 6px 10px;
+  border-radius: var(--fs-radius);
+  background: var(--fs-accent);
+  color: var(--fs-accent-fg);
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transform: translateY(-200%);
+}
+.fs-skip:focus {
+  transform: none;
+}
+#fs-nav:focus-visible {
+  box-shadow: inset var(--fs-focus);
 }

@@ -73,7 +73,7 @@ const MODE_HELP: Record<CompMode, string> = {
   acquisition:
     'Uses the matrix the instrument recorded when these files were acquired. The usual choice when the machine was set up with single-stain controls.',
   none: 'No compensation is applied to this group. Use this when none is needed, for example mass cytometry or data that is already unmixed.',
-  edit: 'An editable copy of the acquisition matrix. The data keep using the acquisition matrix until you switch on “Override acquisition matrix”.',
+  edit: 'An editable copy of the spillover matrix from the file. The data keep using the spillover matrix from the file until you switch on “Override spillover from the file”.',
 }
 
 const CHANNELS: { id: ChannelFilter; label: string; tip: string }[] = [
@@ -163,7 +163,7 @@ export function CompensationView() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const [busy, setBusy] = useState(false)
-  /** Groups whose acquisition matrix is open for editing (the first change makes the copy). */
+  /** Groups whose spillover matrix from the file is open for editing (the first change makes the copy). */
   const [editing, setEditing] = useState<Record<string, boolean>>({})
   /** "Apply to groups…" panel; `source` is the group the controls came from. */
   const [applyOpen, setApplyOpen] = useState<{ source?: string | undefined } | null>(null)
@@ -235,7 +235,7 @@ export function CompensationView() {
     compatible.find((s) => s.id === previewPick) ??
     compatible.find((s) => s.id === selectedSample) ??
     compatible[0]
-  // Edited copies are diffed against the acquisition matrix they were copied from (computed and
+  // Edited copies are diffed against the spillover matrix from the file they were copied from (computed and
   // imported matrices are not copies, so every cell would differ).
   const reference =
     entry?.kind === 'doc' && entryDoc?.origin === 'manual'
@@ -336,7 +336,7 @@ export function CompensationView() {
     }
   }
 
-  /** Put samples (default: the whole group) back on their acquisition matrices, as one undo step. */
+  /** Put samples (default: the whole group) back on their spillover matrices from the files, as one undo step. */
   const applyAcquisition = (select = true, only?: string[]) => {
     let n = 0
     const key = `acq:${Date.now()}`
@@ -358,7 +358,7 @@ export function CompensationView() {
     const skipped = samples.length - n
     setNotice({
       kind: skipped ? 'bad' : 'ok',
-      text: `Acquisition matrix applied to ${plural(n, 'sample')}${skipped ? `; ${skipped} ${skipped === 1 ? 'has' : 'have'} no acquisition matrix` : ''}`,
+      text: `Spillover matrix from the file applied to ${plural(n, 'sample')}${skipped ? `; ${skipped} ${skipped === 1 ? 'has' : 'have'} no spillover matrix from the file` : ''}`,
     })
   }
 
@@ -388,10 +388,10 @@ export function CompensationView() {
     const base = entry?.spec ?? variants[0]?.spec
     const spec = base ?? (samples[0] ? identity(detectorNames(samples[0].params)) : null)
     if (!spec) return
-    // With an acquisition matrix nothing is created yet: the first change makes the copy.
+    // With an spillover matrix from the file nothing is created yet: the first change makes the copy.
     if (entry?.kind === 'acq') setEditing((m) => ({ ...m, [gid]: true }))
     else addToGroup(editedName(allNames()), spec, 'manual')
-    // Samples with different acquisition matrices: say whose was copied, since an override
+    // Samples with different spillover matrices from the files: say whose was copied, since an override
     // applies the copy to every sample in the group.
     const from = base ? variants.find((v) => v.key === specKey(base)) : undefined
     const src = from?.sampleIds
@@ -404,16 +404,16 @@ export function CompensationView() {
         : variants.length > 1
           ? {
               kind: 'bad',
-              text: `Editable copy of ${src ? `the acquisition matrix of ${src}` : 'one acquisition matrix'} created. ${groupName} has ${variants.length} different acquisition matrices: overriding applies this one to every sample; move samples with other matrices to their own group first`,
+              text: `Editable copy of ${src ? `the spillover matrix from the file of ${src}` : 'one spillover matrix from the file'} created. ${groupName} has ${variants.length} different spillover matrices from the files: overriding applies this one to every sample; move samples with other matrices to their own group first`,
             }
           : {
               kind: 'ok',
-              text: 'Type in the matrix: the first change makes an editable copy; the data keep using the acquisition matrix until you apply it',
+              text: 'Type in the matrix: the first change makes an editable copy; the data keep using the spillover matrix from the file until you apply it',
             },
     )
   }
 
-  /** Copy-on-write: the first change to an open acquisition matrix creates the edited copy. */
+  /** Copy-on-write: the first change to an open spillover matrix from the file creates the edited copy. */
   const editAcquisition = (spec: CompSpec, key: string) => {
     if (!gid) return
     const id = newId()
@@ -426,7 +426,7 @@ export function CompensationView() {
     pickEntry(gid, `doc:${id}`)
     setNotice({
       kind: 'ok',
-      text: `Editable copy “${name}” created; the data still use the acquisition matrix until you apply it`,
+      text: `Editable copy “${name}” created; the data still use the spillover matrix from the file until you apply it`,
     })
   }
 
@@ -450,7 +450,7 @@ export function CompensationView() {
       applyAcquisition(false, users)
       setNotice({
         kind: 'ok',
-        text: `“${entry.label}” removed from ${plural(users.length, 'sample')}; ${variants.length ? 'they use their acquisition matrix again' : 'they are uncompensated'}`,
+        text: `“${entry.label}” removed from ${plural(users.length, 'sample')}; ${variants.length ? 'they use their spillover matrix from the file again' : 'they are uncompensated'}`,
       })
     }
   }
@@ -461,7 +461,7 @@ export function CompensationView() {
     if (use.state !== 'all') return setOverride(true)
     const ok = await askConfirm({
       title: `Stop using “${entryDoc.name}” in ${groupName}?`,
-      message: `${plural(use.using, 'sample')} go back to ${variants.length ? 'the acquisition matrix' : 'no compensation'}. You can undo this with ${formatShortcut('mod+z')}.`,
+      message: `${plural(use.using, 'sample')} go back to ${variants.length ? 'the spillover matrix from the file' : 'no compensation'}. You can undo this with ${formatShortcut('mod+z')}.`,
       confirmLabel: 'Stop using it',
     })
     if (ok) await setOverride(false)
@@ -538,8 +538,8 @@ export function CompensationView() {
         ? MODE_HELP.acquisition
         : entryDoc?.origin === 'manual'
           ? MODE_HELP.edit
-          : `${entryDoc?.origin === 'controls' ? 'Computed from single-stain controls' : 'Imported'}. The data keep using the acquisition matrix until you tick “Override acquisition matrix” or use “Apply to groups…”.`
-    return `The data use “${usageLabel}”, which overrides the acquisition matrix. Switch the override off to go back.`
+          : `${entryDoc?.origin === 'controls' ? 'Computed from single-stain controls' : 'Imported'}. The data keep using the spillover matrix from the file until you tick “Override spillover from the file” or use “Apply to groups…”.`
+    return `The data use “${usageLabel}”, which overrides the spillover matrix from the file. Switch the override off to go back.`
   })()
 
   const previewUsesEntry =
@@ -770,7 +770,7 @@ export function CompensationView() {
                 <div className="fsx-modes" role="toolbar" aria-label="Compensation mode">
                   {modeBtn(
                     'acquisition',
-                    'Use acquisition matrix',
+                    'Use spillover from the file',
                     'Use the matrix recorded by the instrument',
                     variants.length === 0,
                     () => applyAcquisition(),
@@ -785,7 +785,7 @@ export function CompensationView() {
                   {modeBtn(
                     'edit',
                     'Edit matrix',
-                    'Make an editable copy of the acquisition matrix',
+                    'Make an editable copy of the spillover matrix from the file',
                     false,
                     startEdit,
                   )}
@@ -797,8 +797,8 @@ export function CompensationView() {
               <p className="fsx-muted fsx-comp-help">{help}</p>
               {variants.length === 0 && mode !== 'edit' && (
                 <p className="fsx-faint fsx-comp-help">
-                  These files carry no acquisition matrix, so “Use acquisition matrix” is
-                  unavailable. Choose “Edit matrix” to build or import one.
+                  These files carry no spillover matrix from the file, so “Use spillover from the
+                  file” is unavailable. Choose “Edit matrix” to build or import one.
                 </p>
               )}
             </section>
@@ -812,7 +812,7 @@ export function CompensationView() {
               >
                 <input
                   type="checkbox"
-                  aria-label="Override acquisition matrix"
+                  aria-label="Override spillover from the file"
                   checked={use.state === 'all'}
                   aria-checked={use.state === 'some' ? 'mixed' : use.state === 'all'}
                   ref={(el) => {
@@ -823,7 +823,7 @@ export function CompensationView() {
                   onChange={() => void toggleOverride()}
                 />
                 <span className="fsx-override-title">
-                  Override acquisition matrix{' '}
+                  Override spillover from the file{' '}
                   <span className="fsx-chip fsx-override-usage" data-testid="override-usage">
                     Used by {use.using} of {plural(samples.length, 'sample')}
                   </span>
@@ -838,7 +838,7 @@ export function CompensationView() {
                   ) : use.state === 'some' ? (
                     `Partly on: ${use.using} of ${plural(samples.length, 'sample')} in ${groupName} use “${entryDoc.name}”. Tick to apply it to all of them.`
                   ) : (
-                    `Off: the data still use ${variants.length ? `the acquisition ${variants.length > 1 ? 'matrices' : 'matrix'}` : 'no compensation'}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')}${variants.length > 1 ? `, replacing ${variants.length} different acquisition matrices` : ''}.`
+                    `Off: the data still use ${variants.length ? `the spillover ${variants.length > 1 ? 'matrices' : 'matrix'} from the file` : 'no compensation'}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')}${variants.length > 1 ? `, replacing ${variants.length} different spillover matrices from the files` : ''}.`
                   )}
                 </span>
               </label>
@@ -986,7 +986,7 @@ export function CompensationView() {
                   type="button"
                   className="fsx-btn fsx-btn-danger"
                   aria-label="Delete matrix"
-                  title="Delete this matrix (samples using it go back to the acquisition matrix)"
+                  title="Delete this matrix (samples using it go back to the spillover matrix from the file)"
                   onClick={() => removeMatrix(entryDoc.id)}
                 >
                   <Trash2 size={14} />
@@ -1047,7 +1047,7 @@ export function CompensationView() {
             {entry && shown.length === 0 ? (
               <EmptyState
                 title={`No ${channels === 'height' ? 'Height (-H)' : 'Area (-A)'} detectors`}
-                hint={`This matrix lists ${entry.spec.detectors.slice(0, 4).join(', ')}${entry.spec.detectors.length > 4 ? ', …' : ''}. Acquisition matrices usually cover Area channels only.`}
+                hint={`This matrix lists ${entry.spec.detectors.slice(0, 4).join(', ')}${entry.spec.detectors.length > 4 ? ', …' : ''}. Spillover matrices from the files usually cover Area channels only.`}
                 action={{ label: 'Show both', onClick: () => setChannels('both') }}
                 style={{ minHeight: 160 }}
               />
@@ -1057,8 +1057,8 @@ export function CompensationView() {
                   {entry.kind === 'acq' && (
                     <p className="fsx-faint fsx-comp-help" style={{ marginTop: 0 }}>
                       {editingAcq
-                        ? 'Editing: your first change makes an editable copy of the acquisition matrix; the data keep using the recorded matrix until you apply the copy.'
-                        : 'The acquisition matrix is shown as recorded; click a cell to plot that pair. Choose “Edit matrix” to change values (the first change makes an editable copy).'}
+                        ? 'Editing: your first change makes an editable copy of the spillover matrix from the file; the data keep using the recorded matrix until you apply the copy.'
+                        : 'The spillover matrix from the file is shown as recorded; click a cell to plot that pair. Choose “Edit matrix” to change values (the first change makes an editable copy).'}
                     </p>
                   )}
                   <MatrixEditor
@@ -1120,7 +1120,7 @@ export function CompensationView() {
               <EmptyState
                 icon={Sigma}
                 title="No matrix yet"
-                hint="These files carry no acquisition matrix. Start a blank one, then import a file or compute one from single-stain controls."
+                hint="These files carry no spillover matrix from the file. Start a blank one, then import a file or compute one from single-stain controls."
                 action={{ label: 'New matrix', onClick: startEdit }}
                 style={{ flex: 1, minHeight: 200 }}
               />

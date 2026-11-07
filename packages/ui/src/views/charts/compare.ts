@@ -117,7 +117,7 @@ export const ADJUST_NAME: Record<Adjust, string> = {
 }
 
 const dfText = (df: TestResult['df']): string => {
-  const f = (x: number) => String(Number(x.toFixed(2)))
+  const f = (x: number) => String(Number(x.toFixed(4)))
   return df === undefined ? '' : Array.isArray(df) ? `${f(df[0])}, ${f(df[1])}` : f(df)
 }
 
@@ -259,6 +259,11 @@ function compareOneWay(groups: CompareGroup[], o: CompareOptions): CompareOutcom
     adjust = 'bh'
   }
 
+  if (g.length === 2 && (adjust === 'tukey' || adjust === 'dunnett'))
+    out.notes.push(
+      `${ADJUST_NAME[adjust]} with two groups is the Welch t-test (no pooled variance across groups): Welch t-test shown`,
+    )
+
   // paired design: line the samples up first
   let cols: number[][] = g.map(([x]) => x.values)
   let means = false
@@ -381,7 +386,8 @@ function compareOneWay(groups: CompareGroup[], o: CompareOptions): CompareOutcom
       const hp = hedgesPair(xs, ys)
       const seT = Math.sqrt(mse * (1 / xs.length + 1 / ys.length))
       const t = mse > 0 ? hp.diff / seT : hp.diff === 0 ? 0 : Number.NaN
-      const stat = adjust === 'tukey' ? t * Math.SQRT2 : t
+      // Tukey's q is the studentized range: positive (|t| * sqrt 2); the sign is in the difference
+      const stat = adjust === 'tukey' ? Math.abs(t) * Math.SQRT2 : t
       const pRaw = Number.isFinite(t) ? tTwoSided(t, dfe) : Number.NaN
       const pAdj = !Number.isFinite(t)
         ? Number.NaN

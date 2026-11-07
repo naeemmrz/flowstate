@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scatterTransform: 'linear',
   autosaveMs: 800,
   confirmDelete: false,
-  gatingLayout: 'grid',
+  gatingLayout: 'single',
   startup: 'ask',
 }
 

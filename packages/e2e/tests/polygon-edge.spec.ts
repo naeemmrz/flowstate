@@ -64,3 +64,94 @@ test('a polygon near the axis is not opened; one clicked outside the frame is', 
   await expect(plot.getByTestId('open-side')).toHaveCount(0)
   await expect(page.getByText('4 vertices')).toBeVisible()
 })
+
+const openDemo = async (page: import('@playwright/test').Page) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.locator('input[type=file]').first().setInputFiles(DEMO)
+  await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
+  await page.keyboard.press('2')
+  await page.getByRole('button', { name: '1 plot' }).click()
+  const plot = page.locator('.fs-g-plot').first()
+  await expect(plot).toBeVisible()
+  await page.waitForTimeout(1500)
+  const bb = await plot.boundingBox()
+  if (!bb) throw new Error('no plot')
+  const at = (fx: number, fy: number): [number, number] => [
+    bb.x + bb.width * fx,
+    bb.y + bb.height * fy,
+  ]
+  return { plot, at }
+}
+
+test('a polygon open at a plot corner closes at the axis into a rectangle', async ({ page }) => {
+  test.setTimeout(90_000)
+  const { plot, at } = await openDemo(page)
+  await page.keyboard.press('p')
+  const pts: [number, number][] = [
+    [0.06, 0.93],
+    [0.06, 0.5],
+    [0.4, 0.5],
+    [0.4, 0.93],
+  ]
+  for (const [fx, fy] of pts) {
+    const [x, y] = at(fx, fy)
+    await page.mouse.move(x, y)
+    await page.mouse.click(x, y)
+  }
+  const [x0, y0] = at(...(pts[0] as [number, number]))
+  await page.mouse.click(x0, y0)
+  await expect(page.getByText(/Drawn to the axis limit/)).toBeVisible()
+  // both open sides are marked
+  const sides = await plot
+    .getByTestId('open-side')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-side')).sort())
+  expect(sides).toEqual(['s', 'w'])
+  await page.getByRole('button', { name: 'Close at the axis' }).click()
+  await expect(page.getByText(/Drawn to the axis limit/)).toHaveCount(0)
+  await expect(plot.getByTestId('open-side')).toHaveCount(0)
+  await expect(page.getByText('4 vertices')).toBeVisible()
+})
+
+test('double-click closes a polygon without a duplicate vertex; the hint shows while drawing', async ({
+  page,
+}) => {
+  test.setTimeout(90_000)
+  const { plot, at } = await openDemo(page)
+  await page.keyboard.press('p')
+  for (const [fx, fy] of [
+    [0.25, 0.8],
+    [0.5, 0.8],
+    [0.5, 0.5],
+  ] as [number, number][]) {
+    const [x, y] = at(fx, fy)
+    await page.mouse.click(x, y)
+  }
+  await expect(plot.getByTestId('poly-hint')).toContainText('double-click')
+  const [x, y] = at(0.25, 0.5)
+  await page.mouse.dblclick(x, y)
+  await expect(page.getByText('4 vertices')).toBeVisible()
+  await expect(plot.getByTestId('poly-hint')).toHaveCount(0)
+})
+
+test('a polygon vertex clicked on the axis label strip is kept', async ({ page }) => {
+  test.setTimeout(90_000)
+  const { plot, at } = await openDemo(page)
+  await page.keyboard.press('p')
+  const pts: [number, number][] = [
+    [0.3, 0.5],
+    [0.5, 0.5],
+    [0.5, 0.955],
+    [0.3, 0.955],
+  ]
+  for (const [fx, fy] of pts) {
+    const [x, y] = at(fx, fy)
+    await page.mouse.click(x, y)
+  }
+  await page.keyboard.press('Enter')
+  await expect(plot.getByTestId('gate-hitarea')).toBeVisible()
+  // the bottom vertices were clamped to the frame edge (open there), so the count differs
+  await expect(page.getByText(/\d+ vertices/)).toBeVisible()
+  await expect(page.getByText(/Drawn to the axis limit/)).toBeVisible()
+})

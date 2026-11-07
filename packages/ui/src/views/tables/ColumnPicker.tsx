@@ -128,7 +128,9 @@ export function ColumnPicker(props: {
     })),
   ]
   const popItems = allPopItems.filter((i) => shows(i.text) || shows(i.title))
-  const statItems = COLUMN_STATS.filter((s) => s.id !== 'percent_ancestor').map((s) => ({
+  const statItems = COLUMN_STATS.filter(
+    (s) => s.id !== 'percent_ancestor' && s.id !== 'absolute_count',
+  ).map((s) => ({
     id: s.id,
     text: s.label,
   }))

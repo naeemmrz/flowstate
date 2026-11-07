@@ -46,6 +46,7 @@ import {
   type GateSide,
   intoViewOffset,
   isFar,
+  isToolKeyOverAutoName,
   NAME_MAX,
   OPEN_SNAP_PX,
   openAtEdges,
@@ -822,6 +823,20 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   const onDoubleClick = (e: RME) => {
+    if (tool === 'polygon') {
+      // The second click of a double-click added a vertex on top of the first: drop it, then close.
+      const pts = poly.pts
+      const last = pts[pts.length - 1]
+      const prev = pts[pts.length - 2]
+      const dup =
+        last &&
+        prev &&
+        Math.hypot(m.px(last[0]) - m.px(prev[0]), m.py(last[1]) - m.py(prev[1])) <= 6
+      const kept = dup ? pts.slice(0, -1) : pts
+      if (kept.length >= 3) closePoly(kept, e.shiftKey)
+      else if (dup) setPoly((s) => ({ ...s, pts: kept }))
+      return
+    }
     if (tool !== 'select') return
     const svg = rectRef.current?.ownerSVGElement
     const r = svg?.getBoundingClientRect()
@@ -1353,6 +1368,7 @@ export function GateLayer(props: GateLayerProps) {
       {marginHit && (
         // Drags may start in the axis margin: a side drawn from there is open-ended at the full extent.
         // Polygon clicks anywhere on the plot cell count (a vertex outside the frame goes to its edge).
+        // biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven canvas overlay; the plot rect has the keys
         <rect
           x={m.box.x - (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
           y={m.box.y - (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
@@ -1360,10 +1376,12 @@ export function GateLayer(props: GateLayerProps) {
           height={m.box.h + 2 * (tool === 'polygon' ? POLY_HIT_PX : MARGIN_HIT_PX)}
           fill="transparent"
           data-testid="gate-hitmargin"
+          data-tool={tool}
           style={{ cursor: 'crosshair', touchAction: 'none' }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onDoubleClick={onDoubleClick}
         />
       )}
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: focusable plot surface with its own keys (Enter makes a gate, arrows move it) */}
@@ -1444,6 +1462,20 @@ export function GateLayer(props: GateLayerProps) {
           host,
         )}
       {host &&
+        tool === 'polygon' &&
+        poly.pts.length > 0 &&
+        createPortal(
+          <div
+            className="fs-g-openhint"
+            role="status"
+            data-testid="poly-hint"
+            style={{ left: m.box.x + m.box.w / 2, top: m.box.y + 6, maxWidth: m.box.w - 12 }}
+          >
+            Click to add points · double-click or Enter to close · Esc to cancel
+          </div>,
+          host,
+        )}
+      {host &&
         hint &&
         createPortal(
           <div
@@ -1475,6 +1507,16 @@ export function GateLayer(props: GateLayerProps) {
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
               e.stopPropagation()
+              if (isToolKeyOverAutoName(e, renamingGate.name)) {
+                // A tool key right after drawing (default name still selected, nothing typed) picks
+                // the tool instead of renaming the gate; click the box or press Enter/F2 to name it.
+                e.preventDefault()
+                props.onRename(renamingGate.id, null)
+                const plot = rectRef.current
+                plot?.focus({ preventScroll: true })
+                plot?.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true }))
+                return
+              }
               if (e.key === 'Enter' || e.key === 'Escape') {
                 props.onRename(renamingGate.id, e.key === 'Enter' ? e.currentTarget.value : null)
                 // Back to the plot, where the arrow keys move the gate just named.

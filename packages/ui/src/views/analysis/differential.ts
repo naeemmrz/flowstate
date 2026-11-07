@@ -156,6 +156,26 @@ export function compareCounts(i: CountInput): DiffResult {
     group = idx.map((k) => ids.indexOf(i.pairs?.[k]))
   }
   const ys = idx.map((k) => i.y[k] as number)
+  // present in one level only: complete separation, the Wald test is meaningless (estimate ~25,
+  // p ~ 1), so the percentages are ranked instead and the row says so
+  const cellsIn = (lvl: string) =>
+    idx.reduce((s, k, j) => s + (i.levels[k] === lvl ? (ys[j] as number) : 0), 0)
+  if ((cellsIn(i.a) === 0) !== (cellsIn(i.b) === 0)) {
+    const r = compareLevels({
+      values: idx.map((k) => (100 * (i.y[k] as number)) / (i.total[k] as number)),
+      levels: idx.map((k) => i.levels[k]),
+      a: i.a,
+      b: i.b,
+      pairs: i.pairs ? idx.map((k) => i.pairs?.[k]) : null,
+      test: 'rank',
+    })
+    return {
+      ...base,
+      p: r.p,
+      test: r.test,
+      note: 'present in one condition only: the model cannot estimate the difference, rank test on the percentages',
+    }
+  }
   const fit = fitBinomialGlmm({
     y: ys,
     m: idx.map((k) => i.total[k] as number),
@@ -221,8 +241,8 @@ export function diffCsv(
     v === undefined || !Number.isFinite(v)
       ? ''
       : v !== 0 && Math.abs(v) < 1e-4
-        ? v.toExponential(5).replace(/\.?0+e/, 'e')
-        : String(Number(v.toPrecision(6)))
+        ? v.toExponential(7).replace(/\.?0+e/, 'e')
+        : String(Number(v.toPrecision(8)))
   const withCounts = rows.some((r) => r.counts)
   const head = [
     'cluster',

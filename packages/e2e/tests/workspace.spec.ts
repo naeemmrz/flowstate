@@ -25,8 +25,8 @@ test('import an FCS file, organise groups, edit tags, remove and undo', async ({
   await page.getByRole('option', { name: /^All groups/ }).click()
 
   // tag column + value
-  await page.getByRole('button', { name: /Tag column/ }).click()
-  await page.getByLabel('New tag name').fill('Dose')
+  await page.getByRole('button', { name: /Add column/ }).click()
+  await page.getByLabel('New column name').fill('Dose')
   await page.keyboard.press('Enter')
   await page.getByLabel('Dose for demo_pbmc').fill('10')
   await expect(page.getByLabel('Dose for demo_pbmc')).toHaveValue('10')
@@ -53,7 +53,7 @@ test('compensation and transforms views render for an imported sample', async ({
   })
 
   await page.keyboard.press('3')
-  // no acquisition matrix in this file: Edit matrix starts a blank one under the group
+  // no spillover matrix from the file in this file: Edit matrix starts a blank one under the group
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
   await expect(page.getByRole('table', { name: 'Spillover matrix' })).toBeVisible()
@@ -83,7 +83,7 @@ const compFile = path.resolve(
   '../../../fixtures/fcs/small/test_comp_example.fcs',
 )
 
-test('acquisition matrix is applied; editing a cell recompensates without errors; table exports CSV', async ({
+test('spillover matrix from the file is applied; editing a cell recompensates without errors; table exports CSV', async ({
   page,
 }) => {
   const errors: string[] = []
@@ -96,13 +96,15 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await expect(row).toContainText('From file')
 
   await page.keyboard.press('3')
-  await expect(page.getByRole('button', { name: 'Use acquisition matrix' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Use spillover from the file' })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
-  // the tree lists the group's acquisition matrix, in use and read-only
+  // the tree lists the group's spillover matrix from the file, in use and read-only
   const tree = page.getByRole('list', { name: 'Compensation by group' })
-  await expect(tree.getByRole('button', { name: /Acquisition matrix.*in use/ })).toBeVisible()
+  await expect(
+    tree.getByRole('button', { name: /Spillover matrix from the file.*in use/ }),
+  ).toBeVisible()
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
   await expect(matrix).toBeVisible()
   await expect(matrix.getByRole('textbox').nth(1)).toBeDisabled()
@@ -110,7 +112,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await expect(matrix.locator('.fsx-stain').first()).toBeVisible()
 
   // Edit matrix opens the cells; the first change makes a dated copy, and the data keep the
-  // acquisition matrix until override is on
+  // spillover matrix from the file until override is on
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toHaveCount(0)
   const cell = matrix.getByRole('textbox').nth(1)
@@ -118,10 +120,10 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   await expect(cell).toHaveValue('7.5')
   await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
   await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toBeVisible()
-  const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  const override = page.getByRole('checkbox', { name: 'Override spillover from the file' })
   await expect(override).not.toBeChecked()
   await expect(page.getByText('1 changed', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
   await override.check()
   await expect(override).toBeChecked()
   await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_edited/)
@@ -129,7 +131,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   // switching it off asks first
   await override.click()
   await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Stop using it' }).click()
-  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
 
   // all pairs in matrix order; clicking one selects its cell
   await page.getByRole('button', { name: 'All plots', exact: true }).click()
@@ -153,7 +155,7 @@ test('acquisition matrix is applied; editing a cell recompensates without errors
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: /^CSV$/ }).click()
   const d = await download
-  expect(d.suggestedFilename()).toBe('Counts and _ parent.csv')
+  expect(d.suggestedFilename()).toBe('Counts and pct parent.csv')
   expect(errors).toEqual([])
 })
 
@@ -356,8 +358,8 @@ test('workspace table: keyword columns, tags by keyboard and paste, inspector gu
   await expect(kwHead('$CYT')).toHaveCount(0)
 
   // tag column: Enter moves down; a pasted column fills the rows
-  await page.getByRole('button', { name: /Tag column/ }).click()
-  await page.getByLabel('New tag name').fill('Dose')
+  await page.getByRole('button', { name: /Add column/ }).click()
+  await page.getByLabel('New column name').fill('Dose')
   await page.keyboard.press('Enter')
   await page.getByLabel('Dose for demo_pbmc').fill('1')
   await page.keyboard.press('Enter')
@@ -373,13 +375,16 @@ test('workspace table: keyword columns, tags by keyboard and paste, inspector gu
   await expect(page.getByLabel('Dose for demo_pbmc')).toHaveValue('10')
   await expect(page.getByLabel('Dose for test_comp_example')).toHaveValue('20')
   // a duplicate tag column name is suffixed
-  await page.getByRole('button', { name: /Tag column/ }).click()
-  await page.getByLabel('New tag name').fill('Dose')
+  await page.getByRole('button', { name: /Add column/ }).click()
+  await page.getByLabel('New column name').fill('Dose')
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('Dose 2 for demo_pbmc')).toBeVisible()
 
   // inspector: empty name rejected, existing tag kept, FCS version, compensation choice
-  await page.getByRole('row', { name: /^Select test_comp_example/ }).click()
+  await page
+    .getByRole('row', { name: /^Select test_comp_example/ })
+    .locator('.fsx-name')
+    .click()
   const inspector = page.getByLabel('Inspector')
   await expect(inspector).toContainText('FCS3.0')
   const name = page.locator('#ws-sample-name')
@@ -458,12 +463,12 @@ test('tables: readable column names, renamed and missing columns, rounded and re
     return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), 'utf8') }
   }
   const wide = await csvOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
-  const [head, row] = wide.text.replace(/^﻿/, '').split('\r\n')
+  const [head, row] = wide.text.replace(/^﻿/, '').split('\n')
   expect(head).toContain('G1 n')
   for (const v of (row ?? '').split(',').slice(1, 4)) expect(Number.isFinite(Number(v))).toBe(true)
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
-  expect(long.name).toBe('Counts and _ parent_long.csv')
-  const longLines = long.text.replace(/^﻿/, '').split('\r\n')
+  expect(long.name).toBe('Counts and pct parent_long.csv')
+  const longLines = long.text.replace(/^﻿/, '').split('\n')
   expect(longLines[0]).toBe(
     'sample,population,population_name,statistic,parameter,label,value,tailored',
   )
@@ -482,9 +487,9 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await expect(page.getByRole('columnheader', { name: /G1 n/ })).toContainText('missing population')
   await expect(ids.nth(1)).toContainText('Missing population')
   const after = await csvOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
-  expect(after.text.split('\r\n')[1]).toMatch(/^demo_pbmc,50000,,,/)
+  expect(after.text.split('\n')[1]).toMatch(/^demo_pbmc,50000,,,/)
   // a renamed column of a deleted population is still marked in file headers
-  expect(after.text.split('\r\n')[0]).toContain('G1 n (deleted)')
+  expect(after.text.split('\n')[0]).toContain('G1 n (deleted)')
 
   // the table name cannot be emptied
   const name = page.getByLabel('Table name')
@@ -576,7 +581,7 @@ test('tables: decimals change the grid and the files alike; Prism has one table 
   }
   const csvRow = async () => {
     const f = await fileOf(() => page.getByRole('button', { name: /^CSV$/ }).click())
-    return f.data.toString('utf8').split('\r\n')[1]?.split(',') ?? []
+    return f.data.toString('utf8').split('\n')[1]?.split(',') ?? []
   }
   for (const d of ['2', '0', '5']) {
     await page.getByLabel('Decimals').selectOption(d)
@@ -596,7 +601,7 @@ test('tables: decimals change the grid and the files alike; Prism has one table 
   await page.getByLabel('Label of column 2').fill('CD3 level')
   const long = await fileOf(() => page.getByLabel('Export in another format').selectOption('long'))
   expect(long.data.toString('utf8')).toMatch(
-    /\r\ndemo_pbmc,All events,All events,Median,[^,]*,CD3 level,/,
+    /\ndemo_pbmc,All events,All events,Median,[^,]*,CD3 level,/,
   )
 
   // Prism: a zip with one grouped table per statistic, file names without % or spaces
@@ -609,7 +614,7 @@ test('tables: decimals change the grid and the files alike; Prism has one table 
   expect(names).toHaveLength(2)
   expect(names[0]).toBe('Counts_and_pct_parent_prism_Count.csv')
   expect(names[1]).toMatch(/^Counts_and_pct_parent_prism_Median_[A-Za-z0-9._-]+\.csv$/)
-  const [h, r] = (files[names[1] as string] ?? '').replace(/^\uFEFF/, '').split('\r\n')
+  const [h, r] = (files[names[1] as string] ?? '').replace(/^\uFEFF/, '').split('\n')
   expect(h).toBe('Population,demo_pbmc')
   expect(r).toMatch(/^CD3 level,/)
   expect(errors).toEqual([])
@@ -658,9 +663,17 @@ test('tables: values through a tailored gate are marked in the grid and noted in
   const dl = page.waitForEvent('download')
   await page.getByRole('button', { name: /^CSV$/ }).click()
   const csv = fs.readFileSync(await (await dl).path(), 'utf8')
-  expect(csv.startsWith('\uFEFF')).toBe(true)
-  expect(csv).toMatch(/\r\n\r\n"?† Gate tailored for diamond_B: /)
-  expect(csv).not.toContain('tailored for diamond_A')
+  expect(csv.startsWith('\uFEFF')).toBe(false)
+  // data files carry no footnote rows; the notes go to a separate text file
+  expect(csv).not.toContain('†')
+  expect(csv).not.toContain('\r')
+  const dl2 = page.waitForEvent('download')
+  await page.getByLabel('Export in another format').selectOption('notes')
+  const notes = await dl2
+  expect(notes.suggestedFilename()).toMatch(/_notes\.txt$/)
+  const text = fs.readFileSync(await notes.path(), 'utf8')
+  expect(text).toMatch(/† Gate tailored for diamond_B: /)
+  expect(text).not.toContain('tailored for diamond_A')
   expect(errors).toEqual([])
 })
 

@@ -10,7 +10,7 @@ test('sample data: demo first, first row focused, friendly headers, stable toolb
 
   // one primary import button on the empty screen
   await expect(page.locator('.fsx-ws-main .fsx-btn-primary')).toHaveCount(1)
-  await expect(page.getByRole('button', { name: /Tag column/ })).toBeDisabled()
+  await expect(page.getByRole('button', { name: /Add column/ })).toBeDisabled()
 
   await page.getByTestId('load-samples').click()
   const rows = page.locator('.fsx-ws-table tbody tr')
@@ -24,7 +24,7 @@ test('sample data: demo first, first row focused, friendly headers, stable toolb
   await expect(dateHead).not.toContainText('$DATE')
   await expect(dateHead).toHaveAttribute('data-tip', '$DATE')
 
-  // acquisition matrices read "From file"; the default group is in sentence case
+  // spillover matrices from the files read "From file"; the default group is in sentence case
   await expect(page.getByRole('row', { name: /^Select fortessa_fcs30/ })).toContainText('From file')
   await expect(page.getByRole('option', { name: /^All samples/ })).toBeVisible()
 

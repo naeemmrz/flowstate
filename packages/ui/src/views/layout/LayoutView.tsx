@@ -339,6 +339,7 @@ export function LayoutView() {
       exp('png', 'Layout: export page as PNG'),
       exp('pdf-all', 'Layout: export all pages and samples as one PDF'),
       exp('png-all', 'Layout: export all pages and samples as PNG zip'),
+      exp('pdf-each', 'Layout: export one PDF per sample with a header block (zip)'),
     ])
     function step(d: number) {
       const { sampleIds: ids, iter: cur, showSample: show } = S.current

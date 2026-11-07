@@ -15,7 +15,7 @@ def stats(v):
     return dict(count=len(v), mean=float(v.mean()), sd=float(v.std(ddof=1)), cv=float(100 * v.std(ddof=1) / abs(v.mean())),
                 median=p(50), geomean=float(np.exp(np.log(pos).mean())), min=float(v.min()), max=float(v.max()),
                 p5=p(5), p10=p(10), p25=p(25), p75=p(75), p90=p(90), p95=p(95), p99=p(99),
-                rcv=float(100 * 0.5 * (p(84) - p(16)) / abs(p(50))))
+                rcv=float(100 * 0.5 * (p(84.13447460685429) - p(15.865525393145708)) / abs(p(50))))
 xr, yr = [-500.0, 6000.0], [-1000.0, 4000.0]
 h1 = np.histogram(x, bins=40, range=xr)[0]
 h1m = np.histogram(x[mask], bins=40, range=xr)[0]

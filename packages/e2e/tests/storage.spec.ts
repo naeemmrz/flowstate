@@ -456,8 +456,8 @@ test('a second tab never takes over a project open in another tab, and nothing i
 
   // A keeps working, then both reload: each has its own project
   await a.bringToFront()
-  await a.getByRole('button', { name: /Tag column/ }).click()
-  await a.getByLabel('New tag name').fill('Donor')
+  await a.getByRole('button', { name: /Add column/ }).click()
+  await a.getByLabel('New column name').fill('Donor')
   await a.keyboard.press('Enter')
   await a.getByLabel('Donor for demo_pbmc').fill('D1')
   await a.waitForTimeout(1500)
@@ -621,6 +621,32 @@ test('re-importing a file that is already in the project offers skip, replace or
   await input.setInputFiles(FORTESSA)
   await ask.getByRole('button', { name: 'Keep both' }).click()
   await expect(row).toHaveCount(2, { timeout: 30_000 })
+  expect(errors).toEqual([])
+})
+
+test('a queue left by a closed browser is reported even when reopened at once', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles(FORTESSA)
+  await expect(rowOf(page, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
+  // the shared copy of a page instance that no longer runs, heartbeat just now
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'flowstate.importQueue.shared',
+      JSON.stringify({
+        at: Date.now(),
+        owner: 'dead-instance',
+        queue: [{ name: 'panel_donor2.fcs', id: 'gone-1' }],
+      }),
+    ),
+  )
+  await page.reload()
+  await expect(page.getByTestId('import-interrupted')).toHaveText(
+    'Import interrupted: panel_donor2.fcs was not imported',
+    { timeout: 30_000 },
+  )
   expect(errors).toEqual([])
 })
 

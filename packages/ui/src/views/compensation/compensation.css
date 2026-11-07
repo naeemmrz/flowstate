@@ -273,6 +273,8 @@
   min-width: 0;
 }
 .fsx-matrix-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: var(--fs-border-strong) var(--fs-bg-sunken);
   max-width: 100%;
   max-height: 60vh;
   align-self: flex-start;
@@ -470,6 +472,9 @@
 /* No vertical scroll of its own (the page scrolls); only a grid wider than the panel scrolls sideways. */
 .fsx-pairgrid-scroll {
   width: 100%;
+  /* a visible bar (not an overlay that fades) says there are more columns to the right */
+  scrollbar-width: auto;
+  scrollbar-color: var(--fs-border-strong) var(--fs-bg-sunken);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -489,6 +494,8 @@
 }
 .fsx-pairgrid-rh {
   text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   max-width: 120px;
   padding-right: 4px;
 }
@@ -498,6 +505,12 @@
   justify-self: center;
   display: grid;
   place-items: center;
+  overflow: hidden;
+  padding: 2px;
+  box-sizing: border-box;
+  text-align: center;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
   font-size: 10px;
   color: var(--fs-fg-faint);
   background: var(--fs-bg-sunken);
@@ -601,6 +614,10 @@
    an 8 × 8 matrix then fits beside a 320 px pair plot at 1440 px. */
 .fsx-matrix tbody .fsx-det-h {
   max-width: 116px;
+  /* the th clips (inline spans cannot), so a long name never runs under the values */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fsx-matrix tbody .fsx-det-h .fsx-det,
 .fsx-matrix tbody .fsx-det-h .fsx-stain {

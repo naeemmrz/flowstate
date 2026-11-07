@@ -58,7 +58,7 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   // the first change made the editable copy; the override stays off
   await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
   await expect(
-    page.getByRole('checkbox', { name: 'Override acquisition matrix' }),
+    page.getByRole('checkbox', { name: 'Override spillover from the file' }),
   ).not.toBeChecked()
   await shoot(page, 'comp-single-after', single)
 
@@ -86,7 +86,7 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   await shoot(page, 'comp-all', grid)
 
   // with the override on the plots read the data themselves, recompensated on every edit
-  await page.getByRole('checkbox', { name: 'Override acquisition matrix' }).check()
+  await page.getByRole('checkbox', { name: 'Override spillover from the file' }).check()
   await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_edited/)
   await expect(page.getByText(/The data still use/)).toHaveCount(0)
   await expect(page.getByText('Updating…')).toHaveCount(0, { timeout: 20_000 })
@@ -96,7 +96,7 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   expect(errors).toEqual([])
 })
 
-test('edited matrices can be deleted and restored; the acquisition matrix cannot', async ({
+test('edited matrices can be deleted and restored; the spillover matrix from the file cannot', async ({
   page,
 }) => {
   const errors: string[] = []
@@ -106,11 +106,15 @@ test('edited matrices can be deleted and restored; the acquisition matrix cannot
   const tree = page.getByRole('list', { name: 'Compensation by group' })
   const toolbar = page.getByRole('toolbar', { name: 'Matrix' })
 
-  // acquisition matrix: no delete anywhere
-  await expect(tree.getByRole('button', { name: /^Acquisition matrix/ })).toBeVisible()
-  await expect(tree.getByRole('button', { name: /^Delete Acquisition matrix/ })).toHaveCount(0)
+  // spillover matrix from the file: no delete anywhere
+  await expect(tree.getByRole('button', { name: /^Spillover matrix from the file/ })).toBeVisible()
+  await expect(
+    tree.getByRole('button', { name: /^Delete Spillover matrix from the file/ }),
+  ).toHaveCount(0)
   await expect(toolbar.getByRole('button', { name: 'Delete matrix' })).toHaveCount(0)
-  await tree.getByRole('button', { name: /^Acquisition matrix/ }).click({ button: 'right' })
+  await tree
+    .getByRole('button', { name: /^Spillover matrix from the file/ })
+    .click({ button: 'right' })
   await expect(page.getByRole('menuitem', { name: 'Delete matrix' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
@@ -120,16 +124,18 @@ test('edited matrices can be deleted and restored; the acquisition matrix cannot
     .fill('1')
   const edited = tree.getByRole('button', { name: /^\d{8}_edited/ })
   await expect(edited).toBeVisible()
-  const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  const override = page.getByRole('checkbox', { name: 'Override spillover from the file' })
   await override.check()
   await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_edited/)
 
-  // delete from the tree's context menu: the data go back to the acquisition matrix
+  // delete from the tree's context menu: the data go back to the spillover matrix from the file
   await edited.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete matrix' }).click()
   await expect(edited).toHaveCount(0)
-  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
-  await expect(tree.getByRole('button', { name: /Acquisition matrix.*in use/ })).toBeVisible()
+  await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
+  await expect(
+    tree.getByRole('button', { name: /Spillover matrix from the file.*in use/ }),
+  ).toBeVisible()
 
   // one undo brings the matrix back, still applied
   await page.locator('body').click({ position: { x: 5, y: 5 } })
@@ -150,7 +156,7 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await openCompensation(page)
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   const matrix = page.getByRole('table', { name: 'Spillover matrix' })
-  const override = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  const override = page.getByRole('checkbox', { name: 'Override spillover from the file' })
   const c01 = matrix.locator('input[data-cell="0-1"]')
   const c10 = matrix.locator('input[data-cell="1-0"]')
 
@@ -196,7 +202,7 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await expect(page.getByText('Matrix is singular and cannot be inverted').first()).toBeVisible()
   await expect(override).toBeDisabled()
   await expect(page.locator('.fsx-override')).toContainText('Cannot apply')
-  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
 
   // an applied matrix refuses an edit that would make it singular
   await page.getByRole('button', { name: 'Paste…' }).click()
@@ -204,7 +210,7 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await page.getByRole('button', { name: 'Add matrix' }).click()
   await expect(override).toBeEnabled()
   await override.check()
-  await expect(page.getByTestId('comp-applied')).not.toContainText('Acquisition matrix')
+  await expect(page.getByTestId('comp-applied')).not.toContainText('Spillover matrix from the file')
   await c01.fill('100')
   await c10.fill('100')
   await expect(page.getByTestId('cell-error')).toContainText('singular')
@@ -278,7 +284,7 @@ test('read-only acquisition cells pick the plotted pair; the tree moves with arr
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   await matrix.locator('input[data-cell="0-1"]').fill('3')
   const tree = page.getByRole('list', { name: 'Compensation by group' })
-  const acq = tree.getByRole('button', { name: /^Acquisition matrix/ })
+  const acq = tree.getByRole('button', { name: /^Spillover matrix from the file/ })
   await acq.focus()
   await page.keyboard.press('ArrowDown')
   await expect(tree.getByRole('button', { name: /^\d{8}_edited/ })).toBeFocused()
@@ -390,7 +396,7 @@ test('a matrix computed from controls is applied to the experiment groups in one
   await page.keyboard.press('Control+z')
   for (const g of ['Unstim', 'Stim']) {
     await tree.getByRole('button', { name: new RegExp(`^${g}`) }).click()
-    await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+    await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
   }
   // the controls group was marked as controls; it survives a reload with the rules
   await page.keyboard.press('1')
@@ -446,7 +452,7 @@ test('the override is tri-state and says how many samples use the matrix', async
     .getByRole('list', { name: 'Compensation by group' })
     .getByRole('button', { name: new RegExp(`^${name}`) })
     .click()
-  const box = page.getByRole('checkbox', { name: 'Override acquisition matrix' })
+  const box = page.getByRole('checkbox', { name: 'Override spillover from the file' })
   await expect(page.getByTestId('override-usage')).toContainText('Used by 1 of 2 samples')
   expect(await box.evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true)
   await shoot(page, 'comp-override-some')
@@ -464,7 +470,7 @@ test('the override is tri-state and says how many samples use the matrix', async
   await box.click()
   await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Stop using it' }).click()
   await expect(page.getByTestId('override-usage')).toContainText('Used by 0 of 2 samples')
-  await expect(page.getByTestId('comp-applied')).toContainText('Acquisition matrix')
+  await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
   // the matrix is still listed, so it can be applied again
   await expect(
     page
@@ -500,7 +506,7 @@ test('Import adds the matrix at once and the override applies that matrix', asyn
       .getByRole('list', { name: 'Compensation by group' })
       .getByRole('button', { name: /^lab matrix/ }),
   ).toBeVisible()
-  await page.getByRole('checkbox', { name: 'Override acquisition matrix' }).check()
+  await page.getByRole('checkbox', { name: 'Override spillover from the file' }).check()
   await expect(page.getByTestId('comp-applied')).toContainText('lab matrix')
   await expect(page.getByRole('table', { name: 'Spillover matrix' })).not.toContainText('_edited')
   expect(errors).toEqual([])

@@ -52,12 +52,13 @@ test('save downloads a project, tracks unsaved changes and guards replacing it',
   const download = page.waitForEvent('download')
   await page.keyboard.press('ControlOrMeta+s')
   const d = await download
-  expect(d.suggestedFilename()).toBe('Untitled.flowstate')
+  // an untitled project is named after its first sample, not "Untitled"
+  expect(d.suggestedFilename()).toBe('demo_pbmc.flowstate')
   const saved = readFileSync(await d.path())
   expect(saved.subarray(0, 2).toString()).toBe('PK')
   await expect(status).toHaveAttribute('data-dirty', 'false')
   await expect(page.getByTestId('save-prompt')).toHaveCount(0)
-  await expect(page).toHaveTitle('Untitled — FlowState')
+  await expect(page).toHaveTitle('demo_pbmc — FlowState')
 
   // an edit makes it dirty again
   await page.getByRole('button', { name: 'New group' }).click()

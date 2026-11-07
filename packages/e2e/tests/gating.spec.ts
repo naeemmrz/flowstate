@@ -510,6 +510,20 @@ test.describe('gating', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('tree-Rpq')).toBeVisible()
     await expect(page.getByTestId('tool-select')).toHaveAttribute('aria-pressed', 'true')
+
+    // A tool key right after drawing picks the tool; it does not rename the fresh gate.
+    await page.getByTestId('tool-rect').click()
+    const a = await at(page, 0.2, 0.2)
+    const b = await at(page, 0.35, 0.35)
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 5 })
+    await page.mouse.up()
+    await expect(page.getByLabel('Gate name')).toBeFocused()
+    await page.keyboard.press('p')
+    await expect(page.getByTestId('tool-polygon')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByLabel('Gate name')).toHaveCount(0)
+    await expect(page.getByTestId(/^tree-p$/)).toHaveCount(0)
   })
 
   test('deleting a gate with children offers undo; zoom is not an undo step; Ctrl+Y redoes', async ({
@@ -1006,7 +1020,9 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     // Out of range or not a number: an inline error, the gate keeps its value.
     await max.fill('2.215e+11')
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('alert')).toContainText("Outside the parameter's range")
+    await expect(page.getByRole('alert')).toContainText(
+      'Outside the accepted range (-131,100 to 393,200',
+    )
     await expect(max).toHaveAttribute('aria-invalid', 'true')
     await page.keyboard.press('Escape')
     await expect(max).toHaveValue('125,000')

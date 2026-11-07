@@ -1,4 +1,4 @@
-import { BUNDLE_EXT, useWorkspace, type WorkspaceDoc } from '@flowstate/state'
+import { BUNDLE_EXT, DEFAULT_GROUP_ID, useWorkspace, type WorkspaceDoc } from '@flowstate/state'
 import { create } from 'zustand'
 
 /**
@@ -24,6 +24,22 @@ export const useProjectFile = create<ProjectFileState>(() => ({
   savedDoc: useWorkspace.getState().doc,
   prompted: false,
 }))
+
+/**
+ * Name to suggest on the first save: the project's own name, else its first named group (not the
+ * default "All samples"), else the first sample's name without its extension, else the date.
+ */
+export function suggestProjectName(doc: WorkspaceDoc, today: Date = new Date()): string {
+  const own = doc.name.trim()
+  if (own && own !== 'Untitled') return own
+  const group = doc.groupOrder
+    .map((g) => doc.groups[g])
+    .find((g) => g && g.id !== DEFAULT_GROUP_ID && g.name.trim() !== '')
+  if (group) return group.name.trim()
+  const first = doc.samples[doc.sampleOrder[0] ?? '']
+  if (first) return first.name.replace(/\.(fcs|lmd|csv)$/i, '').trim() || 'Untitled'
+  return `FlowState ${today.toISOString().slice(0, 10)}`
+}
 
 /** Can the app write back to this file without asking where? */
 export const hasLocation = (f: ProjectFile | null | undefined): boolean => !!(f?.path || f?.handle)

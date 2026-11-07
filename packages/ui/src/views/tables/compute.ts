@@ -16,13 +16,15 @@ import {
   type WorkspaceDoc,
 } from '@flowstate/state'
 import { asciiSuperscripts, tightSuperscripts } from '../../export/svgText'
-import { paramLabel } from '../gating/lib'
+import { gatesMissingParams, lackText, paramLabel } from '../gating/lib'
 
 export const ALL_KEY = '__all__'
 
 /** Per-sample engine results, shaped like `StatsResult.results` plus the sample's total event count. */
 export interface SampleStats {
   results: Record<string, { count: number; params: Record<string, Record<string, number | null>> }>
+  /** Parameters some column asked for that the sample lacks (not computed), with the reason. */
+  unavailable?: Record<string, string>
 }
 
 /** Result key of a parameter's statistics computed on the displayed (transformed) scale. */
@@ -55,10 +57,13 @@ export const COLUMN_STATS: { id: TableColumn['stat']; label: string; needsParam:
   { id: 'percent_total', label: '% of total', needsParam: false },
   { id: 'percent_grandparent', label: '% of grandparent', needsParam: false },
   { id: 'percent_ancestor', label: '% of ancestor…', needsParam: false },
+  { id: 'absolute_count', label: 'Absolute count (cells/µL)', needsParam: false },
   ...VALUE_STATS.map((s) => ({ id: s, label: STAT_LABELS(s), needsParam: true })),
 ]
 /** What each statistic is, for tooltips and the statistics help (CV and robust CV are defined here). */
 export const STAT_HELP: Partial<Record<TableColumn['stat'], string>> = {
+  absolute_count:
+    'Cells/µL = events in the population / events in the beads population x beads per test / sample volume (µL). Needs the sample tags or keywords "beads_per_test" and "volume_ul".',
   mean: 'Arithmetic mean of the events.',
   median: 'Middle value (50th percentile, linear interpolation).',
   geomean:
@@ -90,11 +95,21 @@ export const statLabel = (id: TableColumn['stat']) =>
       : (COLUMN_STATS.find((s) => s.id === id)?.label ?? id)
 
 /** Keyword/tag columns reuse TableColumn: param is `kw:KEY` or `tag:KEY` and stat is `count` (ignored). */
-export const isMetaColumn = (c: TableColumn) => c.param !== null && /^(kw|tag):/.test(c.param)
-export const metaValue = (c: TableColumn, s: SampleDoc): string => {
+export const isMetaColumn = (c: TableColumn) => c.param !== null && /^(kw|tag|qc):/.test(c.param)
+/** The QC column: `pass` / `review` per sample (empty when QC was not run), from the QC report. */
+export const QC_PARAM = 'qc:flag'
+export const metaValue = (c: TableColumn, s: SampleDoc, qc?: Record<string, string>): string => {
   const p = c.param ?? ''
+  if (p.startsWith('qc:')) return qc?.[s.id] ?? ''
   return p.startsWith('kw:') ? (s.keywords[p.slice(3)] ?? '') : (s.tags[p.slice(4)] ?? '')
 }
+export const qcColumn = (id: string): TableColumn => ({
+  id,
+  population: null,
+  stat: 'count',
+  param: QC_PARAM,
+  label: 'QC',
+})
 export const metaColumn = (id: string, kind: 'kw' | 'tag', key: string): TableColumn => ({
   id,
   population: null,
@@ -185,11 +200,15 @@ function ancestorText(c: TableColumn, gates: Record<string, GateDoc>, fullPath =
 /** Statistic part of a column name; `% of ancestor` names its ancestor. */
 function statText(c: TableColumn, gates: Record<string, GateDoc>, fullPath = false): string {
   if (c.stat === 'percent_ancestor') return `% of ${ancestorText(c, gates, fullPath)}`
+  if (c.stat === 'absolute_count' && fullPath)
+    return `Absolute count (cells/µL, beads: ${ancestorText(c, gates, true)})`
   return statLabel(c.stat)
 }
 
 const metaName = (c: TableColumn) =>
-  `${c.param?.startsWith('tag:') ? 'Tag' : 'Keyword'} ${c.param?.slice(c.param.indexOf(':') + 1)}`
+  c.param?.startsWith('qc:')
+    ? 'QC flag'
+    : `${c.param?.startsWith('tag:') ? 'Tag' : 'Keyword'} ${c.param?.slice(c.param.indexOf(':') + 1)}`
 
 /** Short automatic name: `Gate name · Statistic (Parameter)`. Ignores a user label. */
 export function columnIdentity(
@@ -225,6 +244,12 @@ export interface ExportOptions {
   headerPaths?: boolean | undefined
   /** Text is ASCII only. */
   ascii?: boolean | undefined
+  /** Footnotes after the data (tailored gates, subsamples, geometric mean); only written when true (data files stay machine-readable). */
+  notes?: boolean | undefined
+  /** LIMS-clean file: ASCII names with `pct` for `%`, values rounded as on screen (or per Decimals). */
+  lims?: boolean | undefined
+  /** Line ending of the file: LF by default, CRLF for the Excel variant. */
+  eol?: '\n' | '\r\n' | undefined
 }
 export const exportOptions = (t: TableDoc): ExportOptions => ({
   decimals: t.decimals,
@@ -241,6 +266,9 @@ export const asciiText = (s: string) =>
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7e]/g, '_')
+
+/** ASCII text for a LIMS: as `asciiText`, with `%` written `pct`. */
+export const limsText = (s: string) => asciiText(s).replace(/%/g, 'pct')
 
 /**
  * File header: the user's label (marked `(deleted)` when its population is gone), else the same
@@ -260,7 +288,7 @@ export function columnLabel(
     : opts.headerPaths
       ? columnPath(c, gates, pl)
       : columnIdentity(c, gates, pl)
-  return opts.ascii ? asciiText(text) : text
+  return opts.ascii ? (opts.lims ? limsText(text) : asciiText(text)) : text
 }
 
 export type NeededStat = StatName | 'geomean_n'
@@ -291,7 +319,7 @@ export function neededStats(columns: TableColumn[], gates: Record<string, GateDo
       pops.add(parent)
       pops.add(parent ? (gates[parent]?.parent ?? null) : null)
     }
-    if (c.stat === 'percent_ancestor') {
+    if (c.stat === 'percent_ancestor' || c.stat === 'absolute_count') {
       const a = c.ancestor ?? null
       if (a === null || gates[a]) pops.add(a)
     }
@@ -319,6 +347,7 @@ export function cellValue(
   c: TableColumn,
   r: SampleStats | undefined,
   gates: Record<string, GateDoc>,
+  sample?: SampleDoc,
 ): number | null {
   if (!r || isMissingColumn(c, gates)) return null
   switch (c.stat) {
@@ -349,6 +378,14 @@ export function cellValue(
       const p = countOf(r, a)
       return n === null || !p ? null : (n / p) * 100
     }
+    case 'absolute_count': {
+      const a = c.ancestor ?? null
+      if (a === null || !gates[a]) return null
+      const setup = sample ? beadsSetup(sample) : null
+      return setup
+        ? absoluteCount(countOf(r, c.population), countOf(r, a), setup.perTest, setup.volume)
+        : null
+    }
     case 'formula':
       return null
     default:
@@ -356,6 +393,42 @@ export function cellValue(
         ? (r.results[popKey(c.population)]?.params[paramKey(c)]?.[c.stat] ?? null)
         : null
   }
+}
+
+/**
+ * Cells/µL from bead counts: events in the population / events in the beads population x beads per
+ * test / volume (µL). Null when a count is missing, no beads were seen, or the volume is not above 0.
+ */
+export function absoluteCount(
+  n: number | null,
+  beads: number | null,
+  perTest: number,
+  volume: number,
+): number | null {
+  if (n === null || !beads || !(perTest > 0) || !(volume > 0)) return null
+  return ((n / beads) * perTest) / volume
+}
+
+const numberOf = (v: string | undefined): number | null => {
+  if (v === undefined) return null
+  const x = Number(v.replace(/,/g, '').trim())
+  return v.trim() !== '' && Number.isFinite(x) ? x : null
+}
+const keyNorm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '')
+const lookup = (rec: Record<string, string>, names: string[]): number | null => {
+  for (const k of Object.keys(rec)) if (names.includes(keyNorm(k))) return numberOf(rec[k])
+  return null
+}
+/**
+ * Beads per test and sample volume (µL) of a sample, from its tags or, failing that, its keywords:
+ * `beads_per_test` (also "beads per test", "bead count") and `volume_ul` (also "volume", "sample volume").
+ */
+export function beadsSetup(s: SampleDoc): { perTest: number; volume: number } | null {
+  const perTestNames = ['beadspertest', 'beadcount', 'beadspertube', 'beads']
+  const volumeNames = ['volumeul', 'volume', 'samplevolume', 'samplevolumeul']
+  const perTest = lookup(s.tags, perTestNames) ?? lookup(s.keywords, perTestNames)
+  const volume = lookup(s.tags, volumeNames) ?? lookup(s.keywords, volumeNames)
+  return perTest !== null && volume !== null ? { perTest, volume } : null
 }
 
 /** Events a geometric-mean cell is taken over (value > 0) of the population's events; null for other columns. */
@@ -542,7 +615,7 @@ export function groupView(
       out = { ...rest, population: r.id }
       absent.push(null)
     } else absent.push(missingText(r))
-    if (c.stat === 'percent_ancestor' && c.ancestor) {
+    if ((c.stat === 'percent_ancestor' || c.stat === 'absolute_count') && c.ancestor) {
       const a = resolveIn(doc, table.groupId, c.ancestor, c.ancestorPath, groupId)
       if (a.ok) out = { ...out, ancestor: a.id }
       else if (r.ok) {
@@ -705,6 +778,19 @@ export function tailoredOnPath(
   return out
 }
 
+/** Why a statistic column has no value on a sample lacking a gate's parameter, else null. */
+function lackCell(
+  c: TableColumn,
+  gates: Record<string, GateDoc>,
+  lack: Map<string, string[]>,
+): string | null {
+  if (isMetaColumn(c) || c.stat === 'formula' || !c.population) return null
+  const names = lack.get(c.population)
+  return names
+    ? `${lackText(names)}: ${gates[c.population]?.name ?? 'this population'} cannot be counted`
+    : null
+}
+
 /**
  * One row per sample. `views` (by group id) give each sample's group its own gates and re-bound
  * columns; without them every sample uses `gates` and the table's columns.
@@ -716,6 +802,7 @@ export function buildRows(
   gates: Record<string, GateDoc>,
   tailored: TailoredGates = {},
   views?: Record<string, GroupView>,
+  qc?: Record<string, string>,
 ): TableRow[] {
   const groups = new Set(samples.map((s) => s.groupId))
   return samples.map((s) => {
@@ -724,8 +811,24 @@ export function buildRows(
     const g = v?.gates ?? gates
     const mine = (v?.tailored ?? tailored)[s.id]
     const cells = cols.map((c) =>
-      isMetaColumn(c) ? metaValue(c, s) : cellValue(c, stats[s.id], g),
+      isMetaColumn(c) ? metaValue(c, s, qc) : cellValue(c, stats[s.id], g, s),
     )
+    // a population needing a parameter the sample lacks has no value ("—" with the reason), not 0
+    const lack = s.params ? gatesMissingParams(Object.values(g), s) : new Map<string, string[]>()
+    const lacking = lack.size > 0 ? cols.map((c) => lackCell(c, g, lack)) : null
+    if (lacking)
+      lacking.forEach((t, i) => {
+        if (t) cells[i] = null
+      })
+    // absolute counts need the sample's beads per test and volume
+    const unbeaded =
+      cols.some((c) => c.stat === 'absolute_count') && !beadsSetup(s)
+        ? cols.map((c) =>
+            c.stat === 'absolute_count'
+              ? 'Needs the sample tags beads_per_test and volume_ul (or keywords of those names)'
+              : null,
+          )
+        : null
     applyFormulas(cols, cells)
     const row: TableRow = {
       sample: s,
@@ -734,6 +837,8 @@ export function buildRows(
     }
     if (views && groups.size > 1) row.group = v?.name ?? s.groupId
     if (v?.absent.some((a) => a !== null)) row.absent = v.absent
+    if (lacking?.some(Boolean)) row.absent = lacking.map((t, i) => row.absent?.[i] ?? t)
+    if (unbeaded) row.absent = unbeaded.map((t, i) => row.absent?.[i] ?? t)
     if (!stats[s.id]) {
       const m = sampleMissing(s, cols, v?.absent, g, 'No statistics for this sample')
       if (m.length > 0) row.missing = m
@@ -829,9 +934,10 @@ export function fileNumber(
   c: TableColumn,
   v: number | string | null,
   decimals?: number | null,
+  rounded?: boolean,
 ): string | null {
   if (typeof v !== 'number') return v
-  if ((decimals === null || decimals === undefined) && c.stat !== 'count') {
+  if ((decimals === null || decimals === undefined) && c.stat !== 'count' && !rounded) {
     if (!Number.isFinite(v)) return null
     // 15 significant digits: the double's last digits are arithmetic noise (90.45299999999999)
     return v === 0 ? '0' : String(Number(v.toPrecision(15)))
@@ -840,10 +946,28 @@ export function fileNumber(
   return s === '' ? null : s
 }
 
-const lines = (rows: (string | number | null)[][], sep: string) =>
-  `${rows.map((r) => r.map(csvCell).join(sep)).join('\r\n')}\r\n`
+const lines = (rows: (string | number | null)[][], sep: string, eol: string = '\n') =>
+  `${rows.map((r) => r.map(csvCell).join(sep)).join(eol)}${eol}`
 
-const textOf = (s: string, o: ExportOptions) => (o.ascii ? asciiText(s) : s)
+/** File headers; columns that would read the same get their full population path. */
+function fileHeaders(
+  cols: TableColumn[],
+  gates: Record<string, GateDoc>,
+  pl: ParamLabels,
+  o: ExportOptions,
+): string[] {
+  const heads = cols.map((c) => columnLabel(c, gates, pl, o))
+  const count = new Map<string, number>()
+  for (const h of heads) count.set(h, (count.get(h) ?? 0) + 1)
+  return heads.map((h, i) =>
+    (count.get(h) ?? 0) > 1
+      ? columnLabel(cols[i] as TableColumn, gates, pl, { ...o, headerPaths: true })
+      : h,
+  )
+}
+
+const textOf = (s: string, o: ExportOptions) =>
+  o.ascii ? (o.lims ? limsText(s) : asciiText(s)) : s
 
 /** Wide CSV (or TSV): one row per sample, one column per table column. */
 export function serializeTable(
@@ -858,22 +982,43 @@ export function serializeTable(
   const header = [
     'Sample',
     ...(grouped ? ['Group'] : []),
-    ...table.columns.map((c) => columnLabel(c, gates, pl, o)),
+    ...fileHeaders(table.columns, gates, pl, o),
   ]
   const body = rows.map((r) => [
     textOf(r.sample.name, o),
     ...(grouped ? [textOf(r.group ?? '', o)] : []),
     ...table.columns.map((c, i) => {
-      const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
+      const v = fileNumber(c, r.cells[i] ?? null, o.decimals, o.lims)
       return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
     }),
   ])
+  const notes =
+    o.notes !== true
+      ? []
+      : [
+          ...tailoredNotes(rows, [...table.columns.keys()], o),
+          ...subsampleNotes(rows, o),
+          ...geomeanNotes(table.columns, o),
+        ]
+  return lines(
+    [header, ...body, ...(notes.length ? [[], ...notes.map((n) => [n])] : [])],
+    sep,
+    o.eol,
+  )
+}
+
+/** Footnotes of a table export (tailored gates, subsamples, geometric mean) as plain text, '' when none. */
+export function serializeNotes(
+  table: TableDoc,
+  rows: TableRow[],
+  o: ExportOptions = exportOptions(table),
+): string {
   const notes = [
     ...tailoredNotes(rows, [...table.columns.keys()], o),
     ...subsampleNotes(rows, o),
     ...geomeanNotes(table.columns, o),
   ]
-  return lines([header, ...body, ...(notes.length ? [[], ...notes.map((n) => [n])] : [])], sep)
+  return notes.length ? `${notes.join(o.eol ?? '\n')}${o.eol ?? '\n'}` : ''
 }
 
 /**
@@ -909,7 +1054,7 @@ export function serializeLong(
   const spaced = table.columns.some((c) => c.space === 'scale')
   for (const r of rows)
     for (const [i, c] of table.columns.entries()) {
-      const v = fileNumber(c, r.cells[i] ?? null, o.decimals)
+      const v = fileNumber(c, r.cells[i] ?? null, o.decimals, o.lims)
       const p = c.param ?? ''
       const g = grouped ? [r.group ?? ''] : []
       const row = isMetaColumn(c)
@@ -918,7 +1063,7 @@ export function serializeLong(
             ...g,
             '',
             '',
-            p.startsWith('tag:') ? 'tag' : 'keyword',
+            p.startsWith('tag:') ? 'tag' : p.startsWith('qc:') ? 'qc' : 'keyword',
             p.slice(p.indexOf(':') + 1),
             c.label,
             v ?? '',
@@ -940,7 +1085,7 @@ export function serializeLong(
         row.push(c.param && !isMetaColumn(c) ? (c.space === 'scale' ? 'scale' : 'data') : '')
       out.push(row.map((x) => (typeof x === 'string' ? textOf(x, o) : x)))
     }
-  return lines(out, ',')
+  return lines(out, ',', o.eol)
 }
 
 export interface PrismTable {
@@ -1003,22 +1148,24 @@ export function serializePrism(
         : c.stat === 'formula'
           ? columnIdentity(c, gates, pl)
           : populationText(c, gates, !!o.headerPaths)
-      const value = (r: TableRow) => fileNumber(c, r.cells[i] ?? null, o.decimals)
+      const value = (r: TableRow) => fileNumber(c, r.cells[i] ?? null, o.decimals, o.lims)
       out.push([
         textOf(name, o),
         ...(groupBy ? [...sets.values()].flatMap((l) => pad(l.map(value), null)) : rows.map(value)),
       ])
     }
-    const notes = [
-      ...tailoredNotes(rows, cols, o),
-      ...subsampleNotes(rows, o),
-      ...geomeanNotes(
-        cols.map((i) => table.columns[i] as TableColumn),
-        o,
-      ),
-    ]
+    const notes = o.notes
+      ? [
+          ...tailoredNotes(rows, cols, o),
+          ...subsampleNotes(rows, o),
+          ...geomeanNotes(
+            cols.map((i) => table.columns[i] as TableColumn),
+            o,
+          ),
+        ]
+      : []
     if (notes.length) out.push([], ...notes.map((n) => [n]))
-    return { statistic: textOf(statistic, o), csv: lines(out, ',') }
+    return { statistic: textOf(statistic, o), csv: lines(out, ',', o.eol) }
   })
 }
 
@@ -1063,6 +1210,24 @@ export function pickTableGroup(doc: GroupSource, preferred: (string | null | und
     .filter((g) => doc.groups[g])
     .sort((a, b) => (n.get(b) ?? 0) - (n.get(a) ?? 0) || gatesOf(b) - gatesOf(a))[0]
   return best ?? DEFAULT_GROUP_ID
+}
+
+/**
+ * Group for a counts table: the first preferred group that has samples and gates, else the gated
+ * group with the most samples; when no group has gates, as `pickTableGroup`.
+ */
+export function pickGatedGroup(doc: GroupSource, preferred: (string | null | undefined)[]): string {
+  const n = new Map<string, number>()
+  for (const id of doc.sampleOrder) {
+    const g = doc.samples[id]?.groupId
+    if (g) n.set(g, (n.get(g) ?? 0) + 1)
+  }
+  const gated = (g: string) => (doc.groups[g]?.gateOrder.length ?? 0) > 0
+  for (const g of preferred) if (g && doc.groups[g] && (n.get(g) ?? 0) > 0 && gated(g)) return g
+  const best = doc.groupOrder
+    .filter((g) => doc.groups[g] && gated(g) && (n.get(g) ?? 0) > 0)
+    .sort((a, b) => (n.get(b) ?? 0) - (n.get(a) ?? 0))[0]
+  return best ?? pickTableGroup(doc, preferred)
 }
 
 /**

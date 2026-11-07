@@ -301,6 +301,8 @@ export function ChartsPanel(p: ChartsPanelProps) {
     })
 
   const yDefault = data.series[0] ? axisTitle({}, data.series[0]) : ''
+  const tukeyRows = report.rows.filter((r) => r.nB !== '')
+  const allTukey = tukeyRows.length > 0 && tukeyRows.every((r) => r.test.startsWith('Tukey'))
   const cmp = statsOn && report.rows.length > 0
   const two = statsOn
     ? report.rows.filter((r) => typeof r.nB === 'number' && Math.min(r.nA, r.nB) === 2)
@@ -500,7 +502,15 @@ export function ChartsPanel(p: ChartsPanelProps) {
                   <th>n (first)</th>
                   <th>n (second)</th>
                   <th>Test</th>
-                  <th>Statistic</th>
+                  <th
+                    title={
+                      allTukey
+                        ? 'Tukey HSD: q, the studentized range statistic (|t| x sqrt 2, always positive; the sign is in Difference)'
+                        : 'Test statistic (t, F, U, W...); Tukey HSD rows give q, the studentized range (positive)'
+                    }
+                  >
+                    {allTukey ? 'q' : 'Statistic'}
+                  </th>
                   <th title="Degrees of freedom: Welch-Satterthwaite, ANOVA df1, df2 (Greenhouse-Geisser corrected for repeated measures), n - 1 for paired t">
                     df
                   </th>

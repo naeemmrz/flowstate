@@ -73,7 +73,7 @@ export function CompensationInspector() {
           type="button"
           className="fsx-btn fsx-btn-danger"
           style={{ marginTop: 12 }}
-          title="Delete this matrix (samples using it go back to the acquisition matrix)"
+          title="Delete this matrix (samples using it go back to the spillover matrix from the file)"
           onClick={() => void deleteMatrix(comp.id)}
         >
           <Trash2 size={14} /> Delete matrix
@@ -81,7 +81,7 @@ export function CompensationInspector() {
       ) : (
         summary.origin === 'acquisition' && (
           <p className="fsx-faint">
-            The acquisition matrix comes from the FCS file and cannot be deleted.
+            The spillover matrix from the file comes from the FCS file and cannot be deleted.
           </p>
         )
       )}

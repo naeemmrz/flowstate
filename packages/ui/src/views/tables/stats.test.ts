@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compute, computeRetrying, type Job } from './useTableStats'
+import { applyAlias, compute, computeRetrying, engineDims, type Job } from './useTableStats'
 
 const job = (key: string): Job =>
   ({
@@ -57,5 +57,29 @@ describe('table stats scheduling', () => {
       },
     } as never
     await expect(computeRetrying(dead, job('k3'), () => true)).rejects.toThrow('no sample')
+  })
+})
+
+describe('mapped channels in table columns', () => {
+  const doc = { transformDefaults: {}, samples: {} } as never
+  const smp = {
+    id: 's',
+    params: [{ name: 'BUV395-A', kind: 'fluor', range: 1000 }],
+    transforms: {},
+    paramMap: { CD3: 'BUV395-A' },
+  } as never
+  it('a native column and a mapped one on the same channel are requested once', () => {
+    const alias: Record<string, string> = {}
+    const dims = engineDims(doc, 's', smp, ['CD3', 'BUV395-A'], alias)
+    expect(dims.map((d) => d.param)).toEqual(['BUV395-A'])
+    expect(alias).toEqual({ 'BUV395-A': 'CD3' })
+  })
+  it('the result is also given under the gate parameter name; the native one stays', () => {
+    const r = { results: { __all__: { count: 1, params: { 'BUV395-A': { median: 7 } } } } } as never
+    applyAlias(r, { 'BUV395-A': 'CD3' })
+    const p = (r as { results: { __all__: { params: Record<string, unknown> } } }).results.__all__
+      .params
+    expect(p.CD3).toEqual({ median: 7 })
+    expect(p['BUV395-A']).toEqual({ median: 7 })
   })
 })

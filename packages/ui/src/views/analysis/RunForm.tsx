@@ -1,6 +1,6 @@
 import type { AnalysisKind } from '@flowstate/engine'
 import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
-import { gatePath, transformFor, useWorkspace } from '@flowstate/state'
+import { gatePath, mappedParam, transformFor, useWorkspace } from '@flowstate/state'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -108,17 +108,46 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const lastStep = useRef<string | null>(null)
   const started = useRef(0)
 
-  // Parameters common to every chosen sample.
+  // Parameters every chosen sample can supply: by name, or through its channel map (a sample of
+  // another panel measures "CD3 APC-H7 FLR-A" on BUV395-A). Listed under the first name they have.
   const common = useMemo(() => {
-    const lists = chosen.map((id) => doc.samples[id]?.params ?? [])
-    const first = lists[0] ?? []
-    return first.filter(
-      (p) =>
-        p.kind !== 'time' &&
-        !derivedNames.has(p.name) &&
-        lists.every((l) => l.some((q) => q.name === p.name)),
-    )
+    const samples = chosen.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : []))
+    const out: ParamInfo[] = []
+    const seen = new Set<string>()
+    for (const s of samples)
+      for (const p of s.params) {
+        if (seen.has(p.name)) continue
+        seen.add(p.name)
+        if (
+          p.kind !== 'time' &&
+          !derivedNames.has(p.name) &&
+          samples.every((q) => mappedParam(q, p.name) !== undefined)
+        )
+          out.push(p)
+      }
+    return out
   }, [chosen, doc.samples, derivedNames])
+
+  // With nothing in common, the samples sharing the fewest parameters with the rest are the culprits.
+  const noParams = useMemo(() => {
+    if (common.length > 0 || chosen.length < 2) return [] as string[]
+    const names = chosen.map((id) => {
+      const smp = doc.samples[id]
+      const set = new Set((smp?.params ?? []).map((p) => p.name))
+      for (const from of Object.keys(smp?.paramMap ?? {}))
+        if (smp && mappedParam(smp, from)) set.add(from)
+      return set
+    })
+    if (names.length === 0) return []
+    const lacking: string[] = []
+    // A sample is a culprit when dropping it would leave parameters in common.
+    chosen.forEach((id, i) => {
+      const rest = names.filter((_, j) => j !== i)
+      const left = [...(rest[0] ?? [])].filter((n) => rest.every((s) => s.has(n)))
+      if (left.length > 0 || names[i]?.size === 0) lacking.push(doc.samples[id]?.name ?? id)
+    })
+    return lacking
+  }, [common, chosen, doc.samples])
 
   const refSample = chosen[0] ?? ''
   const [checked, setChecked] = useState<Record<string, boolean>>({})
@@ -206,7 +235,20 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const form: FormState = {
     kind,
     name,
-    inputs: chosen.map((sampleId) => ({ sampleId, population: popOf(sampleId) ?? null })),
+    inputs: chosen.map((sampleId) => {
+      const smp = doc.samples[sampleId]
+      // a sample that measures a parameter on another channel runs on that channel
+      const own = params.map((d) => ({
+        ...d,
+        param: (smp && mappedParam(smp, d.param)) ?? d.param,
+      }))
+      const mapped = own.some((d, i) => d.param !== params[i]?.param)
+      return {
+        sampleId,
+        population: popOf(sampleId) ?? null,
+        ...(mapped ? { params: own } : {}),
+      }
+    }),
     params,
     allEvents,
     maxEvents,
@@ -428,7 +470,11 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
         <fieldset className="fs-an-fieldset" disabled={running}>
           <legend>Parameters</legend>
           {common.length === 0 && (
-            <p className="fs-hint">No parameters shared by the chosen samples.</p>
+            <p className="fs-hint">
+              {noParams.length > 0
+                ? `No parameters shared by the chosen samples. ${noParams.length === 1 ? 'This sample has' : 'These samples have'} none that the others share: ${noParams.join(', ')}. Untick ${noParams.length === 1 ? 'it' : 'them'}, or import the right files.`
+                : 'No parameters shared by the chosen samples.'}
+            </p>
           )}
           <ul className="fs-an-list">
             {common.map((p) => {

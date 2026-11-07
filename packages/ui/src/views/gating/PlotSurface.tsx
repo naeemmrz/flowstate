@@ -27,7 +27,8 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { contourColors, contourFillAlpha } from '../../export/colormaps'
 import { densityColorMap, densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
-import { capEdgePiles } from './lib'
+import { ChannelMapActions } from './ChannelMap'
+import { capEdgePiles, lackText } from './lib'
 import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
@@ -68,6 +69,8 @@ function useThemeVersion(): number {
   return v
 }
 
+const unknownParam = (e: string): string | undefined => /unknown parameter "(.+?)"/.exec(e)?.[1]
+
 export interface PlotSurfaceProps {
   x: Dim
   y: Dim | null
@@ -77,6 +80,12 @@ export interface PlotSurfaceProps {
   data: PlotData | null
   busy: boolean
   error: string | null
+  /** Parameters the plotted population needs that this sample lacks. */
+  lacking?: readonly string[] | undefined
+  /** Sample shown: lets the "no parameter" message offer channel mapping. */
+  sampleId?: string | undefined
+  /** Warnings about the channels the axes read (ranges, scales or markers that differ). */
+  notes?: readonly string[] | undefined
   xControl: ReactNode
   yControl: ReactNode
   /** Rendered inside the SVG (gate overlay); receives the mapper and the HTML host for inline editors. */
@@ -537,6 +546,9 @@ export function PlotSurface(p: PlotSurfaceProps) {
   const yTicks =
     mapper && yt && !none.y ? layoutTicks(yt.ticks, mapper.py, yt.range[0], yt.range[1], 22) : []
 
+  // every parameter the sample lacks, not only the one the engine stopped at
+  const errParam = p.error ? unknownParam(p.error) : undefined
+  const errNames: readonly string[] = errParam ? (p.lacking?.length ? p.lacking : [errParam]) : []
   return (
     <figure
       className="fs-g-plot"
@@ -710,10 +722,22 @@ export function PlotSurface(p: PlotSurfaceProps) {
       >
         {p.yControl}
       </div>
+      {p.notes && p.notes.length > 0 && !p.error && (
+        <div className="fs-g-map-note" data-testid="plot-map-note" role="status">
+          {p.notes.map((n) => (
+            <div key={n}>{n}</div>
+          ))}
+        </div>
+      )}
       {!ready && !p.error && <div className="fs-g-overlay-msg">Preparing axes…</div>}
       {p.error && (
         <div className="fs-g-overlay-msg fs-g-error">
-          {p.error.replace(/unknown parameter "(.+?)"/, 'This sample has no $1 channel')}
+          {errNames.length > 0
+            ? lackText(errNames)
+            : p.error.replace(/unknown parameter "(.+?)"/, "This sample has no parameter '$1'")}
+          {p.sampleId && errNames.length > 0 && (
+            <ChannelMapActions sampleId={p.sampleId} names={errNames} />
+          )}
         </div>
       )}
       {noneNames.length > 0 && (
@@ -721,9 +745,18 @@ export function PlotSurface(p: PlotSurfaceProps) {
           No finite values in {noneNames.join(' or ')}: every event is NaN or infinite.
         </div>
       )}
-      {ready && p.data && p.data.axesKey === axesKey && p.data.total === 0 && !p.busy && (
-        <div className="fs-g-overlay-msg">No events in this population</div>
+      {ready && p.lacking && p.lacking.length > 0 && !p.error && (
+        <div className="fs-g-overlay-msg fs-g-error" data-testid="plot-lacks-param">
+          {lackText(p.lacking)}
+          {p.sampleId && <ChannelMapActions sampleId={p.sampleId} names={p.lacking} />}
+        </div>
       )}
+      {ready &&
+        !(p.lacking && p.lacking.length > 0) &&
+        p.data &&
+        p.data.axesKey === axesKey &&
+        p.data.total === 0 &&
+        !p.busy && <div className="fs-g-overlay-msg">No events in this population</div>}
     </figure>
   )
 }

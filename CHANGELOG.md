@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.7.13
+
+Gating
+- **Channel mapping:** when a gate uses a parameter a sample does not have (a panel that puts CD3 on BUV395-A instead of APC-H7), the plot and the Inspector say so and offer "Use BUV395-A (CD3)", matched by marker name, or **Map channels…** for this sample or every sample of the group. The mapping is saved with the project, listed in the sample's Inspector in Workspace, and undoable. Tables, charts, Layout figures and exports use the mapped channel, and clustering and other analyses can use a marker that each sample has on a different channel. A warning appears when the mapped channel's range or scale differs a lot from the gate's, or when it carries a different marker; two parameters cannot be mapped onto one channel. Plots made while looking at a mapped sample keep the group's own parameter names, and the Inspector says when an edited gate is shared by other samples.
+- A missing parameter is named: "This sample has no parameter 'X'" in the tree, plot, Inspector and table cell (it showed 0 events).
+- Double-click closes a polygon; a hint on the plot says how to finish while drawing. Clicks on the axis strip add a vertex at the frame.
+- "Close at the axis" keeps the corner of a gate drawn into a corner of the plot (it lost a vertex), and a gate open on two sides shows a marker on each.
+- Quadrant populations are named by marker (CD4+ CD8−), not by the long channel names.
+- Gating opens with one large plot. The single plot has a header naming its population.
+- Gate edges and vertices can be typed beyond the parameter's range, up to half its width either side (for example −117 on an axis that starts at −110.9, or above the top of the scale to keep saturated events); a value outside that is refused with the accepted range. Quickly typed vertex values are no longer lost, and a tool key pressed right after drawing picks the tool instead of typing into the new gate's name.
+- The Y-axis scale badge is no longer cut off; layout gate labels keep clear of the plot edge.
+
+Analysis
+- Differential abundance: the binomial GLMM's p values now use the standard errors of `summary(glmer)` and agree with R on unbalanced designs too. The GLMM is the default only with at least 3 samples per level (with fewer it cannot estimate the sample-to-sample variation, and its p values would be far too small); otherwise a t test is used and the text says why. A cluster found in one condition only gets a rank test and a note. Both level lists offer every level (picking the other side's swaps them), and changing Measure keeps the chosen test.
+- The model is fitted in steps with progress, so a run with many clusters no longer freezes the window.
+- Retry and Re-run check the memory first and offer a size that fits. A run waiting for another says so.
+- Merged clusters are labelled with their ids (MC2+3); clusters without a phenotype name still get a label.
+- The suggested number of events is the largest that fits; the memory limit is the same figure everywhere.
+- With fewer than 3 complete pairs but at least 3 samples per level, the comparison is made unpaired (GLMM) and the text says so.
+- Charts: Tukey's statistic column is labelled q (positive); with two groups Tukey and Dunnett say they use Welch's t test, and the setting stays visible.
+
+Tables
+- A column that fails for one sample shows "—" in that cell only, with the reason; the rest of the row keeps its values.
+- Robust CV uses the percentiles of its definition (15.87 and 84.13).
+- CSV files have no byte-order mark, no footnote rows and LF line endings (only "CSV for Excel" keeps the mark and CRLF); file names no longer contain "%". Footnotes can be saved as a separate text file.
+- **CSV for LIMS:** one header row of plain ASCII names, values rounded as in the table.
+- **Absolute counts (cells/µL)** from a beads gate, with beads per test and volume taken from the sample tags `beads_per_test` and `volume_ul`.
+- "Create counts and % parent table" uses a group that has gates. A "QC flag" column can be added.
+
+Workspace and projects
+- "Tag column" is now **Add column…**, and needs no selection.
+- The Move to group dialog explains that each group has its own gates. A sample table that changes existing values says how many. A binary file given as a sample table is recognised.
+- New project clears the previous FlowJo check panel; a failed import says so and can be dismissed with Escape.
+- Saving shows where it is saving and "saved" beside the project name; a first save is named after the project, group or first sample instead of "Untitled".
+- A project with a cut-off data file says so when it opens; an import interrupted by closing the tab is reported on the next start; gates with no geometry are removed with a note.
+- Compensation speaks of the "spillover matrix from the file"; its grids scroll visibly and labels no longer overlap values. The Workspace table keeps the Compensation column visible and shows the Cytometer column on narrower windows.
+
+Layout and presets
+- **One PDF per sample** (zip), each page with a header: sample, file, acquisition date, export date, operator, preset, QC flag and the count and % of every gate.
+- Applying a gating preset no longer moves gates to the data unless asked; saving one says which sample-specific edits it leaves out.
+- QC says "flagged" (events are never deleted).
+
+Interface
+- "Skip to navigation" and "Skip to main content" as the first keyboard stops; clearer checkboxes in the high-contrast theme.
+- The memory readout shows MB below 1 GB and two decimals above.
+
+Documentation
+- Tutorials updated to the app: Live gate coordinates, duplicate names, the NK p value, Add column…, the differential defaults; the differential abundance screenshot is regenerated.
+
 ## 0.7.12
 
 Analysis

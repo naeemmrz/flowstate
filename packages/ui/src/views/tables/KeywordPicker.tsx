@@ -10,7 +10,7 @@ export function KeywordPicker({
 }: {
   keywords: RankedKeywords
   tags: string[]
-  onPick: (kind: 'kw' | 'tag', key: string) => void
+  onPick: (kind: 'kw' | 'tag' | 'qc', key: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -27,12 +27,17 @@ export function KeywordPicker({
     const needle = q.trim().toLowerCase()
     const match = (k: string) => k.toLowerCase().includes(needle)
     return [
+      {
+        title: 'QC',
+        kind: 'qc' as const,
+        keys: ['QC flag'].filter((k) => match(`${k} qc pass review`)),
+      },
       { title: 'Tags', kind: 'tag' as const, keys: tags.filter(match) },
       { title: 'Common keywords', kind: 'kw' as const, keys: keywords.common.filter(match) },
       { title: 'All keywords', kind: 'kw' as const, keys: keywords.other.filter(match) },
     ].filter((s) => s.keys.length > 0)
   }, [tags, keywords, q])
-  const pick = (kind: 'kw' | 'tag', key: string) => {
+  const pick = (kind: 'kw' | 'tag' | 'qc', key: string) => {
     onPick(kind, key)
     setOpen(false)
     setQ('')

@@ -9,7 +9,8 @@ describe('resources', () => {
     expect(pressure({ usedBytes: 5, limitBytes: 0 })).toBe('ok')
   })
   it('formats sizes', () => {
-    expect(fmtGB(1.46e9)).toBe('1.5 GB')
+    expect(fmtGB(1.46e9)).toBe('1.46 GB')
+    expect(fmtGB(0.45e9)).toBe('450 MB')
     expect(fmtGB(32e9)).toBe('32 GB')
     expect(fmtGB(48e6)).toBe('48 MB')
   })

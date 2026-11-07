@@ -73,6 +73,19 @@ export function SavePresetDialog({
   const { gates, dropped } = useMemo(() => presetGates(group, sample, top), [group, sample, top])
   const channels = useMemo(() => presetChannelsOf(gates, sample, doc), [gates, sample, doc])
   const tailoredGates = gates.filter((g) => group.tailored[sample.id]?.[g.id])
+  // sample-specific edits the preset leaves out (only this sample's, when its own gates are saved)
+  const omitted = useMemo(() => {
+    const ids = new Set(gates.map((g) => g.id))
+    const names = new Set<string>()
+    const samples = new Set<string>()
+    for (const [sid, mine] of Object.entries(group.tailored))
+      for (const gid of Object.keys(mine))
+        if (ids.has(gid) && !(useTailored && sid === sample.id)) {
+          names.add(gid)
+          samples.add(sid)
+        }
+    return { gates: names.size, samples: samples.size }
+  }, [gates, group.tailored, sample.id, useTailored])
   const [markers, setMarkers] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -184,6 +197,13 @@ export function SavePresetDialog({
                 This sample's edited gates
               </label>
             </fieldset>
+          )}
+          {omitted.samples > 0 && (
+            <p className="fs-preset-warn" role="note" data-testid="preset-omitted">
+              Not included: sample-specific edits to {omitted.gates} gate
+              {omitted.gates === 1 ? '' : 's'} on {omitted.samples} sample
+              {omitted.samples === 1 ? '' : 's'}. The preset holds the group gates only.
+            </p>
           )}
           <p className="fs-hint">
             {gates.length} gate{gates.length === 1 ? '' : 's'}:{' '}
@@ -342,7 +362,8 @@ export function ApplyPresetDialog({
   )
   const [leftOut, setLeftOut] = useState<Set<string>>(new Set())
   const [parent, setParent] = useState<string | null>(initialParent)
-  const [adjust, setAdjust] = useState(true)
+  // off by default: a validated template applies exactly as saved unless gates are asked to move
+  const [adjust, setAdjust] = useState(false)
   const [lack, setLack] = useState<Lack>('anyway')
   const [err, setErr] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)

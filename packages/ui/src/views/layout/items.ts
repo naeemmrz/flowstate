@@ -21,6 +21,7 @@ import {
   scopeGroups,
   scopeSamples,
   sheetSample,
+  sourceOfChannel,
   transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
@@ -83,6 +84,8 @@ export function plotItemFor(
       group ?? { id: '', name: '', gates: {}, gateOrder: [], views: {}, tailored: {} },
       population,
     )
+  // items belong to the group: a mapped sample's channel goes back to the group's parameter name
+  const own = (d: Dim): Dim => ({ ...d, param: sourceOfChannel(sample, d.param) ?? d.param })
   return {
     id: newId(),
     kind: 'plot',
@@ -91,8 +94,8 @@ export function plotItemFor(
     ...DEFAULT_TILE,
     sample: null,
     population,
-    x_dim: view.x,
-    y_dim: view.kind === 'histogram' ? null : view.y,
+    x_dim: own(view.x),
+    y_dim: view.kind === 'histogram' || !view.y ? null : own(view.y),
     plotKind: view.kind,
     xRange: view.xRange,
     yRange: view.yRange,

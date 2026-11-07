@@ -145,3 +145,13 @@ test('layout Export menu works with the keyboard', async ({ page }) => {
   await expect(page.getByRole('menu')).toBeHidden()
   await expect(btn).toBeFocused()
 })
+
+test('the first Tab after loading reaches the skip links, which move focus', async ({ page }) => {
+  await boot(page)
+  await page.keyboard.press('Tab')
+  await expect(page.locator(':focus')).toHaveText('Skip to navigation')
+  await page.keyboard.press('Tab')
+  await expect(page.locator(':focus')).toHaveText('Skip to main content')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#fs-main')).toBeFocused()
+})

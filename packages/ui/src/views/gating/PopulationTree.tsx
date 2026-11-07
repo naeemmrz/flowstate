@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react'
 import { useWaitingGates, waitingText } from '../../runtime'
-import { childrenOf, fmtCount, fmtPct, NAME_MAX, treeRows } from './lib'
+import { childrenOf, fmtCount, fmtPct, lackText, NAME_MAX, treeRows } from './lib'
 
 interface Props {
   gates: GateDoc[]
@@ -362,7 +362,7 @@ export function PopulationTree(p: Props) {
                 className="fs-g-warnbadge"
                 role="img"
                 data-testid="missing-badge"
-                data-tip={`This sample has no ${p.missing.get(g.id)?.join(', ')}: 0 events in this gate`}
+                data-tip={`${lackText(p.missing.get(g.id) ?? [])}: 0 events in this gate`}
                 aria-label={`needs ${p.missing.get(g.id)?.join(', ')}, which this sample lacks`}
               >
                 ⚠

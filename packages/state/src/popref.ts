@@ -162,7 +162,7 @@ export function columnsWithPaths(
         const p = livePath(doc, home, c.population)
         if (p && !same(p, c.path)) out = { ...out, path: p }
       }
-      if (c.stat === 'percent_ancestor' && c.ancestor) {
+      if ((c.stat === 'percent_ancestor' || c.stat === 'absolute_count') && c.ancestor) {
         const p = livePath(doc, home, c.ancestor)
         if (p && !same(p, c.ancestorPath)) out = { ...out, ancestorPath: p }
       }
@@ -268,7 +268,7 @@ export function rebindColumns(
     if (p.path) out.path = p.path
     else delete out.path
     if (c.population !== null && g?.gates[p.id ?? '']) delete out.missing
-    if (c.stat === 'percent_ancestor' && c.ancestor) {
+    if ((c.stat === 'percent_ancestor' || c.stat === 'absolute_count') && c.ancestor) {
       const a = bind(c.ancestor, c.ancestorPath)
       out.ancestor = a.id
       if (a.path) out.ancestorPath = a.path

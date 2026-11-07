@@ -110,7 +110,9 @@ test('save a gating strategy, export it, apply it to another panel at other volt
   await expect(dlg.getByTestId('preset-map-CD3')).toHaveValue('BUV395-A')
   await expect(dlg.getByTestId('preset-map-CD4')).toHaveValue('BV605-A')
   await expect(dlg.getByTestId('preset-map-FSC-A')).toHaveValue('FSC-A')
-  await expect(dlg.getByTestId('preset-adjust')).toBeChecked()
+  // Gates apply exactly as saved unless asked to follow this data.
+  await expect(dlg.getByTestId('preset-adjust')).not.toBeChecked()
+  await dlg.getByTestId('preset-adjust').check()
   await dlg.getByTestId('preset-apply-confirm').click()
 
   const report = p2.getByTestId('preset-report')

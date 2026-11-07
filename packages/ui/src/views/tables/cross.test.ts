@@ -190,7 +190,7 @@ describe('tables across groups', () => {
   })
 
   it('exports carry a Group column; rows sort by group', () => {
-    const csv = serializeTable(table, rows, d.groups.U?.gates ?? {}).split('\r\n')
+    const csv = serializeTable(table, rows, d.groups.U?.gates ?? {}).split('\n')
     expect(csv[0]).toBe('Sample,Group,CD4/Act · Count,CD4/Act · % of parent,CD8/Act · Count')
     expect(csv[2]).toBe('s1,Stim,150,50,')
     expect(sortRows(rows, -2, 'desc').map((r) => r.group)).toEqual(['Stim', 'Unstim'])
@@ -207,7 +207,7 @@ describe('tables across groups', () => {
     )
     const by = prismGroupKey('group', () => '')
     const [count] = serializePrism(table, more, d.groups.U?.gates ?? {}, {}, {}, by)
-    expect(count?.csv.split('\r\n')).toEqual([
+    expect(count?.csv.split('\n')).toEqual([
       'Population,Unstim,,Stim,',
       ',u1,u2,s1,',
       'CD4/Act,50,50,150,',

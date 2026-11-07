@@ -78,7 +78,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
 
   const kind = stepKind(run.step)
   const clusterColumn = run.columns?.cluster ?? null
-  const cnames = useMemo(
+  const rawNames = useMemo(
     () => (clusterColumn ? clusterNames(doc.groups, run.step.id, clusterColumn) : undefined),
     [doc.groups, run.step.id, clusterColumn],
   )
@@ -100,6 +100,30 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   }, [staleSel])
   const unitWord = kind === 'flowsom' ? 'metacluster' : 'cluster'
   const Unit = kind === 'flowsom' ? 'Metacluster' : 'Cluster'
+  // A merged cluster keeps the gate of its lowest id; a name made from that cluster's phenotype
+  // (MC2 CD3+ ...) or the default one does not describe the merge, so it reads "MC2+3". A name the
+  // user typed stays.
+  const mergeKey = JSON.stringify(merges)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mergeKey encodes merges
+  const cnames = useMemo(() => {
+    if (!rawNames || merges.length === 0) return rawNames
+    const out = new Map(rawNames)
+    const ab = kind === 'flowsom' ? 'MC' : 'C'
+    for (const g of merges) {
+      const lead = g[0]
+      if (lead === undefined) continue
+      const nm = out.get(lead)
+      if (nm === undefined || /(^|· )(MC|C)\d+( |$)/.test(nm)) out.set(lead, `${ab}${g.join('+')}`)
+    }
+    return out
+  }, [rawNames, mergeKey, kind])
+  // bars and legend: once some clusters have names, the others show their default one
+  const fullNames = useMemo(() => {
+    if (!cnames || cnames.size === 0 || !summary) return cnames
+    const out = new Map(cnames)
+    for (let id = 1; id <= summary.n; id++) if (!out.has(id)) out.set(id, `${Unit} ${id}`)
+    return out
+  }, [cnames, summary, Unit])
   const similar = summary ? similarPairs(summary.medians, summary.n, summary.d, summary.counts) : []
 
   /** Merge the chosen clusters: a re-run with the merge recorded, one undo step; gates are kept. */
@@ -353,7 +377,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           derived={derived}
           clusterColumns={clusterColumns}
           labels={labels}
-          clusterNames={cnames}
+          clusterNames={fullNames}
         />
 
         {(summary || run.result.flowsom || ev) && (
@@ -521,7 +545,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                 nEmpty={tiny.length}
                 showEmpty={showEmpty}
                 onShowEmpty={setShowEmpty}
-                names={cnames}
+                names={fullNames}
                 unit={Unit}
               />
             )}

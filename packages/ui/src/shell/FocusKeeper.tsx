@@ -62,8 +62,14 @@ export function FocusKeeper() {
   useLayoutEffect(() => {
     switched.current = Date.now()
   }, [view])
+  // On load focus stays at the top of the page, so the first Tab reaches the skip links.
+  const loaded = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on view change only
   useEffect(() => {
+    if (!loaded.current) {
+      loaded.current = true
+      return
+    }
     const t = window.setTimeout(() => {
       const a = document.activeElement
       if (!a || a === document.body || !a.isConnected) focusMain()

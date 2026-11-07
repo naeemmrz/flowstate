@@ -42,6 +42,8 @@ export interface AnalysisInput {
   sample: string
   gates: Gate[]
   population: string | null
+  /** This sample's own channels for the run's `params` (same length and order); default: `params`. */
+  params?: Dim[] | undefined
 }
 export type AnalysisKind = 'pca' | 'tsne' | 'umap' | 'kmeans' | 'flowsom' | 'phenograph'
 export interface AnalysisRequest {

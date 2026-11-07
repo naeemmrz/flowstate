@@ -346,21 +346,82 @@ function existingSample(name: string, tot: number): string | null {
  */
 const QUEUE = 'flowstate.importQueue'
 let importQueue: { name: string; id: string }[] = []
+/*
+ * A copy in localStorage survives a killed browser or tab, which takes the per-tab sessionStorage
+ * with it. It names the page instance that wrote it; a later start reports the queue whenever that
+ * instance is gone, however soon (an instance holds a Web Lock for as long as it lives). Without
+ * Web Locks, a heartbeat older than STALE_MS stands in for "gone".
+ */
+const QUEUE_SHARED = 'flowstate.importQueue.shared'
+const STALE_MS = 8000
+const INSTANCE = Math.random().toString(36).slice(2) + Date.now().toString(36)
+const lockName = (id: string) => `flowstate.instance.${id}`
+try {
+  void globalThis.navigator?.locks?.request(lockName(INSTANCE), () => new Promise<void>(() => {}))
+} catch {
+  // no Web Locks
+}
+/** Whether another page instance is still running (null: cannot tell). */
+async function instanceAlive(id: string): Promise<boolean | null> {
+  try {
+    const locks = globalThis.navigator?.locks
+    if (!locks) return null
+    const { held } = await locks.query()
+    return !!held?.some((l) => l.name === lockName(id))
+  } catch {
+    return null
+  }
+}
+let beat: ReturnType<typeof setInterval> | undefined
+const writeShared = () => {
+  try {
+    globalThis.localStorage?.setItem(
+      QUEUE_SHARED,
+      JSON.stringify({ at: Date.now(), owner: INSTANCE, queue: importQueue }),
+    )
+  } catch {
+    // storage blocked
+  }
+}
 const saveQueue = () => {
   try {
-    if (importQueue.length > 0)
+    if (importQueue.length > 0) {
       globalThis.sessionStorage?.setItem(QUEUE, JSON.stringify(importQueue))
-    else globalThis.sessionStorage?.removeItem(QUEUE)
+      writeShared()
+      beat ??= setInterval(writeShared, 2000)
+    } else {
+      globalThis.sessionStorage?.removeItem(QUEUE)
+      globalThis.localStorage?.removeItem(QUEUE_SHARED)
+      if (beat) clearInterval(beat)
+      beat = undefined
+    }
   } catch {
     // storage blocked: no report after a reload
   }
 }
-/** Files an import cut short by a reload never added (call once the project is restored). */
-export function takeInterruptedImports(): string[] {
+/** Files an import cut short by a reload or a closed browser never added (call once the project is restored). */
+export async function takeInterruptedImports(): Promise<string[]> {
   let raw: string | null = null
   try {
     raw = globalThis.sessionStorage?.getItem(QUEUE) ?? null
     globalThis.sessionStorage?.removeItem(QUEUE)
+    // killed tab or browser: the shared copy of an instance that no longer runs
+    const shared = globalThis.localStorage?.getItem(QUEUE_SHARED)
+    if (shared) {
+      const { at, owner, queue } = JSON.parse(shared) as {
+        at: number
+        owner?: string
+        queue: unknown
+      }
+      if (owner !== INSTANCE) {
+        const alive = owner ? await instanceAlive(owner) : null
+        const gone = alive === null ? Date.now() - at > STALE_MS : !alive
+        if (gone) {
+          globalThis.localStorage?.removeItem(QUEUE_SHARED)
+          raw ??= JSON.stringify(queue)
+        }
+      }
+    }
   } catch {
     return []
   }

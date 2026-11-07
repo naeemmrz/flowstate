@@ -77,7 +77,7 @@ export function busyOperation(): string | null {
 export interface AnalysisSpec {
   kind: AnalysisKind
   name: string
-  inputs: { sampleId: string; population: string | null }[]
+  inputs: { sampleId: string; population: string | null; params?: Dim[] | undefined }[]
   params: Dim[]
   maxEventsPerSample: number | null
   seed: number
@@ -103,6 +103,7 @@ function analysisRequest(spec: AnalysisSpec): Record<string, unknown> {
     inputs: spec.inputs.map((i) => ({
       sample: i.sampleId,
       population: i.population,
+      ...(i.params ? { params: i.params } : {}),
       gates: toEngineGates(gatesForSample(doc, i.sampleId)),
     })),
   }
@@ -172,7 +173,12 @@ async function dropColumns(engine: Engine, m: Materialised, names = m.columns): 
 
 interface Req {
   sample?: string
-  inputs?: { sample: string; gates: unknown[]; population: string | null }[]
+  inputs?: {
+    sample: string
+    gates: unknown[]
+    population: string | null
+    params?: unknown[]
+  }[]
   [k: string]: unknown
 }
 

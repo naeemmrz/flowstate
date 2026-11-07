@@ -5,6 +5,7 @@ import {
   CONTOUR_LIMITS,
   type ContourOptions,
   descendants,
+  gatesForSample,
   populationPath,
   resolveContour,
   type SampleDoc,
@@ -26,6 +27,7 @@ import {
   pointShapeAtom,
   renamingGateAtom,
 } from './atoms'
+import { ChannelMapActions, SharedGateNote } from './ChannelMap'
 import { confirmGateDelete } from './confirmGate'
 import {
   checkName,
@@ -35,7 +37,9 @@ import {
   firstPasted,
   fmtCount,
   fmtPct,
+  gatesMissingParams,
   isFar,
+  lackText,
   NAME_MAX,
   numberChanges,
   numberProblem,
@@ -45,6 +49,7 @@ import {
   sig4,
   sig4Grouped,
   TRANSFORM_LABELS,
+  unmapCommand,
 } from './lib'
 import { MaxPointsInput } from './Toolbar'
 
@@ -353,6 +358,8 @@ function GateProps() {
     gate && sample && group ? (group.tailored[sample.id]?.[gate.id] ?? gate.shape) : null
   const rawGeom = useRawGeometry(engine, effShape, gate?.dims ?? [])
   const ext = useExtents(engine, sample, gate?.dims ?? [])
+  // Typed edits run one after another, each on the shape as it is by then (none is lost to a stale copy).
+  const queue = useRef<Promise<void>>(Promise.resolve())
 
   if (!sample || !group) return <p className="fs-hint">Import a sample to start gating.</p>
   const picked =
@@ -419,6 +426,15 @@ function GateProps() {
   const parentCount = gate.parent ? counts.data?.counts[gate.parent] : counts.data?.total
   const count = counts.data?.counts[gate.id]
 
+  const run = (f: () => Promise<void>): Promise<void> => {
+    queue.current = queue.current.then(f, f)
+    return queue.current
+  }
+  /** The gate's shape right now (the render's copy may predate an edit still being applied). */
+  const liveShape = (): Shape => {
+    const g = useWorkspace.getState().doc.groups[group.id]
+    return g?.tailored[sample.id]?.[gate.id] ?? g?.gates[gate.id]?.shape ?? shape
+  }
   const setShape = (next: Shape) => {
     if (editSample || tailoredShape) {
       dispatch({
@@ -436,6 +452,7 @@ function GateProps() {
     dispatch({ type: 'updateGate', groupId: group.id, gateId: gate.id, patch: p })
   const xName = gate.dims[0]?.param ?? 'X'
   const yName = gate.dims[1]?.param ?? 'Y'
+  const lacking = gatesMissingParams(gatesForSample(doc, sample.id), sample).get(gate.id)
 
   const quadOn = shape.kind === 'rect' && !!gate.quadId && quadSplit(shape) !== null
   /** Move the shared centre of a quadrant: all four gates change in one undo step. */
@@ -505,28 +522,52 @@ function GateProps() {
               other={raw?.x[1]}
               range={ext?.raw[0]}
               value={raw?.x[0]}
-              onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(0, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, x: [c, cur.x[1]] } as typeof shape)
+                })
+              }
             />
             <Num
               label={`${xName} max`}
               other={raw?.x[0]}
               range={ext?.raw[0]}
               value={raw?.x[1]}
-              onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(0, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, x: [cur.x[0], c] } as typeof shape)
+                })
+              }
             />
             <Num
               label={`${yName} min`}
               other={raw?.y[1]}
               range={ext?.raw[1]}
               value={raw?.y[0]}
-              onCommit={async (v) => setShape({ ...shape, y: [await toScale(1, v), shape.y[1]] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(1, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, y: [c, cur.y[1]] } as typeof shape)
+                })
+              }
             />
             <Num
               label={`${yName} max`}
               other={raw?.y[0]}
               range={ext?.raw[1]}
               value={raw?.y[1]}
-              onCommit={async (v) => setShape({ ...shape, y: [shape.y[0], await toScale(1, v)] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(1, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, y: [cur.y[0], c] } as typeof shape)
+                })
+              }
             />
           </>
         )
@@ -538,14 +579,26 @@ function GateProps() {
               other={raw?.x[1]}
               range={ext?.raw[0]}
               value={raw?.x[0]}
-              onCommit={async (v) => setShape({ ...shape, x: [await toScale(0, v), shape.x[1]] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(0, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, x: [c, cur.x[1]] } as typeof shape)
+                })
+              }
             />
             <Num
               label={`${xName} max`}
               other={raw?.x[0]}
               range={ext?.raw[0]}
               value={raw?.x[1]}
-              onCommit={async (v) => setShape({ ...shape, x: [shape.x[0], await toScale(0, v)] })}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(0, v)
+                  const cur = liveShape() as typeof shape
+                  setShape({ ...cur, x: [cur.x[0], c] } as typeof shape)
+                })
+              }
             />
           </>
         )
@@ -556,19 +609,23 @@ function GateProps() {
               label={`Centre ${xName}`}
               range={ext?.raw[0]}
               value={raw?.x[0]}
-              onCommit={async (v) => {
-                const c = await toScale(0, v)
-                if (c !== null) setShape({ ...shape, cx: c })
-              }}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(0, v)
+                  if (c !== null) setShape({ ...(liveShape() as typeof shape), cx: c })
+                })
+              }
             />
             <Num
               label={`Centre ${yName}`}
               range={ext?.raw[1]}
               value={raw?.y[0]}
-              onCommit={async (v) => {
-                const c = await toScale(1, v)
-                if (c !== null) setShape({ ...shape, cy: c })
-              }}
+              onCommit={(v) =>
+                run(async () => {
+                  const c = await toScale(1, v)
+                  if (c !== null) setShape({ ...(liveShape() as typeof shape), cy: c })
+                })
+              }
             />
             <Num
               label="Radius A (scale)"
@@ -608,28 +665,34 @@ function GateProps() {
                     label={`Vertex ${i + 1} X`}
                     range={ext?.raw[0]}
                     value={raw?.x[i]}
-                    onCommit={async (v) => {
-                      const c = await toScale(0, v)
-                      if (c !== null)
-                        setShape({
-                          kind: 'polygon',
-                          points: shape.points.map((q, j) => (j === i ? [c, q[1]] : q)),
-                        })
-                    }}
+                    onCommit={(v) =>
+                      run(async () => {
+                        const c = await toScale(0, v)
+                        const cur = liveShape()
+                        if (c !== null && cur.kind === 'polygon')
+                          setShape({
+                            kind: 'polygon',
+                            points: cur.points.map((q, j) => (j === i ? [c, q[1]] : q)),
+                          })
+                      })
+                    }
                   />
                   <Num
                     compact
                     label={`Vertex ${i + 1} Y`}
                     range={ext?.raw[1]}
                     value={raw?.y[i]}
-                    onCommit={async (v) => {
-                      const c = await toScale(1, v)
-                      if (c !== null)
-                        setShape({
-                          kind: 'polygon',
-                          points: shape.points.map((q, j) => (j === i ? [q[0], c] : q)),
-                        })
-                    }}
+                    onCommit={(v) =>
+                      run(async () => {
+                        const c = await toScale(1, v)
+                        const cur = liveShape()
+                        if (c !== null && cur.kind === 'polygon')
+                          setShape({
+                            kind: 'polygon',
+                            points: cur.points.map((q, j) => (j === i ? [q[0], c] : q)),
+                          })
+                      })
+                    }
                   />
                 </div>
               ))}
@@ -749,6 +812,13 @@ function GateProps() {
           included. Draw a rectangle or polygon to the axis to include them.
         </p>
       )}
+      {lacking && (
+        <p className="fs-g-hint fs-g-warnhint" data-testid="gate-lacks-param">
+          {lackText(lacking)} so this gate counts 0 events on {sample.name}.
+          <ChannelMapActions sampleId={sample.id} names={lacking} />
+        </p>
+      )}
+      <SharedGateNote sampleId={sample.id} params={gate.dims.map((d) => d.param)} />
       <label className="fs-g-check">
         <input
           type="checkbox"
@@ -911,12 +981,12 @@ function ContourStyle() {
   const o = resolveContour(view.contour)
   const set = (p: ContourOptions) =>
     dispatch(
-      {
+      unmapCommand(sample, {
         type: 'setView',
         groupId: group.id,
         popKey: popKey(selPop),
         view: { ...view, contour: { ...view.contour, ...p } },
-      },
+      }),
       `contour-${group.id}-${popKey(selPop)}`,
     )
   const slider = (

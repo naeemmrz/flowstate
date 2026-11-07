@@ -11,14 +11,14 @@ export const specKey = (s: CompSpec): string =>
 export const groupSamples = (doc: WorkspaceDoc, groupId: string): SampleDoc[] =>
   Object.values(doc.samples).filter((s) => s.groupId === groupId)
 
-/** One unique acquisition matrix in a group and the samples that carry it. */
+/** One unique spillover matrix from the file in a group and the samples that carry it. */
 export interface AcqVariant {
   key: string
   spec: CompSpec
   sampleIds: string[]
 }
 
-/** Identical acquisition matrices of a group's samples collapse into one variant. */
+/** Identical spillover matrices from the files of a group's samples collapse into one variant. */
 export function acquisitionVariants(samples: SampleDoc[]): AcqVariant[] {
   const out = new Map<string, AcqVariant>()
   for (const s of samples) {
@@ -31,7 +31,7 @@ export function acquisitionVariants(samples: SampleDoc[]): AcqVariant[] {
   return [...out.values()]
 }
 
-/** What the group is doing now: every sample uncompensated, every sample on its acquisition matrix, or a custom matrix. */
+/** What the group is doing now: every sample uncompensated, every sample on its spillover matrix from the file, or a custom matrix. */
 export function groupMode(doc: WorkspaceDoc, samples: SampleDoc[]): CompMode {
   const used = samples.map((s) => (s.compensationId ? doc.compensations[s.compensationId] : null))
   if (used.every((c) => !c)) return 'none'
@@ -58,7 +58,7 @@ export interface GroupEntry {
 const isAcqDoc = (c: CompDoc | undefined): boolean => c?.origin === 'acquisition'
 
 /**
- * The matrices of a group, acquisition first: one entry per unique acquisition matrix, then the
+ * The matrices of a group, acquisition first: one entry per unique spillover matrix from the file, then the
  * group's edited/imported matrices, then shared matrices (no group, or computed from controls) and
  * any other matrix a sample of the group uses.
  */
@@ -73,7 +73,10 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
     )
     return {
       key: `acq:${v.key}`,
-      label: variants.length > 1 ? `Acquisition matrix (${i + 1})` : 'Acquisition matrix',
+      label:
+        variants.length > 1
+          ? `Spillover matrix from the file (${i + 1})`
+          : 'Spillover matrix from the file',
       kind: 'acq',
       spec: v.spec,
       docId: null,
@@ -135,12 +138,12 @@ export const findAcquisitionDoc = (doc: WorkspaceDoc, spec: CompSpec): CompDoc |
     (c) => c.origin === 'acquisition' && specKey(c.spec) === specKey(spec),
   )
 
-/** Every matrix can be deleted except the instrument's acquisition matrix (from $SPILLOVER). */
+/** Every matrix can be deleted except the instrument's spillover matrix from the file (from $SPILLOVER). */
 export const canDeleteComp = (c: CompDoc | undefined): c is CompDoc =>
   !!c && c.origin !== 'acquisition'
 
 /**
- * Where the samples using a matrix go when it is deleted: back to their own acquisition matrix
+ * Where the samples using a matrix go when it is deleted: back to their own spillover matrix from the file
  * (created when no matching one exists yet), or uncompensated when the file carries none.
  */
 export function deleteFallback(

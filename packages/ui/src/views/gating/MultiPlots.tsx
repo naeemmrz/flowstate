@@ -1,6 +1,7 @@
 import type { Engine } from '@flowstate/engine'
 import type { Dim, Gate, TransformSpec } from '@flowstate/schemas'
 import {
+  axisNotes,
   type GateDoc,
   type GroupDoc,
   populationPath,
@@ -20,10 +21,13 @@ import {
   derivedRange,
   fittedRange,
   fmtCount,
+  gatesMissingParams,
   gatesOnPlot,
   isFlatParam,
+  plotLacking,
   popKey,
   resolveView,
+  unmapCommand,
   zoomKey,
 } from './lib'
 import { PlotSurface } from './PlotSurface'
@@ -171,16 +175,29 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
   )
   const pick = (axis: 'x' | 'y', name: string) => {
     const dim: Dim = { param: name, transform: transformFor(doc, s.sample.id, name) }
-    dispatch({
-      type: 'setView',
-      groupId: s.group.id,
-      popKey: popKey(pop),
-      view:
-        axis === 'x'
-          ? { ...view, y: view.y ?? yDim, x: dim, xRange: null }
-          : { ...view, y: dim, yRange: null },
-    })
+    dispatch(
+      unmapCommand(s.sample, {
+        type: 'setView',
+        groupId: s.group.id,
+        popKey: popKey(pop),
+        view:
+          axis === 'x'
+            ? { ...view, y: view.y ?? yDim, x: dim, xRange: null }
+            : { ...view, y: dim, yRange: null },
+      }),
+    )
   }
+  const lacking = useMemo(
+    () =>
+      plotLacking(s.sample, pop ? gatesMissingParams(s.allGates, s.sample).get(pop) : undefined, [
+        view.x.param,
+        isHist ? null : yDim.param,
+      ]),
+    [s.sample, s.allGates, pop, view.x.param, isHist, yDim.param],
+  )
+  const notes = axisNotes(doc, s.sample, [view.x.param, ...(isHist ? [] : [yDim.param])]).map(
+    (n) => n.text,
+  )
   const title = pop ? populationPath(s.group.gates, pop).replace(/^\//, '') : 'All events'
   const count = pop ? s.counts?.[pop] : s.total
   const h = s.handlers
@@ -207,6 +224,9 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         data={data}
         busy={busy}
         error={error}
+        lacking={lacking}
+        notes={notes}
+        sampleId={s.sample.id}
         label={`${title} plot`}
         onBox={onBox}
         fill

@@ -77,6 +77,8 @@ export interface SampleDoc {
   tags: Record<string, string>
   /** Loaded as a subsample: every n-th event of the stored file (`nEvents` counts the kept ones). */
   every?: number
+  /** Channel mapping: gate parameter name -> this sample's parameter that stands in for it (other panels). */
+  paramMap?: Record<string, string>
 }
 
 /** A recorded analysis step that produces derived parameters; replayed in order when a project is reopened. */
@@ -118,6 +120,8 @@ export type TableStat =
   | 'percent_grandparent'
   /** % of the ancestor `ancestor` (null: all events). */
   | 'percent_ancestor'
+  /** Cells/µL: events in the population / events in the beads population (`ancestor`) x beads per test / volume (µL). */
+  | 'absolute_count'
   /** Arithmetic on other columns (`formula`, letters A, B… are `refs`). */
   | 'formula'
 
@@ -134,7 +138,7 @@ export interface TableColumn {
   missing?: string
   /** Gate names from the root to `population`: other groups resolve the column by this path. */
   path?: string[]
-  /** `percent_ancestor`: gate id of the reference population (null: all events), and its path. */
+  /** `percent_ancestor`: gate id of the reference population (null: all events), and its path; `absolute_count`: the beads population. */
   ancestor?: string | null
   ancestorPath?: string[]
   /** `formula`: expression over A, B, C… (`A/B`, `A*100/B`); `refs` are the column ids they stand for. */

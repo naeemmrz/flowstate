@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { reduce } from './commands'
 import { DEFAULT_GROUP_ID, type GateDoc, newWorkspace, type SampleDoc } from './document'
-import { transformFor } from './selectors'
+import { gatesForSample, mappedParam, markerMatch, markerOf, transformFor } from './selectors'
 import { useWorkspace } from './store'
 
 const dim = { param: 'FSC-A', transform: { type: 'linear' } as const }
@@ -82,5 +82,45 @@ describe('transform precedence', () => {
     useWorkspace.getState().undo()
     expect(transformFor(doc(), 's2', 'CD3')).toEqual(log)
     expect(doc().transformDefaults.CD3).toBeUndefined()
+  })
+})
+
+describe('channel mapping', () => {
+  const withStain = (s: SampleDoc, name: string, stain: string): SampleDoc => ({
+    ...s,
+    params: [{ ...(s.params[0] as SampleDoc['params'][0]), name, stain }],
+  })
+  const setup = () => {
+    const doc = newWorkspace()
+    const G = DEFAULT_GROUP_ID
+    const a = withStain(sample('a'), 'CD3 APC', 'CD3')
+    const b = withStain(sample('b'), 'BUV395-A', 'cd-3')
+    for (const s of [a, b]) {
+      doc.samples[s.id] = s
+      doc.sampleOrder.push(s.id)
+    }
+    reduce(doc, {
+      type: 'addGates',
+      groupId: G,
+      gates: [{ ...rect('g', null), dims: [{ ...dim, param: 'CD3 APC' }] }],
+    })
+    return doc
+  }
+  it('resolves, substitutes in gates and clears with null; one command per undo step', () => {
+    const doc = setup()
+    expect(mappedParam(doc.samples.b as SampleDoc, 'CD3 APC')).toBeUndefined()
+    expect(markerOf(doc, 'CD3 APC')).toBe('CD3')
+    expect(markerMatch(doc.samples.b as SampleDoc, 'CD3')?.name).toBe('BUV395-A')
+    reduce(doc, { type: 'setParamMap', sampleIds: ['a', 'b'], map: { 'CD3 APC': 'BUV395-A' } })
+    // a has CD3 APC itself: no mapping; b gets it
+    expect(doc.samples.a?.paramMap).toBeUndefined()
+    expect(doc.samples.b?.paramMap).toEqual({ 'CD3 APC': 'BUV395-A' })
+    expect(mappedParam(doc.samples.b as SampleDoc, 'CD3 APC')).toBe('BUV395-A')
+    expect(gatesForSample(doc, 'b')[0]?.dims[0]?.param).toBe('BUV395-A')
+    expect(gatesForSample(doc, 'a')[0]?.dims[0]?.param).toBe('CD3 APC')
+    reduce(doc, { type: 'setParamMap', sampleIds: ['b'], map: { 'CD3 APC': 'nope' } })
+    expect(doc.samples.b?.paramMap).toEqual({ 'CD3 APC': 'BUV395-A' })
+    reduce(doc, { type: 'setParamMap', sampleIds: ['b'], map: { 'CD3 APC': null } })
+    expect(doc.samples.b?.paramMap).toBeUndefined()
   })
 })

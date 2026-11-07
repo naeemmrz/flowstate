@@ -78,6 +78,7 @@ const EXPORTS: { kind: ExportKind; label: string; id: string }[] = [
   { kind: 'copy', label: 'Copy page as PNG', id: 'export-copy' },
   { kind: 'pdf-all', label: 'All pages, all samples as one PDF', id: 'export-pdf-all' },
   { kind: 'png-all', label: 'All pages, all samples as PNG zip', id: 'export-png-all' },
+  { kind: 'pdf-each', label: 'One PDF per sample, with header (zip)', id: 'export-pdf-each' },
 ]
 
 const SIZES: { v: PageSizeName; label: string }[] = [

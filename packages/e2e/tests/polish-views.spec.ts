@@ -50,7 +50,7 @@ test('tables: one create path, focus on the new table, palette export', async ({
   })
   const download = page.waitForEvent('download')
   await palette(page, 'Export table as CSV')
-  expect((await download).suggestedFilename()).toBe('Counts and _ parent.csv')
+  expect((await download).suggestedFilename()).toBe('Counts and pct parent.csv')
 })
 
 test('QC: palette runs QC; settings explain the threshold', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { newWorkspace, useWorkspace } from '@flowstate/state'
+import { newWorkspace, useWorkspace, type WorkspaceDoc } from '@flowstate/state'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   baseName,
@@ -8,6 +8,7 @@ import {
   projectName,
   startProject,
   stripExt,
+  suggestProjectName,
   useProjectFile,
   windowTitle,
 } from './fileState'
@@ -83,5 +84,24 @@ describe('names', () => {
     expect(hasLocation(null)).toBe(false)
     expect(hasLocation({ name: 'a.flowstate' })).toBe(false)
     expect(hasLocation({ name: 'a.flowstate', path: '/a.flowstate' })).toBe(true)
+  })
+})
+
+describe('suggestProjectName', () => {
+  it('uses the project name, else the first named group, else the first sample, else the date', () => {
+    const d = newWorkspace()
+    const day = new Date('2026-03-04T10:00:00Z')
+    expect(suggestProjectName(d, day)).toBe('FlowState 2026-03-04')
+    expect(suggestProjectName({ ...d, name: 'Batch 7' }, day)).toBe('Batch 7')
+    const s = { id: 's1', name: 'panel_donor1.fcs' } as unknown as WorkspaceDoc['samples'][string]
+    const withSample = { ...d, samples: { s1: s }, sampleOrder: ['s1'] }
+    expect(suggestProjectName(withSample, day)).toBe('panel_donor1')
+    const g = { id: 'g2', name: 'TBNK week 1' } as unknown as WorkspaceDoc['groups'][string]
+    expect(
+      suggestProjectName(
+        { ...withSample, groups: { ...d.groups, g2: g }, groupOrder: [...d.groupOrder, 'g2'] },
+        day,
+      ),
+    ).toBe('TBNK week 1')
   })
 })

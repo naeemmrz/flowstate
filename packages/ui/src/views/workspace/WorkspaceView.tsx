@@ -26,7 +26,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { commands } from '../../commands/registry'
+import { commands, formatShortcut } from '../../commands/registry'
 import { EmptyState, IconButton, PanelHeader } from '../../design-system/components'
 import { useProjectCommands } from '../../project'
 import { RecentProjects } from '../../project/ProjectDialogs'
@@ -352,11 +352,22 @@ export function WorkspaceView() {
   const addTagColumn = (raw: string) => {
     const shown = columns.filter((c) => c.startsWith('tag:')).map((c) => c.slice(4))
     const name = uniqueName(raw, shown)
-    if (name !== raw) toast(`There is already a tag column "${raw}"; added "${name}"`)
+    if (name !== raw) toast(`There is already a column "${raw}"; added "${name}"`)
     setColumns([...columns, `tag:${name}`])
   }
   const importSampleTable = async (file: File) => {
-    const table = parseSampleTable(await file.text())
+    // an older import report must not shadow this action's feedback
+    setReport(null)
+    const text = await file.text()
+    // NUL or replacement characters in the start: a binary file (FCS, zip, image), not text
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL marks a binary file
+    if (/^FCS\d|[\u0000\ufffd]/.test(text.slice(0, 2000))) {
+      toast(
+        `${file.name} is not a table file: it looks like binary data. Use a CSV or TSV with a header line and one line per sample`,
+      )
+      return
+    }
+    const table = parseSampleTable(text)
     if (!table) {
       toast(`${file.name} is not a sample table: it needs a header line and one line per sample`)
       return
@@ -370,6 +381,12 @@ export function WorkspaceView() {
       return
     }
     const key = `sample-table:${Date.now()}`
+    // existing tag values the table changes are reported (one undo step restores them)
+    const changed = m.assignments.filter((a) => {
+      const old = doc.samples[a.id]?.tags
+      const k = Object.keys(old ?? {}).find((t) => t.toLowerCase() === a.key.toLowerCase())
+      return k !== undefined && (old?.[k] ?? '') !== '' && old?.[k] !== a.value
+    }).length
     // a column "patient" next to an existing tag "Patient" fills that tag
     const known = new Map(
       [...new Set(doc.sampleOrder.flatMap((id) => Object.keys(doc.samples[id]?.tags ?? {})))].map(
@@ -396,6 +413,9 @@ export function WorkspaceView() {
       `Added ${m.tags.join(', ')} to ${m.matched} sample${m.matched === 1 ? '' : 's'}` +
         (regrouped > 0
           ? `; ${regrouped} sample${regrouped === 1 ? '' : 's'} moved to the group${resort.size === 1 ? '' : 's'} whose rule they now match`
+          : '') +
+        (changed > 0
+          ? `; changed ${changed} existing value${changed === 1 ? '' : 's'} (${formatShortcut('mod+z')} undoes it)`
           : '') +
         (m.unmatched.length > 0 ? `; ${m.unmatched.length} table rows matched no sample` : '') +
         (m.duplicates > 0 ? `; ${m.duplicates} repeated rows (the last one counts)` : ''),
@@ -548,8 +568,8 @@ export function WorkspaceView() {
               className="fsx-input"
               // biome-ignore lint/a11y/noAutofocus: inline entry opened by the user
               autoFocus
-              aria-label="New tag name"
-              placeholder="Tag name, Enter to add"
+              aria-label="New column name"
+              placeholder="Column name, e.g. Donor"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                   addTagColumn(e.currentTarget.value.trim())
@@ -563,10 +583,14 @@ export function WorkspaceView() {
               type="button"
               className="fsx-btn"
               disabled={empty}
-              data-tip={empty ? 'Import samples first' : 'Free-text label per sample'}
+              data-tip={
+                empty
+                  ? 'Import samples first'
+                  : 'Add an empty column (e.g. Donor, Stim) to fill in per sample; works without a selection'
+              }
               onClick={() => setAddingTag(true)}
             >
-              <Plus size={14} /> Tag column
+              <Plus size={14} /> Add column…
             </button>
           )}
           {availableTags.length > 0 && (
@@ -1282,6 +1306,21 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
     const t = setTimeout(onClose, 8000)
     return () => clearTimeout(t)
   }, [report, failed, onClose])
+  const open = !!report
+  useEffect(() => {
+    if (!open) return
+    const k = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !t?.closest('input,textarea,select,[role=dialog]')
+      )
+        onClose()
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [open, onClose])
   if (!report) return null
   const problems =
     report.failed.length + report.skipped.length + report.duplicates.length + report.warnings.length
@@ -1322,7 +1361,9 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
         <strong>
           {onlyOpened
             ? `Opened ${report.opened.join(', ')}`
-            : `Imported ${report.added} file${report.added === 1 ? '' : 's'}`}
+            : report.added === 0 && report.failed.length > 0
+              ? `Import failed: ${report.failed.length} file${report.failed.length === 1 ? '' : 's'} not imported`
+              : `Imported ${report.added} file${report.added === 1 ? '' : 's'}`}
         </strong>
         {problems > 0 && <span className="fsx-chip fsx-chip-warn">{problems} to review</span>}
         <span className="fsx-spacer" style={{ flex: 1 }} />

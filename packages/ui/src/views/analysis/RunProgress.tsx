@@ -26,6 +26,11 @@ export function RunProgress({
 }) {
   const progress = useSteps((s) => s.progress[stepId])
   const status = useSteps((s) => s.status[stepId])
+  // the run this one waits for: the one computing now (runs go one at a time)
+  const ahead = useSteps((s) => Object.keys(s.status).find((id) => s.status[id] === 'running'))
+  const aheadName = useWorkspace((s) =>
+    ahead && ahead !== stepId ? s.doc.steps[ahead]?.name : null,
+  )
   const kind = useWorkspace((s) => {
     const st = s.doc.steps[stepId]
     return st ? stepKind(st) : null
@@ -62,7 +67,9 @@ export function RunProgress({
   if (last?.at !== now) eta.current = smoothEta(last, raw, now)
   const left = eta.current?.s ?? null
   const label = queued
-    ? 'Waiting for the run before it'
+    ? aheadName
+      ? `Queued behind ${aheadName}; cancel that run to start this one sooner`
+      : 'Waiting for the run before it'
     : !progress
       ? 'Starting…'
       : finishing

@@ -24,6 +24,8 @@ export interface BatchOptions {
   area?: PngArea
   /** PDF document properties. */
   meta?: PdfMeta
+  /** PDF: change each page before it is added (a header block for per-sample files). */
+  decorate?: (page: RenderedPage, sampleId: string, pageIndex: number) => Promise<RenderedPage>
   /** Filled with the pages that could not draw a population (the sample's group lacks it). */
   problems?: PageProblem[]
 }
@@ -214,7 +216,7 @@ export async function exportPdf(
         total,
         label: `Adding to the PDF: page ${r.done} of ${total}`,
       })
-      await pdf.add(r.page)
+      await pdf.add(opts.decorate ? await opts.decorate(r.page, r.sampleId, r.pageIndex) : r.page)
     }
     const blob = pdf.finish()
     opts.onProgress?.({ done: total, total, label: 'Done' })

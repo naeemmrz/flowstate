@@ -22,6 +22,7 @@ const LABELS: Partial<Record<Command['type'], string>> = {
   setView: 'Change plot axes',
   setTransformDefault: 'Change transform',
   setSampleTransform: 'Change sample transform',
+  setParamMap: 'Map channels',
   addCompensation: 'New matrix',
   updateCompensation: 'Edit matrix',
   removeCompensation: 'Delete matrix',

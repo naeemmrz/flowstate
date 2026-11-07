@@ -34,6 +34,7 @@ import {
   gridPops,
   intoViewOffset,
   isFar,
+  isToolKeyOverAutoName,
   mergeSpreads,
   nextGateName,
   numberChanges,
@@ -43,6 +44,7 @@ import {
   outsideView,
   parseNumber,
   pasteInto,
+  plotLacking,
   polygonOpenStretches,
   quadNames,
   resolveView,
@@ -50,6 +52,7 @@ import {
   sig4,
   sig4Grouped,
   treeRows,
+  unmapCommand,
   viewIncluding,
   withAxisValues,
 } from './lib'
@@ -486,10 +489,34 @@ describe('numbers', () => {
     expect(numberProblem('200000', r, true)).toBeNull()
     expect(numberProblem('', r, true)).toBeNull()
     expect(numberProblem('', r, false)).toBe('Enter a number')
-    expect(numberProblem('221500200000', r, true)).toMatch(/^Outside the parameter's range/)
-    expect(numberProblem('-5', r, true)).toMatch(/^Outside/)
+    expect(numberProblem('221500200000', r, true)).toMatch(
+      /^Outside the accepted range \(-131,100 to 393,200: /,
+    )
+    expect(numberProblem('-5', r, true)).toBeNull()
+    expect(numberProblem('262145', r, true)).toBeNull()
+    expect(numberProblem('-500000', r, true)).toMatch(/^Outside/)
     expect(numberProblem('221,500200000', r, true)).toMatch(/^Not a number/)
     expect(numberProblem('1e9', null, true)).toBeNull()
+    // the band is the range plus half its width each side, the same above and below
+    expect(numberProblem('393000', r, true)).toBeNull()
+    expect(numberProblem('-131000', r, true)).toBeNull()
+    expect(numberProblem('393300', r, true)).toMatch(/^Outside/)
+    expect(numberProblem('-131200', r, true)).toMatch(/^Outside/)
+  })
+  it('a tool key over a fresh default name is not typing', () => {
+    const ev = (key: string, from = 0, to = 6, value = 'Gate 1') => ({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      currentTarget: { value, selectionStart: from, selectionEnd: to },
+    })
+    expect(isToolKeyOverAutoName(ev('p'), 'Gate 1')).toBe(true)
+    expect(isToolKeyOverAutoName(ev('P'), 'Gate 1')).toBe(false)
+    expect(isToolKeyOverAutoName(ev('x'), 'Gate 1')).toBe(false)
+    expect(isToolKeyOverAutoName(ev('p', 6, 6), 'Gate 1')).toBe(false)
+    expect(isToolKeyOverAutoName(ev('p', 0, 7, 'Gate 1x'), 'Gate 1x')).toBe(false)
+    expect(isToolKeyOverAutoName(ev('p', 0, 8, 'Plasma'), 'Plasma')).toBe(false)
   })
   it('stats use one plain format, no exponent for ordinary values', () => {
     expect(fmtNum(97952.4)).toBe((97952).toLocaleString())
@@ -697,6 +724,41 @@ describe('open-ended gates', () => {
     expect(pointInPolygon([-1e6, 0.2], corner)).toBe(true)
     expect(pointInPolygon([30, 20], corner)).toBe(true)
     expect(pointInPolygon([60, 60], corner)).toBe(false)
+    // open round the corner: a stretch along each side, and closing keeps the corner
+    expect(
+      polygonOpenStretches(corner)
+        .map((s) => s.side)
+        .sort(),
+    ).toEqual(['s', 'w'])
+    const closedTri = closePolygon(corner, full)
+    expect(closedTri.some((p) => isFar(p[0]) || isFar(p[1]))).toBe(false)
+    expect(pointInPolygon([1.2, 1.2], closedTri)).toBe(true) // the corner is kept
+    expect(pointInPolygon([30, 20], closedTri)).toBe(true)
+    expect(pointInPolygon([5, 5], closedTri)).toBe(true)
+    // a rectangle drawn into the bottom-left corner closes to four corners, same events
+    const rect = extendPolygon(
+      [
+        [0.5, 0.5],
+        [0.5, 40],
+        [60, 40],
+        [60, 0.5],
+      ],
+      m,
+      full,
+    )
+    expect(polygonOpenStretches(rect).length).toBe(2)
+    for (const s of polygonOpenStretches(rect))
+      expect(s.a[0] === s.b[0] || s.a[1] === s.b[1]).toBe(true) // along a side, not diagonal
+    const box = closePolygon(rect, full)
+    expect(box.length).toBe(4)
+    for (const p of [
+      [3, 3],
+      [3, 38],
+      [58, 3],
+      [30, 20],
+    ] as [number, number][])
+      expect(pointInPolygon(p, box)).toBe(true)
+    expect(extendPolygon(box, m, full)).toEqual(box)
   })
   it('notes an ellipse that crosses the axis limit', () => {
     const e = { kind: 'ellipse' as const, cx: 95, cy: 50, a: 10, b: 5, angle: 0 }
@@ -714,6 +776,9 @@ describe('quadNames', () => {
       'CD4− CD8−',
     ])
     expect(quadNames('FITC-A', 'PE-A', true)[0]).toBe('Q1: FITC− PE+')
+    expect(
+      quadNames('CD8 PerCP-Cy55 FLR-A', 'CD4 PE-Cy7 FLR-A').map((n) => n.replace(/−/g, '-')),
+    ).toEqual(['CD8- CD4+', 'CD8+ CD4+', 'CD8+ CD4-', 'CD8- CD4-'])
   })
 })
 
@@ -733,6 +798,23 @@ describe('gatesMissingParams', () => {
     expect(m.has('a')).toBe(false)
     expect(m.get('b')).toEqual(['B'])
     expect(m.get('c')).toEqual(['B'])
+    // a mapped channel counts as present
+    const mapped = {
+      params: [{ name: 'A' }, { name: 'X' }],
+      paramMap: { B: 'X' },
+    } as unknown as SampleDoc
+    expect(
+      gatesMissingParams([g('a', null, 'A'), g('b', 'a', 'B'), g('c', 'b', 'A')], mapped).size,
+    ).toBe(0)
+    // views and gates made on the mapped sample keep the group's own parameter name
+    const view = { kind: 'density', x: dim('X'), y: dim('A'), xRange: null, yRange: null }
+    const sv = unmapCommand(mapped, { type: 'setView', groupId: 'g', popKey: 'p', view })
+    expect([sv.view.x.param, sv.view.y.param]).toEqual(['B', 'A'])
+    const ag = unmapCommand(mapped, { type: 'addGate', groupId: 'g', gate: g('d', null, 'X') })
+    expect(ag.gate.dims[0]?.param).toBe('B')
+    const other = { type: 'renameGroup', groupId: 'g', name: 'X' }
+    expect(unmapCommand(mapped, other)).toBe(other)
+    expect(unmapCommand(sample, sv)).toBe(sv)
   })
 })
 
@@ -755,5 +837,16 @@ describe('number field commit rules', () => {
   it('keeps the clear errors for decimal commas', () => {
     expect(parseNumber('1,5', ',', '.')).toBeNaN()
     expect(parseNumber('1.234,5', ',', '.')).toBeNaN()
+  })
+})
+
+describe('plotLacking', () => {
+  it('lists every parameter a plot cannot read: the gates\u2019 and both axes\u2019', () => {
+    const sample = {
+      params: [{ name: 'FSC-A' }],
+      paramMap: undefined,
+    } as never
+    expect(plotLacking(sample, ['A'], ['CD4', 'CD8', 'FSC-A', null])).toEqual(['A', 'CD4', 'CD8'])
+    expect(plotLacking(sample, undefined, ['FSC-A'])).toEqual([])
   })
 })

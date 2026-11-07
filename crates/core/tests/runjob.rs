@@ -480,3 +480,30 @@ fn prepared_features_are_the_finite_events_column_by_column() {
         }
     }
 }
+
+#[test]
+fn per_input_params_stand_in_for_the_request_params() {
+    let mut a = Session::new();
+    let (id, _, fl, _) = setup(&mut a);
+    let r = req("kmeans", &id, &fl, 1000, json!({"k":4}));
+    call(&mut a, "run_analysis", &r, &[]);
+    let plain = column(&mut a, &id, "kmeans");
+
+    // the request names the group's parameters; this sample measures them on its own channels
+    let mut b = Session::new();
+    let (id2, _, _, _) = setup(&mut b);
+    let group: Vec<Value> = (0..fl.len())
+        .map(|i| json!({"param": format!("G{i}"), "transform": fl[i]["transform"]}))
+        .collect();
+    let mut r2 = req("kmeans", &id2, &group, 1000, json!({"k":4}));
+    r2["inputs"][0]["params"] = json!(fl);
+    call(&mut b, "run_analysis", &r2, &[]);
+    assert_eq!(column(&mut b, &id2, "kmeans"), plain);
+
+    // without them the group's names are unknown to the sample; a wrong length is refused
+    let r3 = req("kmeans", &id2, &group, 1000, json!({"k":4}));
+    assert!(b.call("run_analysis", &r3.to_string(), &[]).is_err());
+    let mut r4 = r2.clone();
+    r4["inputs"][0]["params"] = json!(&fl[..2]);
+    assert!(b.call("run_analysis", &r4.to_string(), &[]).is_err());
+}

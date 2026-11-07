@@ -1,8 +1,11 @@
+import type { Dim } from '@flowstate/schemas'
 import {
   type LayoutItem,
   type LayoutSheet,
+  mappedParam,
   missingText,
   resolveFor,
+  type SampleDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
 
@@ -74,4 +77,62 @@ export function missingIn(svg: string): string[] {
         .replaceAll('&amp;', '&'),
     )
   return [...out]
+}
+
+/** A layout dimension on the sample's own channel (its channel map), or null when it has none. */
+export function mapDim(sample: SampleDoc | undefined, d: Dim): Dim | null {
+  const to = sample ? mappedParam(sample, d.param) : d.param
+  return to === undefined ? null : to === d.param ? d : { ...d, param: to }
+}
+
+/**
+ * Items name the group's parameters; a sample of another panel reads them through its channel map.
+ * Dimensions are put on its channels; a parameter it cannot read is reported (the item is drawn as
+ * a note and the export lists the page as a problem).
+ */
+export function mapItemParams(
+  doc: Pick<WorkspaceDoc, 'samples'>,
+  it: LayoutItem,
+  iter: string,
+): ResolvedItem {
+  const missing: string[] = []
+  const lacks = (sample: SampleDoc | undefined, param: string) => {
+    const t = `${sample?.name ?? 'This sample'} has no parameter '${param}'; map its channel in Gating`
+    if (!missing.includes(t)) missing.push(t)
+  }
+  const dim = (sample: SampleDoc | undefined, d: Dim): Dim => {
+    const m = mapDim(sample, d)
+    if (!m) lacks(sample, d.param)
+    return m ?? d
+  }
+  switch (it.kind) {
+    case 'plot': {
+      const sample = doc.samples[it.sample ?? iter]
+      if (!sample) return { item: it, missing }
+      const x_dim = dim(sample, it.x_dim)
+      const y_dim = it.y_dim ? dim(sample, it.y_dim) : null
+      return { item: { ...it, x_dim, y_dim }, missing }
+    }
+    case 'overlay': {
+      const series = it.series.filter((s) => {
+        const sample = doc.samples[s.sample ?? iter]
+        if (!sample || mapDim(sample, it.x_dim)) return true
+        lacks(sample, it.x_dim.param)
+        return false
+      })
+      return { item: series.length === it.series.length ? it : { ...it, series }, missing }
+    }
+    case 'table': {
+      const sample = doc.samples[it.sample ?? iter]
+      if (!sample || !it.param) return { item: it, missing }
+      const to = mappedParam(sample, it.param)
+      if (to === undefined) {
+        lacks(sample, it.param)
+        return { item: it, missing }
+      }
+      return { item: to === it.param ? it : { ...it, param: to }, missing }
+    }
+    default:
+      return { item: it, missing }
+  }
 }

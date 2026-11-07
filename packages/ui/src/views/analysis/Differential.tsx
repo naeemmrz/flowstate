@@ -45,6 +45,10 @@ interface Row {
 }
 
 const MIN_EVENTS = 10
+/** Fewest samples (or complete pairs) per level for the binomial GLMM to be offered as the default. */
+const GLMM_MIN_N = 3
+const testsFor = (m: Measure): string[] =>
+  m === 'abundance' ? ['glmm', 'parametric', 'rank'] : ['parametric', 'rank', 'limma']
 type SortKey = 'cluster' | 'marker' | 'meanA' | 'meanB' | 'diff' | 'n' | 'p' | 'adj'
 /** Barcode, DNA, bead and acquisition channels of mass cytometry files: not markers to compare. */
 const NOT_A_MARKER =
@@ -144,6 +148,10 @@ export function Differential({
     ? a
     : (levels.find((l) => /ref|ctrl|control|unstim|untreated|wt/i.test(l)) ?? levels[0] ?? '')
   const levelB = levels.includes(b) && b !== levelA ? b : (levels.find((l) => l !== levelA) ?? '')
+  const lv0 = useMemo(
+    () => samples.map((s) => keyValue(effectiveBy, s, groupName)),
+    [samples, effectiveBy, groupName],
+  )
   // only keys that pair samples across the two levels (at least 2 values present in both)
   const pairOffers = useMemo(() => {
     if (!levelA || !levelB) return []
@@ -166,17 +174,34 @@ export function Differential({
       pairKeys.map((k) => [k] as const),
       true,
     )?.[0] ?? ''
-  const pairing =
+  const pairing0 =
     pairBy === 'none' ? '' : pairBy && pairKeys.includes(pairBy) ? pairBy : pairDefault
+  // Automatic pairing that leaves under 3 complete pairs while each level has 3 or more samples:
+  // the unpaired test (GLMM for abundance) uses all the samples, a paired t on 2 pairs does not.
+  const unpairedPerLevel = Math.min(
+    lv0.filter((l) => l === levelA).length,
+    lv0.filter((l) => l === levelB).length,
+  )
+  const dropPairing =
+    measure === 'abundance' &&
+    !saved?.test &&
+    !pairBy &&
+    !!pairing0 &&
+    (pairOffers.find((o) => o.key === pairing0)?.complete ?? 0) < GLMM_MIN_N &&
+    unpairedPerLevel >= GLMM_MIN_N
+  const pairing = dropPairing ? '' : pairing0
   const badPairing = pairBy && pairBy !== 'none' && !pairKeys.includes(pairBy) ? pairBy : ''
-  const test: DiffTest = (measure === 'abundance'
-    ? ['glmm', 'parametric', 'rank']
-    : ['parametric', 'rank', 'limma']
-  ).includes(saved?.test ?? '')
+  // samples per level (complete pairs when paired): a mixed model cannot estimate its sample
+  // effect from fewer than 3, so the default test is then a plain (paired) t-test
+  const perLevel = pairing
+    ? (pairOffers.find((o) => o.key === pairing)?.complete ?? 0)
+    : Math.min(lv0.filter((l) => l === levelA).length, lv0.filter((l) => l === levelB).length)
+  const test: DiffTest = testsFor(measure).includes(saved?.test ?? '')
     ? (saved?.test as DiffTest)
-    : measure === 'abundance'
+    : measure === 'abundance' && perLevel >= GLMM_MIN_N
       ? 'glmm'
       : 'parametric'
+  const glmmFallback = measure === 'abundance' && !saved?.test && test !== 'glmm'
 
   const allMarkers = useMemo(() => {
     const first = samples[0]
@@ -302,10 +327,66 @@ export function Differential({
   )
 
   // ---- statistics
+  const lv = useMemo(
+    () => samples.map((s) => keyValue(effectiveBy, s, groupName)),
+    [samples, effectiveBy, groupName],
+  )
+  const pr = useMemo(
+    () => (pairing ? samples.map((s) => keyValue(pairing, s, groupName)) : null),
+    [samples, pairing, groupName],
+  )
+
+  // the GLMM takes tens of ms per cluster: fit in slices so the window stays responsive
+  const [glmm, setGlmm] = useState<{
+    inputs: unknown[]
+    fits: DiffResult[]
+  } | null>(null)
+  const [glmmDone, setGlmmDone] = useState(0)
+  const glmmInputs = useMemo(
+    () => [counts, totals, lv, pr, levelA, levelB, n],
+    [counts, totals, lv, pr, levelA, levelB, n],
+  )
+  useEffect(() => {
+    if (measure !== 'abundance' || test !== 'glmm' || !counts || !totals || !levelA || !levelB)
+      return
+    let live = true
+    setGlmmDone(0)
+    void (async () => {
+      const fits: DiffResult[] = []
+      let t0 = performance.now()
+      for (let c = 1; c <= n; c++) {
+        fits.push(
+          compareCounts({
+            y: counts.map((x) => x[c - 1] as number),
+            total: totals,
+            levels: lv,
+            a: levelA,
+            b: levelB,
+            pairs: pr,
+          }),
+        )
+        if (performance.now() - t0 > 30) {
+          setGlmmDone(c)
+          await new Promise((r) => setTimeout(r, 0))
+          if (!live) return
+          t0 = performance.now()
+        }
+      }
+      if (live) setGlmm({ inputs: glmmInputs, fits })
+    })()
+    return () => {
+      live = false
+    }
+  }, [measure, test, glmmInputs, counts, totals, lv, pr, levelA, levelB, n])
+  const glmmFits =
+    glmm &&
+    glmm.inputs.length === glmmInputs.length &&
+    glmm.inputs.every((v, k) => v === glmmInputs[k])
+      ? glmm.fits
+      : null
+
   const rows = useMemo<Row[] | null>(() => {
     if (!levelA || !levelB) return null
-    const lv = samples.map((s) => keyValue(effectiveBy, s, groupName))
-    const pr = pairing ? samples.map((s) => keyValue(pairing, s, groupName)) : null
     const hide = new Set(hidden)
     const out: Row[] = []
     const clusters = Array.from({ length: n }, (_, i) => i + 1).filter((c) => !hide.has(c))
@@ -326,18 +407,12 @@ export function Differential({
     })
     if (measure === 'abundance') {
       if (!freq || !counts || !totals) return null
+      if (test === 'glmm' && !glmmFits) return null
       for (const c of clusters) {
         const values = freq.map((f) => f[c - 1])
         const r =
           test === 'glmm'
-            ? compareCounts({
-                y: counts.map((x) => x[c - 1] as number),
-                total: totals,
-                levels: lv,
-                a: levelA,
-                b: levelB,
-                pairs: pr,
-              })
+            ? (glmmFits?.[c - 1] as DiffResult)
             : compareLevels({ values, levels: lv, a: levelA, b: levelB, pairs: pr, test })
         out.push({
           cluster: c,
@@ -386,17 +461,17 @@ export function Differential({
     counts,
     totals,
     med,
-    samples,
-    effectiveBy,
+    lv,
+    pr,
+    glmmFits,
     levelA,
     levelB,
-    pairing,
     test,
     measure,
     hidden,
     n,
     shown,
-    groupName,
+    samples.length,
   ])
 
   // the names given to the run's cluster gates (the most common one across groups), else "Cluster n"
@@ -459,7 +534,7 @@ export function Differential({
           <h3>Differential analysis</h3>
         </header>
         <p className="fs-hint">
-          Tag the samples (Workspace: Sample table… or a Tag column) with a condition, then compare
+          Tag the samples (Workspace: Sample table… or Add column…) with a condition, then compare
           the conditions here.
         </p>
       </section>
@@ -506,7 +581,11 @@ export function Differential({
             className="fs-an-select"
             aria-label="Measure"
             value={measure}
-            onChange={(e) => update({ measure: e.target.value as Measure, test: undefined })}
+            onChange={(e) => {
+              const m = e.target.value as Measure
+              // keep the chosen test when the new measure offers it
+              update({ measure: m, test: testsFor(m).includes(test) ? test : undefined })
+            }}
           >
             <option value="abundance">Abundance: % of cells in the cluster</option>
             <option value="state">State: median of a marker in the cluster</option>
@@ -535,13 +614,14 @@ export function Differential({
             className="fs-an-select"
             aria-label="Baseline level"
             value={levelA}
-            onChange={(e) => update({ a: e.target.value })}
+            onChange={(e) =>
+              // picking the other side's level swaps the two
+              update(e.target.value === levelB ? { a: levelB, b: levelA } : { a: e.target.value })
+            }
           >
-            {levels
-              .filter((l) => l !== levelB)
-              .map((l) => (
-                <option key={l}>{l}</option>
-              ))}
+            {levels.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
           </select>
         </label>
         <label className="fs-an-field-inline">
@@ -550,13 +630,13 @@ export function Differential({
             className="fs-an-select"
             aria-label="Compared level"
             value={levelB}
-            onChange={(e) => update({ b: e.target.value })}
+            onChange={(e) =>
+              update(e.target.value === levelA ? { a: levelB, b: levelA } : { b: e.target.value })
+            }
           >
-            {levels
-              .filter((l) => l !== levelA)
-              .map((l) => (
-                <option key={l}>{l}</option>
-              ))}
+            {levels.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
           </select>
         </label>
         <label className="fs-an-field-inline">
@@ -620,7 +700,13 @@ export function Differential({
         </p>
       )}
       {!rows && !error && (
-        <p className="fs-hint">{busy ? 'Computing cluster medians…' : 'Counting events…'}</p>
+        <p className="fs-hint">
+          {busy
+            ? 'Computing cluster medians…'
+            : counts && measure === 'abundance' && test === 'glmm'
+              ? `Fitting the model: ${glmmDone} of ${n} clusters…`
+              : 'Counting events…'}
+        </p>
       )}
       {rows && badPairing && (
         <p className="fs-hint fs-an-warn" role="note" data-testid="differential-badpair">
@@ -648,9 +734,32 @@ export function Differential({
             exact when there are no ties and use a normal approximation with tie correction
             otherwise, so they can differ slightly from other software.
           </p>
+          {measure === 'abundance' && test === 'glmm' && perLevel < GLMM_MIN_N && (
+            <p className="fs-hint fs-an-warn" role="note" data-testid="differential-glmm-small">
+              The binomial GLMM needs at least {GLMM_MIN_N} {pairing ? 'complete pairs' : 'samples'}{' '}
+              per level to estimate the sample effect; with {perLevel} its p values are far too
+              small (the model is singular). Use the {pairing ? 'paired t-test' : 'Welch t-test'} or
+              a rank test instead.
+            </p>
+          )}
+          {dropPairing && (
+            <p className="fs-hint" role="note" data-testid="differential-unpaired-default">
+              Only {pairOffers.find((o) => o.key === pairing0)?.complete ?? 0} complete pairs by{' '}
+              {keyTitle(pairing0).toLowerCase()}, but {unpairedPerLevel} or more samples per level:
+              the default is the unpaired binomial GLMM on all samples instead of a paired t-test on
+              too few pairs. Choose {keyTitle(pairing0)} under Paired by to pair them anyway.
+            </p>
+          )}
+          {glmmFallback && perLevel < GLMM_MIN_N && (
+            <p className="fs-hint" role="note" data-testid="differential-glmm-fallback">
+              With fewer than {GLMM_MIN_N} {pairing ? 'complete pairs' : 'samples'} per level the
+              test defaults to the {pairing ? 'paired t-test' : 'Welch t-test'} on the percentages;
+              the binomial GLMM is still available in Test but would not be reliable.
+            </p>
+          )}
           {rows.some((r) => Math.min(r.nA, r.nB) > 0 && Math.min(r.nA, r.nB) < 3) && (
             <p className="fs-hint fs-an-warn" role="note" data-testid="differential-lown">
-              Some rows rest on fewer than 3 {pairing ? 'complete pairs' : 'samples per level'};
+              Some rows rest on fewer than 3 {pairing ? 'complete pairs' : 'samples per level'},
               their p values are not reliable. Check what the samples are paired by.
             </p>
           )}
@@ -682,13 +791,22 @@ export function Differential({
                     <td className="fs-num">{r.meanB.toFixed(state ? 2 : 1)}</td>
                     <td className="fs-num">{(state ? r.diff : (r.fold ?? 0)).toFixed(2)}</td>
                     <td className="fs-num">{Math.min(r.nA, r.nB)}</td>
-                    <td className="fs-num">{Number.isFinite(r.p) ? formatP(r.p) : '–'}</td>
+                    <td className="fs-num" title={r.note}>
+                      {Number.isFinite(r.p) ? formatP(r.p) : '–'}
+                      {r.note && Number.isFinite(r.p) ? ' †' : ''}
+                    </td>
                     <td className="fs-num">{Number.isFinite(r.adj) ? formatP(r.adj) : '–'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {rows.some((r) => r.note?.startsWith('present in one condition only')) && (
+            <p className="fs-hint fs-an-warn" role="note" data-testid="differential-separation">
+              † Present in one condition only: the model cannot estimate the difference (its p would
+              be about 1), so these rows use a rank test on the percentages.
+            </p>
+          )}
           {rows.length > 200 && (
             <p className="fs-hint">The first 200 of {rows.length} rows; the CSV has all of them.</p>
           )}

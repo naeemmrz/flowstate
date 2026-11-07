@@ -1,0 +1,125 @@
+{
+  "note": "lme4 glmer binomial, summary() Wald z (finite-difference Hessian, RX fallback when not positive definite)",
+  "rows": [
+    {
+      "cluster": "Metacluster 6",
+      "paired": {
+        "estimate": 0.598645423766495,
+        "se": 0.0974776023218965,
+        "p": 8.18159313313238e-10,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": 0.427718947867526,
+        "se": 0.241226366968928,
+        "p": 0.0762118106759469,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 4",
+      "paired": {
+        "estimate": 0.477980090955953,
+        "se": 0.0890373933051237,
+        "p": 7.94790364767706e-8,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": 0.61949950467522,
+        "se": 0.509833081491653,
+        "p": 0.224326960736002,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 1",
+      "paired": {
+        "estimate": -0.437739647252322,
+        "se": 0.0978101918736609,
+        "p": 7.62687016008469e-6,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": -0.434300969996041,
+        "se": 0.151357328867262,
+        "p": 0.00411283565353159,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 5",
+      "paired": {
+        "estimate": -0.393458792216513,
+        "se": 0.0981034362316986,
+        "p": 6.05511740604691e-5,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": -0.336445975477102,
+        "se": 0.228085755727648,
+        "p": 0.140189576577583,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 3",
+      "paired": {
+        "estimate": -0.66135807018747,
+        "se": 0.27853119089989,
+        "p": 0.0175751703848849,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": -0.45924177310384,
+        "se": 0.303748554665168,
+        "p": 0.130555674313203,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 2",
+      "paired": {
+        "estimate": -0.273032330000859,
+        "se": 0.17946800241475,
+        "p": 0.128173867536749,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": -0.188705729736223,
+        "se": 0.390402438726653,
+        "p": 0.628838677150794,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 7",
+      "paired": {
+        "estimate": -0.109222241039426,
+        "se": 0.178167466091396,
+        "p": 0.539855615367647,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": -0.101689592903805,
+        "se": 0.162499629828873,
+        "p": 0.531456932379894,
+        "hessianUsed": true
+      }
+    },
+    {
+      "cluster": "Metacluster 8",
+      "paired": {
+        "estimate": 0.0101738530230832,
+        "se": 0.133696870205415,
+        "p": 0.939342389290881,
+        "hessianUsed": true
+      },
+      "unpaired": {
+        "estimate": 0.0101737123257319,
+        "se": 0.133696903815083,
+        "p": 0.939343241744716,
+        "hessianUsed": true
+      }
+    }
+  ]
+}

@@ -43,7 +43,8 @@ import { autosaveRestored } from '../shell/useAutosave'
 import { freeStorage } from '../views/workspace/freeStorage'
 import { runImport } from '../views/workspace/importFlow'
 import { nameList } from '../views/workspace/MemoryPrompt'
-import { importReportAtom } from '../views/workspace/state'
+import { importReportAtom, wsSelectionAtom } from '../views/workspace/state'
+import { wspImportAtom } from '../views/workspace/wspState'
 import {
   askUnsaved,
   heldProjectAtom,
@@ -61,6 +62,7 @@ import {
   type ProjectFile,
   projectName,
   startProject,
+  suggestProjectName,
   useProjectFile,
 } from './fileState'
 import {
@@ -84,24 +86,44 @@ async function unloadAll() {
   await Promise.all(ids.map((id) => removeSampleFromEngine(id)))
 }
 
-/** Names of the samples whose FCS data is not in the project store. */
-async function missingSamples(doc: WorkspaceDoc): Promise<string[]> {
-  const out: string[] = []
+/** Samples whose FCS data is not in the project store, or is shorter than its header promises. */
+async function damagedSamples(doc: WorkspaceDoc): Promise<{ missing: string[]; cut: string[] }> {
+  const missing: string[] = []
+  const cut: string[] = []
   for (const id of doc.sampleOrder) {
     const s = doc.samples[id]
     if (!s) continue
-    if (!(await fcsSource(s.fcsKey).catch(() => undefined))) out.push(s.name)
+    const src = await fcsSource(s.fcsKey).catch(() => undefined)
+    if (!src) {
+      missing.push(s.name)
+      continue
+    }
+    try {
+      // header: DATA segment begin/end offsets at bytes 26-41 (0 when they live in the text)
+      const h = new TextDecoder().decode(await src.read(0, Math.min(58, src.size)))
+      const end = Number(h.slice(34, 42))
+      if (Number.isFinite(end) && end > 0 && src.size < end + 1) cut.push(s.name)
+    } catch {
+      cut.push(s.name)
+    }
   }
-  return out
+  return { missing, cut }
 }
 
-/** After opening: a warning toast naming samples without data, with a way to import them again. */
+/** After opening: a warning toast naming samples without (or with cut-off) data, with a way to import them again. */
 async function warnMissing(doc: WorkspaceDoc, opened: string): Promise<boolean> {
-  const names = await missingSamples(doc)
+  const { missing, cut } = await damagedSamples(doc)
+  const names = [...missing, ...cut]
   if (names.length === 0) return false
+  const what =
+    cut.length === 0
+      ? `the FCS data of ${missing.length === 1 ? '1 sample is' : `${missing.length} samples are`} missing`
+      : missing.length === 0
+        ? `the FCS data of ${cut.length === 1 ? '1 sample is' : `${cut.length} samples are`} cut off (the file is shorter than its header says)`
+        : `the FCS data of ${names.length} samples is missing or cut off`
   store.set(toastAtom, {
     id: Date.now(),
-    text: `${opened}, but the FCS data of ${names.length === 1 ? '1 sample is' : `${names.length} samples are`} missing: ${nameList(names, 3)}. Import the files again to restore them.`,
+    text: `${opened}, but ${what}: ${nameList(names, 3)}. Import the files again to restore them.`,
     action: { label: 'Import files…', run: () => void importFcsDialog() },
   })
   return true
@@ -110,6 +132,9 @@ async function warnMissing(doc: WorkspaceDoc, opened: string): Promise<boolean> 
 /** Selections and prompts that belonged to the previous project. */
 function clearProjectUi() {
   store.set(importReportAtom, null)
+  // a FlowJo import panel (review or verification) belongs to the project it was opened in
+  store.set(wspImportAtom, null)
+  store.set(wsSelectionAtom, [])
   store.set(selectedSampleAtom, null)
   store.set(selectedGroupAtom, null)
   store.set(savePromptAtom, false)
@@ -302,6 +327,8 @@ async function pickTarget(
   auto: boolean,
 ): Promise<ProjectFile | null | undefined> {
   const t0 = Date.now()
+  // never silent: where the browser shows no dialog (headless, blocked) this is all the user sees
+  if (!auto && !inTauri()) toast(`Choose where to save “${suggested}”…`)
   try {
     const chosen = await chooseSaveTarget(suggested, cur)
     // a picker that "cancels" before anyone could have seen it never opened (headless)
@@ -319,7 +346,7 @@ async function pickTarget(
 export async function saveProject(as = false, auto = false): Promise<boolean> {
   const doc = useWorkspace.getState().doc
   const cur = useProjectFile.getState().file
-  const suggested = cur?.name ?? `${safeFileName(doc.name)}${BUNDLE_EXT}`
+  const suggested = cur?.name ?? `${safeFileName(suggestProjectName(doc))}${BUNDLE_EXT}`
   try {
     // Pick (or re-permit) the target before the slow export, while the key press still counts as a gesture.
     let target: ProjectFile | undefined =
@@ -468,9 +495,9 @@ export function ensureProjectCommands() {
   shareRefs()
   // Bytes left by samples removed in an earlier session, or by an import cut short by a reload.
   void autosaveRestored
-    .then(() => {
+    .then(async () => {
       // files a reload cut off from an import: say so (their bytes are swept below)
-      const cut = takeInterruptedImports()
+      const cut = await takeInterruptedImports()
       if (cut.length > 0)
         store.set(importReportAtom, {
           at: Date.now(),

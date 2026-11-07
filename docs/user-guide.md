@@ -21,12 +21,23 @@ Get the data with `scripts/fetch-demo-data.sh`, or download `flowstate-demo-data
 ## Saving
 
 - "Save project…" (Ctrl+S) writes a `.flowstate` file. Browsers that cannot write to a chosen file download a copy to your Downloads folder instead, and say so.
+- The first save of an untitled project suggests a name from its first named group or first sample (or the date), not "Untitled".
 - The project is also autosaved in the browser; the status bar shows when. After a reload the last session is restored.
+
+## Clinical reports and LIMS files
+
+- **CSV files hold data only.** Tables CSV, Long CSV and Prism files have LF line endings and no footnote rows; "Footnotes (text file)" in the export menu saves them (tailored gates, subsamples, geometric mean) separately. "CSV for Excel" is the one variant with a BOM and CRLF endings.
+- **CSV for LIMS** (Tables, More formats): one header row of plain ASCII names (`-` and `+` instead of unicode minus, `pct` for `%`), values rounded as the Decimals control says (the on-screen rounding on Auto), no footnote rows.
+- **Counts and % parent** uses the selected group when it has gates, otherwise the gated group with the most samples.
+- **One PDF per sample** (Layout, Export, "One PDF per sample, with header (zip)"): a zip with one PDF per sample. Each page has a header block with the sample name, file name, acquisition date and time (`$DATE`, `$BTIM`), export date, layout and the preset last applied or saved, the operator (the PDF author field in the layout inspector, else `$OP`), the QC flag and the counts and % of parent of every gate.
+- **QC flag**: QC reports flagged events, it never deletes them. Add the "QC flag" column (Tables, "Keyword / tag") for `pass` (under 5% of events flagged) or `review` per sample; the same flag is in the per-sample PDF header.
+- **Absolute counts (cells/µL)** with counting beads: give each sample the tags `beads_per_test` and `volume_ul` (Workspace, Add column…; keywords of those names also work), gate the beads, then add the statistic "Absolute count (cells/µL)" in Tables and pick the Beads population. Cells/µL = events in the population / events in the beads gate x beads per test / volume (µL). The column tooltip says the same. Samples without both tags show an empty cell with the reason in its tooltip.
+- **Gating presets** apply exactly as saved: "Move gates to follow this data" is off unless you tick it. Saving a preset says when per-sample (tailored) edits are not included.
 
 ## Terms
 
 - **Keyword column**: a column showing a value from the FCS file's header (for example `$DATE` or a sample label).
-- **Tag column**: a free-text label you type per sample.
+- **Add column…**: a free-text label (tag) you type per sample, in a column you name.
 - **Combine populations**: a new population built from others with AND, OR or NOT.
 - **Gating strategy page**: a layout page plotting every gate on its parent, in hierarchy order.
 - **Axis scale** (Lin, Log, Logicle): how values are laid out along an axis. Use Logicle for compensated fluorescence so negative values stay visible.

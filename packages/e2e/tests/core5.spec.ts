@@ -304,7 +304,8 @@ test.describe('statistics space, geometric mean, CSV', () => {
     ])
     const text = readFileSync(await csv.path(), 'utf8')
     expect(text).toContain('Median (CD3) (scale)')
-    expect(text).toContain('Geometric mean is of events > 0 only')
+    // footnotes stay out of data files
+    expect(text).not.toContain('Geometric mean is of events > 0 only')
   })
 
   test('population CSV: full precision, Time in seconds by default, ticks on request', async ({

@@ -1,3 +1,4 @@
+export * from './channelMap'
 export * from './commands'
 export * from './document'
 export * from './groupTree'

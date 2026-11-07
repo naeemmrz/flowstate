@@ -634,7 +634,7 @@ export interface FormState {
   kind: AnalysisKind
   name: string
   /** Document sample id -> chosen population gate id (null = all events). */
-  inputs: { sampleId: string; population: string | null }[]
+  inputs: { sampleId: string; population: string | null; params?: Dim[] | undefined }[]
   params: Dim[]
   allEvents: boolean
   /** Events per sample, or in total for kinds that cap the total (see `KindMeta.capTotal`). */
@@ -783,7 +783,7 @@ interface StoredRequest {
   max_events_per_sample: number | null
   seed: number
   options: Record<string, unknown>
-  inputs: { sample: string; population: string | null }[]
+  inputs: { sample: string; population: string | null; params?: Dim[] }[]
 }
 
 export function specFromStep(step: StepDoc): AnalysisSpec {
@@ -791,7 +791,11 @@ export function specFromStep(step: StepDoc): AnalysisSpec {
   return {
     kind: r.kind,
     name: step.name,
-    inputs: (r.inputs ?? []).map((i) => ({ sampleId: i.sample, population: i.population })),
+    inputs: (r.inputs ?? []).map((i) => ({
+      sampleId: i.sample,
+      population: i.population,
+      ...(i.params ? { params: i.params } : {}),
+    })),
     params: r.params ?? [],
     maxEventsPerSample: r.max_events_per_sample ?? null,
     seed: r.seed ?? DEFAULT_SEED,

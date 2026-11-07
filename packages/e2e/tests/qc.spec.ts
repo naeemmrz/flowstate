@@ -21,7 +21,7 @@ test('run QC, read the report, gate good events and see the gate in Gating', asy
   await page.getByRole('button', { name: /Run QC on demo_pbmc/ }).click()
   await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByTestId('qc-report')).toContainText('50,000')
-  await expect(page.getByText(/removed/).first()).toBeVisible()
+  await expect(page.getByText(/flagged/).first()).toBeVisible()
 
   await page.getByRole('button', { name: /Gate good events/ }).click()
   await expect(page.getByText(/Added gate “QC pass”/)).toBeVisible({ timeout: 30_000 })

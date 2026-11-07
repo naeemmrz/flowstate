@@ -236,7 +236,7 @@ test.describe('cross-group comparison', () => {
     await page.getByLabel('Export in another format').selectOption('prism')
     const z = unzip(readFileSync(await (await dl).path()))
     const count = Object.entries(z).find(([n]) => n.endsWith('_Count.csv'))?.[1]
-    const lines = (count?.toString('utf8') ?? '').replace(/^﻿/, '').split('\r\n')
+    const lines = (count?.toString('utf8') ?? '').replace(/^﻿/, '').split('\n')
     expect(lines[0]).toBe('Population,Unstim,,Stim,')
     expect(lines[1]).toBe(',Unstim_D1,Unstim_D2,Stim_D1,Stim_D2')
     expect(lines.find((l) => l.startsWith('CD8/Act,'))).toMatch(/^CD8\/Act,\d+,\d+,,$/)

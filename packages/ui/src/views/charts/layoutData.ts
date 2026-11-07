@@ -3,7 +3,6 @@ import {
   gatesForSample,
   scopeSamples,
   toEngineGates,
-  transformFor,
   type WorkspaceDoc,
 } from '@flowstate/state'
 import type { ChartData } from '../../export/charts'
@@ -17,6 +16,7 @@ import {
   type SampleStats,
   SCALE_SUFFIX,
 } from '../tables/compute'
+import { applyAlias, engineDims } from '../tables/useTableStats'
 import { groupLabel } from '../workspace/samples'
 import { buildChartData } from './data'
 
@@ -47,8 +47,8 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
     const n = neededStats(v?.columns ?? table.columns, v?.gates ?? home?.gates ?? {})
     if (n.populations.length === 0 && n.params.length === 0) continue
     const gates = toEngineGates(gatesForSample(doc, s.id))
-    const dims = (ps: string[]) =>
-      ps.map((p) => ({ param: p, transform: transformFor(doc, s.id, p) }))
+    const alias: Record<string, string> = {}
+    const dims = (ps: string[]) => engineDims(doc, s.id, s, ps, alias)
     const params = dims(n.params)
     const scaleParams = dims(n.scaleParams)
     const key = JSON.stringify([
@@ -60,6 +60,7 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
       n.stats,
       scaleParams,
       n.scaleStats,
+      alias,
     ])
     let r = cache.get(key)
     if (!r) {
@@ -86,6 +87,7 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
           for (const [p, m] of Object.entries(val.params)) into.params[p + SCALE_SUFFIX] = m
         }
       }
+      if (Object.keys(alias).length > 0) applyAlias(r, alias)
       cache.set(key, r)
       if (cache.size > 500) cache.delete(cache.keys().next().value as string)
     }

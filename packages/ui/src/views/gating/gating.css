@@ -365,6 +365,8 @@ fieldset.fs-g-swatches {
   color: var(--fs-fg);
   font-size: 12px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
 }
 .fs-g-offview {
@@ -433,11 +435,21 @@ fieldset.fs-g-swatches {
 
 /* axis controls */
 .fs-g-axis {
+  /* the strip lets clicks through (polygon vertices); the controls inside take them */
+  pointer-events: none;
   position: absolute;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 3;
+}
+.fs-g-axis > * {
+  pointer-events: auto;
+}
+/* drawing a polygon: a click anywhere around the frame, axis controls included, adds a vertex */
+.fs-g-plot:has([data-tool="polygon"]) .fs-g-axis,
+.fs-g-plot:has([data-tool="polygon"]) .fs-g-axis > * {
+  pointer-events: none;
 }
 .fs-g-axis-y {
   width: 26px;
@@ -1638,4 +1650,83 @@ fieldset.fs-g-swatches {
 }
 .fs-g-ingroup .fs-g-samplebtn {
   padding-left: 22px;
+}
+
+.fs-g-singlehead {
+  padding: 4px 12px;
+  background: var(--fs-bg-elev);
+  justify-content: flex-start;
+}
+.fs-g-singlehead .fs-g-cellname {
+  font-weight: 600;
+}
+.fs-g-singlehead .fs-g-headhint {
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* The Y scale badge reads along the axis, like its name, so it fits the narrow strip. */
+.fs-g-axisctl-y .fs-xtag {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  padding: 6px 1px;
+}
+
+.fs-chmap {
+  pointer-events: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.fs-chmap-btn {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--fs-border);
+  border-radius: 4px;
+  background: var(--fs-bg-elev);
+  color: var(--fs-fg);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.fs-chmap-btn:hover {
+  border-color: var(--fs-accent);
+}
+
+.fs-g-map-note {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 4px;
+  z-index: 2;
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--fs-warning);
+  background: color-mix(in srgb, var(--fs-bg-elev) 88%, transparent);
+  border-radius: var(--fs-radius);
+  padding: 2px 6px;
+}
+.fs-g-field.fs-chmap-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.fs-chmap-select {
+  width: 100%;
+  min-width: 260px;
+  max-width: 100%;
+}
+.fs-chmap-hint,
+.fs-chmap-warn {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--fs-fg-muted);
+}
+.fs-chmap-warn {
+  color: var(--fs-warning);
 }

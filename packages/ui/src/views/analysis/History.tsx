@@ -3,6 +3,8 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Modal } from '../../design-system/components'
+import { loadedEventBytes, useRuntime } from '../../runtime'
+import { runMemoryProblem, shapeOfRequest } from '../../runtime/runMemory'
 import {
   deleteRun,
   rerunAnalysis,
@@ -17,6 +19,7 @@ import {
   formatDuration,
   kindMeta,
   middleEllipsis,
+  perSampleCap,
   specFromStep,
   stepKind,
 } from './lib'
@@ -38,6 +41,8 @@ export function History({ runs }: { runs: Run[] }) {
   const setTimings = useSetAtom(runTimingsAtom)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // a re-run the memory guard refused, with the size that would pass
+  const [refused, setRefused] = useState<{ run: Run; suggest: number } | null>(null)
   const results = useSteps((s) => s.results)
   const restarted = useSteps((s) => s.restarted)
   const setToast = useSetAtom(toastAtom)
@@ -59,10 +64,33 @@ export function History({ runs }: { runs: Run[] }) {
     else remove(run)
   }
 
-  const rerun = async (run: Run) => {
+  const rerun = async (run: Run, fitEvents?: number) => {
     setError(null)
-    setBusy(run.step.id)
+    setRefused(null)
     const spec = specFromStep(run.step)
+    // the same memory guard as the form: Retry must not start a run that is known not to fit
+    if (useRuntime.getState().engine?.kind === 'wasm') {
+      const sizes = spec.inputs.map((i) => doc.samples[i.sampleId]?.nEvents ?? 0)
+      const shape = shapeOfRequest(run.step.request, (id) => doc.samples[id]?.nEvents ?? 0)
+      if (fitEvents !== undefined)
+        spec.maxEventsPerSample = kindMeta(spec.kind).capTotal
+          ? perSampleCap(spec.kind, fitEvents, sizes.length, sizes)
+          : Math.max(1, Math.floor(fitEvents / Math.max(1, sizes.length)))
+      const shape2 =
+        shape && fitEvents !== undefined && spec.maxEventsPerSample !== null
+          ? shapeOfRequest(
+              { ...run.step.request, max_events_per_sample: spec.maxEventsPerSample },
+              (id) => doc.samples[id]?.nEvents ?? 0,
+            )
+          : shape
+      const problem = shape2 ? runMemoryProblem(shape2, loadedEventBytes()) : null
+      if (problem) {
+        setError(`Not re-run: ${problem.message}`)
+        if (problem.suggest !== null) setRefused({ run, suggest: problem.suggest })
+        return
+      }
+    }
+    setBusy(run.step.id)
     const started = Date.now()
     try {
       const id = await rerunAnalysis(run.step.id, spec, (sid) => {
@@ -214,6 +242,17 @@ export function History({ runs }: { runs: Run[] }) {
         ) : null
       })()}
       {error && <RunError message={error} />}
+      {refused && (
+        <button
+          type="button"
+          className="fs-an-btn"
+          data-testid="run-use-size"
+          disabled={busy !== null}
+          onClick={() => void rerun(refused.run, refused.suggest)}
+        >
+          Re-run with {refused.suggest.toLocaleString()} events
+        </button>
+      )}
       {confirm && (
         <ConfirmDelete
           run={confirm.run}

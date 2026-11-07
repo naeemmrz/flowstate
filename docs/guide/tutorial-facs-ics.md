@@ -68,7 +68,7 @@ You should see 290,172, 283,969 and 285,290 events, 15 parameters each, cytomete
 **3. Add columns for what you want to see.**
 
 - Press **Keyword column**, type `BTIM` in the search box and pick `$BTIM`. A "START TIME" column appears. The runs are 105 and 104 seconds apart, so the wells were acquired one after another.
-- Press **Tag column**, type `Well` and press Enter. A "Well" column appears with an empty box in every row. Type `E01`, `E03` and `E05` into the matching rows (press Enter after each). We use this tag in Part 7 to chart the three wells separately.
+- Press **Add column…**, type `Well` and press Enter. A "Well" column appears with an empty box in every row. Type `E01`, `E03` and `E05` into the matching rows (press Enter after each). We use this tag in Part 7 to chart the three wells separately.
 
 ![The workspace with the start time and Well columns](img/facs-ics/02-workspace-columns.png)
 
@@ -144,11 +144,11 @@ Tools: in the Gating toolbar choose the rectangle (shortcut `R`), polygon (`P`),
 
 You can also set a rectangle's limits by typing in the Inspector (for example "FSC-A min" 30,720) while the gate is selected.
 
-**12. Singlets.** Double-click `Time` in the tree. Set X to `FSC-W` and Y to `FSC-H` and draw a polygon round the dense body of events, leaving out the wide and the tall tails. We used eight corners, in FSC-W, FSC-H units: (86,000; 43,000), (78,000; 39,000), (72,700; 66,500), (72,700; 138,000), (73,700; 206,000), (81,000; 223,000), (91,000; 104,000) and (88,000; 49,000). Name it `Singlets`. Result: 236,780 events, 83.4 % of Time.
+**12. Singlets.** Double-click `Time` in the tree. Set X to `FSC-W` and Y to `FSC-H` and draw a polygon round the dense body of events, leaving out the wide and the tall tails. We used eight corners, in FSC-W, FSC-H units: (86,000; 43,000), (78,000; 39,000), (72,700; 66,500), (72,700; 138,000), (73,700; 206,000), (81,000; 223,000, above the top of the visible axis, so type this corner into the Inspector's vertex boxes instead of clicking it), (91,000; 104,000) and (88,000; 49,000). Name it `Singlets`. Result: 236,780 events, 83.4 % of Time.
 
 ![The Singlets gate](img/facs-ics/11-gate-singlets.png)
 
-**13. Live cells.** Double-click `Singlets`. Set X to `Aqua Amine` and Y to `SSC-A`. The live cells are the Aqua Amine-negative cluster at the left. Draw a polygon round it (we used ten corners from about −117 to 342 on the Aqua Amine axis and from 9,000 to 86,000 on SSC-A). Name it `Live`. Result: 161,712 events, 68.3 % of Singlets. (The FlowJo workspace calls this gate `aAmine-`.)
+**13. Live cells.** Double-click `Singlets`. Set X to `Aqua Amine` and Y to `SSC-A`. The live cells are the Aqua Amine-negative cluster at the left. Draw a polygon round it (we used ten corners from −110 (the left end of the axis; type −110 if you place the corner by hand, the Inspector refuses values outside the parameter's range) to 342 on the Aqua Amine axis and from 9,000 to 86,000 on SSC-A). Name it `Live`. Result: 161,712 events, 68.3 % of Singlets. (The FlowJo workspace calls this gate `aAmine-`.)
 
 ![The Live gate](img/facs-ics/12-gate-live.png)
 
@@ -173,7 +173,7 @@ The edge is an editable number: select the gate and type it into the Inspector (
 
 ![The CD8 IFNg+ gate](img/facs-ics/15-gate-cytokine.png)
 
-(The gate names are unique on purpose. FlowState warns "Another population is also called …" if two gates share a name, although the tree keeps them apart by their path.)
+(The gate names are unique on purpose. FlowState refuses to give a gate the name of another population in the same place ("Another population here is already called …") and keeps the old name.)
 
 **17. The population tree.** With E03 selected, the Populations list now reads:
 

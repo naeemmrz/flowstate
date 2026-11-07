@@ -496,7 +496,9 @@ function testLabel(r: ComparisonRow): string {
     ? r.method === 'exact'
       ? `${r.test} (exact), two-sided`
       : `${r.test} (two-sided)`
-    : r.test + (r.method === 'exact' ? ' (exact)' : '')
+    : r.test === 'Tukey HSD'
+      ? 'Tukey HSD (statistic q, studentized range)'
+      : r.test + (r.method === 'exact' ? ' (exact)' : '')
   return r.means ? `${text}, on means` : text
 }
 

@@ -101,6 +101,8 @@ export type Command =
   | { type: 'setView'; groupId: string; popKey: string; view: PlotView }
   | { type: 'setTransformDefault'; param: string; spec: TransformSpec | null }
   | { type: 'setSampleTransform'; sampleId: string; param: string; spec: TransformSpec | null }
+  /** Map gate parameters to a sample's own parameters (null removes a mapping); one undo step. */
+  | { type: 'setParamMap'; sampleIds: string[]; map: Record<string, string | null> }
   | { type: 'addCompensation'; comp: CompDoc }
   | { type: 'updateCompensation'; id: string; spec?: CompSpec; name?: string }
   | {
@@ -385,6 +387,27 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (!s) break
       if (cmd.spec === null) delete s.transforms[cmd.param]
       else s.transforms[cmd.param] = cmd.spec
+      break
+    }
+    case 'setParamMap': {
+      for (const id of cmd.sampleIds) {
+        const s = doc.samples[id]
+        if (!s) continue
+        const have = new Set(s.params.map((p) => p.name))
+        const next = { ...s.paramMap }
+        for (const [from, to] of Object.entries(cmd.map)) {
+          // a mapping only makes sense for a parameter the sample lacks, onto one it has
+          if (to === null || to === from || !have.has(to) || have.has(from)) {
+            if (to === null) delete next[from]
+          } else {
+            // one gate parameter per channel: the newest mapping replaces an older one onto it
+            for (const [k, v] of Object.entries(next)) if (v === to && k !== from) delete next[k]
+            next[from] = to
+          }
+        }
+        if (Object.keys(next).length > 0) s.paramMap = next
+        else delete s.paramMap
+      }
       break
     }
     case 'addCompensation':

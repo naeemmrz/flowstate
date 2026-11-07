@@ -25,6 +25,7 @@ import { copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
+import { useSteps } from '../../runtime'
 import {
   LEFT_DEFAULTS,
   leftWidthsAtom,
@@ -35,6 +36,7 @@ import {
 } from '../../shell/atoms'
 import { ChartsPanel } from '../charts/ChartsPanel'
 import { defaultChart } from '../charts/data'
+import { qcFlags } from '../qc/qcLib'
 import { ColumnPicker, findColumns } from './ColumnPicker'
 import {
   buildRows,
@@ -46,6 +48,7 @@ import {
   compileFormula,
   DECIMALS,
   defaultScope,
+  exportOptions,
   formatCell,
   geomeanBasis,
   geomeanCellNote,
@@ -55,13 +58,17 @@ import {
   metaColumn,
   type ParamLabels,
   paramLabelsOf,
+  pickGatedGroup,
   pickTableGroup,
   plainFileName,
   prismGroupKey,
+  QC_PARAM,
+  qcColumn,
   rankKeywords,
   type SampleStats,
   STAT_HELP,
   serializeLong,
+  serializeNotes,
   serializePrism,
   serializeTable,
   shortName,
@@ -76,7 +83,7 @@ import './tables.css'
 import { groupLabel, rangeBetween } from '../workspace/samples'
 import { type TableStatsState, useTableStats } from './useTableStats'
 
-type ExportFormat = 'csv' | 'excel' | 'long' | 'prism'
+type ExportFormat = 'csv' | 'excel' | 'lims' | 'long' | 'prism' | 'notes'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
 const LEFT_PREV_KEY = 'fs.tables.leftPrev'
 const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
@@ -275,16 +282,22 @@ export function TablesView() {
   const gates = group?.gates ?? {}
   const pl = useMemo(() => paramLabelsOf(samples), [samples])
   const multi = new Set(samples.map((s) => s.groupId)).size > 1
+  const stepResults = useSteps((s) => s.results)
+  const wantsQc = !!table?.columns.some((c) => c.param === QC_PARAM)
+  const qc = useMemo(
+    () => (wantsQc ? qcFlags(doc, stepResults, sampleIds) : undefined),
+    [wantsQc, doc, stepResults, sampleIds],
+  )
   const rows = useMemo(
     () =>
       table
         ? sortRows(
-            buildRows(table, samples, stats.data, gates, group?.tailored, views),
+            buildRows(table, samples, stats.data, gates, group?.tailored, views, qc),
             sort.col,
             sort.dir,
           )
         : [],
-    [table, samples, stats.data, gates, group?.tailored, sort, views],
+    [table, samples, stats.data, gates, group?.tailored, sort, views, qc],
   )
   const [picking, setPicking] = useState(false)
 
@@ -307,7 +320,9 @@ export function TablesView() {
     if (!table) return
     const picked = rows.filter((r) => ids.includes(r.sample.id))
     const tsv = serializeTable(table, picked, gates, '\t', pl)
-    const ok = await copyTextOrSave(tsv, { fileName: `${safeFileName(table.name || 'table')}.tsv` })
+    const ok = await copyTextOrSave(tsv, {
+      fileName: `${safeFileName((table.name || 'table').replace(/%/g, 'pct'))}.tsv`,
+    })
     if (ok)
       toast({
         id: Date.now(),
@@ -383,7 +398,10 @@ export function TablesView() {
   const workGroup = () => pickTableGroup(doc, [wsGroup, doc.samples[wsSample ?? '']?.groupId])
 
   const create = (template: 'blank' | 'counts') => {
-    const groupId = workGroup()
+    const groupId =
+      template === 'counts'
+        ? pickGatedGroup(doc, [wsGroup, doc.samples[wsSample ?? '']?.groupId])
+        : workGroup()
     const g = doc.groups[groupId]
     const tables = doc.tableOrder.flatMap((t) => (doc.tables[t] ? [doc.tables[t]] : []))
     if (template === 'counts') {
@@ -480,7 +498,7 @@ export function TablesView() {
       const stem = `${plainFileName(base)}_prism`
       if (parts.length === 0) return
       if (parts.length === 1) {
-        downloadBytes(`${stem}.csv`, withBom(parts[0]?.csv ?? ''), 'text/csv;charset=utf-8')
+        downloadBytes(`${stem}.csv`, parts[0]?.csv ?? '', 'text/csv;charset=utf-8')
         return
       }
       const enc = new TextEncoder()
@@ -488,25 +506,51 @@ export function TablesView() {
       for (const p of parts) {
         let name = `${stem}_${plainFileName(p.statistic)}.csv`
         for (let i = 2; files[name]; i++) name = `${stem}_${plainFileName(p.statistic)}_${i}.csv`
-        files[name] = enc.encode(withBom(p.csv))
+        files[name] = enc.encode(p.csv)
       }
       downloadBytes(`${stem}.zip`, zipSync(files, { level: 6 }), 'application/zip')
       return
     }
+    if (format === 'notes') {
+      const text = serializeNotes(table, rows)
+      if (!text) {
+        toast({ id: Date.now(), text: 'This table has no footnotes' })
+        return
+      }
+      downloadBytes(`${plainFileName(base)}_notes.txt`, text, 'text/plain;charset=utf-8')
+      return
+    }
+    // Data files hold no footnotes (a blank line and free text break R, pandas and LIMS importers);
+    // "Footnotes (text file)" saves them. LF line endings; only the Excel variant has CRLF and a BOM.
+    const o = exportOptions(table)
     const csv =
       format === 'long'
         ? serializeLong(table, rows, gates, pl)
-        : serializeTable(table, rows, gates, ',', pl)
+        : format === 'lims'
+          ? serializeTable(table, rows, gates, ',', pl, { ...o, ascii: true, lims: true })
+          : serializeTable(
+              table,
+              rows,
+              gates,
+              ',',
+              pl,
+              format === 'excel' ? { ...o, eol: '\r\n' } : o,
+            )
     downloadBytes(
-      `${safeFileName(base)}${format === 'long' ? '_long' : ''}.csv`,
-      // Headers hold "·": a BOM lets Excel read every variant as UTF-8 (R and pandas skip it).
-      withBom(csv),
+      format === 'lims'
+        ? `${plainFileName(base)}_lims.csv`
+        : `${safeFileName(base.replace(/%/g, 'pct'))}${format === 'long' ? '_long' : format === 'excel' ? '_excel' : ''}.csv`,
+      // No BOM by default (R, pandas and Prism show it as a stray character); only the Excel variant has one.
+      format === 'excel' ? withBom(csv) : csv,
       'text/csv;charset=utf-8',
     )
   }
   const copyTsv = async () => {
     if (!table) return
-    const tsv = serializeTable(table, rows, gates, '\t', pl)
+    const tsv = serializeTable(table, rows, gates, '\t', pl, {
+      ...exportOptions(table),
+      notes: false,
+    })
     // a refusal saves the same text as a file, with a plain toast
     const ok = await copyTextOrSave(tsv, { fileName: `${safeFileName(table.name || 'table')}.tsv` })
     if (!ok) return
@@ -756,7 +800,7 @@ export function TablesView() {
                     type="button"
                     className="fsx-btn"
                     onClick={() => exportCsv('csv')}
-                    title="One row per sample, one column per statistic"
+                    title="One row per sample, one column per statistic. UTF-8 without BOM, LF line endings, no footnote rows (Footnotes (text file) in More formats saves them). Decimals Auto writes full precision, pick a number of places to round. For a LIMS use More formats: CSV for LIMS; for Excel: CSV for Excel."
                   >
                     <Download size={14} /> CSV
                   </button>
@@ -769,8 +813,12 @@ export function TablesView() {
                     }}
                   >
                     <option value="">More formats…</option>
-                    <option value="excel">CSV for Excel (UTF-8 with BOM)</option>
+                    <option value="lims">
+                      CSV for LIMS (one header row, ASCII names, pct, rounded, no footnotes)
+                    </option>
+                    <option value="excel">CSV for Excel (UTF-8 with BOM, for accents and ·)</option>
                     <option value="long">Long CSV (one row per sample and statistic)</option>
+                    <option value="notes">Footnotes (text file; data files carry none)</option>
                     <option value="prism">
                       Prism (grouped tables: one CSV per statistic, zipped if several)
                     </option>
@@ -962,7 +1010,11 @@ export function TablesView() {
                               const cc = views?.[r.sample.groupId]?.columns[i] ?? c
                               const gnote = geomeanCellNote(cc, stats.data[r.sample.id])
                               const wait = stats.waitingFor(r.sample.id, c.id)
+                              const noParam = cc.param
+                                ? stats.data[r.sample.id]?.unavailable?.[cc.param]
+                                : undefined
                               const tip = [
+                                noParam,
                                 wait,
                                 mine.length > 0
                                   ? `Gate tailored for this sample: ${mine.join(', ')}`
@@ -1032,6 +1084,7 @@ function AddColumnBar(props: {
   const [stat, setStat] = useState<TableColumn['stat']>('count')
   const [param, setParam] = useState<string>(props.paramNames[0] ?? '')
   const [ancestor, setAncestor] = useState<string>('')
+  const [beads, setBeads] = useState<string>('')
   const [space, setSpace] = useState<'data' | 'scale'>('data')
   const [formula, setFormula] = useState('A/B')
   const [refs, setRefs] = useState<string[]>([])
@@ -1157,6 +1210,22 @@ function AddColumnBar(props: {
           ))}
         </select>
       )}
+      {stat === 'absolute_count' && (
+        <select
+          className="fsx-select"
+          aria-label="Beads population"
+          title="The gate that counts the counting beads. Cells/µL = events in the population / events in this gate x beads per test / volume (µL), from the sample tags beads_per_test and volume_ul."
+          value={beads}
+          onChange={(e) => setBeads(e.target.value)}
+        >
+          <option value="">Beads population…</option>
+          {props.gateOrder.map((id) => (
+            <option key={id} value={id}>
+              {label(id)}
+            </option>
+          ))}
+        </select>
+      )}
       {needsParam && (
         <select
           className="fsx-select"
@@ -1222,7 +1291,11 @@ function AddColumnBar(props: {
       <button
         type="button"
         className="fsx-btn fsx-btn-primary"
-        disabled={isFormula ? !formulaOk : !popValid || (needsParam && !param)}
+        disabled={
+          isFormula
+            ? !formulaOk
+            : !popValid || (needsParam && !param) || (stat === 'absolute_count' && !beads)
+        }
         title={
           isFormula
             ? formulaOk
@@ -1258,6 +1331,7 @@ function AddColumnBar(props: {
             label: '',
             ...(needsParam && space === 'scale' ? { space: 'scale' as const } : {}),
             ...(stat === 'percent_ancestor' ? { ancestor: ancestor || null } : {}),
+            ...(stat === 'absolute_count' ? { ancestor: beads || null } : {}),
           })
         }}
       >
@@ -1274,7 +1348,9 @@ function AddColumnBar(props: {
       <KeywordPicker
         keywords={props.keywords}
         tags={props.tags}
-        onPick={(kind, key) => props.onAdd(metaColumn('', kind, key))}
+        onPick={(kind, key) =>
+          props.onAdd(kind === 'qc' ? { ...qcColumn(''), label: 'QC' } : metaColumn('', kind, key))
+        }
       />
     </div>
   )

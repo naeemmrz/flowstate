@@ -54,7 +54,7 @@ import {
   rememberFragment,
   sampleCtx,
 } from './data'
-import { MISSING_ATTR, MISSING_POP, missingIn, resolveItem } from './resolve'
+import { MISSING_ATTR, MISSING_POP, mapDim, mapItemParams, missingIn, resolveItem } from './resolve'
 import { esc, n2 } from './svgText'
 import {
   INK,
@@ -512,15 +512,16 @@ async function renderOverlay(
   const first = sampleCtx(env, it.series[0]?.sample ?? iter)
   const firstSample = env.doc.samples[it.series[0]?.sample ?? iter]
   if (!first || !firstSample) return placeholderSvg(it.w, it.h, 'Sample not loaded', style)
-  const range = firstSample.params.find((p) => p.name === it.x_dim.param)?.range ?? 262144
+  const xDim = mapDim(firstSample, it.x_dim) ?? it.x_dim
+  const range = firstSample.params.find((p) => p.name === xDim.param)?.range ?? 262144
   const xInfo: AxisInfoLite = await limitedAxis(
     env,
-    it.x_dim,
+    xDim,
     range,
-    it.xRange ?? fittedRange(firstSample, it.x_dim),
+    it.xRange ?? fittedRange(firstSample, xDim),
     it.xLim,
   )
-  const p0 = firstSample.params.find((p) => p.name === it.x_dim.param)
+  const p0 = firstSample.params.find((p) => p.name === xDim.param)
   const titleText =
     it.title === null
       ? p0
@@ -530,7 +531,7 @@ async function renderOverlay(
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
   const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
-  const [lo, hi] = await loadClamp(env, it.x_dim)
+  const [lo, hi] = await loadClamp(env, xDim)
   const edge = edgeClampOf(lo, hi, xInfo.range, bins)
   const series: OverlaySeriesSpec[] = []
   for (const s of it.series) {
@@ -540,7 +541,7 @@ async function renderOverlay(
     const h = await loadHist1d(
       env,
       c,
-      it.x_dim,
+      mapDim(env.doc.samples[sid], it.x_dim) ?? it.x_dim,
       xInfo.range,
       bins,
       chainGates(c.gates, s.population),
@@ -719,7 +720,10 @@ async function renderItemRaw(
   iter: string,
 ): Promise<string> {
   // Population ids are the layout's home group's; other groups' samples resolve them by path.
-  const { item: it, missing } = resolveItem(env.doc, layout, raw, iter)
+  const resolved = resolveItem(env.doc, layout, raw, iter)
+  const onChannels = mapItemParams(env.doc, resolved.item, iter)
+  const it = onChannels.item
+  const missing = [...resolved.missing, ...onChannels.missing]
   const style = layout.style
   if (missing.length > 0) {
     if (it.kind === 'plot' || it.kind === 'label') return missingSvg(it.w, it.h, missing, style)
@@ -727,6 +731,9 @@ async function renderItemRaw(
       return missingSvg(it.w, it.h, missing, style)
     if (it.kind === 'overlay')
       return markMissing(await renderOverlay(env, layout, it, iter), missing)
+    // a table whose statistic parameter the sample cannot read has nothing to show
+    if (it.kind === 'table' && onChannels.missing.length > 0)
+      return missingSvg(it.w, it.h, missing, style)
     if (it.kind === 'table') return markMissing(await renderTable(env, layout, it, iter), missing)
   }
   switch (it.kind) {
@@ -807,6 +814,7 @@ export function itemRenderKey(
       g?.gateOrder,
       s?.transforms,
       s?.params,
+      s?.paramMap,
     ]
   })
   // Plots fit their axes over the loaded samples of the drawn sample's group.

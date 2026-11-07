@@ -44,6 +44,21 @@ describe('compareLevels', () => {
     expect(compareLevels({ ...base, test: 'parametric' }).test).toMatch(/Welch/i)
     expect(compareLevels({ ...base, test: 'rank' }).test).toMatch(/Mann/i)
   })
+  it('notes a cluster present in one condition only and ranks the percentages instead', () => {
+    const r = compareCounts({
+      y: [0, 0, 0, 20, 31, 25],
+      total: [1000, 1200, 900, 1000, 1200, 900],
+      levels: lv,
+      a: 'A',
+      b: 'B',
+      pairs: null,
+    })
+    expect(r.note).toMatch(/present in one condition only/)
+    expect(r.est).toBeUndefined()
+    expect(r.test).toMatch(/Mann-Whitney/)
+    expect(r.p).toBeLessThan(0.2)
+    expect(r.p).toBeGreaterThan(0)
+  })
   it('says why there is no p value', () => {
     const r = compareLevels({
       values: [1, 2, 3, 4, 5, 6],

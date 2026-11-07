@@ -1,7 +1,10 @@
 import type { TableColumn, TableDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_KEY,
+  absoluteCount,
   asciiText,
+  beadsSetup,
   buildRows,
   cellValue,
   columnIdentity,
@@ -18,12 +21,14 @@ import {
   isMissingColumn,
   metaColumn,
   neededStats,
+  pickGatedGroup,
   pickTableGroup,
   plainFileName,
   rankKeywords,
   type SampleStats,
   SCALE_SUFFIX,
   serializeLong,
+  serializeNotes,
   serializePrism,
   serializeTable,
   sortRows,
@@ -129,8 +134,8 @@ describe('serialisation and sorting', () => {
   const rows = buildRows(table, samples, { s1: stats, s2: undefined }, gates)
   it('quotes, writes full precision with Auto decimals, and leaves missing cells empty', () => {
     const csv = serializeTable(table, rows, gates)
-    expect(csv).toBe('Sample,Cells · Median (CD3),Dose\r\n"B, ""x""",1234.5678,10\r\nA,,\r\n')
-    expect(serializeTable(table, rows, gates, '\t').split('\r\n')[0]).toBe(
+    expect(csv).toBe('Sample,Cells · Median (CD3),Dose\n"B, ""x""",1234.5678,10\nA,,\n')
+    expect(serializeTable(table, rows, gates, '\t').split('\n')[0]).toBe(
       'Sample\tCells · Median (CD3)\tDose',
     )
   })
@@ -167,7 +172,7 @@ describe('column names', () => {
       { s1: stats },
       gates,
     )
-    expect(serializeTable(t, r, gates)).toBe('Sample,Gone (deleted) · % of parent\r\nS1,\r\n')
+    expect(serializeTable(t, r, gates)).toBe('Sample,Gone (deleted) · % of parent\nS1,\n')
     // a renamed column of a deleted population is still marked in files
     expect(columnLabel({ ...c, label: 'Gone %' }, gates)).toBe('Gone % (deleted)')
     expect(columnLabel(c, gates, {}, { headerPaths: true })).toBe(
@@ -236,7 +241,7 @@ describe('file numbers and shapes', () => {
   ] as never
   const rows = buildRows(table, samples, { s1: stats, s2: stats }, gates)
   it('long format has one row per sample and column', () => {
-    const lines = serializeLong(table, rows, gates).trim().split('\r\n')
+    const lines = serializeLong(table, rows, gates).trim().split('\n')
     expect(lines[0]).toBe(
       'sample,population,population_name,statistic,parameter,label,value,tailored',
     )
@@ -250,7 +255,7 @@ describe('file numbers and shapes', () => {
       ...table,
       columns: table.columns.map((c) => (c.id === 'p' ? { ...c, label: 'Live %' } : c)),
     }
-    const lines = serializeLong(t, buildRows(t, samples, { s1: stats }, gates), gates).split('\r\n')
+    const lines = serializeLong(t, buildRows(t, samples, { s1: stats }, gates), gates).split('\n')
     expect(lines).toContain('S1,/Cells/Live,Live,% of parent,,Live %,25,')
   })
   it('Prism: one grouped table per statistic, populations as rows, samples as columns', () => {
@@ -260,8 +265,8 @@ describe('file numbers and shapes', () => {
     }
     const parts = serializePrism(t, buildRows(t, samples, { s1: stats, s2: stats }, gates), gates)
     expect(parts.map((p) => p.statistic)).toEqual(['Count', '% of parent'])
-    expect(parts[0]?.csv).toBe('Population,S1,S2\r\nCells,800,800\r\n')
-    expect(parts[1]?.csv).toBe('Population,S1,S2\r\nLive,25,25\r\nCells,80,80\r\n')
+    expect(parts[0]?.csv).toBe('Population,S1,S2\nCells,800,800\n')
+    expect(parts[1]?.csv).toBe('Population,S1,S2\nLive,25,25\nCells,80,80\n')
     expect(plainFileName('Counts and % parent')).toBe('Counts_and_pct_parent')
     expect(plainFileName('% of parent')).toBe('pct_of_parent')
   })
@@ -336,16 +341,20 @@ describe('tailored gates in tables', () => {
     expect(rows[0]?.tailored).toEqual([[], [], []])
     expect(rows[1]?.tailored).toEqual([['Cells'], ['Cells'], []])
   })
-  it('wide CSV and Prism get a footnote, long CSV a tailored column', () => {
-    const wide = serializeTable(table, rows, gates).split('\r\n')
+  it('data files carry no footnote unless asked; long CSV has a tailored column', () => {
+    expect(serializeTable(table, rows, gates).split('\n')).toHaveLength(4)
+    expect(serializeTable(table, rows, gates)).not.toContain('†')
+    const wide = serializeTable(table, rows, gates, ',', {}, { notes: true }).split('\n')
     expect(wide.slice(3)).toEqual(['', '† Gate tailored for S2: Cells', ''])
-    const long = serializeLong(table, rows, gates).split('\r\n')
+    expect(serializeNotes(table, rows)).toBe('† Gate tailored for S2: Cells\n')
+    const long = serializeLong(table, rows, gates).split('\n')
     expect(long[0]?.endsWith(',value,tailored')).toBe(true)
     expect(long).toContain('S2,/Cells,Cells,Count,,,800,Cells')
     expect(long).toContain('S1,/Cells,Cells,Count,,,800,')
-    const prism = serializePrism(table, rows, gates)
-    expect(prism[0]?.csv).toContain('\r\n\r\n† Gate tailored for S2: Cells\r\n')
-    expect(serializeTable(table, rows, gates, ',', {}, { ascii: true })).toContain(
+    expect(serializePrism(table, rows, gates)[0]?.csv).not.toContain('†')
+    const prism = serializePrism(table, rows, gates, {}, { notes: true })
+    expect(prism[0]?.csv).toContain('\n\n† Gate tailored for S2: Cells\n')
+    expect(serializeTable(table, rows, gates, ',', {}, { ascii: true, notes: true })).toContain(
       '* Gate tailored for S2: Cells',
     )
   })
@@ -405,8 +414,8 @@ describe('statistics space and geometric mean', () => {
     )
     const t = { id: 't', name: 'T', groupId: 'g', columns: [c] } as unknown as TableDoc
     const row = { sample: { name: 'S' }, cells: [0.5] } as unknown as TableRow
-    expect(serializeTable(t, [row], gates).split('\r\n')[0]).toContain('(scale)')
-    expect(serializeLong(t, [row], gates).split('\r\n')[0]).toContain(',space')
+    expect(serializeTable(t, [row], gates).split('\n')[0]).toContain('(scale)')
+    expect(serializeLong(t, [row], gates).split('\n')[0]).toContain(',space')
     expect(serializePrism(t, [row], gates)[0]?.statistic).toContain('(scale)')
   })
   it('states what the geometric mean is taken over, and flags exclusions above 1 %', () => {
@@ -423,7 +432,8 @@ describe('statistics space and geometric mean', () => {
     ).toBe('of events > 0 (n = 1,500, 93.8 %)')
     const t = { id: 't', name: 'T', groupId: 'g', columns: [gm] } as unknown as TableDoc
     const row = { sample: { name: 'S' }, cells: [10] } as unknown as TableRow
-    expect(serializeTable(t, [row], gates)).toContain('events > 0 only')
+    expect(serializeTable(t, [row], gates)).not.toContain('events > 0 only')
+    expect(serializeTable(t, [row], gates, ',', {}, { notes: true })).toContain('events > 0 only')
   })
   it('keeps data and scale columns of the same combination apart', () => {
     let i = 0
@@ -436,5 +446,122 @@ describe('statistics space and geometric mean', () => {
     expect(
       combinationColumns([], ['a'], ['count'], [], () => 'x', 'scale')[0]?.space,
     ).toBeUndefined()
+  })
+})
+
+describe('LIMS-clean CSV', () => {
+  const gates = {
+    a: { id: 'a', name: 'CD4− CD8+', parent: null },
+    b: { id: 'b', name: 'T cells', parent: null },
+  } as unknown as Record<string, never>
+  const table = {
+    id: 't',
+    name: 'T',
+    groupId: 'g',
+    columns: [
+      col({ id: 'c1', population: 'a', stat: 'count' }),
+      col({ id: 'c2', population: 'b', stat: 'percent_parent' }),
+    ],
+  } as TableDoc
+  const rows = [
+    {
+      sample: { name: 'Pätient 1' },
+      cells: [1234, 74.9533333333333],
+      tailored: [['CD4− CD8+'], []],
+    },
+  ] as unknown as TableRow[]
+  const lims = { ascii: true, lims: true } as const
+
+  it('has one ASCII header row, pct for %, no footnote rows and LF endings', () => {
+    const csv = serializeTable(table, rows, gates, ',', {}, lims)
+    expect(csv).toBe('Sample,CD4- CD8+ - Count,T cells - pct of parent\nPatient 1,1234,74.95\n')
+    expect(csv).not.toContain('\r')
+    // eslint-disable-next-line no-control-regex
+    expect(/^[\x20-\x7e\n]*$/.test(csv)).toBe(true)
+    expect(csv.trimEnd().split('\n')).toHaveLength(2)
+  })
+  it('rounds as the Decimals control says (screen rounding on Auto)', () => {
+    const fixed = serializeTable(table, rows, gates, ',', {}, { ...lims, decimals: 1 })
+    expect(fixed.split('\n')[1]).toBe('Patient 1,1234,75.0')
+    // the plain CSV keeps full precision on Auto
+    expect(serializeTable(table, rows, gates).split('\n')[1]).toBe(
+      'Pätient 1,1234,74.9533333333333',
+    )
+  })
+  it('the Excel variant is CRLF', () => {
+    const csv = serializeTable(table, rows, gates, ',', {}, { eol: '\r\n' })
+    expect(csv.split('\r\n')).toHaveLength(3)
+    expect(csv).not.toMatch(/[^\r]\n/)
+  })
+})
+
+describe('absolute counts', () => {
+  it('is events / beads events x beads per test / volume', () => {
+    // 2000 cells, 500 bead events, 50000 beads per test, 100 uL: 2000/500 x 50000/100 = 2000
+    expect(absoluteCount(2000, 500, 50000, 100)).toBe(2000)
+    expect(absoluteCount(1000, 250, 1000, 50)).toBe(80)
+    expect(absoluteCount(10, 0, 1000, 50)).toBeNull()
+    expect(absoluteCount(null, 100, 1000, 50)).toBeNull()
+    expect(absoluteCount(10, 100, 1000, 0)).toBeNull()
+  })
+  it('reads beads per test and volume from tags, then keywords', () => {
+    const s = (tags: Record<string, string>, keywords: Record<string, string> = {}) =>
+      ({ tags, keywords }) as never
+    expect(beadsSetup(s({ beads_per_test: '50,000', 'Volume (uL)': '100' }))).toEqual({
+      perTest: 50000,
+      volume: 100,
+    })
+    expect(beadsSetup(s({}, { 'Beads per test': '1000', volume_ul: '50' }))).toEqual({
+      perTest: 1000,
+      volume: 50,
+    })
+    expect(beadsSetup(s({ beads_per_test: '1000' }))).toBeNull()
+  })
+  it('fills the column from the beads population and the sample setup', () => {
+    const gates = {
+      cd4: { id: 'cd4', name: 'CD4', parent: null },
+      beads: { id: 'beads', name: 'Beads', parent: null },
+    } as unknown as Record<string, never>
+    const c = col({ id: 'x', population: 'cd4', stat: 'absolute_count', ancestor: 'beads' })
+    const stats = {
+      results: {
+        [ALL_KEY]: { count: 10000, params: {} },
+        cd4: { count: 2000, params: {} },
+        beads: { count: 500, params: {} },
+      },
+    }
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [c] } as TableDoc
+    const ok = {
+      id: 's1',
+      name: 'S1',
+      tags: { beads_per_test: '50000', volume_ul: '100' },
+      keywords: {},
+    }
+    const no = { id: 's2', name: 'S2', tags: {}, keywords: {} }
+    const rows = buildRows(t, [ok, no] as never, { s1: stats, s2: stats }, gates)
+    expect(rows[0]?.cells).toEqual([2000])
+    expect(rows[1]?.cells).toEqual([null])
+    expect(rows[1]?.absent?.[0]).toContain('beads_per_test')
+    expect(neededStats([c], gates).populations).toContain('beads')
+    expect(columnIdentity(c, gates)).toContain('Absolute count (cells/µL)')
+  })
+})
+
+describe('counts table group', () => {
+  it('picks a group that has gates, not an ungated preferred one', () => {
+    const g = (id: string, gated: boolean) => ({ id, name: id, gateOrder: gated ? ['x'] : [] })
+    const doc = {
+      groups: { all: g('all', true), cytof: g('cytof', false) },
+      groupOrder: ['all', 'cytof'],
+      samples: {
+        a: { id: 'a', groupId: 'all' },
+        b: { id: 'b', groupId: 'cytof' },
+        c: { id: 'c', groupId: 'cytof' },
+      },
+      sampleOrder: ['a', 'b', 'c'],
+    } as never
+    expect(pickTableGroup(doc, ['cytof'])).toBe('cytof')
+    expect(pickGatedGroup(doc, ['cytof'])).toBe('all')
+    expect(pickGatedGroup(doc, ['all'])).toBe('all')
   })
 })

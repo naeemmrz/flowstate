@@ -53,7 +53,13 @@ export function Rail() {
   const labels = useRailLabels()
   const setShortcuts = useSetAtom(shortcutsOpenAtom)
   return (
-    <nav className="fs-rail" aria-label="Primary" data-labels={labels || undefined}>
+    <nav
+      id="fs-nav"
+      tabIndex={-1}
+      className="fs-rail"
+      aria-label="Primary"
+      data-labels={labels || undefined}
+    >
       <button
         type="button"
         className="fs-brand"

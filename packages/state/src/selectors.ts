@@ -1,5 +1,5 @@
 import type { Gate, ParamInfo, TransformSpec } from '@flowstate/schemas'
-import type { GateDoc, WorkspaceDoc } from './document'
+import type { GateDoc, SampleDoc, WorkspaceDoc } from './document'
 
 /** Built-in scales: scatter/time linear, fluorescence logicle, mass cytometry arcsinh(5). New imports use the preferred scales from Settings. */
 export function defaultTransform(p: ParamInfo): TransformSpec {
@@ -16,6 +16,46 @@ export function defaultTransform(p: ParamInfo): TransformSpec {
   }
 }
 
+/** Marker name of a parameter for matching across panels: lower case, no spaces or hyphens. */
+export const markerKey = (p: ParamInfo): string => squash(markerText(p))
+
+const squash = (t: string): string => t.toLowerCase().replace(/[\s-]+/g, '')
+/** $PnS, else the first word of a name like "CD3 APC-H7 FLR-A" (marker before fluorochrome). */
+const markerText = (p: ParamInfo): string =>
+  p.stain || (p.name.includes(' ') ? (p.name.split(/\s+/)[0] ?? '') : '')
+
+/**
+ * The sample's parameter that stands in for a gate parameter it lacks (channel mapping), or
+ * undefined. With `info` the ParamInfo is returned instead of its name.
+ */
+export function mappedParam(s: SampleDoc, param: string, info: true): ParamInfo | undefined
+export function mappedParam(s: SampleDoc, param: string): string | undefined
+export function mappedParam(
+  s: SampleDoc,
+  param: string,
+  info?: boolean,
+): string | ParamInfo | undefined {
+  if (s.params.some((p) => p.name === param)) return info ? undefined : param
+  const to = s.paramMap?.[param]
+  const hit = to ? s.params.find((p) => p.name === to) : undefined
+  return info ? hit : hit?.name
+}
+
+/** Parameter of a sample with the same marker ($PnS) as the gate parameter's marker, if any. */
+export function markerMatch(s: SampleDoc, marker: string): ParamInfo | undefined {
+  const k = squash(marker)
+  return k ? s.params.find((p) => markerKey(p) === k) : undefined
+}
+
+/** Marker ($PnS or name prefix) of a gate parameter, read from the first sample that has it. */
+export function markerOf(doc: WorkspaceDoc, param: string): string {
+  for (const id of doc.sampleOrder) {
+    const p = doc.samples[id]?.params.find((q) => q.name === param)
+    if (p && markerText(p)) return markerText(p)
+  }
+  return ''
+}
+
 /**
  * Scale of a parameter for one sample. Precedence: the sample's own override (imports store the
  * preferred scale from Settings there), then the workspace default, then the built-in scale.
@@ -28,7 +68,7 @@ export function transformFor(doc: WorkspaceDoc, sampleId: string, param: string)
   if (override) return override
   const dflt = doc.transformDefaults[param]
   if (dflt) return dflt
-  const p = s?.params.find((q) => q.name === param)
+  const p = s?.params.find((q) => q.name === param) ?? (s && mappedParam(s, param, true))
   return p ? defaultTransform(p) : { type: 'linear' }
 }
 
@@ -42,7 +82,13 @@ export function gatesForSample(doc: WorkspaceDoc, sampleId: string): GateDoc[] {
     const gate = g.gates[id]
     if (!gate) return []
     const shape = tailored[id]
-    return [shape ? { ...gate, shape } : gate]
+    const dims = s.paramMap
+      ? gate.dims.map((d) => {
+          const m = mappedParam(s, d.param)
+          return m && m !== d.param ? { ...d, param: m } : d
+        })
+      : gate.dims
+    return [shape || dims !== gate.dims ? { ...gate, dims, shape: shape ?? gate.shape } : gate]
   })
 }
 

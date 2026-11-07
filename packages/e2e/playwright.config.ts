@@ -23,7 +23,10 @@ export default defineConfig({
             // the suite reloads with data and expects the session back without a question
             {
               name: 'flowstate.settings',
-              value: JSON.stringify({ state: { startup: 'continue' }, version: 4 }),
+              value: JSON.stringify({
+                state: { startup: 'continue', gatingLayout: 'grid' },
+                version: 4,
+              }),
             },
           ],
         },

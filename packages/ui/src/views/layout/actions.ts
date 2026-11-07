@@ -13,6 +13,7 @@ import {
   useWorkspace,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { zipSync } from 'fflate'
 import { getDefaultStore } from 'jotai'
 import { copyImageOrSave } from '../../design-system/clipboard'
 import {
@@ -27,6 +28,7 @@ import {
   type RenderEnv,
   safeName,
 } from '../../export'
+import { ensureLoaded } from '../../runtime'
 import { toastAtom, viewAtom } from '../../shell/atoms'
 import {
   activeLayoutAtom,
@@ -64,6 +66,7 @@ import {
   tableMinHeight,
   tidyItems,
 } from './items'
+import { headerSubject, loadPatientHeader, withHeader } from './patientPdf'
 import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
@@ -577,7 +580,7 @@ export function showGatingStrategy(sampleId: string, pop: string | null) {
   store.set(viewAtom, 'layout')
 }
 
-export type ExportKind = 'pdf' | 'svg' | 'png' | 'copy' | 'pdf-all' | 'png-all'
+export type ExportKind = 'pdf' | 'svg' | 'png' | 'copy' | 'pdf-all' | 'png-all' | 'pdf-each'
 
 let controller: AbortController | null = null
 export const cancelExport = () => controller?.abort()
@@ -657,7 +660,45 @@ export async function runExport(
           },
         ),
       )
-    else if (kind === 'pdf-all')
+    else if (kind === 'pdf-each') {
+      // One PDF per sample in a zip, each page with a header block (sample, file, dates, QC, counts).
+      const files: Record<string, Uint8Array> = {}
+      const operator = meta([]).author
+      for (const [n, sid] of sampleIds.entries()) {
+        if (controller.signal.aborted) throw new ExportCancelled()
+        set({
+          label: `Patient ${n + 1} of ${sampleIds.length}: ${env.doc.samples[sid]?.name ?? sid}`,
+          done: n,
+          total: sampleIds.length,
+        })
+        await ensureLoaded(sid)
+        const head = await loadPatientHeader(env, sid, full.name, operator)
+        const blob = await exportPdf(
+          env,
+          layoutSheets(full).filter(
+            (s) => !s.sample || s.sample === sid || !env.doc.samples[s.sample],
+          ),
+          [sid],
+          {
+            signal: controller.signal,
+            meta: { ...meta([sid]), subject: headerSubject(head) },
+            dpi: rasterDpi,
+            problems,
+            decorate: async (page) => withHeader(page, head),
+          },
+        )
+        const stem = `${base}_${sampleName(sid)}`
+        let name = `${stem}.pdf`
+        for (let k = 2; files[name]; k++) name = `${stem}_${k}.pdf`
+        files[name] = new Uint8Array(await blob.arrayBuffer())
+      }
+      downloadBlob(
+        `${base}_patients.zip`,
+        new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {
+          type: 'application/zip',
+        }),
+      )
+    } else if (kind === 'pdf-all')
       downloadBlob(
         `${base}.pdf`,
         await exportPdf(env, layoutSheets(full), sampleIds, {

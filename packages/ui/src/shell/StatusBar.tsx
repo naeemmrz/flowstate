@@ -72,7 +72,14 @@ export function StatusBar() {
           className="fs-status-project"
           data-testid="project-name"
           data-dirty={dirty}
-          title={file?.path ?? file?.name ?? 'Not saved to a file yet. Click for the project menu'}
+          title={
+            file
+              ? (file.path ??
+                (file.handle
+                  ? file.name
+                  : `${file.name}: saved as a download, not linked to a file`))
+              : 'Not saved to a file yet. Click for the project menu'
+          }
           {...menu.buttonProps}
           onClick={() => menu.setOpen((o) => !o)}
         >
@@ -82,6 +89,11 @@ export function StatusBar() {
           <span className="fs-status-pname">{projectName(file, doc)}</span>
           <ChevronUp size={12} aria-hidden="true" />
         </button>
+        {file && !dirty && (
+          <span className="fs-status-saved" data-testid="save-state">
+            saved
+          </span>
+        )}
         {menu.open && (
           // biome-ignore lint/a11y/useAriaPropsSupportedByRole: menuProps sets role="menu"
           <div className="fs-status-menu" {...menu.menuProps} aria-label="Project">

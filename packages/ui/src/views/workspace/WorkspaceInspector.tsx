@@ -15,10 +15,26 @@ export function WorkspaceInspector() {
   const groupId = useAtomValue(selectedGroupAtom)
   const inspect = useAtomValue(wsInspectAtom)
   const doc = useWorkspace((s) => s.doc)
-  const sample = sampleId ? doc.samples[sampleId] : undefined
+  const ticked = useAtomValue(wsSelectionAtom).filter((x) => doc.samples[x])
+  // follows the ticked rows: a clicked sample that is no longer ticked gives way to the first ticked one
+  const shownId =
+    sampleId && (ticked.length === 0 || ticked.includes(sampleId))
+      ? sampleId
+      : (ticked[0] ?? sampleId)
+  const sample = shownId ? doc.samples[shownId] : undefined
   const group = groupId ? doc.groups[groupId] : undefined
   if (sample && !(inspect === 'group' && group))
-    return <SampleDetails key={sample.id} id={sample.id} />
+    return (
+      <>
+        {ticked.length > 1 && (
+          <p className="fsx-faint" data-testid="ws-insp-multi" style={{ margin: '0 0 8px' }}>
+            {ticked.length} samples ticked; showing{' '}
+            {sample.id === sampleId ? 'the last clicked' : 'the first'} one.
+          </p>
+        )}
+        <SampleDetails key={sample.id} id={sample.id} />
+      </>
+    )
   if (group) return <GroupDetails id={group.id} />
   return <p className="fsx-faint">Select a sample or group and its properties appear here.</p>
 }
@@ -273,6 +289,33 @@ function SampleDetails({ id }: { id: string }) {
           Transforms…
         </button>
       </div>
+
+      {sample.paramMap && Object.keys(sample.paramMap).length > 0 && (
+        <>
+          <h3 className="fsx-h">Channel mappings</h3>
+          {Object.entries(sample.paramMap).map(([from, to]) => (
+            <div
+              key={from}
+              data-testid="ws-param-map"
+              style={{ display: 'flex', gap: 6, marginBottom: 4, alignItems: 'center' }}
+            >
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                {from} → {to}
+              </span>
+              <button
+                type="button"
+                className="fsx-btn"
+                aria-label={`Remove mapping of ${from}`}
+                onClick={() =>
+                  dispatch({ type: 'setParamMap', sampleIds: [id], map: { [from]: null } })
+                }
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </>
+      )}
 
       <h3 className="fsx-h">Tags</h3>
       {Object.entries(sample.tags).map(([k, v]) => (

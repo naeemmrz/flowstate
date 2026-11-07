@@ -22,9 +22,9 @@ export function fmtGB(bytes: number, binary = false): string {
   const gb = bytes / (binary ? 1024 ** 3 : 1e9)
   return gb >= 10
     ? `${gb.toFixed(0)} GB`
-    : gb >= 0.1
-      ? `${gb.toFixed(1)} GB`
-      : `${Math.round(bytes / 1e6)} MB`
+    : gb >= 1
+      ? `${gb.toFixed(2)} GB`
+      : `${Math.round(bytes / (binary ? 1024 ** 2 : 1e6))} MB`
 }
 
 /** Raw numbers of the desktop command `resource_usage`. */

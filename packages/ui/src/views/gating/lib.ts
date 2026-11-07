@@ -2,6 +2,7 @@ import type { Dim, Gate, ParamInfo, Shape, TransformSpec } from '@flowstate/sche
 import {
   type GateDoc,
   type GroupDoc,
+  mappedParam,
   type PlotView,
   type SampleDoc,
   transformFor,
@@ -15,9 +16,19 @@ export const popKey = (pop: string | null): string => pop ?? ROOT_KEY
 export const paramLabel = (p: Pick<ParamInfo, 'name' | 'stain'>): string =>
   p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name
 
-/** Marker name for phenotype labels: the stain ($PnS) when present, else the channel without "-A". */
-export const markerName = (name: string, stain?: string | null): string =>
-  stain?.trim() || name.replace(/-A$/i, '')
+/**
+ * Marker name for phenotype labels: the stain ($PnS) when present, else a short channel name
+ * (no "-A"/"-H", no "FLR" detector tail, only the first word of "CD8 PerCP-Cy55 FLR-A").
+ */
+export const markerName = (name: string, stain?: string | null): string => {
+  const s = stain?.trim()
+  if (s) return s
+  const short = name
+    .replace(/-[AHW]$/i, '')
+    .replace(/\s+FLR?\d*$/i, '')
+    .trim()
+  return short.split(/\s+/)[0] || name
+}
 
 /**
  * Quadrant names like FlowJo ("CD4− CD8+"), clockwise from upper-left (UL, UR, LR, LL):
@@ -81,9 +92,49 @@ export function resolveView(
   seen: ReadonlySet<string> = new Set(),
 ): PlotView {
   const stored = group.views[popKey(pop)]
-  if (stored) return stored
-  if (pop === null || seen.has(pop)) return defaultView(doc, sample, pop)
-  return inherited(doc, sample, group, pop, seen)
+  const v =
+    stored ??
+    (pop === null || seen.has(pop)
+      ? defaultView(doc, sample, pop)
+      : inherited(doc, sample, group, pop, seen))
+  return mapView(sample, v)
+}
+
+/** A view with its axes on the sample's mapped channels (see `mappedParam`). */
+function mapView(sample: SampleDoc, v: PlotView): PlotView {
+  if (!sample.paramMap) return v
+  const m = (d: Dim | null): Dim | null => {
+    const to = d && mappedParam(sample, d.param)
+    return d && to && to !== d.param ? { ...d, param: to } : d
+  }
+  const x = m(v.x)
+  const y = m(v.y)
+  return x === v.x && y === v.y ? v : { ...v, x: x as Dim, y }
+}
+
+/**
+ * A gating command with the sample's mapped channels put back to the group's own parameter names:
+ * views and gates are shared by every sample of the group, so a plot or gate made while looking at
+ * a mapped sample must not store that sample's channel.
+ */
+export function unmapCommand<C extends { type: string }>(sample: SampleDoc, cmd: C): C {
+  const map = sample.paramMap
+  if (!map || !['setView', 'addGate', 'addGates', 'updateGate'].includes(cmd.type)) return cmd
+  // one source per channel (setParamMap keeps it so); should an old file hold two, the first wins
+  const back = new Map<string, string>()
+  for (const [from, to] of Object.entries(map)) if (!back.has(to)) back.set(to, from)
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk)
+    if (!v || typeof v !== 'object') return v
+    const o = v as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(o)) out[k] = walk(x)
+    // a Dim: { param, transform }
+    if (typeof o.param === 'string' && 'transform' in o && back.has(o.param))
+      out.param = back.get(o.param)
+    return out
+  }
+  return walk(cmd) as C
 }
 
 /**
@@ -224,6 +275,9 @@ export function numberChanges(
 }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Typed gate limits may lie this fraction of the parameter's width beyond either end. */
+export const TYPED_MARGIN = 0.5
+
 /**
  * Problem with a typed number, or null when it is fine. `range` is the parameter's full extent
  * in data values; empty is fine where `canBeEmpty` (an open bound).
@@ -238,9 +292,11 @@ export function numberProblem(
   if (!Number.isFinite(n)) return 'Not a number: type e.g. 12500, 12,500 or 1.25e4'
   if (range) {
     const [lo, hi] = range[0] <= range[1] ? range : [range[1], range[0]]
-    const tol = (hi - lo) * 1e-6
+    // A little beyond the axis is a legitimate gate edge (saturated events, a tutorial's -117): values
+    // within half the parameter's width past either end are taken as typed (never snapped); others are refused.
+    const tol = (hi - lo) * TYPED_MARGIN
     if (n < lo - tol || n > hi + tol)
-      return `Outside the parameter's range (${sig4Grouped(lo)} to ${sig4Grouped(hi)})${canBeEmpty ? '; leave it empty for no limit' : ''}`
+      return `Outside the accepted range (${sig4Grouped(lo - tol)} to ${sig4Grouped(hi + tol)}: the parameter's ${sig4Grouped(lo)} to ${sig4Grouped(hi)} plus half its width each side)${canBeEmpty ? '; leave it empty for no limit' : ''}`
   }
   return null
 }
@@ -322,6 +378,8 @@ export function gatesMissingParams(
   sample: SampleDoc,
 ): Map<string, string[]> {
   const have = new Set(sample.params.map((p) => p.name))
+  // a gate parameter mapped to one of this sample's parameters counts as present
+  for (const [from, to] of Object.entries(sample.paramMap ?? {})) if (have.has(to)) have.add(from)
   const byId = new Map(gates.map((g) => [g.id, g]))
   const out = new Map<string, string[]>()
   const visit = (g: GateDoc, seen: Set<string>): string[] => {
@@ -338,6 +396,23 @@ export function gatesMissingParams(
   for (const g of gates) visit(g, new Set())
   return out
 }
+
+/**
+ * Gate parameters a plot cannot be drawn without: those the gates below it need that the sample
+ * lacks, and its own axes' (a view's axes are already on the sample's mapped channels).
+ */
+export function plotLacking(
+  sample: SampleDoc,
+  gateLacking: readonly string[] | undefined,
+  axes: readonly (string | null | undefined)[],
+): string[] {
+  const own = axes.filter((n): n is string => !!n && mappedParam(sample, n) === undefined)
+  return [...new Set([...(gateLacking ?? []), ...own])]
+}
+
+/** "This sample has no parameter 'A'" / "This sample has no parameters 'A', 'B'". */
+export const lackText = (names: readonly string[]): string =>
+  `This sample has no parameter${names.length > 1 ? 's' : ''} ${names.map((n) => `'${n}'`).join(', ')}`
 
 export const sameTransform = (a: TransformSpec, b: TransformSpec): boolean =>
   JSON.stringify(a) === JSON.stringify(b)
@@ -1013,9 +1088,35 @@ export function extendPolygon(points: readonly P2[], m: EdgeMapper, full: FullEx
  * the snap line, and the frame side the stretch runs out of.
  */
 export function polygonOpenStretches(points: readonly P2[]): { a: P2; b: P2; side: GateSide }[] {
+  const out: { a: P2; b: P2; side: GateSide }[] = []
+  for (const r of outsideRuns(points)) {
+    if (r.sideA === r.sideB) out.push({ a: r.a, b: r.b, side: r.sideA })
+    else {
+      // open on two sides around a corner: one stretch along each side, meeting at the corner
+      const c = cornerOf(r.a, r.sideA, r.b, r.sideB)
+      out.push({ a: r.a, b: c, side: r.sideA }, { a: c, b: r.b, side: r.sideB })
+    }
+  }
+  return out
+}
+
+const sideOfFar = (q: P2): GateSide => (isFar(q[0]) ? (q[0] < 0 ? 'w' : 'e') : q[1] < 0 ? 's' : 'n')
+const vertical = (s: GateSide) => s === 'w' || s === 'e'
+
+/** The corner between a cut on one side's line and a cut on a perpendicular side's line. */
+function cornerOf(a: P2, sa: GateSide, b: P2, sb: GateSide): P2 {
+  if (vertical(sa) === vertical(sb)) return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  return vertical(sa) ? [a[0], b[1]] : [b[0], a[1]]
+}
+
+/**
+ * Runs of FAR vertices of a polygon: the vertex before the run (`a`, going out), the one after it
+ * (`b`, coming back), their indices and the sides the outline leaves and comes back through.
+ */
+function outsideRuns(points: readonly P2[]) {
   const n = points.length
   const isOut = (p: P2) => isFar(p[0]) || isFar(p[1])
-  const out: { a: P2; b: P2; side: GateSide }[] = []
+  const runs: { i: number; j: number; a: P2; b: P2; sideA: GateSide; sideB: GateSide }[] = []
   for (let i = 0; i < n; i++) {
     const p = points[i] as P2
     const q = points[(i + 1) % n] as P2
@@ -1023,10 +1124,10 @@ export function polygonOpenStretches(points: readonly P2[]): { a: P2; b: P2; sid
     // p -> q leaves the plot; walk to the vertex where the outline comes back
     let j = (i + 1) % n
     while (isOut(points[j] as P2) && j !== i) j = (j + 1) % n
-    const side: GateSide = isFar(q[0]) ? (q[0] < 0 ? 'w' : 'e') : q[1] < 0 ? 's' : 'n'
-    out.push({ a: p, b: points[j] as P2, side })
+    const last = points[(j - 1 + n) % n] as P2
+    runs.push({ i, j, a: p, b: points[j] as P2, sideA: sideOfFar(q), sideB: sideOfFar(last) })
   }
-  return out
+  return runs
 }
 
 /** How far inside the axis limit (fraction of the full extent) "Close at the axis" puts a cut. */
@@ -1037,29 +1138,44 @@ export const CLOSE_INSET = 0.01
  * two cut points, moved just inside the axis limit so the next edit does not open it again.
  */
 export function closePolygon(points: readonly P2[], full: FullExtent): P2[] {
-  const stretches = polygonOpenStretches(points)
-  if (stretches.length === 0) return points.map((p): P2 => [p[0], p[1]])
+  const runs = outsideRuns(points)
+  if (runs.length === 0) return points.map((p): P2 => [p[0], p[1]])
   const inset = (side: GateSide, p: P2): P2 => {
-    const horiz = side === 'w' || side === 'e'
-    const ext = horiz ? full.x : full.y
+    const ext = vertical(side) ? full.x : full.y
     if (!ext) return [p[0], p[1]]
     const [lo, hi] = ordered(ext)
     const d = CLOSE_INSET * (hi - lo)
     const q: P2 = [p[0], p[1]]
-    const ax = horiz ? 0 : 1
+    const ax = vertical(side) ? 0 : 1
     q[ax] = side === 'w' || side === 's' ? Math.max(q[ax], lo + d) : Math.min(q[ax], hi - d)
     return q
   }
-  // a corner cut can belong to two stretches (open both ways)
-  const sidesOf = new Map<P2, GateSide[]>()
-  for (const st of stretches)
-    for (const p of [st.a, st.b]) sidesOf.set(p, [...(sidesOf.get(p) ?? []), st.side])
-  const out: P2[] = []
-  for (const p of points) {
-    if (isFar(p[0]) || isFar(p[1])) continue
-    out.push((sidesOf.get(p as P2) ?? []).reduce((q, side) => inset(side, q), [p[0], p[1]] as P2))
+  // each run of FAR vertices becomes its two cuts (and the corner between them when the outline
+  // went round one), moved just inside the axis limit; a cut may serve two runs
+  const sidesOf = new Map<number, GateSide[]>()
+  const cornerAfter = new Map<number, GateSide[]>()
+  for (const r of runs) {
+    sidesOf.set(r.i, [...(sidesOf.get(r.i) ?? []), r.sideA])
+    sidesOf.set(r.j, [...(sidesOf.get(r.j) ?? []), r.sideB])
+    if (vertical(r.sideA) !== vertical(r.sideB)) cornerAfter.set(r.i, [r.sideA, r.sideB])
   }
-  return out
+  const run = new Map(runs.map((r) => [r.i, r]))
+  const out: P2[] = []
+  points.forEach((p, k) => {
+    if (isFar(p[0]) || isFar(p[1])) return
+    out.push((sidesOf.get(k) ?? []).reduce((q, side) => inset(side, q), [p[0], p[1]] as P2))
+    const r = run.get(k)
+    const sides = cornerAfter.get(k)
+    if (r && sides) {
+      const [sa, sb] = sides as [GateSide, GateSide]
+      out.push(inset(sb, inset(sa, cornerOf(r.a, sa, r.b, sb))))
+    }
+  })
+  // two cuts moved onto the same spot (a vertex drawn right on the corner) count once
+  return out.filter((p, k) => {
+    const q = out[(k + 1) % out.length] as P2
+    return out.length < 4 || p[0] !== q[0] || p[1] !== q[1]
+  })
 }
 
 /** Whether a polygon edge from `a` to `b` runs out to a FAR vertex (an open stretch). */
@@ -1076,4 +1192,31 @@ export function ellipseCrossesAxis(s: Shape, full: FullExtent): boolean {
   if (!full.y) return false
   const [yl, yh] = ordered(full.y)
   return b.y[0] < yl || b.y[1] > yh
+}
+
+/** Tool shortcut letters (Toolbar / GatingView): typed into a fresh gate's name box they must not rename it. */
+export const TOOL_KEYS = 'vrpeqgm'
+/** A plain tool key pressed while the default "Gate N" name is still fully selected (nothing typed yet). */
+export function isToolKeyOverAutoName(
+  e: {
+    key: string
+    ctrlKey: boolean
+    metaKey: boolean
+    altKey: boolean
+    currentTarget: { value: string; selectionStart: number | null; selectionEnd: number | null }
+  },
+  name: string,
+): boolean {
+  const t = e.currentTarget
+  return (
+    e.key.length === 1 &&
+    TOOL_KEYS.includes(e.key) &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    /^Gate \d+$/.test(name) &&
+    t.value === name &&
+    t.selectionStart === 0 &&
+    t.selectionEnd === name.length
+  )
 }

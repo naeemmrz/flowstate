@@ -145,6 +145,11 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
       onClose={onClose}
       testId="move-dialog"
     >
+      <p className="fsx-muted" data-testid="move-gates-note" style={{ margin: '0 0 8px' }}>
+        Each group has its own gate tree. The moved samples use the destination's gates: if it has
+        none, a copy of their current group's gates is added there (the originals stay); if it has
+        its own, you choose which to keep.
+      </p>
       <fieldset className="fsx-move-list" aria-label="Groups" onKeyDown={onKey}>
         {groups.map((g, i) => (
           <button

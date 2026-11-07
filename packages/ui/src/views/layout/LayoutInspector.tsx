@@ -1290,7 +1290,7 @@ function AuthorField() {
     <input
       type="text"
       value={saved ?? local}
-      placeholder="Name written into PDF exports"
+      placeholder="Name written into PDF exports (operator in per-sample headers)"
       aria-label="PDF author"
       onChange={(e) => {
         dispatch({ type: 'setPdfAuthor', author: e.target.value }, 'pdf-author')

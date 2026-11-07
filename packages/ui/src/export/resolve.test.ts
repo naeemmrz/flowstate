@@ -1,6 +1,6 @@
 import { newWorkspace, type WorkspaceDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
-import { MISSING_ATTR, MISSING_POP, missingIn, resolveItem } from './resolve'
+import { MISSING_ATTR, MISSING_POP, mapItemParams, missingIn, resolveItem } from './resolve'
 import { clipPolygon } from './tile'
 
 const g = (id: string, name: string, parent: string | null) =>
@@ -118,5 +118,62 @@ describe('gate outlines in files', () => {
     expect(out).toContainEqual([10, 10])
     expect(out).toContainEqual([300, 10])
     expect(out).toContainEqual([10, 300])
+  })
+})
+
+describe('layout items on a mapped sample', () => {
+  const sample = (paramMap?: Record<string, string>) =>
+    ({
+      id: 'p',
+      name: 'panel',
+      params: [{ name: 'BUV395-A' }, { name: 'BUV496-A' }],
+      ...(paramMap ? { paramMap } : {}),
+    }) as never
+  const plot = {
+    ...base,
+    id: 'q',
+    kind: 'plot' as const,
+    sample: null,
+    population: null,
+    x_dim: { ...dim, param: 'CD3' },
+    y_dim: { ...dim, param: 'CD4' },
+    plotKind: 'density' as const,
+    xRange: null,
+    yRange: null,
+    title: null,
+  }
+  it('draws a plot on the sample\u2019s mapped channels', () => {
+    const d = { samples: { p: sample({ CD3: 'BUV395-A', CD4: 'BUV496-A' }) } }
+    const r = mapItemParams(d, plot, 'p')
+    expect(r.missing).toEqual([])
+    expect(r.item).toMatchObject({ x_dim: { param: 'BUV395-A' }, y_dim: { param: 'BUV496-A' } })
+  })
+  it('lists a parameter the sample cannot read as a problem, never drawing it silently', () => {
+    const d = { samples: { p: sample({ CD3: 'BUV395-A' }) } }
+    const r = mapItemParams(d, plot, 'p')
+    expect(r.missing).toHaveLength(1)
+    expect(r.missing[0]).toContain("no parameter 'CD4'")
+  })
+  it('keeps native parameters and drops overlay series that lack the axis', () => {
+    const d = { samples: { p: sample() } }
+    const same = { ...plot, x_dim: { ...dim, param: 'BUV395-A' }, y_dim: null }
+    expect(mapItemParams(d, same, 'p')).toEqual({ item: same, missing: [] })
+    const ov = {
+      ...base,
+      id: 'o',
+      kind: 'overlay' as const,
+      x_dim: { ...dim, param: 'CD3' },
+      xRange: null,
+      title: null,
+      series: [{ sample: null, population: null, color: '#000', label: null }],
+    }
+    const r = mapItemParams(d, ov as never, 'p')
+    expect(r.item).toMatchObject({ series: [] })
+    expect(r.missing).toHaveLength(1)
+  })
+  it('maps the statistic parameter of a table item', () => {
+    const d = { samples: { p: sample({ CD3: 'BUV395-A' }) } }
+    const t = { ...base, id: 't', kind: 'table' as const, sample: null, param: 'CD3' }
+    expect(mapItemParams(d, t as never, 'p').item).toMatchObject({ param: 'BUV395-A' })
   })
 })

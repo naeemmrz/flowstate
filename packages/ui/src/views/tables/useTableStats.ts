@@ -1,5 +1,7 @@
 import {
   gatesForSample,
+  mappedParam,
+  type SampleDoc,
   type TableDoc,
   toEngineGates,
   transformFor,
@@ -55,9 +57,51 @@ export interface Job {
   stats: Needed['stats']
   scaleParams: { param: string; transform: ReturnType<typeof transformFor> }[]
   scaleStats: Needed['scaleStats']
+  /** Mapped channels: the sample's parameter name -> the gate parameter name the columns use. */
+  alias?: Record<string, string> | undefined
+  /** Parameters asked for but absent from the sample: left out of the request, reported per cell. */
+  unavailable?: Record<string, string> | undefined
 }
 
 type Eng = NonNullable<ReturnType<typeof useRuntime.getState>['engine']>
+
+/**
+ * Also give a mapped channel's result under the gate parameter name the table columns use. The
+ * channel's own name stays, so a native column on the same channel still finds its values.
+ */
+export function applyAlias(r: SampleStats, alias: Record<string, string>): void {
+  for (const v of Object.values(r.results))
+    for (const [from, to] of Object.entries(alias))
+      for (const sfx of ['', SCALE_SUFFIX])
+        if (v.params[from + sfx] !== undefined)
+          v.params[to + sfx] = v.params[from + sfx] as Record<string, number | null>
+}
+
+/**
+ * Engine requests for the table's parameters on one sample: gate parameter names go through the
+ * sample's channel map (`alias` records engine name -> gate name), and a channel asked for both
+ * natively and through the map is requested once (the native column's scale wins).
+ */
+export function engineDims(
+  doc: Parameters<typeof transformFor>[0],
+  sampleId: string,
+  smp: SampleDoc | undefined,
+  ps: string[],
+  alias: Record<string, string>,
+): { param: string; transform: ReturnType<typeof transformFor> }[] {
+  const out = new Map<string, { param: string; transform: ReturnType<typeof transformFor> }>()
+  const target = (p: string) => (smp ? (mappedParam(smp, p) ?? p) : p)
+  for (const p of ps)
+    if (target(p) === p && !out.has(p))
+      out.set(p, { param: p, transform: transformFor(doc, sampleId, p) })
+  for (const p of ps) {
+    const m = target(p)
+    if (m === p) continue
+    alias[m] = p
+    if (!out.has(m)) out.set(m, { param: m, transform: transformFor(doc, sampleId, p) })
+  }
+  return [...out.values()]
+}
 
 /** One sample's statistics: cached, shared with a run already under way, or computed now. */
 export function compute(engine: Eng, j: Job): Promise<SampleStats> {
@@ -90,6 +134,9 @@ export function compute(engine: Eng, j: Job): Promise<SampleStats> {
         for (const [p, m] of Object.entries(v.params)) into.params[p + SCALE_SUFFIX] = m
       }
     }
+    if (j.alias) applyAlias(r, j.alias)
+    if (j.unavailable && Object.keys(j.unavailable).length > 0)
+      (r as SampleStats).unavailable = j.unavailable
     cache.set(j.key, r)
     if (cache.size > 500) cache.delete(cache.keys().next().value as string)
     return r
@@ -159,10 +206,20 @@ export function useTableStats(
       const n = needed.byGroup[doc.samples[id]?.groupId ?? ''] ?? needed.home
       if (!eid || !n) return []
       const gates = toEngineGates(gatesForSample(doc, id))
-      const dims = (ps: string[]) =>
-        ps.map((p) => ({ param: p, transform: transformFor(doc, id, p) }))
-      const params = dims(n.params)
-      const scaleParams = dims(n.scaleParams)
+      const smp = doc.samples[id]
+      const alias: Record<string, string> = {}
+      const dims = (ps: string[]) => engineDims(doc, id, smp, ps, alias)
+      // a parameter the sample lacks must not fail the whole sample: only its cells stay empty
+      const have = new Set(smp?.params.map((p) => p.name))
+      const unavailable: Record<string, string> = {}
+      const known = (ps: string[]) =>
+        ps.filter((p) => {
+          if (have.size === 0 || have.has(p) || (smp && mappedParam(smp, p))) return true
+          unavailable[p] = `This sample has no parameter '${p}'`
+          return false
+        })
+      const params = dims(known(n.params))
+      const scaleParams = dims(known(n.scaleParams))
       const key = JSON.stringify([
         eid,
         compVersion[id] ?? 0,
@@ -173,6 +230,8 @@ export function useTableStats(
         scaleParams,
         n.scaleStats,
         waitSig,
+        unavailable,
+        alias,
       ])
       return [
         {
@@ -185,6 +244,8 @@ export function useTableStats(
           stats: n.stats,
           scaleParams,
           scaleStats: n.scaleStats,
+          unavailable,
+          alias: Object.keys(alias).length > 0 ? alias : undefined,
         },
       ]
     })
@@ -276,7 +337,10 @@ export function useTableStats(
     const c = cols.find((x) => x.id === columnId)
     const w: WaitingRun | undefined =
       c &&
-      [c.population, c.stat === 'percent_ancestor' ? c.ancestor : undefined]
+      [
+        c.population,
+        c.stat === 'percent_ancestor' || c.stat === 'absolute_count' ? c.ancestor : undefined,
+      ]
         .map((p) => (p ? waiting.get(p) : undefined))
         .find(Boolean)
     return w ? waitingText(w) : undefined
