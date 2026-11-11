@@ -58,7 +58,9 @@ import {
   DEFAULT_TILE,
   dimFor,
   fitTextItems,
+  gridUpItems,
   itemsFromTemplate,
+  lineUpItems,
   pageForSample,
   pageInsertIndex,
   plotItemFor,
@@ -218,6 +220,45 @@ export function arrangeItems(layout: LayoutSheet) {
   setItems(
     layout,
     tidy.map(({ placed: _, ...i }) => i as LayoutItem),
+  )
+}
+
+/** The plots and overlays to arrange: the selected ones when there are two or more, else all of them. */
+export function plotsToArrange(layout: LayoutSheet, selected: readonly string[]): string[] {
+  const tiles = layout.items.filter((i) => i.kind === 'plot' || i.kind === 'overlay')
+  const chosen = tiles.filter((i) => selected.includes(i.id))
+  return (chosen.length >= 2 ? chosen : tiles).map((i) => i.id)
+}
+
+/** Line the plots up in one row or one column (one undo step). */
+export function lineUpPlots(
+  layout: LayoutSheet,
+  selected: readonly string[],
+  dir: 'row' | 'column',
+) {
+  setItems(
+    layout,
+    lineUpItems(layout.items, plotsToArrange(layout, selected), pageDims(layout.page), dir, MARGIN),
+  )
+}
+
+/** Arrange the plots in a grid of `rows` x `cols` (one undo step). */
+export function gridUpPlots(
+  layout: LayoutSheet,
+  selected: readonly string[],
+  rows: number,
+  cols: number,
+) {
+  setItems(
+    layout,
+    gridUpItems(
+      layout.items,
+      plotsToArrange(layout, selected),
+      pageDims(layout.page),
+      rows,
+      cols,
+      MARGIN,
+    ),
   )
 }
 

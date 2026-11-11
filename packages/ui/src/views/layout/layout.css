@@ -54,12 +54,22 @@
   width: 100%;
 }
 .fs-lay-pop {
+  display: block;
+  width: 100%;
+  min-width: 0;
   padding: 3px 8px;
+  border: 0;
   border-radius: var(--fs-radius);
+  background: transparent;
   cursor: grab;
   color: var(--fs-fg);
+  font: inherit;
   font-size: 12px;
+  text-align: left;
   user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fs-lay-pop:hover {
   background: var(--fs-bg-sunken);
@@ -757,12 +767,39 @@ fieldset.fs-lay-swatches {
   justify-content: space-between;
   padding: 0;
 }
-.fs-lay-samples .fs-lay-list {
-  max-height: 180px;
+.fs-lay-resizable-body {
   overflow: auto;
+  min-height: 0;
+}
+.fs-lay-resizer {
+  position: relative;
+  height: 9px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.fs-lay-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--fs-border-strong);
+}
+.fs-lay-resizer:hover::after,
+.fs-lay-resizer:focus-visible::after {
+  top: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--fs-accent);
+}
+.fs-lay-resizer:focus-visible {
+  outline: none;
 }
 .fs-lay-sample {
   display: flex;
+  justify-content: flex-start;
+  text-align: left;
   align-items: center;
   gap: 6px;
   padding: 2px 4px;
@@ -783,4 +820,54 @@ fieldset.fs-lay-swatches {
 .fs-lay-poprow .fs-lay-pop {
   flex: 1;
   min-width: 0;
+}
+.fs-lay-pops > .fs-hint,
+.fs-lay-samples legend {
+  text-align: left;
+}
+.fs-lay-list .fs-lay-sample input {
+  width: auto;
+  flex: none;
+  margin: 0;
+}
+.fs-lay-rotate {
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  cursor: grab;
+}
+.fs-lay-page.is-drawing {
+  cursor: crosshair;
+}
+.fs-lay-page.is-drawing .fs-lay-item {
+  pointer-events: none;
+}
+.fs-lay-ghost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.fs-lay-gridfields {
+  display: flex;
+  gap: 12px;
+}
+.fs-lay-gridfields .fs-g-field {
+  flex: 1;
+  min-width: 0;
+}
+.fs-lay-gridpreview {
+  display: grid;
+  gap: 3px;
+  max-height: 140px;
+  margin: 8px 0;
+}
+.fs-lay-gridpreview span {
+  aspect-ratio: 1.2;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 2px;
+}
+.fs-lay-gridpreview span.is-used {
+  background: color-mix(in srgb, var(--fs-accent) 35%, transparent);
+  border-color: var(--fs-accent);
 }

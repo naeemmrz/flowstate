@@ -253,10 +253,11 @@ function scope(x: Obj, groups: Record<string, unknown>) {
   else delete x.scope
 }
 
-const ITEM_KINDS = ['plot', 'overlay', 'text', 'table', 'label', 'chart']
+const ITEM_KINDS = ['plot', 'overlay', 'text', 'table', 'label', 'chart', 'line']
 function itemOk(it: unknown): boolean {
   if (!isObj(it) || !isStr(it.id) || !ITEM_KINDS.includes(it.kind as string)) return false
   if (!['x', 'y', 'w', 'h'].every((k) => isNum(it[k]))) return false
+  if (it.rotation !== undefined && !isNum(it.rotation)) return false
   switch (it.kind) {
     case 'plot':
       return isDim(it.x_dim) && (it.y_dim === null || it.y_dim === undefined || isDim(it.y_dim))
@@ -268,6 +269,8 @@ function itemOk(it: unknown): boolean {
       return Array.isArray(it.populations) && Array.isArray(it.stats)
     case 'chart':
       return isStr(it.chartId)
+    case 'line':
+      return it.rotation === undefined || isNum(it.rotation)
     default:
       return true
   }

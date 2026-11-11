@@ -484,3 +484,58 @@ export function gridArrange(
   })
   return out
 }
+
+/** The box that encloses an item turned by its `rotation` about its centre. */
+export function rotatedBounds(it: Box & { rotation?: number | undefined }): Box {
+  const r = ((it.rotation ?? 0) * Math.PI) / 180
+  if (r === 0) return { x: it.x, y: it.y, w: it.w, h: it.h }
+  const c = Math.abs(Math.cos(r))
+  const s = Math.abs(Math.sin(r))
+  const w = it.w * c + it.h * s
+  const h = it.w * s + it.h * c
+  return { x: it.x + it.w / 2 - w / 2, y: it.y + it.h / 2 - h / 2, w, h }
+}
+
+/** Degrees clockwise to the pointer from the centre of a box (0 = straight up), for the turn handle. */
+export function angleToward(box: Box, px: number, py: number): number {
+  const a = (Math.atan2(py - (box.y + box.h / 2), px - (box.x + box.w / 2)) * 180) / Math.PI + 90
+  return ((a % 360) + 360) % 360
+}
+
+/**
+ * Resize a turned box by dragging a handle: the pointer's movement `(dx, dy)` (page points) is read
+ * in the box's own turned axes, and the side opposite the handle stays where it is on the page.
+ */
+export function resizeRotated(
+  box: Box,
+  rotation: number,
+  handle: Handle,
+  dx: number,
+  dy: number,
+  min = MIN_SIZE,
+  keepAspect = false,
+): Box {
+  const r = (rotation * Math.PI) / 180
+  const cos = Math.cos(r)
+  const sin = Math.sin(r)
+  // pointer movement in the box's own axes
+  const lx = dx * cos + dy * sin
+  const ly = -dx * sin + dy * cos
+  const sx = handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0
+  const sy = handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0
+  let w = sx ? Math.max(min, box.w + sx * lx) : box.w
+  let h = sy ? Math.max(min, box.h + sy * ly) : box.h
+  if (keepAspect && sx && sy) {
+    const k = Math.max(w / box.w, h / box.h)
+    w = Math.max(min, box.w * k)
+    h = Math.max(min, box.h * k)
+  }
+  // the fixed side, in the old and new box, relative to the centre
+  const ax = (-sx * box.w) / 2
+  const ay = (-sy * box.h) / 2
+  const bx = (-sx * w) / 2
+  const by = (-sy * h) / 2
+  const cx = box.x + box.w / 2 + (ax * cos - ay * sin) - (bx * cos - by * sin)
+  const cy = box.y + box.h / 2 + (ax * sin + ay * cos) - (bx * sin + by * cos)
+  return { x: cx - w / 2, y: cy - h / 2, w, h }
+}

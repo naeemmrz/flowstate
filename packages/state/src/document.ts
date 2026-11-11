@@ -324,6 +324,7 @@ export interface LayoutStyle extends ContourOptions {
   showGates: boolean
   showGateLabels: boolean
   /** Page defaults for axis titles and tick labels (unset: shown); plots may override them. */
+  showTitle?: boolean
   showXLabel?: boolean
   showYLabel?: boolean
   showXTicks?: boolean
@@ -334,6 +335,8 @@ export interface LayoutStyle extends ContourOptions {
 
 /** Per-plot axis text overrides; unset (or null) follows the layout style. */
 export interface LayoutAxisToggles {
+  /** The plot's title line (default: its population and event count, or the text typed). */
+  showTitle?: boolean | null
   showXLabel?: boolean | null
   showYLabel?: boolean | null
   showXTicks?: boolean | null
@@ -351,6 +354,8 @@ export interface LayoutItemBase {
   h: number
   /** Moved or resized by hand: a full page is then never re-tiled automatically (Tidy clears it). */
   placed?: boolean
+  /** Clockwise turn in degrees about the centre of the box (unset: 0). */
+  rotation?: number
 }
 
 /** Plot of a population (the events inside it). `sample: null` means "the sample being iterated". */
@@ -452,6 +457,20 @@ export interface LayoutChartItem extends LayoutItemBase {
   showTitle?: boolean
 }
 
+/**
+ * A straight line or arrow. The box is the line laid out flat: `w` is its length, running along
+ * the middle of the box from left to right; `rotation` turns it to any direction.
+ */
+export interface LayoutLineItem extends LayoutItemBase {
+  kind: 'line'
+  color: string
+  /** Stroke width in points. */
+  strokeWidth: number
+  /** Arrow heads: at the end (right), the start (left), both, or none (a plain line). */
+  head: 'end' | 'start' | 'both' | 'none'
+  dashed?: boolean
+}
+
 export type LayoutItem =
   | LayoutPlotItem
   | LayoutOverlayItem
@@ -459,6 +478,7 @@ export type LayoutItem =
   | LayoutTableItem
   | LayoutLabelItem
   | LayoutChartItem
+  | LayoutLineItem
 
 /** One page of a layout. Items are drawn in array order (last on top). */
 export interface LayoutPageDoc {

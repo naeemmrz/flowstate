@@ -233,3 +233,27 @@ describe('placing new items', () => {
         expect(a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y).toBe(false)
   })
 })
+
+describe('turned boxes', () => {
+  it('encloses a quarter-turned box and leaves an unturned one alone', async () => {
+    const { rotatedBounds, resizeRotated } = await import('./geometry')
+    expect(rotatedBounds({ x: 10, y: 20, w: 100, h: 40 })).toEqual({ x: 10, y: 20, w: 100, h: 40 })
+    const b = rotatedBounds({ x: 10, y: 20, w: 100, h: 40, rotation: 90 })
+    expect(b.w).toBeCloseTo(40)
+    expect(b.h).toBeCloseTo(100)
+    expect(b.x + b.w / 2).toBeCloseTo(60)
+    expect(b.y + b.h / 2).toBeCloseTo(40)
+    // pulling the east handle of a box turned 90° moves along the page's y axis and keeps the west side put
+    const box = { x: 0, y: 0, w: 100, h: 40 }
+    const r = resizeRotated(box, 90, 'e', 0, 30, 24)
+    expect(r.w).toBeCloseTo(130)
+    expect(r.h).toBeCloseTo(40)
+    // west side, a point at local (-50, 0) from the centre, turned 90°: page (50, 20 - 50)
+    const west = (q: { x: number; y: number; w: number; h: number }) => ({
+      x: q.x + q.w / 2 + 0,
+      y: q.y + q.h / 2 - q.w / 2,
+    })
+    expect(west(r).x).toBeCloseTo(west(box).x)
+    expect(west(r).y).toBeCloseTo(west(box).y)
+  })
+})

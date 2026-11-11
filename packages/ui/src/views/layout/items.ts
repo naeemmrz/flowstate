@@ -6,6 +6,7 @@ import {
   type LayoutDoc,
   type LayoutItem,
   type LayoutLabelItem,
+  type LayoutLineItem,
   type LayoutOverlayItem,
   type LayoutPageDoc,
   type LayoutPlotItem,
@@ -173,6 +174,29 @@ export function overlayItemForSamples(
   }
 }
 
+/** A line or arrow `length` points long, centred at `mid` and turned `rotation` degrees. */
+export function lineItem(
+  mid: { x: number; y: number },
+  length: number,
+  rotation: number,
+  head: LayoutLineItem['head'] = 'end',
+): LayoutLineItem {
+  const h = 16
+  return {
+    id: newId(),
+    kind: 'line',
+    x: mid.x - length / 2,
+    y: mid.y - h / 2,
+    w: length,
+    h,
+    rotation: Math.round(rotation * 10) / 10,
+    color: '#000000',
+    strokeWidth: 1.5,
+    head,
+    placed: true,
+  }
+}
+
 export const textItem = (at: { x: number; y: number }, text = 'Text'): LayoutTextItem => ({
   id: newId(),
   kind: 'text',
@@ -256,6 +280,85 @@ const isTile = (i: LayoutItem) => i.kind === 'plot' || i.kind === 'overlay'
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 const boxOf = (i: LayoutItem): Box => ({ x: i.x, y: i.y, w: i.w, h: i.h })
+
+/**
+ * Arrange plots and overlays in a grid of `rows` x `cols` over the free area below the headings,
+ * filled in reading order. `ids` are the ones to arrange (items that are not plots or overlays are
+ * ignored); they keep their reading order. All come out the same size, as large as fits, keeping
+ * the first one's proportions, with the grid centred (a single row stays under the headings). The
+ * grid must hold them all. Returns the items with the new boxes, marked as placed so adding another
+ * plot later does not tile the page again.
+ */
+export function gridUpItems(
+  items: LayoutItem[],
+  ids: readonly string[],
+  page: { width: number; height: number },
+  rows: number,
+  cols: number,
+  margin = 36,
+  gap = 12,
+): LayoutItem[] {
+  const tiles = items
+    .filter((i) => isTile(i) && ids.includes(i.id))
+    .sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x)
+  const first = tiles[0]
+  if (!first || rows < 1 || cols < 1 || rows * cols < tiles.length) return items
+  const others = items.filter((i) => !tiles.includes(i))
+  const headers = others.filter((i) => i.y < page.height * 0.25 && !isTile(i))
+  const rest = others.filter((i) => !headers.includes(i) && !isTile(i))
+  const top = Math.max(margin, ...headers.map((i) => i.y + i.h + 12))
+  const reserve = rest.length > 0 ? Math.max(...rest.map((i) => i.h)) + 12 : 0
+  const area: Box = {
+    x: margin,
+    y: top,
+    w: page.width - 2 * margin,
+    h: Math.max(MIN_SIZE * 2, page.height - margin - top - reserve),
+  }
+  const ratio = first.w / first.h
+  // as large as fits in a cell, in the first plot's proportions
+  const cellW = (area.w - gap * (cols - 1)) / cols
+  const cellH = (area.h - gap * (rows - 1)) / rows
+  let w = cellW
+  let h = w / ratio
+  if (h > cellH) {
+    h = cellH
+    w = h * ratio
+  }
+  w = Math.max(MIN_SIZE, Math.floor(w))
+  h = Math.max(MIN_SIZE, Math.floor(h))
+  const gridW = cols * w + gap * (cols - 1)
+  const gridH = rows * h + gap * (rows - 1)
+  const x0 = Math.max(0, area.x + (area.w - gridW) / 2)
+  const y0 = rows === 1 ? area.y : area.y + Math.max(0, (area.h - gridH) / 2)
+  const box = new Map<string, Box>()
+  tiles.forEach((t, i) => {
+    box.set(t.id, {
+      x: Math.round(x0 + (i % cols) * (w + gap)),
+      y: Math.round(y0 + Math.floor(i / cols) * (h + gap)),
+      w,
+      h,
+    })
+  })
+  return items.map((i) => {
+    const b = box.get(i.id)
+    return b ? ({ ...i, ...b, placed: true } as LayoutItem) : i
+  })
+}
+
+/** One row or one column: `gridUpItems` with a single row or column. */
+export function lineUpItems(
+  items: LayoutItem[],
+  ids: readonly string[],
+  page: { width: number; height: number },
+  direction: 'row' | 'column',
+  margin = 36,
+  gap = 12,
+): LayoutItem[] {
+  const n = items.filter((i) => isTile(i) && ids.includes(i.id)).length
+  return direction === 'row'
+    ? gridUpItems(items, ids, page, 1, Math.max(1, n), margin, gap)
+    : gridUpItems(items, ids, page, Math.max(1, n), 1, margin, gap)
+}
 
 /**
  * Tidy a page into a grid: plots and overlays are tiled over the page below any heading items (those
@@ -407,7 +510,7 @@ export function pageForSample(page: LayoutPageDoc, from: string, to: string): La
           ? { ...copy, series: copy.series.map((s) => ({ ...s, sample: rebind(s.sample) })) }
           : copy
       }
-      if (copy.kind === 'text' || copy.kind === 'chart') return copy
+      if (copy.kind === 'text' || copy.kind === 'chart' || copy.kind === 'line') return copy
       return { ...copy, sample: rebind(copy.sample) }
     }),
   }

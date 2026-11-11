@@ -55,3 +55,6 @@ export const pngAreaAtom = atom<'content' | 'page'>(
 
 /** Samples ticked in the Layout sidebar: a population then adds one plot per ticked sample. */
 export const acrossSamplesAtom = atom<string[]>([])
+
+/** The drawing tool picked in the Layout sidebar: drag on the page to draw a line or an arrow. */
+export const layoutToolAtom = atom<'select' | 'arrow' | 'line'>('select')

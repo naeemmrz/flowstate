@@ -11,29 +11,34 @@ import {
   type DragEvent,
   type PointerEvent as RPointerEvent,
   useCallback,
+  useEffect,
   useRef,
   useState,
 } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import type { RenderEnv } from '../../export'
+import { rotateAttr } from '../../export/render'
 import { useEngine } from '../../shell/EngineProvider'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
+  addItem,
   addItemAuto,
   addPlotsAcrossSamples,
   duplicateItems,
   hasCopiedItems,
   moveItemsTo,
   pasteItems,
+  patchItem,
   removeItems,
   setItems,
   zOrder,
 } from './actions'
-import { acrossSamplesAtom, layoutSelectionAtom } from './atoms'
+import { acrossSamplesAtom, layoutSelectionAtom, layoutToolAtom } from './atoms'
 import { copyItemsWithImage } from './copyImage'
 import {
   type AlignMode,
   align,
+  angleToward,
   type Box,
   bounds,
   distribute,
@@ -41,11 +46,13 @@ import {
   type Guide,
   groupMin,
   type Handle,
+  MIN_SIZE,
+  resizeRotated,
   scaleBoxes,
   snapMove,
   snapResize,
 } from './geometry'
-import { plotItemFor, plotTileSize } from './items'
+import { lineItem, plotItemFor, plotTileSize } from './items'
 import { useItemSvg } from './useRender'
 
 export const POP_DRAG_MIME = 'application/x-flowstate-population'
@@ -75,7 +82,7 @@ function ItemSvg({
   const { html, busy } = useItemSvg(env, layout, item, iter)
   return (
     <g
-      transform={`translate(${item.x} ${item.y})`}
+      transform={`translate(${item.x} ${item.y})${rotateAttr(item)}`}
       opacity={busy ? 0.55 : 1}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from our own renderer, which escapes every user string
       dangerouslySetInnerHTML={{ __html: html }}
@@ -92,6 +99,8 @@ interface DragState {
   /** Bounding box of `boxes` when the gesture began: what snaps, and what a resize scales. */
   bb: Box
   token: string
+  /** Turn of the item being resized by one handle (0 when none): the resize follows its axes. */
+  rot: number
 }
 
 const ITEM_TIP = 'Drag to move (Alt: no snapping). Right-click for copy, paste, duplicate and more.'
@@ -131,6 +140,10 @@ export function PageCanvas({
     y: number
     at: { x: number; y: number } | null
   } | null>(null)
+  const [tool, setTool] = useAtom(layoutToolAtom)
+  const [ghost, setGhost] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
+    null,
+  )
   const drag = useRef<DragState | null>(null)
   const pending = useRef<number | null>(null)
   const last = useRef<{ boxes: Record<string, Box>; token: string } | null>(null)
@@ -199,6 +212,7 @@ export function PageCanvas({
       boxes,
       bb: bounds(Object.values(boxes)),
       token: `layout-drag-${newId()}`,
+      rot: mode === 'resize' && item ? (item.rotation ?? 0) : 0,
     }
     // Window-level listeners: WebKit retargets captured pointers on <button> differently, so do not rely on capture.
     e.preventDefault()
@@ -229,6 +243,11 @@ export function PageCanvas({
         const b = d.boxes[id] as Box
         next[id] = { ...b, x: b.x + ddx, y: b.y + ddy }
       }
+    } else if (d.handle && d.rot % 360 !== 0) {
+      // a turned item resizes along its own axes, about the side opposite the handle
+      const [id, b] = Object.entries(d.boxes)[0] ?? []
+      if (id && b) next[id] = resizeRotated(b, d.rot, d.handle, dx, dy, MIN_SIZE, e.shiftKey)
+      setGuides({ lines: [], gaps: [] })
     } else if (d.handle) {
       const r = snapResize(d.bb, d.handle, dx, dy, others, page, {
         ...opts,
@@ -263,10 +282,90 @@ export function PageCanvas({
     setGuides({ lines: [], gaps: [] })
   }
 
+  /** Draw a line or arrow: press where it starts, drag to where it ends (Shift: 15° steps). */
+  const drawLine = (e: RPointerEvent, kind: 'arrow' | 'line') => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const z = viewRef.current.zoom
+    const at = (ev: { clientX: number; clientY: number }) => ({
+      x: (ev.clientX - rect.left) / z,
+      y: (ev.clientY - rect.top) / z,
+    })
+    const a = at(e)
+    const end = (ev: PointerEvent) => {
+      const b = at(ev)
+      let dx = b.x - a.x
+      let dy = b.y - a.y
+      if (ev.shiftKey) {
+        const step = Math.PI / 12
+        const ang = Math.round(Math.atan2(dy, dx) / step) * step
+        const len = Math.hypot(dx, dy)
+        dx = Math.cos(ang) * len
+        dy = Math.sin(ang) * len
+      }
+      return { x: a.x + dx, y: a.y + dy }
+    }
+    const move = (ev: PointerEvent) => {
+      const b = end(ev)
+      setGhost({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', stop)
+      setGhost(null)
+    }
+    const up = (ev: PointerEvent) => {
+      stop()
+      const b = end(ev)
+      const len = Math.hypot(b.x - a.x, b.y - a.y)
+      if (len < 8) return
+      const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+      const item = lineItem(
+        { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        len,
+        angle,
+        kind === 'arrow' ? 'end' : 'none',
+      )
+      addItem(layoutRef.current, item)
+      setSelection([item.id])
+      setTool('select')
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', stop)
+  }
+
+  /** Turn one item by dragging the handle above it (Shift: 15° steps; snaps near 45° multiples). */
+  const beginRotate = (e: RPointerEvent, item: LayoutItem) => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    takeFocus()
+    const token = `layout-rotate-${newId()}`
+    const move = (ev: PointerEvent) => {
+      const p = pagePos(ev)
+      if (!p) return
+      let a = angleToward(item, p.x, p.y)
+      const near = Math.round(a / 45) * 45
+      if (ev.shiftKey) a = Math.round(a / 15) * 15
+      else if (Math.abs(a - near) < 3 && !ev.altKey) a = near
+      patchItem(layoutRef.current, item.id, { rotation: Math.round((a % 360) * 10) / 10 }, token)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
+
   /** Rubber-band selection on empty page; Ctrl/Cmd/Shift adds to the current selection. */
   const beginMarquee = (e: RPointerEvent) => {
     if (e.button !== 0) return
     takeFocus()
+    if (tool !== 'select') return drawLine(e, tool)
     const rect = e.currentTarget.getBoundingClientRect()
     const add = e.ctrlKey || e.metaKey || e.shiftKey
     const base = add ? selection : []
@@ -340,6 +439,15 @@ export function PageCanvas({
     else setItems(layout, [...layout.items, item])
     setSelection([item.id])
   }
+
+  useEffect(() => {
+    if (tool === 'select') return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTool('select')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tool, setTool])
 
   const selItems = layout.items.filter((i) => selection.includes(i.id))
   const single = selItems.length === 1 ? selItems[0] : undefined
@@ -420,27 +528,52 @@ export function PageCanvas({
     ]
   }
 
+  /** Where a point of a (maybe turned) item's box lies on the page: `(fx, fy)` are box fractions. */
+  const turned = (b: Box, rot: number, fx: number, fy: number, extra = 0) => {
+    const r = (rot * Math.PI) / 180
+    const lx = (fx - 0.5) * b.w
+    const ly = (fy - 0.5) * b.h + extra
+    return {
+      x: b.x + b.w / 2 + lx * Math.cos(r) - ly * Math.sin(r),
+      y: b.y + b.h / 2 + lx * Math.sin(r) + ly * Math.cos(r),
+    }
+  }
+
   const handlesFor = (b: Box, item: LayoutItem | null, testId: string) =>
-    HANDLES.map((h) => (
+    HANDLES.filter((h) => item?.kind !== 'line' || h.h === 'e' || h.h === 'w').map((h) => {
+      const p = turned(b, item?.rotation ?? 0, h.cx, h.cy)
+      return (
+        <div
+          key={h.h}
+          className="fs-lay-handle"
+          data-testid={`${testId}-${h.h}`}
+          title={HANDLE_TIP}
+          style={{ left: p.x * zoom, top: p.y * zoom, cursor: h.cursor }}
+          onPointerDown={(e) => begin(e, item, 'resize', h.h)}
+          aria-hidden="true"
+        />
+      )
+    })
+
+  /** The round handle above a selected item: drag it around the item to turn it. */
+  const rotateHandle = (item: LayoutItem) => {
+    const p = turned(item, item.rotation ?? 0, 0.5, 0, -26 / zoom)
+    return (
       <div
-        key={h.h}
-        className="fs-lay-handle"
-        data-testid={`${testId}-${h.h}`}
-        title={HANDLE_TIP}
-        style={{
-          left: (b.x + b.w * h.cx) * zoom,
-          top: (b.y + b.h * h.cy) * zoom,
-          cursor: h.cursor,
-        }}
-        onPointerDown={(e) => begin(e, item, 'resize', h.h)}
+        className="fs-lay-handle fs-lay-rotate"
+        data-testid="layout-rotate-handle"
+        title="Drag to rotate (Shift: 15° steps, Alt: no snapping)"
+        style={{ left: p.x * zoom, top: p.y * zoom }}
+        onPointerDown={(e) => beginRotate(e, item)}
         aria-hidden="true"
       />
-    ))
+    )
+  }
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the page only forwards pointer/drop events; every item on it is a keyboard-operable button
     <div
-      className="fs-lay-page"
+      className={`fs-lay-page${tool !== 'select' ? ' is-drawing' : ''}`}
       ref={surface}
       style={{ width: page.width * zoom, height: page.height * zoom }}
       data-testid="layout-page"
@@ -485,6 +618,7 @@ export function PageCanvas({
                 top: it.y * zoom,
                 width: it.w * zoom,
                 height: it.h * zoom,
+                ...(it.rotation ? { transform: `rotate(${it.rotation}deg)` } : {}),
               }}
               onPointerDown={(e) => begin(e, it, 'move', null)}
               onContextMenu={(e) => {
@@ -505,6 +639,25 @@ export function PageCanvas({
           )
         })}
         {single && handlesFor(single, single, 'layout-handle')}
+        {single && rotateHandle(single)}
+        {ghost && (
+          <svg
+            className="fs-lay-ghost"
+            width={page.width * zoom}
+            height={page.height * zoom}
+            aria-hidden="true"
+          >
+            <line
+              x1={ghost.x1 * zoom}
+              y1={ghost.y1 * zoom}
+              x2={ghost.x2 * zoom}
+              y2={ghost.y2 * zoom}
+              stroke="var(--fs-accent)"
+              strokeWidth={2}
+              strokeDasharray="5 3"
+            />
+          </svg>
+        )}
         {group && (
           <>
             <div

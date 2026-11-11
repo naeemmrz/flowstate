@@ -21,16 +21,19 @@ import {
   ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
+  Columns3,
   CopyPlus,
   Download,
   Files,
+  Grid3x3,
   LayoutGrid,
   Network,
+  Rows3,
   SendToBack,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { type ComponentType, useSyncExternalStore } from 'react'
+import { type ComponentType, useState, useSyncExternalStore } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import { useMenu } from '../../design-system/components'
 import { PNG_DPIS, type RenderEnv } from '../../export'
@@ -41,6 +44,7 @@ import {
   duplicateItems,
   type ExportKind,
   hasCopiedItems,
+  lineUpPlots,
   moveItemsTo,
   pasteItems,
   runExport,
@@ -59,6 +63,7 @@ import {
   zoomAtom,
 } from './atoms'
 import { copyItemsWithImage } from './copyImage'
+import { GridDialog } from './GridDialog'
 import { type AlignMode, align, distribute } from './geometry'
 import { samplesWithoutPage } from './items'
 
@@ -120,6 +125,7 @@ export function LayoutToolbar({
   const [zoom, setZoom] = useAtom(zoomAtom)
   const [exp, setExp] = useAtom(exportStateAtom)
   const menu = useMenu()
+  const [gridOpen, setGridOpen] = useState(false)
   const [dpi, setDpi] = useAtom(pngDpiAtom)
   const [area, setArea] = useAtom(pngAreaAtom)
   const idx = sampleIds.indexOf(iter)
@@ -279,6 +285,35 @@ export function LayoutToolbar({
         >
           <LayoutGrid size={13} /> <span className="fs-lay-tlabel">Tidy</span>
         </button>
+        {(['row', 'column'] as const).map((dir) => (
+          <button
+            key={dir}
+            type="button"
+            className="fs-lay-btn"
+            data-testid={`layout-line-up-${dir}`}
+            aria-label={dir === 'row' ? 'One row' : 'One column'}
+            title={`Line the selected plots up in ${dir === 'row' ? 'one row' : 'one column'}, as large as fits below the headings (no selection: every plot on the page)`}
+            disabled={!layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')}
+            onClick={() => lineUpPlots(layout, selection, dir)}
+          >
+            {dir === 'row' ? <Columns3 size={13} /> : <Rows3 size={13} />}{' '}
+            <span className="fs-lay-tlabel">{dir === 'row' ? 'One row' : 'One column'}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="fs-lay-btn"
+          data-testid="layout-line-up-custom"
+          aria-haspopup="dialog"
+          title="Arrange the selected plots (or every plot on the page) in a grid of the rows and columns you choose"
+          disabled={!layout.items.some((i) => i.kind === 'plot' || i.kind === 'overlay')}
+          onClick={() => setGridOpen(true)}
+        >
+          <Grid3x3 size={13} /> <span className="fs-lay-tlabel">Custom</span>
+        </button>
+        {gridOpen && (
+          <GridDialog layout={layout} selection={selection} onClose={() => setGridOpen(false)} />
+        )}
         {ALIGN.map(({ mode, label, Icon }) => (
           <button
             key={mode}

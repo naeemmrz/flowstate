@@ -11,6 +11,7 @@ import {
   type LayoutChartItem,
   type LayoutItem,
   type LayoutLabelItem,
+  type LayoutLineItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
   type LayoutSheet,
@@ -138,6 +139,7 @@ const flagTailored = (svg: string, marked: boolean) =>
 export function plotStyle(style: LayoutStyle, it: LayoutPlotItem | LayoutOverlayItem): LayoutStyle {
   const out: LayoutStyle = {
     ...style,
+    showTitle: pick(it.showTitle, style.showTitle ?? true),
     showXLabel: pick(it.showXLabel, style.showXLabel ?? true),
     showYLabel: pick(it.showYLabel, style.showYLabel ?? true),
     showXTicks: pick(it.showXTicks, style.showXTicks ?? true),
@@ -184,9 +186,11 @@ async function renderPlot(
   const { counts, total } = await loadCounts(env, c)
   const popCount = it.population ? (counts[it.population] ?? 0) : total
   const titleText =
-    it.title === null
-      ? `${name} · n=${fmtCount(popCount)}`
-      : expandTokens(env, layout, sampleId, it.title)
+    style.showTitle === false
+      ? ''
+      : it.title === null
+        ? `${name} · n=${fmtCount(popCount)}`
+        : expandTokens(env, layout, sampleId, it.title)
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const rangeOf = (param: string) => sample.params.find((p) => p.name === param)?.range ?? 262144
   const labelOf = (param: string) => {
@@ -523,11 +527,13 @@ async function renderOverlay(
   )
   const p0 = firstSample.params.find((p) => p.name === xDim.param)
   const titleText =
-    it.title === null
-      ? p0
-        ? paramLabel(p0)
-        : it.x_dim.param
-      : expandTokens(env, layout, iter, it.title)
+    style.showTitle === false
+      ? ''
+      : it.title === null
+        ? p0
+          ? paramLabel(p0)
+          : it.x_dim.param
+        : expandTokens(env, layout, iter, it.title)
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
   const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
@@ -747,6 +753,8 @@ async function renderItemRaw(
       return await renderLabel(env, layout, it, iter)
     case 'chart':
       return await renderChart(env, layout, it)
+    case 'line':
+      return lineSvg(it)
     case 'text': {
       const t: LayoutTextItem = it
       return textSvg({
@@ -795,7 +803,7 @@ export function itemRenderKey(
   it: LayoutItem,
   iter: string,
 ): string {
-  const { x: _x, y: _y, id: _id, ...rest } = it
+  const { x: _x, y: _y, id: _id, rotation: _rot, ...rest } = it
   const sampleIds = new Set<string>([iter])
   if ('sample' in it && it.sample) sampleIds.add(it.sample)
   if (it.kind === 'overlay') for (const s of it.series) if (s.sample) sampleIds.add(s.sample)
@@ -843,10 +851,36 @@ export interface RenderedPage {
   missing?: string[]
 }
 
+/** ` rotate(...)` for a turned item (about the centre of its box), or nothing. */
+export function rotateAttr(it: Pick<LayoutItem, 'rotation' | 'w' | 'h'>): string {
+  const r = it.rotation ?? 0
+  return r % 360 === 0 ? '' : ` rotate(${n2(r)} ${n2(it.w / 2)} ${n2(it.h / 2)})`
+}
+
+/** A line or arrow along the middle of its box (see `LayoutLineItem`). */
+function lineSvg(it: LayoutLineItem): string {
+  const sw = Math.max(0.25, it.strokeWidth)
+  const head = Math.max(5, sw * 4.5)
+  const half = head * 0.38
+  const y = it.h / 2
+  const atStart = it.head === 'start' || it.head === 'both'
+  const atEnd = it.head === 'end' || it.head === 'both'
+  const x0 = atStart ? head * 0.8 : 0
+  const x1 = it.w - (atEnd ? head * 0.8 : 0)
+  const color = esc(it.color)
+  const dash = it.dashed ? ` stroke-dasharray="${n2(sw * 3)} ${n2(sw * 2)}"` : ''
+  const tri = (tip: number, base: number) =>
+    `<polygon points="${n2(tip)},${n2(y)} ${n2(base)},${n2(y - half)} ${n2(base)},${n2(y + half)}" fill="${color}"/>`
+  return `<g><line x1="${n2(x0)}" y1="${n2(y)}" x2="${n2(Math.max(x0, x1))}" y2="${n2(y)}" stroke="${color}" stroke-width="${n2(sw)}"${dash}/>${atEnd ? tri(it.w, it.w - head) : ''}${atStart ? tri(0, head) : ''}</g>`
+}
+
 export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): RenderedPage {
   const { width, height } = pageDims(layout.page)
   const body = layout.items
-    .map((it, i) => `<g transform="translate(${n2(it.x)} ${n2(it.y)})">${fragments[i] ?? ''}</g>`)
+    .map(
+      (it, i) =>
+        `<g transform="translate(${n2(it.x)} ${n2(it.y)})${rotateAttr(it)}">${fragments[i] ?? ''}</g>`,
+    )
     .join('')
   // One footnote when any item shows a tailored mark.
   const note = fragments.some((f) => f.includes(TAILORED_ATTR))

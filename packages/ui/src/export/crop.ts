@@ -1,4 +1,5 @@
 import type { LayoutItem, LayoutSheet } from '@flowstate/state'
+import { rotatedBounds } from '../views/layout/geometry'
 
 /** What a PNG covers: the content's bounds plus a margin, or the whole page. */
 export type PngArea = 'content' | 'page'
@@ -8,9 +9,11 @@ export const CROP_MARGIN = 12
 
 /** Bounding box of the items, or null for an empty page. */
 export function contentBounds(
-  items: readonly Pick<LayoutItem, 'x' | 'y' | 'w' | 'h'>[],
+  all: readonly Pick<LayoutItem, 'x' | 'y' | 'w' | 'h' | 'rotation'>[],
 ): { x: number; y: number; w: number; h: number } | null {
-  if (items.length === 0) return null
+  if (all.length === 0) return null
+  // a turned item covers the box that encloses it
+  const items = all.map(rotatedBounds)
   const x0 = Math.min(...items.map((i) => i.x))
   const y0 = Math.min(...items.map((i) => i.y))
   const x1 = Math.max(...items.map((i) => i.x + i.w))

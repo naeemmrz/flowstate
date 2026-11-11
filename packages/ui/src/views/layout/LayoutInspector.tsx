@@ -6,6 +6,7 @@ import {
   type HistNorm,
   type LayoutChartItem,
   type LayoutItem,
+  type LayoutLineItem,
   type LayoutOverlayItem,
   type LayoutPlotItem,
   type LayoutSheet,
@@ -323,13 +324,104 @@ function PopSelect({
 function Geometry({ layout, item }: { layout: LayoutSheet; item: LayoutItem }) {
   const set = (k: 'x' | 'y' | 'w' | 'h') => (v: number) =>
     patchItem(layout, item.id, { [k]: k === 'w' || k === 'h' ? Math.max(20, v) : v, placed: true })
+  const line = item.kind === 'line'
   return (
-    <div className="fs-lay-numgrid">
-      <Num label="X" value={item.x} onChange={set('x')} />
-      <Num label="Y" value={item.y} onChange={set('y')} />
-      <Num label="W" value={item.w} onChange={set('w')} min={20} />
-      <Num label="H" value={item.h} onChange={set('h')} min={20} />
+    <>
+      <div className="fs-lay-numgrid">
+        <Num label="X" value={item.x} onChange={set('x')} />
+        <Num label="Y" value={item.y} onChange={set('y')} />
+        <Num label={line ? 'Length' : 'W'} value={item.w} onChange={set('w')} min={20} />
+        {!line && <Num label="H" value={item.h} onChange={set('h')} min={20} />}
+      </div>
+      <Rotation layout={layout} items={[item]} />
+    </>
+  )
+}
+
+/** Turn of the items in degrees clockwise about their centres, with quarter-turn buttons. */
+function Rotation({ layout, items }: { layout: LayoutSheet; items: LayoutItem[] }) {
+  const ids = items.map((i) => i.id)
+  const value = common(items.map((i) => i.rotation ?? 0))
+  const turn = (to: (r: number) => number) => {
+    for (const it of items)
+      patchItem(layout, it.id, { rotation: norm(to(it.rotation ?? 0)) }, `layout-rotate-${it.id}`)
+  }
+  return (
+    <div className="fs-lay-rotation">
+      <Num
+        label="Rotate °"
+        value={value === 'mixed' ? 0 : value}
+        step={5}
+        title="Turn clockwise about the centre, in degrees (also: drag the round handle above the item)"
+        onChange={(v) => patchItems(layout, ids, { rotation: norm(v) })}
+      />
+      <button
+        type="button"
+        className="fs-lay-btn"
+        data-testid="layout-rotate-left"
+        title="Turn 90° anticlockwise"
+        onClick={() => turn((r) => r - 90)}
+      >
+        ↺ 90°
+      </button>
+      <button
+        type="button"
+        className="fs-lay-btn"
+        data-testid="layout-rotate-right"
+        title="Turn 90° clockwise"
+        onClick={() => turn((r) => r + 90)}
+      >
+        ↻ 90°
+      </button>
     </div>
+  )
+}
+
+/** An angle in degrees brought into 0 to 360. */
+const norm = (a: number) => Math.round((((a % 360) + 360) % 360) * 10) / 10
+
+function LineEditor({ layout, item }: { layout: LayoutSheet; item: LayoutLineItem }) {
+  const patch = (p: Record<string, unknown>) => patchItem(layout, item.id, p)
+  return (
+    <>
+      <Field label="Arrow heads">
+        <select
+          value={item.head}
+          aria-label="Arrow heads"
+          data-testid="layout-line-head"
+          onChange={(e) => patch({ head: e.target.value })}
+        >
+          <option value="end">Arrow at the end</option>
+          <option value="start">Arrow at the start</option>
+          <option value="both">Arrow at both ends</option>
+          <option value="none">None (a line)</option>
+        </select>
+      </Field>
+      <Num
+        label="Thickness"
+        value={item.strokeWidth}
+        min={0.25}
+        max={12}
+        step={0.25}
+        onChange={(v) => patch({ strokeWidth: v })}
+      />
+      <Field label="Style">
+        <label className="fs-lay-check">
+          <input
+            type="checkbox"
+            checked={item.dashed === true}
+            onChange={(e) => patch({ dashed: e.target.checked })}
+          />{' '}
+          Dashed
+        </label>
+        <input
+          type="color"
+          value={item.color}
+          aria-label="Line colour"
+          onChange={(e) => patch({ color: e.target.value })}
+        />
+      </Field>
+    </>
   )
 }
 
@@ -827,6 +919,7 @@ function ChartEditor({ layout, item }: { layout: LayoutSheet; item: LayoutChartI
 type AxisItem = LayoutPlotItem | LayoutOverlayItem
 type Lim = [number | null, number | null]
 const AXIS_KEYS = [
+  ['showTitle', 'Plot title'],
   ['showXLabel', 'X axis title'],
   ['showYLabel', 'Y axis title'],
   ['showXTicks', 'X tick labels'],
@@ -876,7 +969,7 @@ function AxisTextEditor({ layout, items }: { layout: LayoutSheet; items: AxisIte
   const value = (k: AxisKey) =>
     common(items.map((i) => i[k] ?? layout.style[k] ?? true)) as boolean | 'mixed'
   return (
-    <Field label="Axis text">
+    <Field label="Title and axis text">
       <div className="fs-lay-checks">
         {AXIS_KEYS.map(([k, label]) => (
           <Check
@@ -1111,6 +1204,7 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
           title="Scales the whole selection"
         />
       </div>
+      <Rotation layout={layout} items={items} />
       {twoD.length > 0 && (
         <Field label="Plot type">
           <select
@@ -1208,6 +1302,7 @@ function ItemEditor({
       )}
       {item.kind === 'table' && <TableEditor layout={layout} item={item} params={params} />}
       {item.kind === 'chart' && <ChartEditor layout={layout} item={item} />}
+      {item.kind === 'line' && <LineEditor layout={layout} item={item} />}
       {item.kind === 'text' && (
         <>
           <Field label="Text">
@@ -1508,7 +1603,7 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
         />{' '}
         Mark tailored gates (†)
       </label>
-      <Field label="Axis text (page default)">
+      <Field label="Title and axis text (page default)">
         <div className="fs-lay-checks">
           {AXIS_KEYS.map(([k, label]) => (
             <Check

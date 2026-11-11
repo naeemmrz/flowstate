@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.15
+
+Layout
+- **Rotate** any item (plots, overlays, text, tables, charts, arrows): drag the round handle above a selected item (Shift: 15° steps; it snaps near 45° multiples), or use Rotate ° and the quarter-turn buttons in the Inspector (also for several items at once). Resizing a turned item follows its own axes. Rotation is drawn in the preview, SVG, PNG and PDF, and PNG cropping covers the turned item.
+- **Arrows and lines:** pick Arrow or Line under Add to page, then drag on the page from where it starts to where it ends (Shift: 15° steps, Esc cancels). In the Inspector: arrow at the end, the start, both ends or none, thickness, dashed, colour. Drag its end handles to change the length.
+- **One row / One column / Custom** next to Tidy: Custom asks for rows and columns and arranges the plots in that grid, row by row, with a preview and a message when the grid is too small. One row and One column line the selected plots up in a single row or column, all the same size and as large as fits below the headings (nothing selected: every plot on the page). One undo step; the page is then no longer re-tiled automatically when more is added.
+- **Plot title** can be turned off on a plot (and as a page default), like the axis titles and tick labels.
+- The Populations and Samples lists are aligned to the left, and each has a bar under it: drag to resize (arrow keys work, double-click returns to automatic). The size is remembered.
+
 ## 0.7.14
 
 Layout

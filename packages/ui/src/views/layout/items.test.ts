@@ -389,3 +389,53 @@ describe('plots across samples', () => {
     expect(new Set(ov?.series.map((s) => s.color)).size).toBe(2)
   })
 })
+
+describe('line up plots', () => {
+  const page = { width: 800, height: 600 }
+  const plot = (id: string, x: number, y: number): LayoutItem =>
+    ({ ...(items[0] as LayoutItem), id, x, y, w: 200, h: 200 }) as LayoutItem
+  it('puts the chosen plots in one row of equal size in reading order, centred, inside the margins', async () => {
+    const { lineUpItems } = await import('./items')
+    const all = [plot('c', 400, 300), plot('a', 0, 0), plot('b', 300, 0), plot('z', 10, 400)]
+    const out = lineUpItems(all, ['a', 'b', 'c'], page, 'row', 36)
+    const row = ['a', 'b', 'c'].map((id) => out.find((i) => i.id === id) as LayoutItem)
+    expect(new Set(row.map((i) => i.y)).size).toBe(1)
+    expect(new Set(row.map((i) => i.w)).size).toBe(1)
+    expect(row[0]?.x ?? 0).toBeLessThan(row[1]?.x ?? 0)
+    expect(row[1]?.x ?? 0).toBeLessThan(row[2]?.x ?? 0)
+    const last = row[2] as LayoutItem
+    expect(row[0]?.x ?? 0).toBeGreaterThanOrEqual(36)
+    expect(last.x + last.w).toBeLessThanOrEqual(800 - 36)
+    // aspect kept, an unchosen plot untouched
+    expect((row[0] as LayoutItem).w).toBe((row[0] as LayoutItem).h)
+    expect(out.find((i) => i.id === 'z')).toMatchObject({ x: 10, y: 400 })
+  })
+  it('puts them in one column that fits the page height', async () => {
+    const { lineUpItems } = await import('./items')
+    const all = [plot('a', 0, 0), plot('b', 300, 0), plot('c', 600, 0), plot('d', 0, 300)]
+    const out = lineUpItems(all, ['a', 'b', 'c', 'd'], page, 'column', 36)
+    expect(new Set(out.map((i) => i.x)).size).toBe(1)
+    const last = out[3] as LayoutItem
+    expect(last.y + last.h).toBeLessThanOrEqual(600 - 36)
+    expect(out.every((i) => i.placed)).toBe(true)
+  })
+})
+
+describe('custom grid', () => {
+  const page = { width: 800, height: 600 }
+  const plot = (id: string, x: number, y: number): LayoutItem =>
+    ({ ...(items[0] as LayoutItem), id, x, y, w: 200, h: 200 }) as LayoutItem
+  it('fills rows x columns in reading order and refuses a grid that is too small', async () => {
+    const { gridUpItems } = await import('./items')
+    const all = ['a', 'b', 'c', 'd', 'e'].map((id, i) =>
+      plot(id, (i % 3) * 250, Math.floor(i / 3) * 250),
+    )
+    const out = gridUpItems(all, ['a', 'b', 'c', 'd', 'e'], page, 2, 3, 36)
+    const at = (id: string) => out.find((i) => i.id === id) as LayoutItem
+    expect(new Set(['a', 'b', 'c'].map((id) => at(id).y)).size).toBe(1)
+    expect(at('d').y).toBeGreaterThan(at('a').y)
+    expect(at('d').x).toBe(at('a').x)
+    expect(at('b').x).toBeGreaterThan(at('a').x)
+    expect(gridUpItems(all, ['a', 'b', 'c', 'd', 'e'], page, 2, 2, 36)).toBe(all)
+  })
+})

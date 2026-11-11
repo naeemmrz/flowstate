@@ -9,11 +9,13 @@ import {
 } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
+  ArrowUpRight,
   BarChart3,
   ChartColumn,
   ChartLine,
   Copy,
   LayoutGrid,
+  Minus,
   Network,
   Plus,
   Table2,
@@ -39,6 +41,7 @@ import {
   activeLayoutAtom,
   activePageAtom,
   layoutSelectionAtom,
+  layoutToolAtom,
   strategyOpenAtom,
 } from './atoms'
 import {
@@ -52,6 +55,7 @@ import {
   textItem,
 } from './items'
 import { POP_DRAG_MIME } from './PageCanvas'
+import { ResizableList } from './ResizableList'
 
 export function Sidebar({
   layout,
@@ -74,6 +78,7 @@ export function Sidebar({
   const [strategy, setStrategy] = useAtom(strategyOpenAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [tplName, setTplName] = useState('')
+  const [tool, setTool] = useAtom(layoutToolAtom)
   const [ticked, setTicked] = useAtom(acrossSamplesAtom)
   const tickAnchor = useRef<string | null>(null)
   const [tplMode, setTplMode] = useState<'replace' | 'append'>('replace')
@@ -299,6 +304,26 @@ export function Sidebar({
               >
                 <Tag size={13} /> Label
               </button>
+              <button
+                type="button"
+                className={`fs-lay-btn${tool === 'arrow' ? ' is-on' : ''}`}
+                data-testid="layout-draw-arrow"
+                aria-pressed={tool === 'arrow'}
+                title="Draw an arrow: press where it starts and drag to where it points (Shift: 15° steps, Esc: cancel)"
+                onClick={() => setTool(tool === 'arrow' ? 'select' : 'arrow')}
+              >
+                <ArrowUpRight size={13} /> Arrow
+              </button>
+              <button
+                type="button"
+                className={`fs-lay-btn${tool === 'line' ? ' is-on' : ''}`}
+                data-testid="layout-draw-line"
+                aria-pressed={tool === 'line'}
+                title="Draw a line: press where it starts and drag to where it ends (Shift: 15° steps, Esc: cancel)"
+                onClick={() => setTool(tool === 'line' ? 'select' : 'line')}
+              >
+                <Minus size={13} /> Line
+              </button>
               <ChartAdder
                 charts={charts}
                 onAdd={(id) => add(() => chartItemFor(id, { x: 0, y: 0 }))}
@@ -391,28 +416,30 @@ export function Sidebar({
                 ? `: one per ticked sample (${chosen.length}), side by side; Overlay puts them on one plot.`
                 : '. Tick samples below to add it for several samples at once.'}
             </p>
-            <ul className="fs-lay-list" aria-label="Populations">
-              <li>
-                <PopRow
-                  label="All events"
-                  pop={null}
-                  depth={0}
-                  onAdd={addPop}
-                  onOverlay={chosen.length > 1 ? overlayPop : undefined}
-                />
-              </li>
-              {rows.map(({ gate, depth }) => (
-                <li key={gate.id}>
+            <ResizableList storageKey="pops" label="Populations" fallback={220}>
+              <ul className="fs-lay-list" aria-label="Populations">
+                <li>
                   <PopRow
-                    label={gate.name}
-                    pop={gate.id}
-                    depth={depth + 1}
+                    label="All events"
+                    pop={null}
+                    depth={0}
                     onAdd={addPop}
                     onOverlay={chosen.length > 1 ? overlayPop : undefined}
                   />
                 </li>
-              ))}
-            </ul>
+                {rows.map(({ gate, depth }) => (
+                  <li key={gate.id}>
+                    <PopRow
+                      label={gate.name}
+                      pop={gate.id}
+                      depth={depth + 1}
+                      onAdd={addPop}
+                      onOverlay={chosen.length > 1 ? overlayPop : undefined}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </ResizableList>
             {scopeIds.length > 1 && (
               <fieldset className="fs-lay-samples" data-testid="layout-across-samples">
                 <legend className="fs-lay-sec">
@@ -435,21 +462,23 @@ export function Sidebar({
                     </button>
                   </span>
                 </legend>
-                <ul className="fs-lay-list" aria-label="Samples to plot">
-                  {scopeIds.map((id) => (
-                    <li key={id}>
-                      <label className="fs-lay-sample" title="Shift+click ticks a run of samples">
-                        <input
-                          type="checkbox"
-                          checked={chosen.includes(id)}
-                          onClick={(e) => tick(e, id)}
-                          onChange={() => undefined}
-                        />
-                        <span>{doc.samples[id]?.name ?? id}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
+                <ResizableList storageKey="samples" label="Samples" fallback={150}>
+                  <ul className="fs-lay-list" aria-label="Samples to plot">
+                    {scopeIds.map((id) => (
+                      <li key={id}>
+                        <label className="fs-lay-sample" title="Shift+click ticks a run of samples">
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(id)}
+                            onClick={(e) => tick(e, id)}
+                            onChange={() => undefined}
+                          />
+                          <span>{doc.samples[id]?.name ?? id}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </ResizableList>
               </fieldset>
             )}
           </section>
