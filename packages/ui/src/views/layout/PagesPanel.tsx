@@ -25,8 +25,11 @@ import {
   addPage,
   applyPageToAllSamples,
   duplicatePage,
+  duplicatePages,
   movePage,
+  movePages,
   removePage,
+  removePages,
   setPageSample,
 } from './actions'
 import { activePageAtom, layoutSelectionAtom } from './atoms'
@@ -117,6 +120,9 @@ export function PagesPanel({
   const setSelection = useSetAtom(layoutSelectionAtom)
   const [menu, setMenu] = useState<{ x: number; y: number; pageId: string } | null>(null)
   const [drop, setDrop] = useState<number | null>(null)
+  // Shift / Ctrl+click pick several pages (empty: just the open page)
+  const [picked, setPicked] = useState<string[]>([])
+  const anchor = useRef<string | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const current = sheet.pageId ?? ''
   const index = Math.max(
@@ -129,6 +135,52 @@ export function PagesPanel({
   const open = (pageId: string) => {
     if (pageId !== current) setSelection([])
     setPage(pageId)
+  }
+  // pages that vanished (deleted, undo) leave the selection
+  const ids = full.pages.map((p) => p.id)
+  const chosen = picked.filter((id) => ids.includes(id))
+  const many = chosen.length > 1
+  const clickPage = (e: MouseEvent, pageId: string, i: number) => {
+    if (e.shiftKey) {
+      const from = Math.max(0, ids.indexOf(anchor.current ?? current))
+      const [a, b] = from < i ? [from, i] : [i, from]
+      setPicked(ids.slice(a, b + 1))
+      open(pageId)
+    } else if (e.ctrlKey || e.metaKey) {
+      const base = chosen.length > 0 ? chosen : [current]
+      const next = base.includes(pageId) ? base.filter((id) => id !== pageId) : [...base, pageId]
+      anchor.current = pageId
+      setPicked(next.length > 1 ? ids.filter((id) => next.includes(id)) : [])
+      if (next.length === 1 && next[0]) open(next[0])
+    } else {
+      anchor.current = pageId
+      setPicked([])
+      open(pageId)
+    }
+  }
+  const doRemoveMany = (pageIds: string[]) => {
+    const keep = full.pages.length - pageIds.length
+    if (keep < 1) return
+    void askConfirm({
+      title: `Delete ${pageIds.length} pages?`,
+      message: 'The pages and everything on them are removed (Undo brings them back).',
+      confirmLabel: `Delete ${pageIds.length} pages`,
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return
+      const next = removePages(full, pageIds)
+      setPicked([])
+      if (next) {
+        open(next)
+        focusSoon(next)
+      }
+    })
+  }
+  const doDuplicateMany = (pageIds: string[]) => {
+    const copies = duplicatePages(full, pageIds)
+    setPicked(copies.length > 1 ? copies : [])
+    const first = copies[0]
+    if (first) open(first)
   }
   const focusSoon = (pageId: string) =>
     requestAnimationFrame(() =>
@@ -169,7 +221,19 @@ export function PagesPanel({
       const to = e.key === 'End' ? full.pages.length - 1 : (target as number)
       if (to < 0 || to >= full.pages.length) return
       if (e.altKey) doMove(pageId, to)
-      else {
+      else if (e.shiftKey) {
+        // Shift+arrows grow the selection from the anchor
+        const from = Math.max(0, ids.indexOf(anchor.current ?? pageId))
+        const [a, b] = from < to ? [from, to] : [to, from]
+        anchor.current = anchor.current ?? pageId
+        setPicked(ids.slice(a, b + 1))
+        const p = full.pages[to]
+        if (p) {
+          open(p.id)
+          focusSoon(p.id)
+        }
+      } else {
+        setPicked([])
         const p = full.pages[to]
         if (p) {
           open(p.id)
@@ -179,6 +243,7 @@ export function PagesPanel({
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault()
       e.stopPropagation()
+      if (many && chosen.includes(pageId)) return doRemoveMany(chosen)
       // A stray Delete must never drop a whole page silently.
       const n = full.pages[i]?.items.length ?? 0
       if (full.pages.length <= 1) return
@@ -202,11 +267,15 @@ export function PagesPanel({
     return e.clientY < r.top + r.height / 2 ? i : i + 1
   }
   const onDrop = (e: DragEvent) => {
-    const pageId = e.dataTransfer.getData(PAGE_MIME)
+    const raw = e.dataTransfer.getData(PAGE_MIME)
     const at = drop
     setDrop(null)
-    if (!pageId || at === null) return
+    if (!raw || at === null) return
     e.preventDefault()
+    const dragged = (JSON.parse(raw) as string[]).filter((id) => ids.includes(id))
+    if (dragged.length > 1) return movePages(full, dragged, at)
+    const pageId = dragged[0]
+    if (!pageId) return
     const from = full.pages.findIndex((p) => p.id === pageId)
     if (from < 0) return
     // `at` is a gap index in the current order; the move command indexes after removal.
@@ -215,6 +284,25 @@ export function PagesPanel({
   }
 
   const menuFor = (pageId: string): MenuEntry[] => {
+    if (many && chosen.includes(pageId))
+      return [
+        {
+          label: `Duplicate ${chosen.length} pages`,
+          icon: <Copy size={13} />,
+          onSelect: () => doDuplicateMany(chosen),
+        },
+        ...(chosen.length < full.pages.length
+          ? [
+              null,
+              {
+                label: `Delete ${chosen.length} pages`,
+                icon: <Trash2 size={13} />,
+                danger: true,
+                onSelect: () => doRemoveMany(chosen),
+              },
+            ]
+          : []),
+      ]
     const i = full.pages.findIndex((p) => p.id === pageId)
     const pinned = pinnedTo(full.pages[i]?.sample)
     const todo = samplesWithoutPage(full, pageId, sampleIds, iter, doc.samples)
@@ -325,6 +413,7 @@ export function PagesPanel({
           const cls = [
             'fs-lay-pitem',
             active ? 'is-active' : '',
+            chosen.includes(p.id) && many ? 'is-picked' : '',
             drop === i ? 'drop-before' : '',
             drop === i + 1 && i === full.pages.length - 1 ? 'drop-after' : '',
           ]
@@ -344,7 +433,11 @@ export function PagesPanel({
               className={cls}
               draggable
               onDragStart={(e) => {
-                e.dataTransfer.setData(PAGE_MIME, p.id)
+                // dragging a picked page takes every picked page along
+                e.dataTransfer.setData(
+                  PAGE_MIME,
+                  JSON.stringify(many && chosen.includes(p.id) ? chosen : [p.id]),
+                )
                 e.dataTransfer.effectAllowed = 'move'
               }}
               onDragOver={(e) => {
@@ -366,12 +459,16 @@ export function PagesPanel({
                 data-testid="layout-page-thumb"
                 aria-current={active ? 'page' : undefined}
                 aria-label={`Page ${i + 1} of ${full.pages.length}, ${where}`}
-                title={`Page ${i + 1} ${where} · drag or Alt+↑/↓ to reorder · right-click for more`}
-                onClick={() => open(p.id)}
+                title={`Page ${i + 1} ${where} · Shift or Ctrl+click picks several · drag or Alt+↑/↓ to reorder · right-click for more`}
+                aria-pressed={many ? chosen.includes(p.id) : undefined}
+                onClick={(e) => clickPage(e, p.id, i)}
                 onKeyDown={(e) => onKey(e, p.id, i)}
                 onContextMenu={(e: MouseEvent) => {
                   e.preventDefault()
-                  open(p.id)
+                  if (!(many && chosen.includes(p.id))) {
+                    setPicked([])
+                    open(p.id)
+                  }
                   setMenu({ x: e.clientX, y: e.clientY, pageId: p.id })
                 }}
               >

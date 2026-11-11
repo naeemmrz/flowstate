@@ -4,6 +4,7 @@ import {
   type LayoutDoc,
   type LayoutSheet,
   pageDims,
+  scopeSamples,
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
@@ -20,23 +21,31 @@ import {
   Trash2,
   Type,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { IconButton, PanelHeader } from '../../design-system/components'
 import { selectedPopAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
 import {
   addItemAuto,
   addPlotGrid,
+  addPlotsAcrossSamples,
   applyLayoutTemplate,
   createLayout,
   duplicateLayout,
   saveLayoutTemplate,
 } from './actions'
-import { activeLayoutAtom, activePageAtom, layoutSelectionAtom, strategyOpenAtom } from './atoms'
+import {
+  acrossSamplesAtom,
+  activeLayoutAtom,
+  activePageAtom,
+  layoutSelectionAtom,
+  strategyOpenAtom,
+} from './atoms'
 import {
   chartItemFor,
   labelItemFor,
   overlayItemFor,
+  overlayItemForSamples,
   plotItemFor,
   plotTileSize,
   tableItemFor,
@@ -65,6 +74,8 @@ export function Sidebar({
   const [strategy, setStrategy] = useAtom(strategyOpenAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [tplName, setTplName] = useState('')
+  const [ticked, setTicked] = useAtom(acrossSamplesAtom)
+  const tickAnchor = useRef<string | null>(null)
   const [tplMode, setTplMode] = useState<'replace' | 'append'>('replace')
   const currentPop = useAtomValue(selectedPopAtom)
   const sample = iter ? doc.samples[iter] : undefined
@@ -84,6 +95,53 @@ export function Sidebar({
       ),
     [doc.chartOrder, doc.charts],
   )
+
+  const scopeIds = useMemo(
+    () => (layout ? scopeSamples(doc, layout.groupId, layout.scope) : []),
+    [doc, layout],
+  )
+  const chosen = ticked.filter((id) => scopeIds.includes(id))
+  // a click ticks one sample; Shift+click ticks the run from the last one clicked
+  const tick = (e: MouseEvent, id: string) => {
+    e.preventDefault()
+    const i = scopeIds.indexOf(id)
+    const a = tickAnchor.current ? scopeIds.indexOf(tickAnchor.current) : -1
+    if (e.shiftKey && a >= 0) {
+      const run = scopeIds.slice(Math.min(a, i), Math.max(a, i) + 1)
+      setTicked([...new Set([...chosen, ...run])])
+    } else setTicked(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id])
+    tickAnchor.current = id
+  }
+  const addPop = (pop: string | null) => {
+    if (!layout) return
+    if (chosen.length > 0)
+      setSelection(
+        addPlotsAcrossSamples(
+          layout,
+          doc,
+          scopeIds.filter((x) => chosen.includes(x)),
+          pop,
+        ),
+      )
+    else if (sample)
+      add(() => ({
+        ...plotItemFor(doc, sample, pop, { x: 0, y: 0 }),
+        ...plotTileSize(pageDims(layout.page), layout.items),
+      }))
+  }
+
+  const overlayPop = (pop: string | null) => {
+    if (!layout) return
+    const item = overlayItemForSamples(
+      doc,
+      scopeIds.filter((x) => chosen.includes(x)),
+      pop,
+    )
+    if (item)
+      setSelection([
+        addItemAuto(layout, { ...item, ...plotTileSize(pageDims(layout.page), layout.items) }),
+      ])
+  }
 
   const add = (make: () => import('@flowstate/state').LayoutItem) => {
     if (!layout) return
@@ -327,17 +385,73 @@ export function Sidebar({
           </section>
           <section className="fs-lay-pops">
             <header className="fs-lay-sec">Populations</header>
-            <p className="fs-hint">Drag a population onto the page to add its plot.</p>
+            <p className="fs-hint">
+              Click or drag a population to add its plot
+              {chosen.length > 0
+                ? `: one per ticked sample (${chosen.length}), side by side; Overlay puts them on one plot.`
+                : '. Tick samples below to add it for several samples at once.'}
+            </p>
             <ul className="fs-lay-list" aria-label="Populations">
               <li>
-                <PopRow label="All events" pop={null} depth={0} />
+                <PopRow
+                  label="All events"
+                  pop={null}
+                  depth={0}
+                  onAdd={addPop}
+                  onOverlay={chosen.length > 1 ? overlayPop : undefined}
+                />
               </li>
               {rows.map(({ gate, depth }) => (
                 <li key={gate.id}>
-                  <PopRow label={gate.name} pop={gate.id} depth={depth + 1} />
+                  <PopRow
+                    label={gate.name}
+                    pop={gate.id}
+                    depth={depth + 1}
+                    onAdd={addPop}
+                    onOverlay={chosen.length > 1 ? overlayPop : undefined}
+                  />
                 </li>
               ))}
             </ul>
+            {scopeIds.length > 1 && (
+              <fieldset className="fs-lay-samples" data-testid="layout-across-samples">
+                <legend className="fs-lay-sec">
+                  <span>Samples</span>
+                  <span className="fs-lay-pages-tools">
+                    <button
+                      type="button"
+                      className="fs-lay-btn"
+                      onClick={() => setTicked(scopeIds)}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      className="fs-lay-btn"
+                      disabled={chosen.length === 0}
+                      onClick={() => setTicked([])}
+                    >
+                      None
+                    </button>
+                  </span>
+                </legend>
+                <ul className="fs-lay-list" aria-label="Samples to plot">
+                  {scopeIds.map((id) => (
+                    <li key={id}>
+                      <label className="fs-lay-sample" title="Shift+click ticks a run of samples">
+                        <input
+                          type="checkbox"
+                          checked={chosen.includes(id)}
+                          onClick={(e) => tick(e, id)}
+                          onChange={() => undefined}
+                        />
+                        <span>{doc.samples[id]?.name ?? id}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
+            )}
           </section>
         </>
       )}
@@ -380,20 +494,47 @@ function ChartAdder({ charts, onAdd }: { charts: ChartDoc[]; onAdd: (id: string)
   )
 }
 
-function PopRow({ label, pop, depth }: { label: string; pop: string | null; depth: number }) {
+function PopRow({
+  label,
+  pop,
+  depth,
+  onAdd,
+  onOverlay,
+}: {
+  label: string
+  pop: string | null
+  depth: number
+  onAdd: (pop: string | null) => void
+  onOverlay?: ((pop: string | null) => void) | undefined
+}) {
   return (
-    <button
-      type="button"
-      className="fs-lay-pop"
-      draggable
-      style={{ paddingLeft: 8 + depth * 12 }}
-      onDragStart={(e) => {
-        e.dataTransfer.setData(POP_DRAG_MIME, JSON.stringify({ pop }))
-        e.dataTransfer.effectAllowed = 'copy'
-      }}
-      title="Drag onto the page"
-    >
-      {label}
-    </button>
+    <span className="fs-lay-poprow">
+      <button
+        type="button"
+        className="fs-lay-pop"
+        draggable
+        data-testid="layout-pop"
+        onClick={() => onAdd(pop)}
+        style={{ paddingLeft: 8 + depth * 12 }}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(POP_DRAG_MIME, JSON.stringify({ pop }))
+          e.dataTransfer.effectAllowed = 'copy'
+        }}
+        title="Click to add, or drag onto the page"
+      >
+        {label}
+      </button>
+      {onOverlay && (
+        <button
+          type="button"
+          className="fs-lay-btn"
+          data-testid="layout-pop-overlay"
+          title="Overlay this population from every ticked sample on one plot"
+          onClick={() => onOverlay(pop)}
+        >
+          Overlay
+        </button>
+      )}
+    </span>
   )
 }

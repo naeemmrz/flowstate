@@ -365,3 +365,27 @@ describe('table item', () => {
     expect(t.h).toBeGreaterThanOrEqual(16 * 8 * 1.55)
   })
 })
+
+describe('plots across samples', () => {
+  it('makes one plot per sample, each bound to its own sample and titled with its name', async () => {
+    const { plotItemsForSamples, overlayItemForSamples } = await import('./items')
+    const ws = newWorkspace()
+    const sample = (id: string) =>
+      ({
+        id,
+        name: id,
+        groupId: DEFAULT_GROUP_ID,
+        transforms: {},
+        params: [{ index: 0, name: 'FSC-A', stain: null, range: 262144, kind: 'scatter' }],
+      }) as never
+    ws.samples = { a: sample('a'), b: sample('b') } as never
+    ws.sampleOrder = ['a', 'b']
+    const plots = plotItemsForSamples(ws, ['a', 'b', 'gone'], null)
+    expect(plots.map((p) => p.sample)).toEqual(['a', 'b'])
+    expect(plots.every((p) => p.title === '{sample}')).toBe(true)
+    expect(new Set(plots.map((p) => p.id)).size).toBe(2)
+    const ov = overlayItemForSamples(ws, ['a', 'b'], null)
+    expect(ov?.series.map((s) => s.sample)).toEqual(['a', 'b'])
+    expect(new Set(ov?.series.map((s) => s.color)).size).toBe(2)
+  })
+})

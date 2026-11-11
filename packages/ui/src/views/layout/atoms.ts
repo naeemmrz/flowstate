@@ -52,3 +52,6 @@ export const PNG_AREA_KEY = 'fs.layout.pngArea'
 export const pngAreaAtom = atom<'content' | 'page'>(
   stored<string>(PNG_AREA_KEY, 'content') === 'page' ? 'page' : 'content',
 )
+
+/** Samples ticked in the Layout sidebar: a population then adds one plot per ticked sample. */
+export const acrossSamplesAtom = atom<string[]>([])

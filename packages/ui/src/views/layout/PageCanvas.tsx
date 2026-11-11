@@ -6,7 +6,7 @@ import {
   type SampleDoc,
   useWorkspace,
 } from '@flowstate/state'
-import { useAtom } from 'jotai'
+import { getDefaultStore, useAtom } from 'jotai'
 import {
   type DragEvent,
   type PointerEvent as RPointerEvent,
@@ -20,6 +20,7 @@ import { useEngine } from '../../shell/EngineProvider'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
   addItemAuto,
+  addPlotsAcrossSamples,
   duplicateItems,
   hasCopiedItems,
   moveItemsTo,
@@ -28,7 +29,7 @@ import {
   setItems,
   zOrder,
 } from './actions'
-import { layoutSelectionAtom } from './atoms'
+import { acrossSamplesAtom, layoutSelectionAtom } from './atoms'
 import { copyItemsWithImage } from './copyImage'
 import {
   type AlignMode,
@@ -318,6 +319,14 @@ export function PageCanvas({
     const y = Math.max(0, (e.clientY - rect.top) / zoom - 20)
     const { pop } = JSON.parse(raw) as { pop: string | null }
     const doc = useWorkspace.getState().doc
+    // samples ticked in the sidebar: one plot of the population per ticked sample
+    const ticked = getDefaultStore()
+      .get(acrossSamplesAtom)
+      .filter((id) => doc.samples[id])
+    if (ticked.length > 0) {
+      setSelection(addPlotsAcrossSamples(layout, doc, ticked, pop))
+      return
+    }
     const item = {
       ...plotItemFor(doc, sample, pop, { x, y }),
       ...plotTileSize(pageDims(layout.page), layout.items),

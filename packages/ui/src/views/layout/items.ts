@@ -28,7 +28,7 @@ import {
 import { tableHeightFor, textHeight } from '../../export/tile'
 import { isIdDim, resolveView } from '../gating/lib'
 import { type Box, bounds, findFreeSlot, freeSlot, gridArrange, MIN_SIZE } from './geometry'
-import { OKABE } from './palette'
+import { MAX_SERIES, OKABE, SERIES_COLORS } from './palette'
 
 export const DEFAULT_TILE = { w: 220, h: 200 }
 
@@ -103,6 +103,26 @@ export function plotItemFor(
   }
 }
 
+/**
+ * One plot of `population` per sample, all on the axes the first sample shows it on, each bound to
+ * its own sample and titled with the sample's name. A sample of another panel reads the axes
+ * through its channel map; one of another group finds the population by its path.
+ */
+export function plotItemsForSamples(
+  doc: WorkspaceDoc,
+  sampleIds: readonly string[],
+  population: string | null,
+): LayoutPlotItem[] {
+  const first = sampleIds.map((id) => doc.samples[id]).find((s): s is SampleDoc => !!s)
+  if (!first) return []
+  const base = plotItemFor(doc, first, population, { x: 0, y: 0 })
+  return sampleIds.flatMap((id) =>
+    doc.samples[id]
+      ? [{ ...base, id: newId(), ...DEFAULT_TILE, sample: id, title: '{sample}' }]
+      : [],
+  )
+}
+
 export function overlayItemFor(
   doc: WorkspaceDoc,
   sample: SampleDoc,
@@ -127,6 +147,27 @@ export function overlayItemFor(
       sample: null,
       population: pop,
       color: OKABE[i % OKABE.length] as string,
+      label: null,
+    })),
+  }
+}
+
+/** One overlay of `population` with a series per sample (the first sample's axes), each in its own colour. */
+export function overlayItemForSamples(
+  doc: WorkspaceDoc,
+  sampleIds: readonly string[],
+  population: string | null,
+): LayoutOverlayItem | null {
+  const ids = sampleIds.filter((id) => doc.samples[id]).slice(0, MAX_SERIES)
+  const first = doc.samples[ids[0] ?? '']
+  if (!first) return null
+  const base = overlayItemFor(doc, first, population, { x: 0, y: 0 })
+  return {
+    ...base,
+    series: ids.map((sample, i) => ({
+      sample,
+      population,
+      color: SERIES_COLORS[i % SERIES_COLORS.length] as string,
       label: null,
     })),
   }

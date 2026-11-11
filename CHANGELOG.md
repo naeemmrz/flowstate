@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.14
+
+Layout
+- **Several samples on one page:** tick samples under Populations in the Layout sidebar (Shift+click ticks a run, All and None), then click or drag a population: one plot per ticked sample is added side by side, each titled with its sample's name. **Overlay** next to a population puts that population from every ticked sample on one plot.
+- **Pages:** Shift+click picks a run of pages, Ctrl/Cmd+click adds or removes one, Shift+arrows extend the pick. Drag moves the picked pages together; the right-click menu and Delete duplicate or delete them as one undo step.
+- Clicking a population in the sidebar adds its plot (it was drag only).
+
 ## 0.7.13
 
 Gating

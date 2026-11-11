@@ -62,6 +62,7 @@ import {
   pageForSample,
   pageInsertIndex,
   plotItemFor,
+  plotItemsForSamples,
   samplesWithoutPage,
   tableMinHeight,
   tidyItems,
@@ -256,18 +257,40 @@ export function addPlotGrid(
       yRange: null,
     } as LayoutItem)
   }
+  placeTiles(layout, made)
+  return made.map((m) => m.id)
+}
+
+/**
+ * Add new plots to the page as one step. An empty or still auto-tiled page is tiled again with
+ * them; a page arranged by hand keeps its items where they are and each new plot goes to the next
+ * free slot.
+ */
+function placeTiles(layout: LayoutSheet, made: LayoutItem[]) {
   const page = pageDims(layout.page)
-  // an empty or still auto-tiled page is tiled again with the new plots; one arranged by hand keeps
-  // its items where they are and each new plot goes to the next free slot
   if (layout.items.length === 0 || isAutoTiled(layout.items))
     setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
   else {
-    // existing items stay as they are: each new plot goes to the next free slot
     const placed: LayoutItem[] = [...layout.items]
     for (const m of made)
       placed.push({ ...m, ...findFreeSlot(placed, m.w, m.h, page, MARGIN) } as LayoutItem)
     setItems(layout, placed)
   }
+}
+
+/**
+ * One plot of a population per sample, side by side: each tile is bound to its own sample and
+ * titled with its name. Returns the new item ids.
+ */
+export function addPlotsAcrossSamples(
+  layout: LayoutSheet,
+  doc: WorkspaceDoc,
+  sampleIds: readonly string[],
+  population: string | null,
+): string[] {
+  const made = plotItemsForSamples(doc, sampleIds, population)
+  if (made.length === 0) return []
+  placeTiles(layout, made)
   return made.map((m) => m.id)
 }
 
@@ -441,6 +464,53 @@ export function removePage(layout: LayoutDoc, pageId: string): string | null {
   dispatch({ type: 'removeLayoutPage', id: layout.id, pageId })
   const rest = layout.pages.filter((p) => p.id !== pageId)
   return (rest[Math.min(i, rest.length - 1)] as LayoutPageDoc).id
+}
+
+/** Remove several pages as one undo step (at least one page is always kept). */
+export function removePages(layout: LayoutDoc, pageIds: readonly string[]): string | null {
+  const gone = new Set(pageIds)
+  const keep = layout.pages.filter((p) => !gone.has(p.id))
+  if (keep.length === 0 || keep.length === layout.pages.length) return null
+  const first = layout.pages.findIndex((p) => gone.has(p.id))
+  const key = `pages-remove-${newId()}`
+  for (const id of gone) dispatch({ type: 'removeLayoutPage', id: layout.id, pageId: id }, key)
+  return (keep[Math.min(first, keep.length - 1)] as LayoutPageDoc).id
+}
+
+/** Copy several pages, each right after itself, as one undo step; returns the copies' ids. */
+export function duplicatePages(layout: LayoutDoc, pageIds: readonly string[]): string[] {
+  const key = `pages-duplicate-${newId()}`
+  const out: string[] = []
+  // from the last page up, so earlier insert positions stay valid
+  for (let i = layout.pages.length - 1; i >= 0; i--) {
+    const src = layout.pages[i]
+    if (!src || !pageIds.includes(src.id)) continue
+    const page = clonePage(src)
+    dispatch({ type: 'addLayoutPage', id: layout.id, page, index: i + 1 }, key)
+    out.unshift(page.id)
+  }
+  return out
+}
+
+/**
+ * Move several pages, keeping their order, so that they sit together at gap `at` (an index in the
+ * current order, 0..pages.length), as one undo step.
+ */
+export function movePages(layout: LayoutDoc, pageIds: readonly string[], at: number) {
+  const moving = layout.pages.filter((p) => pageIds.includes(p.id))
+  if (moving.length === 0) return
+  const rest = layout.pages.filter((p) => !pageIds.includes(p.id))
+  const before = layout.pages.slice(0, at).filter((p) => !pageIds.includes(p.id)).length
+  const order = [...rest.slice(0, before), ...moving, ...rest.slice(before)]
+  const key = `pages-move-${newId()}`
+  // placing each page at its final index, front to back, ends in exactly `order`
+  const now = layout.pages.map((p) => p.id)
+  order.forEach((p, i) => {
+    if (now[i] === p.id) return
+    dispatch({ type: 'moveLayoutPage', id: layout.id, pageId: p.id, to: i }, key)
+    now.splice(now.indexOf(p.id), 1)
+    now.splice(i, 0, p.id)
+  })
 }
 
 export function movePage(layout: LayoutDoc, pageId: string, to: number) {

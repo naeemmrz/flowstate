@@ -383,6 +383,10 @@
   outline: 2px solid var(--fs-accent);
   outline-offset: 1px;
 }
+.fs-lay-pitem.is-picked .fs-lay-pbtn {
+  border-color: var(--fs-accent);
+  background: color-mix(in srgb, var(--fs-accent) 12%, transparent);
+}
 .fs-lay-pitem.is-active .fs-lay-pbtn {
   border-color: var(--fs-accent);
   box-shadow: 0 0 0 1px var(--fs-accent);
@@ -738,4 +742,45 @@ fieldset.fs-lay-swatches {
   flex-direction: column;
   gap: 6px;
   padding: 0 8px 4px;
+}
+
+.fs-lay-samples {
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fs-lay-samples legend {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+}
+.fs-lay-samples .fs-lay-list {
+  max-height: 180px;
+  overflow: auto;
+}
+.fs-lay-sample {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.fs-lay-sample span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-lay-poprow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fs-lay-poprow .fs-lay-pop {
+  flex: 1;
+  min-width: 0;
 }
