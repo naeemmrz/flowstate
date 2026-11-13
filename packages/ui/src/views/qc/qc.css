@@ -171,6 +171,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fsq-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--fs-warning);
+  border-left-width: 4px;
+  border-radius: var(--fs-radius);
+  background: color-mix(in srgb, var(--fs-warning) 8%, var(--fs-bg-elev));
+}
+.fsq-review.is-bad {
+  border-color: var(--fs-danger);
+  background: color-mix(in srgb, var(--fs-danger) 8%, var(--fs-bg-elev));
+}
+.fsq-review p {
+  margin: 0;
+}
+.fsq-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .fsq-warnings {
   list-style: none;
   margin: 0;

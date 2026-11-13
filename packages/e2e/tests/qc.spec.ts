@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { buildFcs } from './fcsBuild'
 
 const demo = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc.fcs')
 const shots = (name: string) =>
@@ -222,5 +223,55 @@ test('debarcoding pre-selects the palladium channels of a CyTOF file', async ({ 
   await expect(page.getByRole('button', { name: /^Debarcode barcoded_cytof/ })).toBeEnabled()
   await expect(page.getByText('Select the barcode channels.')).toHaveCount(0)
   await page.screenshot({ path: shots('cytof_debarcode_preselected.png') })
+  expect(errors).toEqual([])
+})
+
+test('a sample flagged for review offers a channel × Time plot that opens in Gating at the root', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  // 20,000 events; the first 2,000 arrive in a burst (a clog clearing), the rest at a steady rate
+  const n = 20_000
+  const time: number[] = []
+  const fsc: number[] = []
+  const ssc: number[] = []
+  const fitc: number[] = []
+  for (let i = 0; i < n; i++) {
+    time.push(i < 2000 ? i * 0.05 : 100 + (i - 2000) * 1)
+    fsc.push(50_000 + ((i * 7919) % 1000) * 40)
+    ssc.push(30_000 + ((i * 104_729) % 1000) * 30)
+    fitc.push(((i * 15_485_863) % 1000) * 100)
+  }
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'burst.fcs',
+      mimeType: 'application/octet-stream',
+      buffer: buildFcs(
+        [
+          { name: 'FSC-A', values: fsc },
+          { name: 'SSC-A', values: ssc },
+          { name: 'FITC-A', values: fitc },
+          { name: 'Time', values: time, range: 1_000_000 },
+        ],
+        'burst.fcs',
+        { $TIMESTEP: '0.01' },
+      ),
+    })
+  await expect(page.getByRole('row', { name: /^Select burst/ })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'QC', exact: true }).click()
+  await page.getByRole('button', { name: /Run QC on burst/ }).click()
+  await expect(page.getByTestId('qc-report')).toBeVisible({ timeout: 60_000 })
+  const review = page.getByTestId('qc-review')
+  await expect(review).toBeVisible()
+  await expect(review).toContainText(/never removes events/)
+  await page.getByTestId('qc-open-time').click()
+  await expect(page.getByRole('main', { name: 'Gating' })).toBeVisible()
+  await expect(page.getByTestId('axis-x')).toContainText(/Time/, { timeout: 30_000 })
+  await expect(page.getByTestId('axis-y')).toContainText(/FITC/)
   expect(errors).toEqual([])
 })

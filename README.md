@@ -9,6 +9,8 @@ cytometers, compensate, transform, gate, cluster and compare groups, then lay ou
 figures and export the numbers. It is small to install, stays responsive on large files,
 and keeps every step visible, undoable and reproducible.
 
+> **For research use only (RUO).** FlowState is not a medical device and is not intended for diagnosis, treatment decisions or any other clinical use.
+
 - **Quick.** The analysis engine is written in Rust. Plots, gates and statistics update as you drag.
 - **Dependable.** Every action is an undoable command, projects autosave, and results are checked
   against independent tools (flowCore and FlowKit) on public data.

@@ -58,6 +58,6 @@
     "copyright": "Copyright (c) 2026 Naeem Abdul Ghafoor",
     "category": "Productivity",
     "shortDescription": "Fast, lightweight cytometry analysis",
-    "longDescription": "FlowState takes you from FCS files to figures in one window: compensate, transform, gate, cluster and compare groups for fluorescence and mass cytometry data. Every step is undoable and reproducible."
+    "longDescription": "FlowState takes you from FCS files to figures in one window: compensate, transform, gate, cluster and compare groups for fluorescence and mass cytometry data. Every step is undoable and reproducible. For research use only (RUO); not a medical device."
   }
 }

@@ -27,6 +27,11 @@ export function AboutView() {
         mass cytometry. Every step is undoable and reproducible. Runs as a desktop app on Windows,
         macOS and Linux, and in the browser.
       </p>
+      <h2>Intended use</h2>
+      <p data-testid="about-ruo">
+        <strong>For research use only (RUO).</strong> FlowState is not a medical device and is not
+        intended for diagnosis, treatment decisions or any other clinical use.
+      </p>
       <h2>Credits</h2>
       <p>
         Created by <strong>Naeem Abdul Ghafoor</strong> (TRIG lab, University of Oxford).

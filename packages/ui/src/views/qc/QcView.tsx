@@ -16,8 +16,9 @@ import { EmptyState, PanelHeader, TabStrip } from '../../design-system/component
 import '../../project/ui.css'
 import { downloadBlob } from '../../export/download'
 import { useRuntime, useSteps } from '../../runtime'
-import { selectedSampleAtom, viewAtom } from '../../shell/atoms'
-import { addRangeGate, groupSamples, runQc } from './actions'
+import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
+import { unmapCommand } from '../gating/lib'
+import { addRangeGate, groupSamples, runQc, timePlotView } from './actions'
 import { LineChart } from './Chart'
 import { CytofPanel } from './CytofPanel'
 import { useQcTab } from './hooks'
@@ -241,6 +242,8 @@ function QcPanel(props: {
   const errors = useSteps((s) => s.errors)
   const setView = useSetAtom(viewAtom)
   const setSelected = useSetAtom(selectedSampleAtom)
+  const setSelPop = useSetAtom(selectedPopAtom)
+  const setSelGate = useSetAtom(selectedGateAtom)
   const [showAll, setShowAll] = useState(false)
   const qc = latestQc(doc, results, props.sampleId)
   const sample = doc.samples[props.sampleId]
@@ -258,7 +261,14 @@ function QcPanel(props: {
       doc.steps[id]?.sampleIds.includes(props.sampleId),
   )
 
-  const openGating = () => {
+  /** Gating on this sample; with `channel` (or any Time plot asked for), on channel x Time at the root. */
+  const openGating = (channel?: string) => {
+    const t = timePlotView(doc, props.sampleId, channel)
+    if (t && sample) {
+      useWorkspace.getState().dispatch(unmapCommand(sample, t.cmd))
+      setSelPop(null)
+      setSelGate(null)
+    }
     setSelected(props.sampleId)
     setView('gating')
   }
@@ -367,10 +377,11 @@ function Report({
   all,
 }: {
   report: QcReport
-  onOpenGating: () => void
+  onOpenGating: (channel?: string) => void
   all: boolean
 }) {
   const pct = pctRemoved(report)
+  const sev = severity(pct)
   const reasons = [
     ['Flow rate', report.by_reason.flow_rate ?? 0],
     ['Signal drift', report.by_reason.signal ?? 0],
@@ -410,6 +421,36 @@ function Report({
           </div>
         ))}
       </div>
+      {sev !== 'good' && (
+        <div className={`fsq-review ${sev === 'bad' ? 'is-bad' : ''}`} data-testid="qc-review">
+          <p>
+            <strong>{pct.toFixed(1)}% of events are flagged.</strong> They are still in every count
+            and plot. Check the run against Time and, if a stretch looks wrong (a clog, a bubble, a
+            pause), draw a gate that leaves it out: QC never removes events for you.
+          </p>
+          <div className="fsq-review-actions">
+            <button
+              type="button"
+              className="fsx-btn"
+              onClick={() => onOpenGating()}
+              data-testid="qc-open-time"
+            >
+              <Filter size={13} /> Open channel × Time in Gating
+            </button>
+            {drifted.slice(0, 6).map((c) => (
+              <button
+                key={c}
+                type="button"
+                className="fsx-btn"
+                onClick={() => onOpenGating(c)}
+                title={`Open ${c} against Time in Gating`}
+              >
+                {c} × Time
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {report.warnings.length > 0 && (
         <ul className="fsq-warnings" aria-label="QC warnings">
           {report.warnings.map((w) => (
@@ -431,8 +472,8 @@ function Report({
               { label: 'Flow rate', xs: report.flow_rate.bin_centers, ys: report.flow_rate.rates },
             ]}
             bands={flowBands}
-            bandLabel="Flagged for flow rate (click to open in Gating)"
-            onBandClick={onOpenGating}
+            bandLabel="Flagged for flow rate (click to open against Time in Gating)"
+            onBandClick={() => onOpenGating()}
             xLabel="Time (s)"
             yLabel="events/s"
             zeroBased
@@ -463,8 +504,8 @@ function Report({
                   title={`${name} signal level over time`}
                   series={[{ label: name, xs: report.signal_bin_centers.slice(0, ys.length), ys }]}
                   bands={bands(report, 'signal', name)}
-                  bandLabel="Flagged for drift (click to open in Gating)"
-                  onBandClick={onOpenGating}
+                  bandLabel={`Flagged for drift (click to open ${name} against Time in Gating)`}
+                  onBandClick={() => onOpenGating(name)}
                   xLabel="Time (s)"
                   yLabel="level"
                   width={240}

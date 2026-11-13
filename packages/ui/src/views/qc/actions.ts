@@ -1,11 +1,16 @@
+import type { Dim } from '@flowstate/schemas'
 import {
+  type Command,
   newId,
+  type PlotView,
   type StepDoc,
   type StepKind,
+  transformFor,
   useWorkspace,
   type WorkspaceDoc,
 } from '@flowstate/state'
 import { removeStep, runStep, stepsIdle } from '../../runtime'
+import { ROOT_KEY, unmapCommand } from '../gating/lib'
 import { type QcForm, qcParams, samplesMissingParam } from './qcLib'
 
 /**
@@ -101,4 +106,37 @@ export function addRangeGate(
     },
   })
   return { ok: true, message: `Added gate “${name}” to ${group.name}.` }
+}
+
+/**
+ * Show a sample's root population against Time in the Gating view, `channel` on the Y axis (a
+ * channel that drifted; else the first fluorescence or mass channel; else the first non-Time
+ * parameter), so a suspicious stretch of the run can be gated out. Returns false when the sample
+ * has no Time parameter.
+ */
+export function timePlotView(
+  doc: WorkspaceDoc,
+  sampleId: string,
+  channel?: string,
+): { groupId: string; cmd: Command } | null {
+  const sample = doc.samples[sampleId]
+  const gid = sample?.groupId
+  if (!sample || !gid || !doc.groups[gid]) return null
+  const time = sample.params.find((p) => p.kind === 'time')
+  if (!time) return null
+  const rest = sample.params.filter((p) => p !== time)
+  const y =
+    rest.find((p) => p.name === channel) ??
+    rest.find((p) => p.kind === 'fluor' || p.kind === 'mass') ??
+    rest[0]
+  if (!y) return null
+  const dim = (name: string): Dim => ({ param: name, transform: transformFor(doc, sampleId, name) })
+  const view: PlotView = {
+    x: dim(time.name),
+    y: dim(y.name),
+    kind: 'density',
+    xRange: null,
+    yRange: null,
+  }
+  return { groupId: gid, cmd: { type: 'setView', groupId: gid, popKey: ROOT_KEY, view } }
 }
