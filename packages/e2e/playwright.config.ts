@@ -6,6 +6,9 @@ const dist = process.env.FS_E2E_DIST ? ` --outDir ${process.env.FS_E2E_DIST}` : 
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
+  // The default (half the machine's cores) overruns a Slurm allocation, which sees every core of
+  // the node but owns a few: tests then time out under load. FS_E2E_WORKERS raises or lowers it.
+  workers: Number(process.env.FS_E2E_WORKERS) || 4,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.16
 
 - **For research use only.** The About page, the README and the installer say so: FlowState is not a medical device.
 - **QC: a sample that needs a look says what to do.** When 5% or more of a sample's events are flagged, the report explains that nothing has been removed and offers to open the sample against Time in Gating, at the root, on a channel that drifted or the first marker, so a clog, bubble or pause can be gated out by hand. Clicking a flagged stretch in the flow-rate or drift charts opens the same plot.
