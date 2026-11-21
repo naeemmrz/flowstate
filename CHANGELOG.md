@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.17
 
 Tabs
 - **Several projects at once, in tabs like a browser's.** The bar at the top of the window holds one tab per project; each tab is a whole FlowState with its own project, undo history, engine and data, so a long run in one never holds up another. **+** or Alt+T opens an empty tab, Alt+W closes one (asking about unsaved changes; the autosave stays in Open recent), Alt+Page Down / Page Up switch, tabs drag to reorder and middle-click closes. The desktop app also takes Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+1..9 (⌘ on a Mac, where ⌘W still closes the window). A tab with changes not saved to a file shows a dot; the window title follows the tab in front. A reload brings the tabs back, and the desktop app reopens them after a restart. A `.flowstate` file opened from outside goes to the front tab when it is empty, otherwise to a new one. Theme and settings changed in one tab apply to all at once.
