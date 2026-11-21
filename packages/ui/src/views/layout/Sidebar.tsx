@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { IconButton, PanelHeader } from '../../design-system/components'
+import { layoutListName } from '../../export/sampleName'
 import { selectedPopAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
 import {
@@ -454,10 +455,26 @@ export function Sidebar({
                   </span>
                 </legend>
                 <ResizableList storageKey="samples" label="Samples" fallback={150}>
-                  <ul className="fs-lay-list" aria-label="Samples to plot">
+                  <ul
+                    className="fs-lay-list"
+                    aria-label="Samples to plot"
+                    // arrow keys move between samples (Space ticks, Shift+Space ticks a run)
+                    onKeyDown={(e) => {
+                      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+                      const items = [
+                        ...e.currentTarget.querySelectorAll<HTMLElement>('.fs-lay-sample'),
+                      ]
+                      const i = items.indexOf(e.target as HTMLElement)
+                      const next = items[i + (e.key === 'ArrowDown' ? 1 : -1)]
+                      if (i < 0 || !next) return
+                      e.preventDefault()
+                      next.focus()
+                    }}
+                  >
                     {scopeIds.map((id) => {
                       const on = chosen.includes(id)
                       const name = doc.samples[id]?.name ?? id
+                      const shown = layoutListName(doc, layout, id, 44)
                       return (
                         <li key={id}>
                           {/* biome-ignore lint/a11y/useSemanticElements: a button, not a native checkbox, so the tick shown is only ever React's (a native one cancelled for Shift+click drifted out of step, issue #61) */}
@@ -475,7 +492,7 @@ export function Sidebar({
                             <span className="fs-lay-tickbox" aria-hidden="true">
                               {on && <Check size={10} strokeWidth={3} />}
                             </span>
-                            <span>{name}</span>
+                            <span>{shown}</span>
                           </button>
                         </li>
                       )

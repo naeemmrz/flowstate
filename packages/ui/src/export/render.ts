@@ -191,7 +191,7 @@ async function renderPlot(
       ? ''
       : it.title === null
         ? `${name} · n=${fmtCount(popCount)}`
-        : expandTokens(env, layout, sampleId, it.title)
+        : expandTokens(env, layout, sampleId, it.title.replaceAll('{population}', name))
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const rangeOf = (param: string) => sample.params.find((p) => p.name === param)?.range ?? 262144
   const labelOf = (param: string) => {

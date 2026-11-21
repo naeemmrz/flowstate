@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { clampAtAxis, FAR, type FullExtent, isFar, openAtAxis, sidesAtAxis } from './lib'
+import {
+  alignOpenStretch,
+  clampAtAxis,
+  FAR,
+  type FullExtent,
+  isFar,
+  openAtAxis,
+  sidesAtAxis,
+} from './lib'
 
 const full: FullExtent = { x: [0, 1000], y: [0, 1000] }
 
@@ -67,5 +75,22 @@ describe('Include events beyond the axis', () => {
     expect(shape.points.some((p) => p[1] === -FAR)).toBe(true)
     expect(shape.points.filter((p) => !isFar(p[1])).every((p) => p[1] >= 0)).toBe(true)
     expect(sidesAtAxis(shape, full)).toEqual([])
+  })
+})
+
+describe('editing a gate that runs on beyond the axis', () => {
+  it('the far-out neighbour of a moved cut point follows it, keeping the stretch straight', () => {
+    const pts: [number, number][] = [
+      [100, 0],
+      [100, -FAR],
+      [400, -FAR],
+      [400, 0],
+      [400, 300],
+      [100, 300],
+    ]
+    pts[3] = [450, 20]
+    const out = alignOpenStretch(pts, 3)
+    expect(out[2]).toEqual([450, -FAR])
+    expect(out[1]).toEqual([100, -FAR])
   })
 })

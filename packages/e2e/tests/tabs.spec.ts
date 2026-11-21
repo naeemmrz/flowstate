@@ -40,6 +40,9 @@ test('tabs: two projects side by side, each with its own data, back after a relo
   await expect(second.getByTestId('getting-started')).toBeVisible({ timeout: 30_000 })
   await expect(tabs(page).nth(1)).toContainText('New tab')
   await load(second, 'second.fcs')
+  // a project never saved to a file is named after its first sample
+  await expect(tabs(page).nth(1)).toContainText('second')
+  await expect(tabs(page).nth(0)).toContainText('first')
   await expect(second.getByText('first', { exact: true })).toHaveCount(0)
 
   // clicking a tab brings its project to the front, untouched
@@ -77,7 +80,9 @@ test('tabs: two projects side by side, each with its own data, back after a relo
   await expect(frameOf(page, 1).getByText('second').first()).toBeVisible({ timeout: 30_000 })
   // the gate drawn in the second tab is still there (Gating: key 2 in that tab)
   await tabs(page).nth(1).click()
-  await activeFrame(page).locator('body').click({ position: { x: 600, y: 400 } })
+  await activeFrame(page)
+    .locator('body')
+    .click({ position: { x: 600, y: 400 } })
   await page.keyboard.press('2')
   await expect(activeFrame(page).getByTestId('tree-Gate 1')).toBeVisible({ timeout: 15_000 })
 })
@@ -101,6 +106,9 @@ test('tabs: closing asks about unsaved changes; Cancel keeps the tab, the last t
   await tabs(page).nth(0).getByTestId('tab-close').click()
   const f = frameOf(page, 0)
   await expect(f.getByText(/Save changes to/)).toBeVisible()
+  // the default (focused) answer is Save, never "Don't save"; the bar waits meanwhile
+  await expect(f.getByRole('button', { name: 'Save', exact: true })).toBeFocused()
+  await expect(page.getByTestId('tabbar')).toHaveAttribute('inert', '')
   await f.getByRole('button', { name: 'Cancel' }).click()
   await expect(tabs(page)).toHaveCount(1)
   await expect(f.getByText('keep').first()).toBeVisible()

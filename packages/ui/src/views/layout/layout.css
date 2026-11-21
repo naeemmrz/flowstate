@@ -919,3 +919,8 @@ fieldset.fs-lay-swatches {
 .fs-lay-names-preview li::before {
   content: "→ ";
 }
+.fs-lay-names-label {
+  font-size: 12px;
+  color: var(--fs-fg-muted);
+  margin-top: 2px;
+}

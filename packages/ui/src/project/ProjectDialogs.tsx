@@ -13,6 +13,7 @@ import {
 import { useAtom, useSetAtom } from 'jotai'
 import { FileText, FileWarning, History, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { trapTab } from '../design-system/components'
 import { settings, useSettings } from '../shell/settings'
 import { autosaveRestored } from '../shell/useAutosave'
 import { downloadRaw, newProject, openAutosave, openProject, openRecent } from './commands'
@@ -35,12 +36,16 @@ function Modal(props: { title: string; onClose: () => void; children: ReactNode 
   useEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
+    // showModal() moves focus to the first button; the dialog's default action (marked
+    // data-autofocus) is where it belongs, so Enter never picks "Don't save" by accident
+    d?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
   }, [])
   return (
     <dialog
       ref={ref}
       className="fs-modal"
       aria-labelledby="fs-modal-title"
+      onKeyDown={trapTab}
       onCancel={(e) => {
         e.preventDefault()
         props.onClose()
@@ -73,6 +78,7 @@ function UnsavedDialog() {
           className="fsx-btn fsx-btn-primary"
           // biome-ignore lint/a11y/noAutofocus: default action of a modal question
           autoFocus
+          data-autofocus
           onClick={() => ask.resolve('save')}
         >
           Save
@@ -331,6 +337,7 @@ function RepairNotes() {
           className="fsx-btn fsx-btn-primary"
           // biome-ignore lint/a11y/noAutofocus: only action of the dialog
           autoFocus
+          data-autofocus
           onClick={() => setNotes(null)}
         >
           OK
@@ -468,6 +475,7 @@ function StartDialog() {
           className="fsx-btn fsx-btn-primary"
           // biome-ignore lint/a11y/noAutofocus: default action of a modal question
           autoFocus
+          data-autofocus
           onClick={done}
         >
           Continue

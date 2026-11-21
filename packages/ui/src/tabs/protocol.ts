@@ -21,6 +21,8 @@ export type FrameMessage =
       dirty: boolean
       /** Samples in the project (an empty tab is reused for an opened file). */
       samples: number
+      /** The first sample's name, to tell apart projects never saved to a file. */
+      firstSample?: string
       /** The project's id (its autosave slot), so the tab comes back with it after a restart. */
       docId: string
       /** The project's file, for the tab's tooltip. */
@@ -38,7 +40,7 @@ export type HostMessage =
   /** The tab is about to close: ask about unsaved changes, write the autosave, then answer. */
   | { fs: 'tabs'; type: 'close'; nonce: number }
 
-export type TabCommand = 'new' | 'close' | 'next' | 'prev' | 'goto'
+export type TabCommand = 'new' | 'close' | 'next' | 'prev' | 'goto' | 'focus-bar'
 
 export const isTabsMessage = (d: unknown): d is { fs: 'tabs'; type: string } =>
   typeof d === 'object' && d !== null && (d as { fs?: unknown }).fs === 'tabs'
@@ -55,6 +57,7 @@ export function tabShortcut(
 ): { command: TabCommand; index?: number } | null {
   const mod = mac ? e.metaKey : e.ctrlKey
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.code === 'KeyT' && e.shiftKey) return { command: 'focus-bar' }
     if (e.code === 'KeyT' && !e.shiftKey) return { command: 'new' }
     if (e.code === 'KeyW' && !e.shiftKey) return { command: 'close' }
     if (e.code === 'PageDown') return { command: 'next' }

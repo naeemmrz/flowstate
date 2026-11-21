@@ -19,7 +19,7 @@ import {
   useState,
 } from 'react'
 import { askConfirm } from '../../design-system/confirm'
-import type { RenderEnv } from '../../export'
+import { layoutListName, type RenderEnv } from '../../export'
 import { ContextMenu, type MenuEntry } from '../gating/ContextMenu'
 import {
   addPage,
@@ -421,7 +421,7 @@ export function PagesPanel({
             .join(' ')
           const pinned = pinnedTo(p.sample)
           const shown = pinned ?? iter
-          const name = doc.samples[shown]?.name ?? shown
+          const name = layoutListName(doc, full, shown, 48)
           const where = pinned
             ? `shows ${name}`
             : sampleIds.length > 1

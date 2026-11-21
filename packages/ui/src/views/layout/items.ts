@@ -119,7 +119,16 @@ export function plotItemsForSamples(
   const base = plotItemFor(doc, first, population, { x: 0, y: 0 })
   return sampleIds.flatMap((id) =>
     doc.samples[id]
-      ? [{ ...base, id: newId(), ...DEFAULT_TILE, sample: id, title: '{sample}' }]
+      ? [
+          {
+            ...base,
+            id: newId(),
+            ...DEFAULT_TILE,
+            sample: id,
+            // which sample and which population: plots side by side otherwise look alike
+            title: '{sample} · {population}',
+          },
+        ]
       : [],
   )
 }

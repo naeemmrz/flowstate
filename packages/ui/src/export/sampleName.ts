@@ -73,3 +73,26 @@ export function layoutSampleName(
   if (!name || !trimsNames(layout.style)) return name
   return trimSampleName(name, layoutNameTrim(doc, layout))
 }
+
+/** Middle ellipsis: names that differ only at the end (…_D12, …_D7) stay distinguishable. */
+function middle(text: string, max: number): string {
+  if (text.length <= max || max < 5) return text
+  const keep = max - 1
+  const tail = Math.ceil(keep / 2)
+  return `${text.slice(0, keep - tail)}…${text.slice(text.length - tail)}`
+}
+
+/**
+ * A sample's name in the Layout editor's own lists (ticks, sample pickers, page thumbnails): as the
+ * pages show it (trimmed when the layout trims names), shortened in the middle, never at the end.
+ */
+export function layoutListName(
+  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder' | 'samples' | 'sampleOrder'>,
+  layout: Pick<LayoutSheet, 'groupId' | 'scope' | 'style'> | null | undefined,
+  sampleId: string,
+  max = 40,
+): string {
+  const full = doc.samples[sampleId]?.name ?? sampleId
+  const name = layout ? layoutSampleName(doc, layout, sampleId) || full : full
+  return middle(name, max)
+}

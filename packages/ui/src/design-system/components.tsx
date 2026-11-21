@@ -229,6 +229,29 @@ function edgeStyle(side: 'e' | 's', r: DOMRect): CSSProperties {
  * Modal on top of the app (native <dialog>: centred, focus trapped, Esc closes). Focus goes back
  * to the element that had it when the modal opened. Styles in project/dialogs.css.
  */
+/**
+ * Tab and Shift+Tab cycle inside a modal dialog instead of leaving it (for the browser's own UI,
+ * or, in one of FlowState's tabs, for the tab bar around it).
+ */
+export function trapTab(e: KeyboardEvent<HTMLDialogElement>): void {
+  if (e.key !== 'Tab') return
+  const items = [
+    ...e.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((el) => el.getClientRects().length > 0)
+  const first = items[0]
+  const last = items.at(-1)
+  if (!first || !last) return
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
 export function Modal({
   title,
   onClose,
@@ -334,25 +357,6 @@ export function Modal({
     }
     return () => refocus(opener)
   }, [])
-  /** Tab and Shift+Tab cycle inside the dialog instead of leaving for the browser's own UI. */
-  const trapTab = (e: KeyboardEvent<HTMLDialogElement>) => {
-    if (e.key !== 'Tab') return
-    const items = [
-      ...e.currentTarget.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])',
-      ),
-    ].filter((el) => el.getClientRects().length > 0)
-    const first = items[0]
-    const last = items.at(-1)
-    if (!first || !last) return
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
-    }
-  }
   return (
     <dialog
       ref={ref}

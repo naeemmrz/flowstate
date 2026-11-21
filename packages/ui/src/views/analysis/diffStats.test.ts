@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  adjustRows,
-  compareCounts,
-  compareLevels,
-  diffCsv,
-  log2Ratio,
-  pairing,
-} from './diffStats'
+import { adjustRows, compareCounts, compareLevels, diffCsv, log2Ratio, pairing } from './diffStats'
 
 const lv = ['A', 'A', 'A', 'B', 'B', 'B']
 const pairs = ['p1', 'p2', 'p3', 'p1', 'p2', 'p3']

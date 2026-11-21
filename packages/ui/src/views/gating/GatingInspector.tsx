@@ -9,13 +9,14 @@ import {
   populationPath,
   resolveContour,
   type SampleDoc,
+  toEngineGates,
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Trash2, Undo2, Users } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
-import { useGateCounts } from '../../runtime'
+import { useGateCounts, useRuntime } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
 import {
@@ -814,6 +815,9 @@ function GateProps() {
         <AxisLimitNote
           shape={shape}
           full={{ x: ext.scale[0], y: ext.scale[1] ?? null }}
+          sampleId={sample.id}
+          gateId={gate.id}
+          count={count}
           onOpen={setShape}
         />
       )}
@@ -1092,28 +1096,78 @@ const SIDE_WORDS: Record<GateSide, string> = {
 
 /**
  * A closed gate that ends at the axis limit: events off the scale there (piled on the axis) are not
- * in it. One click runs those stretches on beyond the axis, the FlowJo way.
+ * in it. The note says how many there are; one click runs those stretches on beyond the axis, the
+ * FlowJo way.
  */
 function AxisLimitNote({
   shape,
   full,
+  sampleId,
+  gateId,
+  count,
   onOpen,
 }: {
   shape: Shape
   full: FullExtent
+  sampleId: string
+  gateId: string
+  count: number | undefined
   onOpen: (s: Shape) => void
 }) {
   const sides = sidesAtAxis(shape, full)
-  if (sides.length === 0) return null
+  const opened = sides.length > 0 ? openAtAxis(shape, full) : null
+  const engine = useRuntime((s) => s.engine)
+  const eid = useRuntime((s) => s.engineIds[sampleId])
+  const doc = useWorkspace((s) => s.doc)
+  const setToast = useSetAtom(toastAtom)
+  const [more, setMore] = useState<number | null>(null)
+  const key = opened ? JSON.stringify(opened) : ''
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key stands for the opened shape
+  useEffect(() => {
+    setMore(null)
+    if (!opened || !engine || !eid || count === undefined) return
+    let live = true
+    const gates = toEngineGates(gatesForSample(doc, sampleId)).map((g) =>
+      g.id === gateId ? { ...g, shape: opened } : g,
+    )
+    const t = setTimeout(() => {
+      void engine
+        .evaluate(eid, gates)
+        .then((r) => {
+          if (live) setMore(Math.max(0, (r.counts[gateId] ?? count) - count))
+        })
+        .catch(() => undefined)
+    }, 120)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [key, engine, eid, count, gateId, sampleId, doc.groups])
+  if (!opened) return null
   const where = sides.map((s) => SIDE_WORDS[s]).join(' and ')
+  const n = more === null ? null : more
   return (
     <p className="fs-g-hint" data-testid="gate-at-axis-note">
-      Ends at the axis limit ({where}): events off the scale there are not in the gate.{' '}
+      Ends at the axis limit ({where}):{' '}
+      {n === null
+        ? 'events off the scale there are not in the gate.'
+        : n === 0
+          ? 'no events lie beyond it, so nothing is left out.'
+          : `${fmtCount(n)} event${n === 1 ? '' : 's'} off the scale there ${n === 1 ? 'is' : 'are'} not in the gate.`}{' '}
       <button
         type="button"
         className="fs-g-linkbtn"
         data-testid="gate-open-at-axis"
-        onClick={() => onOpen(openAtAxis(shape, full))}
+        onClick={() => {
+          onOpen(opened)
+          setToast({
+            id: Date.now(),
+            text:
+              n && n > 0
+                ? `Gate now includes the ${fmtCount(n)} event${n === 1 ? '' : 's'} beyond the axis`
+                : 'Gate now runs on beyond the axis',
+          })
+        }}
       >
         Include events beyond the axis
       </button>

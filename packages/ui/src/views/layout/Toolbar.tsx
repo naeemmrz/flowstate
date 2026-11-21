@@ -36,7 +36,7 @@ import {
 import { type ComponentType, useState, useSyncExternalStore } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import { useMenu } from '../../design-system/components'
-import { PNG_DPIS, type RenderEnv } from '../../export'
+import { layoutListName, PNG_DPIS, type RenderEnv } from '../../export'
 import {
   applyPageToAllSamples,
   arrangeItems,
@@ -173,8 +173,8 @@ export function LayoutToolbar({
           data-testid="layout-sample"
         >
           {sampleIds.map((id) => (
-            <option key={id} value={id}>
-              {doc.samples[id]?.name ?? id}
+            <option key={id} value={id} title={doc.samples[id]?.name ?? id}>
+              {layoutListName(doc, layout, id, 48)}
             </option>
           ))}
         </select>

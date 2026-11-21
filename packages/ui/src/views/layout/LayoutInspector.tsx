@@ -524,6 +524,9 @@ function PlotEditor({
           aria-label="Title"
           onChange={(e) => patch({ title: e.target.value === '' ? null : e.target.value })}
         />
+        <span className="fs-hint">
+          Tokens: {'{sample}'} {'{population}'} {'{group}'} {'{layout}'} {'{date}'}
+        </span>
         <label className="fs-lay-check">
           <input
             type="checkbox"
@@ -1461,6 +1464,7 @@ function SampleNameFields({
     return name === undefined ? [] : [{ id, name, short: trimSampleName(name, trim) }]
   })
   const changed = shown.some((x) => x.short !== x.name)
+  const hintId = useId()
   return (
     <Field label="Sample names on the pages">
       <div className="fs-lay-names" data-testid="layout-sample-names">
@@ -1471,27 +1475,35 @@ function SampleNameFields({
           title="Plot titles, {sample} and overlay legends leave out the start every sample of this layout has in common (cut at _ - . or a space). File names stay whole."
           onChange={(v) => setStyle({ trimSamplePrefix: v })}
         />
-        {s.trimSamplePrefix &&
-          (trim.prefix ? (
-            <span className="fs-hint" data-testid="layout-trim-prefix-found">
-              Removing “{trim.prefix}”
-            </span>
-          ) : (
-            <span className="fs-hint">
-              {ids.length < 2
+        {s.trimSamplePrefix && (
+          <span
+            className="fs-hint"
+            id={`${hintId}-prefix`}
+            aria-live="polite"
+            data-testid={trim.prefix ? 'layout-trim-prefix-found' : undefined}
+          >
+            {trim.prefix
+              ? `Removing “${trim.prefix}”`
+              : ids.length < 2
                 ? 'Needs two or more samples in the layout.'
                 : 'The samples share no prefix ending in _ - . or a space.'}
-            </span>
-          ))}
+          </span>
+        )}
+        <label className="fs-lay-names-label" htmlFor={`${hintId}-remove`}>
+          Text to remove from every name
+        </label>
         <input
+          id={`${hintId}-remove`}
           type="text"
           value={s.sampleNameRemove ?? ''}
-          placeholder="Text to remove, e.g. 20251218_ExperimentX_"
-          aria-label="Remove from sample names"
+          placeholder="e.g. 20251218_ExperimentX_"
+          aria-describedby={`${hintId}-remove-hint`}
           data-testid="layout-name-remove"
-          title="Removed from every sample name on the pages wherever it appears (case-sensitive)"
           onChange={(e) => setStyle({ sampleNameRemove: e.target.value })}
         />
+        <span className="fs-hint" id={`${hintId}-remove-hint`}>
+          Removed wherever it appears (case-sensitive). File names stay whole.
+        </span>
         {changed && (
           <ul className="fs-lay-names-preview" aria-label="Shortened sample names">
             {shown.map((x) => (

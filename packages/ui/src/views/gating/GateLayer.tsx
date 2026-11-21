@@ -37,6 +37,7 @@ import { settings, useSettings } from '../../shell/settings'
 import { modalOpen } from '../../shell/useShortcuts'
 import { type GateTool, labelOffsetsAtom } from './atoms'
 import {
+  alignOpenStretch,
   clampAtAxis,
   clampBodyDrag,
   clampToView,
@@ -695,13 +696,13 @@ export function GateLayer(props: GateLayerProps) {
             kind: 'polygon',
             points: extendPolygon(shape.points, m, full),
           }
-      } else
-        shape = clampAtAxis(
-          moved,
-          full,
-          sides,
-          g.hit.part === 'vertex' && moved.kind === 'polygon' ? g.hit.index : undefined,
-        )
+      } else {
+        const vertex = g.hit.part === 'vertex' && moved.kind === 'polygon' ? g.hit.index : undefined
+        shape = clampAtAxis(moved, full, sides, vertex)
+        // a gate already run on beyond the axis keeps its open stretch straight
+        if (shape.kind === 'polygon' && vertex !== undefined)
+          shape = { kind: 'polygon', points: alignOpenStretch(shape.points, vertex) }
+      }
       const now = openSides(shape).filter((s) => sides.includes(s))
       setSnapping(g.hit.part === 'body' ? null : now)
       schedule([{ id: g.gateId, shape }], g.key)
@@ -715,7 +716,9 @@ export function GateLayer(props: GateLayerProps) {
       const ys = g.part === 'vline' ? g.start.y : c[1]
       schedule(quadUpdates(g.ids, xs, ys), g.key)
     } else if (g.kind === 'draw') {
-      setDraw({ tool: g.tool, p0: g.p0, p1: val })
+      // gates stay at the axis: the drawn box stops at the frame however far the pointer goes
+      const p1 = autoOpen ? val : m.toVal(clampToBox(px, py))
+      setDraw({ tool: g.tool, p0: g.p0, p1 })
       if (autoOpen) {
         const d = drawnShape(g.tool, g.p0, val)
         setSnapping(d.kind === 'ellipse' ? [] : openSides(openAtEdges(d, m, full, ALL_SIDES)))
@@ -753,7 +756,7 @@ export function GateLayer(props: GateLayerProps) {
     }
     if (g.kind === 'draw') {
       const [px, py] = local(e)
-      const p1 = m.toVal([px, py])
+      const p1 = m.toVal(autoOpen ? [px, py] : clampToBox(px, py))
       const dx = Math.abs(m.px(p1[0]) - m.px(g.p0[0]))
       const dy = Math.abs(m.py(p1[1]) - m.py(g.p0[1]))
       setDraw(null)

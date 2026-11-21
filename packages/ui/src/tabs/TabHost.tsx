@@ -34,6 +34,7 @@ export interface HostTab {
   windowTitle?: string
   dirty?: boolean
   samples?: number
+  firstSample?: string | undefined
   docId?: string
   path?: string | undefined
 }
@@ -100,10 +101,16 @@ export function tabSrc(t: HostTab, base: string): string {
   return `${base}?${q.toString()}`
 }
 
-/** Label in the tab bar. */
+/**
+ * Label in the tab bar: the project's name; a project never saved to a file goes by its first
+ * sample (and how many more), so several such tabs can be told apart.
+ */
 export function tabLabel(t: HostTab): string {
   if (t.name === undefined) return 'Loading…'
-  if (!t.samples && !t.path && /^untitled$/i.test(t.name)) return 'New tab'
+  const untitled = !t.path && /^untitled$/i.test(t.name)
+  if (untitled && !t.samples) return 'New tab'
+  if (untitled && t.firstSample)
+    return t.samples && t.samples > 1 ? `${t.firstSample} +${t.samples - 1}` : t.firstSample
   return t.name
 }
 
@@ -166,6 +173,15 @@ function Tabs({
   const [tabs, setTabs] = useState<HostTab[]>(initial)
   const [active, setActive] = useState(initialActive)
   const [note, setNote] = useState<string | null>(null)
+  /** A tab asking about its unsaved changes before it closes: the bar waits for the answer. */
+  const [asking, setAsking] = useState<string | null>(null)
+  const askingRef = useRef(asking)
+  askingRef.current = asking
+  /** More tabs than fit: the bar scrolls and offers a list of all tabs. */
+  const [overflow, setOverflow] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  /** Focus goes to this tab in the bar (keyboard closing) instead of into the app. */
+  const barFocus = useRef<string | null>(null)
   const frames = useRef(new Map<string, HTMLIFrameElement>())
   const ready = useRef(new Set<string>())
   const queue = useRef(new Map<string, HostMessage[]>())
@@ -184,7 +200,6 @@ function Tabs({
       id: t.id,
       ...(t.fresh ? { fresh: true } : {}),
       ...(t.doc ? { doc: t.doc } : {}),
-      ...(t.start ? { start: true } : {}),
       ...(t.docId ? { docId: t.docId } : {}),
     })
     const state: Saved = { tabs: tabs.map(keep), active }
@@ -219,6 +234,8 @@ function Tabs({
   const activate = useCallback((id: string) => {
     if (id === activeRef.current) return focusFrame(frames.current.get(id))
     wantFocus.current = true
+    // at once, so quickly repeated Alt+Page Up/Down each move one tab further
+    activeRef.current = id
     setActive(id)
   }, [])
 
@@ -246,8 +263,12 @@ function Tabs({
     (id: string): Promise<boolean> => {
       if (!ready.current.has(id)) return Promise.resolve(true)
       const n = nonce.current++
+      setAsking(id)
       return new Promise<boolean>((resolve) => {
-        closing.current.set(n, resolve)
+        closing.current.set(n, (ok) => {
+          setAsking(null)
+          resolve(ok)
+        })
         send(id, { fs: 'tabs', type: 'close', nonce: n })
       })
     },
@@ -264,24 +285,69 @@ function Tabs({
         .catch(() => undefined)
   }, [])
 
+  /**
+   * Close a tab (asking first when it has unsaved changes). `fromBar`: closed from the tab bar's
+   * keyboard, where focus stays (on the next tab, or on this one when the close is cancelled).
+   */
   const closeTab = useCallback(
-    async (id: string) => {
+    async (id: string, fromBar = false) => {
+      if (askingRef.current) return
       // a tab with unsaved changes comes to the front to ask; others close where they are
+      const before = activeRef.current
       if (tabsRef.current.find((t) => t.id === id)?.dirty) activate(id)
-      if (!(await askClose(id))) return
+      if (!(await askClose(id))) {
+        if (fromBar) {
+          barFocus.current = id
+          setActive(id)
+          document.getElementById(`fs-tab-${id}`)?.focus()
+        } else if (before !== id) activate(before)
+        return
+      }
       const wasFront = id === activeRef.current
       const after = nextAfterClose(tabsRef.current, id)
       setTabs((ts) => ts.filter((t) => t.id !== id))
       drop(id)
       // the last tab closed: start again with an empty one, as an app window stays open
       if (!after) newTab()
-      else if (wasFront) activate(after)
+      else if (fromBar) {
+        barFocus.current = after
+        setActive(after)
+      } else if (wasFront) activate(after)
     },
     [activate, askClose, drop, newTab],
   )
 
+  // keyboard closing from the bar: focus the tab left in front, in the bar
+  useEffect(() => {
+    const id = barFocus.current
+    if (!id || id !== active) return
+    barFocus.current = null
+    document.getElementById(`fs-tab-${id}`)?.focus()
+  })
+
+  // the tab in front is always in view in the bar (also after tabs are added or removed)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs when the number of tabs changes
+  useEffect(() => {
+    document
+      .getElementById(`fs-tab-${active}`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [active, tabs.length])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measures when the number of tabs changes
+  useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const measure = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
+    measure()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    ro?.observe(el)
+    return () => ro?.disconnect()
+  }, [tabs.length])
+
   const runCommand = useCallback(
     (command: TabCommand, index?: number) => {
+      // a tab is asking whether to save before it closes: nothing else happens until it is answered
+      if (askingRef.current) return
       const ts = tabsRef.current
       const i = ts.findIndex((t) => t.id === activeRef.current)
       if (command === 'new') newTab()
@@ -290,6 +356,8 @@ function Tabs({
         const n = ts.length
         const t = ts[(i + (command === 'next' ? 1 : n - 1)) % n]
         if (t) activate(t.id)
+      } else if (command === 'focus-bar') {
+        document.getElementById(`fs-tab-${activeRef.current}`)?.focus()
       } else if (command === 'goto' && index !== undefined) {
         // Ctrl+9 is the last tab, as in browsers
         const t = index === 8 ? ts[ts.length - 1] : ts[index]
@@ -333,6 +401,7 @@ function Tabs({
                   windowTitle: m.windowTitle,
                   dirty: m.dirty,
                   samples: m.samples,
+                  firstSample: m.firstSample,
                   docId: m.docId,
                   ...(m.path ? { path: m.path } : { path: undefined }),
                 }
@@ -378,7 +447,10 @@ function Tabs({
 
   // Window title from the tab in front.
   const front = tabs.find((t) => t.id === active)
-  const title = front?.windowTitle ?? 'FlowState'
+  const title =
+    front?.name === undefined
+      ? 'FlowState'
+      : `${front.dirty ? '• ' : ''}${tabLabel(front)} — FlowState`
   useEffect(() => {
     document.title = title
     if (inTauri())
@@ -433,7 +505,7 @@ function Tabs({
     else if (e.key === 'ArrowLeft') go(i - 1)
     else if (e.key === 'Home') go(0)
     else if (e.key === 'End') go(tabs.length - 1)
-    else if (e.key === 'Delete') void closeTab(id)
+    else if (e.key === 'Delete') void closeTab(id, true)
     else if (e.key === 'Enter' || e.key === ' ') focusTab(id)
     else return
     e.preventDefault()
@@ -459,70 +531,79 @@ function Tabs({
 
   return (
     <div className="fs-tabs-host">
-      <div
-        className="fs-tabbar"
-        role="tablist"
-        aria-label="Open projects"
-        data-testid="tabbar"
-        onDoubleClick={(e: MouseEvent) => {
-          if (e.target === e.currentTarget) newTab()
-        }}
-      >
-        {tabs.map((t) => {
-          const label = tabLabel(t)
-          const on = t.id === active
-          return (
-            <div
-              key={t.id}
-              id={`fs-tab-${t.id}`}
-              role="tab"
-              className={`fs-tab${on ? ' is-active' : ''}${t.dirty ? ' is-dirty' : ''}`}
-              aria-selected={on}
-              aria-controls={`fs-tabpanel-${t.id}`}
-              tabIndex={on ? 0 : -1}
-              data-testid="tab"
-              data-tab={t.id}
-              title={`${label}${t.path ? `\n${t.path}` : ''}${t.dirty ? '\nChanges not saved to a file' : ''}`}
-              draggable
-              onDragStart={(e) => {
-                dragFrom.current = t.id
-                e.dataTransfer.effectAllowed = 'move'
-              }}
-              onDragOver={(e) => {
-                if (dragFrom.current) e.preventDefault()
-              }}
-              onDrop={(e) => onDrop(e, t.id)}
-              onMouseDown={(e) => {
-                // middle click closes, as in a browser
-                if (e.button === 1) {
-                  e.preventDefault()
-                  void closeTab(t.id)
-                }
-              }}
-              onClick={() => activate(t.id)}
-              onKeyDown={(e) => onTabKey(e, t.id)}
-            >
-              <span className="fs-tab-label">{label}</span>
-              {t.dirty && (
-                <span className="fs-tab-dot" role="img" aria-label="Changes not saved to a file" />
-              )}
-              <button
-                type="button"
-                className="fs-tab-close"
-                tabIndex={-1}
-                aria-label={`Close tab ${label}`}
-                title={`Close tab (${keyClose})`}
-                data-testid="tab-close"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void closeTab(t.id)
+      <div className="fs-tabbar" data-testid="tabbar" inert={asking !== null}>
+        <div
+          ref={listRef}
+          className="fs-tablist"
+          role="tablist"
+          aria-label="Open projects"
+          onDoubleClick={(e: MouseEvent) => {
+            if (e.target === e.currentTarget) newTab()
+          }}
+        >
+          {tabs.map((t) => {
+            const label = tabLabel(t)
+            const on = t.id === active
+            return (
+              <div
+                key={t.id}
+                id={`fs-tab-${t.id}`}
+                role="tab"
+                className={`fs-tab${on ? ' is-active' : ''}${t.dirty ? ' is-dirty' : ''}`}
+                aria-selected={on}
+                aria-controls={`fs-tabpanel-${t.id}`}
+                aria-labelledby={`fs-tablabel-${t.id}`}
+                aria-describedby={t.dirty ? `fs-tabdot-${t.id}` : undefined}
+                aria-keyshortcuts="Delete"
+                tabIndex={on ? 0 : -1}
+                data-testid="tab"
+                data-tab={t.id}
+                title={`${label}${t.path ? `\n${t.path}` : ''}${t.dirty ? '\nChanges not saved to a file' : ''}`}
+                draggable
+                onDragStart={(e) => {
+                  dragFrom.current = t.id
+                  e.dataTransfer.effectAllowed = 'move'
                 }}
+                onDragOver={(e) => {
+                  if (dragFrom.current) e.preventDefault()
+                }}
+                onDrop={(e) => onDrop(e, t.id)}
+                onMouseDown={(e) => {
+                  // middle click closes, as in a browser
+                  if (e.button === 1) {
+                    e.preventDefault()
+                    void closeTab(t.id)
+                  }
+                }}
+                onClick={() => activate(t.id)}
+                onKeyDown={(e) => onTabKey(e, t.id)}
               >
-                <X size={13} aria-hidden="true" />
-              </button>
-            </div>
-          )
-        })}
+                <span className="fs-tab-label" id={`fs-tablabel-${t.id}`}>
+                  {label}
+                </span>
+                {t.dirty && (
+                  <span className="fs-tab-dot" id={`fs-tabdot-${t.id}`}>
+                    <span className="fs-sr-only">Changes not saved to a file</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="fs-tab-close"
+                  tabIndex={-1}
+                  aria-label={`Close tab ${label}`}
+                  title={`Close tab (${keyClose}, or Delete in the tab bar)`}
+                  data-testid="tab-close"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void closeTab(t.id)
+                  }}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )
+          })}
+        </div>
         <button
           type="button"
           className="fs-tab-new"
@@ -533,6 +614,22 @@ function Tabs({
         >
           <Plus size={15} aria-hidden="true" />
         </button>
+        {overflow && (
+          <select
+            className="fs-tab-all"
+            aria-label="All tabs"
+            title="All tabs: pick one to bring it to the front"
+            data-testid="tab-all"
+            value={active}
+            onChange={(e) => activate(e.target.value)}
+          >
+            {tabs.map((t, i) => (
+              <option key={t.id} value={t.id}>
+                {`${i + 1}. ${tabLabel(t)}${t.dirty ? ' •' : ''}`}
+              </option>
+            ))}
+          </select>
+        )}
         {note && (
           <output className="fs-tab-note" data-testid="tab-note">
             {note}
@@ -550,7 +647,7 @@ function Tabs({
               key={t.id}
               id={`fs-tabpanel-${t.id}`}
               role="tabpanel"
-              aria-labelledby={`fs-tab-${t.id}`}
+              aria-labelledby={`fs-tablabel-${t.id}`}
               className={`fs-tabpanel${on ? ' is-active' : ''}`}
               inert={!on}
             >

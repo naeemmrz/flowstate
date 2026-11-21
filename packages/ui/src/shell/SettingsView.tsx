@@ -226,7 +226,7 @@ export function SettingsView() {
         <Row
           label="Gates drawn to the axis"
           hintId="set-edge-hint"
-          hint="A gate drawn or dragged onto the end of an axis stays there; the Inspector can still include the events beyond the axis. FlowJo style includes them at once."
+          hint="A gate drawn or dragged onto the end of an axis stays there; the Inspector can still include the events beyond the axis. FlowJo style includes them straight away."
         >
           <select
             className="fsx-select"
@@ -237,7 +237,7 @@ export function SettingsView() {
             onChange={(e) => update({ edgeGates: e.target.value as EdgeGates })}
           >
             <option value="stay">Stay at the axis</option>
-            <option value="open">Run on beyond the axis (FlowJo style)</option>
+            <option value="open">Include events beyond the axis (FlowJo style)</option>
           </select>
         </Row>
         <Row

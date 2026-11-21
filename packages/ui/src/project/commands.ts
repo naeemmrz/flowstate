@@ -155,7 +155,12 @@ export async function confirmReplace(): Promise<boolean> {
   const { doc } = useWorkspace.getState()
   const fs = useProjectFile.getState()
   if (!isDirty(doc, fs)) return true
-  const choice = await askUnsaved(projectName(fs.file, doc))
+  // a project never saved to a file is named by its first sample too, so the question says which
+  const name = projectName(fs.file, doc)
+  const first = doc.sampleOrder[0] ? doc.samples[doc.sampleOrder[0]]?.name : undefined
+  const choice = await askUnsaved(
+    !fs.file && first && /^untitled$/i.test(name) ? `${name} (${first})` : name,
+  )
   if (choice === 'cancel') return false
   return choice === 'discard' || saveProject()
 }

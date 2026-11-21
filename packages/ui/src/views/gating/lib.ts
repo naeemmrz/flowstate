@@ -1067,8 +1067,7 @@ export function sidesAtAxis(shape: Shape, full: FullExtent, tol = 0.004): GateSi
     const far = (p: P2 | undefined) => !!p && (isFar(p[0]) || isFar(p[1]))
     const n = shape.points.length
     const pts = shape.points.filter(
-      (p, i) =>
-        !far(p) && !far(shape.points[(i + 1) % n]) && !far(shape.points[(i - 1 + n) % n]),
+      (p, i) => !far(p) && !far(shape.points[(i + 1) % n]) && !far(shape.points[(i - 1 + n) % n]),
     )
     for (const side of ['w', 'e', 's', 'n'] as const) {
       const ax = side === 'w' || side === 'e' ? 0 : 1
@@ -1293,6 +1292,24 @@ export function closePolygon(points: readonly P2[], full: FullExtent): P2[] {
     const q = out[(k + 1) % out.length] as P2
     return out.length < 4 || p[0] !== q[0] || p[1] !== q[1]
   })
+}
+
+/**
+ * A polygon vertex moved next to an open stretch: its far-out neighbour follows along the axis, so
+ * the stretch keeps running straight out beyond the axis instead of slanting back across the plot.
+ */
+export function alignOpenStretch(points: readonly P2[], i: number): P2[] {
+  const n = points.length
+  const p = points[i]
+  const out = points.map((q): P2 => [q[0], q[1]])
+  if (!p || isFar(p[0]) || isFar(p[1])) return out
+  for (const j of [(i + n - 1) % n, (i + 1) % n]) {
+    const q = out[j]
+    if (!q) continue
+    if (isFar(q[1]) && !isFar(q[0])) q[0] = p[0]
+    else if (isFar(q[0]) && !isFar(q[1])) q[1] = p[1]
+  }
+  return out
 }
 
 /** Whether a polygon edge from `a` to `b` runs out to a FAR vertex (an open stretch). */

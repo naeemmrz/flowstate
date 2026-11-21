@@ -206,4 +206,32 @@ test.describe('gates stay at the axis (default)', () => {
     await expect(page.getByLabel('SSC-A min')).not.toHaveValue('')
     await expect(page.getByTestId('gate-at-axis-note')).toContainText('left and bottom')
   })
+
+  test('on a zoomed view the gate stops at the frame, however far the pointer goes', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000)
+    const { at } = await openDemo(page)
+    await page.getByTestId('zoom-in').click()
+    await page.getByTestId('zoom-in').click()
+    const maxes: string[] = []
+    for (const [over, name] of [
+      [0.05, 'Near'],
+      [0.3, 'Far'],
+    ] as const) {
+      await page.keyboard.press('r')
+      const [x0, y0] = at(0.45, 0.55)
+      await page.mouse.move(x0, y0)
+      await page.mouse.down()
+      const [x1, y1] = at(0.6, -over)
+      await page.mouse.move(x1, y1, { steps: 8 })
+      await page.mouse.up()
+      await page.getByLabel('Gate name').fill(name)
+      await page.keyboard.press('Enter')
+      await page.getByTestId(`tree-${name}`).click()
+      maxes.push(await page.getByLabel('SSC-A max').inputValue())
+    }
+    expect(maxes[0]).not.toBe('')
+    expect(maxes[1]).toBe(maxes[0])
+  })
 })
