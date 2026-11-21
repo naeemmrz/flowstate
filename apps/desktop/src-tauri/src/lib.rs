@@ -1,13 +1,38 @@
 //! Thin Tauri transport over `flowstate-core`. Heavy work stays native; the webview only renders.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use flowstate_core::rpc::Session;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{Emitter, Manager};
 
-struct Engine(Mutex<Session>);
+/// Engine state per page: each of FlowState's tabs names its own session (`x-session`), so tabs
+/// never share samples and one tab's long run doesn't hold up another's plots.
+#[derive(Default)]
+struct Engines(Mutex<HashMap<String, Arc<Mutex<Session>>>>);
+
+impl Engines {
+    fn session(&self, name: &str) -> Result<Arc<Mutex<Session>>, String> {
+        let mut map = self
+            .0
+            .lock()
+            .map_err(|_| "engine lock poisoned".to_string())?;
+        Ok(map
+            .entry(name.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(Session::new())))
+            .clone())
+    }
+}
+
+/// A tab was closed: drop its samples and runs.
+#[tauri::command]
+fn close_session(state: tauri::State<'_, Engines>, session: String) {
+    if let Ok(mut map) = state.0.lock() {
+        map.remove(&session);
+    }
+}
 
 #[tauri::command]
 fn engine_version() -> String {
@@ -99,19 +124,25 @@ fn unframe(body: &[u8]) -> Result<(&str, &[u8]), String> {
 }
 
 #[tauri::command]
-async fn rpc(state: tauri::State<'_, Engine>, request: Request<'_>) -> Result<Response, String> {
+async fn rpc(state: tauri::State<'_, Engines>, request: Request<'_>) -> Result<Response, String> {
     let method = request
         .headers()
         .get("x-method")
         .and_then(|v| v.to_str().ok())
         .ok_or("missing x-method header")?
         .to_string();
+    let session = request
+        .headers()
+        .get("x-session")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("main")
+        .to_string();
     let InvokeBody::Raw(body) = request.body() else {
         return Err("expected a raw body".into());
     };
     let (json, bin) = unframe(body)?;
-    let out = state
-        .0
+    let engine = state.session(&session)?;
+    let out = engine
         .lock()
         .map_err(|_| "engine lock poisoned".to_string())?
         .call(&method, json, bin)
@@ -135,11 +166,12 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        .manage(Engine(Mutex::new(Session::new())))
+        .manage(Engines::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            close_session,
             engine_version,
             initial_file,
             rpc,

@@ -44,8 +44,13 @@ export function detectCapabilities(): EngineCapabilities {
   }
 }
 
-/** Pick the transport for this runtime: Tauri when embedded in the desktop app, else WASM in a worker. */
-export async function createEngine(): Promise<Engine> {
-  if (isTauri()) return TauriEngine.create()
+/**
+ * Pick the transport for this runtime: Tauri when embedded in the desktop app, else WASM in a
+ * worker. `session` (desktop) keeps this page's native engine state apart from other tabs'.
+ */
+export async function createEngine(opts: { session?: string } = {}): Promise<Engine> {
+  // the desktop's native engine; should it not answer (a tab that can't reach it), the built-in
+  // WebAssembly engine does the work instead
+  if (isTauri()) return TauriEngine.create(opts.session).catch(() => new WasmEngine())
   return new WasmEngine()
 }

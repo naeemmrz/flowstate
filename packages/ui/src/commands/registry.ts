@@ -78,7 +78,7 @@ class CommandRegistry {
 
 export const commands = new CommandRegistry()
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** Render a chord for display: "mod+k" → "⌘K" / "Ctrl+K". */
 export function formatShortcut(chord: string): string {

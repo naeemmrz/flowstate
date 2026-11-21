@@ -29,13 +29,20 @@ function unframe(buf: ArrayBuffer): RpcOut {
 
 export class TauriTransport implements Transport {
   readonly kind = 'tauri' as const
-  constructor(private readonly invoke: Invoke) {}
+  /**
+   * `session` names this page's engine state in the native process: each of FlowState's tabs has
+   * its own samples and runs, so two tabs never see (or wait on) each other's data.
+   */
+  constructor(
+    private readonly invoke: Invoke,
+    private readonly session = 'main',
+  ) {}
   engineVersion() {
     return this.invoke<string>('engine_version')
   }
   async rpc(method: string, json: string, bin?: Uint8Array): Promise<RpcOut> {
     const res = await this.invoke<ArrayBuffer>('rpc', frame(json, bin ?? new Uint8Array(0)), {
-      headers: { 'x-method': method },
+      headers: { 'x-method': method, 'x-session': this.session },
     })
     return unframe(res)
   }
@@ -44,8 +51,15 @@ export class TauriTransport implements Transport {
 
 /** Desktop engine: every call is a Tauri command executed natively. */
 export class TauriEngine extends RpcEngine {
-  static async create(): Promise<TauriEngine> {
+  /** Rejects when the native side does not answer (within `probeMs`). */
+  static async create(session?: string, probeMs = 15_000): Promise<TauriEngine> {
     const { invoke } = await import('@tauri-apps/api/core')
-    return new TauriEngine(new TauriTransport(invoke as Invoke))
+    await Promise.race([
+      invoke('engine_version'),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('native engine did not answer')), probeMs),
+      ),
+    ])
+    return new TauriEngine(new TauriTransport(invoke as Invoke, session))
   }
 }

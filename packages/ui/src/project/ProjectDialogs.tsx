@@ -27,6 +27,7 @@ import { projectName, stripExt, useProjectFile } from './fileState'
 import { forgetRecent, recentKey, useRecent } from './recent'
 import './ui.css'
 import './dialogs.css'
+import { inTabFrame } from '../tabs/frame'
 
 /** Modal on top of the app (native <dialog>: focus trap, Esc closes). */
 function Modal(props: { title: string; onClose: () => void; children: ReactNode }) {
@@ -394,6 +395,8 @@ function StartDialog() {
     void autosaveRestored.then(() => {
       const d = useWorkspace.getState().doc
       if (!live || settings().startup !== 'ask' || d.sampleOrder.length === 0) return
+      // in FlowState's tabs only the first tab of a fresh start asks, not every restored tab
+      if (inTabFrame() && new URLSearchParams(window.location.search).get('start') !== '1') return
       startId.current = d.id
       setOpen(true)
     })

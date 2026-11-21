@@ -2,6 +2,7 @@ import { BUNDLE_EXT, useWorkspace } from '@flowstate/state'
 import { useEffect } from 'react'
 import { useRuntime } from '../runtime'
 import { autosaveRestored } from '../shell/useAutosave'
+import { inTabFrame } from '../tabs/frame'
 import {
   confirmReplace,
   ensureProjectCommands,
@@ -79,7 +80,8 @@ export function useProjectFiles(): void {
   useEffect(() => {
     const t = windowTitle(name, dirty)
     document.title = t
-    if (inTauri())
+    // in one of FlowState's tabs the host sets the window title (from the tab in front)
+    if (inTauri() && !inTabFrame())
       void import('@tauri-apps/api/window')
         .then((m) => m.getCurrentWindow().setTitle(t))
         .catch(() => undefined)
@@ -111,7 +113,9 @@ export function useProjectFiles(): void {
   )
 
   useEffect(() => {
-    if (!inTauri()) return
+    // Window-level desktop hooks (close button, files handed over by a second launch, the launch
+    // file) belong to the tab host when the app runs in tabs.
+    if (!inTauri() || inTabFrame()) return
     let live = true
     const offs: (() => void)[] = []
     const keep = (off: () => void) => (live ? offs.push(off) : off())

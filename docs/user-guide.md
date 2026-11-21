@@ -5,7 +5,7 @@ FlowState runs in your browser or as a desktop app.
 ## A first analysis in four steps
 
 1. **Add data.** In Workspace, drop FCS files (or a folder, a FlowJo workspace, or a `.flowstate` project) onto the page, press "Import FCS files…", or use "Try with sample data".
-2. **Gating.** Pick axes (press X or Y), draw gates with the tools above the plot, and name them. Each gate shows its count and percentage of its parent in the population tree.
+2. **Gating.** Pick axes (press X or Y), draw gates with the tools above the plot, and name them. Each gate shows its count and percentage of its parent in the population tree. A gate drawn onto the end of an axis (a click on the axis, or a rectangle dragged past it) stays there: events off the scale beyond it are not in the gate. To include them, press **Include events beyond the axis** in the Inspector; Settings > "Gates drawn to the axis" can make that automatic, as in FlowJo.
 3. **Layout.** In the Layout editor create a page from the current plot, add plots, tables and text, and tidy them into a grid ("Tidy" or "2x2 plots of the population").
 4. **Export.** Layout pages export to PDF, SVG and PNG (PNG is cropped to the content unless you choose "Whole page"). Tables export to CSV, TSV or Prism.
 
@@ -17,6 +17,16 @@ Two complete analyses, step by step, with the numbers you should see:
 - [Mass cytometry: reproducing a published analysis of BCR-XL stimulation of PBMCs](guide/tutorial-cytof-bcrxl.md). Arcsinh scales, FlowSOM clustering with consensus metaclustering, merging into named cell types, differential abundance and differential state with paired tests across 8 donors (16 files, 24 MB), compared step by step with the published result (Nowicka et al. 2017).
 
 Get the data with `scripts/fetch-demo-data.sh`, or download `flowstate-demo-data.zip` from the latest release.
+
+## Tabs: several projects at once
+
+Each tab at the top of the window is a separate FlowState with its own project, undo history and data, like tabs in a browser.
+
+- **+** (or Alt+T) opens an empty tab; the desktop app also takes Ctrl+T (⌘T on a Mac). Click a tab to bring it to the front, drag tabs to reorder them, middle-click or press Alt+W to close one (Ctrl+W in the desktop app on Windows and Linux). Alt+Page Down / Page Up go to the next or previous tab; in the desktop app Ctrl+Tab and Ctrl+1..9 do too.
+- A tab with changes not saved to a file shows a dot. Closing it asks whether to save; either way its autosave stays in Open recent.
+- Opening a `.flowstate` file from outside the app (double-click, a second launch) uses the front tab when it is empty, otherwise a new tab.
+- A reload brings back the tabs; the desktop app brings them back after a restart too, each with its project.
+- Every tab keeps its own data in memory. With many large projects open, close the tabs you are not using.
 
 ## Saving
 

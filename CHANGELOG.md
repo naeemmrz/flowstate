@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Tabs
+- **Several projects at once, in tabs like a browser's.** The bar at the top of the window holds one tab per project; each tab is a whole FlowState with its own project, undo history, engine and data, so a long run in one never holds up another. **+** or Alt+T opens an empty tab, Alt+W closes one (asking about unsaved changes; the autosave stays in Open recent), Alt+Page Down / Page Up switch, tabs drag to reorder and middle-click closes. The desktop app also takes Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+1..9 (⌘ on a Mac, where ⌘W still closes the window). A tab with changes not saved to a file shows a dot; the window title follows the tab in front. A reload brings the tabs back, and the desktop app reopens them after a restart. A `.flowstate` file opened from outside goes to the front tab when it is empty, otherwise to a new one. Theme and settings changed in one tab apply to all at once.
+
+Gating
+- **A gate drawn to the axis stays at the axis.** Clicking on or just past an axis while drawing a polygon, or dragging a rectangle or range past the frame, no longer runs the gate on beyond the axis (it could take in a long strip of off-scale events). The gate ends at the axis limit, and dragging a side or vertex past the frame stops it there too. When a gate ends at the limit the Inspector says so and offers **Include events beyond the axis**, which opens those sides (and polygon stretches) as before; **Close at the axis** still undoes that. Settings > Plots > "Gates drawn to the axis" > "Run on beyond the axis (FlowJo style)" restores the automatic behaviour.
+
+Release
+- The macOS and Windows desktop builds work again: two analysis files differing only in capital letters (`Differential.tsx`, `differential.ts`) broke the build on case-insensitive file systems since 0.7.12.
+
+Layout
+- **Sample ticks are reliable** (#61): every click on a sample in the sidebar's Samples list (box or name) flips it, and the tick shown is always the one used. Shift+click sets the run from the last sample clicked to that sample's state, never samples outside it. Ticks belong to the layout they were made in, and dragging a population onto the page plots exactly the ticked samples shown, in list order (it could add samples ticked in another layout).
+- **Shorter sample names on the pages** (#62): under Page and style, "Drop the prefix all samples share" leaves out the start every sample of the layout has in common (cut at _ - . or a space, e.g. `20251218_ExperimentX-Project-SpinZ_`), and "Remove from sample names" takes typed text out wherever it appears. Applies to plot titles, `{sample}` in text and overlay legends, with a preview of the first names; file names of exports stay whole.
+
 ## 0.7.16
 
 - **For research use only.** The About page, the README and the installer say so: FlowState is not a medical device.

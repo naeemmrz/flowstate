@@ -23,6 +23,8 @@ export default defineConfig({
           origin: `http://localhost:${port}`,
           localStorage: [
             { name: 'flowstate.samples', value: 'basic' },
+            // the app on its own, without FlowState's tab bar (tabs.spec.ts turns tabs back on)
+            { name: 'flowstate.tabs.off', value: '1' },
             // the suite reloads with data and expects the session back without a question
             {
               name: 'flowstate.settings',

@@ -390,16 +390,32 @@ export interface AutosaveEntry {
   filePath?: string
 }
 
-function tabDoc(): string | null {
+/**
+ * FlowState's own tab bar runs each tab as a page with `?tab=<id>` (sharing the browser tab's
+ * sessionStorage), so each keeps its project under its own key. `doc=<id>` names the project a
+ * tab had open last time (tabs brought back after a restart); `fresh=1` marks a new, empty tab.
+ */
+function urlParam(name: string): string | null {
   try {
-    return globalThis.sessionStorage?.getItem(TAB_DOC) ?? null
+    return new URLSearchParams(globalThis.location?.search ?? '').get(name)
   } catch {
     return null
   }
 }
+const tabDocKey = () => {
+  const tab = urlParam('tab')
+  return tab ? `${TAB_DOC}:${tab}` : TAB_DOC
+}
+function tabDoc(): string | null {
+  try {
+    return globalThis.sessionStorage?.getItem(tabDocKey()) ?? urlParam('doc')
+  } catch {
+    return urlParam('doc')
+  }
+}
 function setTabDoc(id: string) {
   try {
-    globalThis.sessionStorage?.setItem(TAB_DOC, id)
+    globalThis.sessionStorage?.setItem(tabDocKey(), id)
   } catch {
     // storage blocked: reloads fall back to the newest slot
   }
@@ -588,6 +604,9 @@ export async function loadAutosave(): Promise<AutosaveRestore | undefined> {
     // this tab's project failed its checks: it is quarantined, the tab starts empty
     if (raw) return undefined
   }
+  // a new tab of FlowState's own tab bar starts empty, like a new browser tab; so does a tab
+  // brought back after a restart whose project is gone
+  if (urlParam('fresh') === '1' || urlParam('doc')) return undefined
   const newest = index.filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)
   for (const e of newest) {
     const raw = await d.get('project', slotKey(e.docId))

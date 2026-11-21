@@ -1,13 +1,15 @@
 import type { Engine } from '@flowstate/engine'
 import { createEngine } from '@flowstate/engine'
-import { AppShell, CrashBoundary, EngineProvider } from '@flowstate/ui'
+import { AppShell, CrashBoundary, EngineProvider, tabId } from '@flowstate/ui'
 import { useEffect, useState } from 'react'
 
 export function App() {
   const [engine, setEngine] = useState<Engine | null>(null)
   useEffect(() => {
     let e: Engine | null = null
-    void createEngine().then((eng) => {
+    // each of FlowState's tabs has its own engine state on the desktop
+    const session = tabId()
+    void createEngine(session ? { session } : {}).then((eng) => {
       e = eng
       setEngine(eng)
     })

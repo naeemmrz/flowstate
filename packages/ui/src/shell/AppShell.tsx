@@ -7,6 +7,7 @@ import { applyTheme, THEMES } from '../design-system/themes'
 import { ProjectDialogs } from '../project/ProjectDialogs'
 import { useProjectFiles } from '../project/useProjectFiles'
 import { useRuntimeSync, useStepSync } from '../runtime'
+import { usePrefsSync, useTabFrame } from '../tabs/useTabFrame'
 import { DuplicatePrompt, MemoryPrompt } from '../views/workspace/MemoryPrompt'
 import {
   guideDismissedAtom,
@@ -71,6 +72,8 @@ export function AppShell() {
   useShortcuts()
   useAutosave()
   useProjectFiles()
+  useTabFrame()
+  usePrefsSync()
   useRuntimeSync()
   useStepSync()
 

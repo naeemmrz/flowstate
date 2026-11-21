@@ -231,6 +231,8 @@ test('a rename made just before the browser closes is still there on reopening',
       const ctx = await chromium.launchPersistentContext(dir, { baseURL: baseURL ?? undefined })
       // a tab that dies without unload events (crash, kill): only what was stored at the edit survives
       await ctx.addInitScript(() => {
+        // the app on its own, without FlowState's tab bar (as in the rest of the suite)
+        localStorage.setItem('flowstate.tabs.off', '1')
         // a session is picked up without the Welcome back question
         localStorage.setItem(
           'flowstate.settings',
@@ -270,6 +272,7 @@ test('a rename made just before the browser closes is still there on reopening',
       await ctx.close()
     }
     const ctx = await chromium.launchPersistentContext(dir, { baseURL: baseURL ?? undefined })
+    await ctx.addInitScript(() => localStorage.setItem('flowstate.tabs.off', '1'))
     const page = ctx.pages()[0] ?? (await ctx.newPage())
     await page.goto('/')
     await expect(page.getByRole('row', { name: /^Select donor B2/ })).toBeVisible({
