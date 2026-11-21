@@ -279,3 +279,78 @@ test('Custom opens a rows x columns dialog and arranges the plots in that grid',
     })
     .toBe(2)
 })
+
+test.describe('Layout: sample ticks and shorter sample names (#61, #62)', () => {
+  test('ticks flip on every click, Shift+click ticks a run, and a drop plots only those', async ({
+    page,
+  }) => {
+    await loadDemo(page, ['s1.fcs', 's2.fcs', 's3.fcs', 's4.fcs'])
+    await drawGate(page)
+    await openLayout(page)
+    const side = page.getByTestId('layout-across-samples')
+    const tick = (name: string) => side.getByRole('checkbox', { name, exact: true })
+    // clicking the name (not just the box) flips it, every time
+    for (const want of ['true', 'false', 'true', 'false'])
+      await tick('s2')
+        .click()
+        .then(() => expect(tick('s2')).toHaveAttribute('aria-checked', want))
+    // Shift+click from s2 ticks s2..s4 and nothing above
+    await tick('s2').click()
+    await tick('s4').click({ modifiers: ['Shift'] })
+    for (const [n, want] of [
+      ['s1', 'false'],
+      ['s2', 'true'],
+      ['s3', 'true'],
+      ['s4', 'true'],
+    ] as const)
+      await expect(tick(n)).toHaveAttribute('aria-checked', want)
+    await tick('s3').click()
+    await expect(tick('s3')).toHaveAttribute('aria-checked', 'false')
+    // drag the population onto the page: one plot per ticked sample (s2, s4)
+    const plots = page.getByTestId('layout-item-plot')
+    await expect(plots).toHaveCount(1)
+    await page
+      .getByTestId('layout-pop')
+      .filter({ hasText: 'Gate 1' })
+      .dragTo(page.getByTestId('layout-page'))
+    await expect(plots).toHaveCount(3)
+    const svg = pageSvg(page)
+    await expect(svg).toContainText('s2')
+    await expect(svg).toContainText('s4')
+    await expect(svg).not.toContainText('s3')
+    // another layout starts with nothing ticked
+    await page.getByTestId('layout-new').click()
+    await expect(side.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  })
+
+  test('sample names on the pages drop the shared prefix or typed text', async ({ page }) => {
+    const files = [
+      '20251218_ExpX-SpinZ_CART-D12.fcs',
+      '20251218_ExpX-SpinZ_CART-D7.fcs',
+      '20251218_ExpX-SpinZ_Mock.fcs',
+    ]
+    await loadDemo(page, files)
+    await drawGate(page)
+    await openLayout(page)
+    await page
+      .getByTestId('layout-across-samples')
+      .getByRole('button', { name: 'All', exact: true })
+      .click()
+    await page.getByTestId('layout-pop').filter({ hasText: 'Gate 1' }).click()
+    await expect(page.getByTestId('layout-item-plot')).toHaveCount(4)
+    const svg = pageSvg(page)
+    await expect(svg).toContainText('20251218_ExpX-SpinZ_CART-D12')
+    // nothing selected: the inspector shows the page settings
+    await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+    await page.getByTestId('layout-trim-prefix').check()
+    await expect(page.getByTestId('layout-trim-prefix-found')).toContainText('20251218_ExpX-SpinZ_')
+    await expect(svg).toContainText('CART-D12')
+    await expect(svg).toContainText('Mock')
+    await expect(svg).not.toContainText('20251218')
+    await page.getByTestId('layout-trim-prefix').uncheck()
+    await expect(svg).toContainText('20251218_ExpX-SpinZ_CART-D7')
+    await page.getByTestId('layout-name-remove').fill('20251218_ExpX-')
+    await expect(svg).toContainText('SpinZ_CART-D7')
+    await expect(svg).not.toContainText('20251218')
+  })
+})

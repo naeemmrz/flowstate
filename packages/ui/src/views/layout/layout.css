@@ -802,15 +802,44 @@ fieldset.fs-lay-swatches {
   text-align: left;
   align-items: center;
   gap: 6px;
+  width: 100%;
   padding: 2px 4px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg);
+  font: inherit;
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
 }
-.fs-lay-sample span {
+.fs-lay-sample:hover {
+  background: var(--fs-bg-sunken);
+}
+.fs-lay-sample:focus-visible {
+  outline: none;
+  box-shadow: var(--fs-focus);
+}
+.fs-lay-sample > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fs-lay-tickbox {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 3px;
+  background: var(--fs-bg);
+  color: var(--fs-accent-fg);
+}
+.fs-lay-sample.is-on .fs-lay-tickbox {
+  border-color: var(--fs-accent);
+  background: var(--fs-accent);
 }
 .fs-lay-poprow {
   display: flex;
@@ -824,11 +853,6 @@ fieldset.fs-lay-swatches {
 .fs-lay-pops > .fs-hint,
 .fs-lay-samples legend {
   text-align: left;
-}
-.fs-lay-list .fs-lay-sample input {
-  width: auto;
-  flex: none;
-  margin: 0;
 }
 .fs-lay-rotate {
   width: 12px;
@@ -870,4 +894,28 @@ fieldset.fs-lay-swatches {
 .fs-lay-gridpreview span.is-used {
   background: color-mix(in srgb, var(--fs-accent) 35%, transparent);
   border-color: var(--fs-accent);
+}
+.fs-lay-names {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fs-lay-names .fs-hint {
+  overflow-wrap: anywhere;
+}
+.fs-lay-names-preview {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 11px;
+  color: var(--fs-fg-muted);
+}
+.fs-lay-names-preview li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-lay-names-preview li::before {
+  content: "→ ";
 }

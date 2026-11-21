@@ -56,6 +56,7 @@ import {
   sampleCtx,
 } from './data'
 import { MISSING_ATTR, MISSING_POP, mapDim, mapItemParams, missingIn, resolveItem } from './resolve'
+import { layoutSampleName } from './sampleName'
 import { esc, n2 } from './svgText'
 import {
   INK,
@@ -113,7 +114,7 @@ export function expandTokens(
   // The drawn sample's group (a layout may cover several groups).
   const group = env.doc.groups[sample?.groupId ?? ''] ?? env.doc.groups[layout.groupId]
   return s
-    .replaceAll('{sample}', sample?.name ?? '')
+    .replaceAll('{sample}', sample ? layoutSampleName(env.doc, layout, sampleId) : '')
     .replaceAll('{group}', group?.name ?? '')
     .replaceAll('{layout}', layout.name)
     .replaceAll('{date}', new Date().toISOString().slice(0, 10))
@@ -555,7 +556,11 @@ async function renderOverlay(
     )
     const label =
       s.label ??
-      (sampleIds.size > 1 ? (env.doc.samples[sid]?.name ?? sid) : popName(env, sid, s.population))
+      (sampleIds.size > 1
+        ? env.doc.samples[sid]
+          ? layoutSampleName(env.doc, layout, sid)
+          : sid
+        : popName(env, sid, s.population))
     series.push({ color: s.color, label, bins: h.data, clamp: edge })
   }
   return overlayTileSvg({
@@ -814,7 +819,8 @@ export function itemRenderKey(
     const g = s && env.doc.groups[s.groupId]
     return [
       sid,
-      s?.name,
+      // the name as drawn: a shortened name also depends on the layout's other samples
+      s && layoutSampleName(env.doc, layout, sid),
       env.engineIdOf(sid),
       env.compVersionOf(sid),
       g?.gates,

@@ -331,6 +331,13 @@ export interface LayoutStyle extends ContourOptions {
   showYTicks?: boolean
   /** Mark gates tailored for the drawn sample with "†" and a footnote (unset: on). */
   markTailored?: boolean
+  /**
+   * Sample names on the pages (titles, {sample}, overlay legends) drop the prefix that every sample
+   * of the layout shares, cut at a separator (unset: off). File names are never shortened.
+   */
+  trimSamplePrefix?: boolean
+  /** Text removed from sample names on the pages wherever it appears (unset or empty: none). */
+  sampleNameRemove?: string
 }
 
 /** Per-plot axis text overrides; unset (or null) follows the layout style. */

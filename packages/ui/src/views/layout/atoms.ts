@@ -53,8 +53,50 @@ export const pngAreaAtom = atom<'content' | 'page'>(
   stored<string>(PNG_AREA_KEY, 'content') === 'page' ? 'page' : 'content',
 )
 
-/** Samples ticked in the Layout sidebar: a population then adds one plot per ticked sample. */
-export const acrossSamplesAtom = atom<string[]>([])
+/**
+ * Samples ticked in the Layout sidebar, for one layout: a population then adds one plot per ticked
+ * sample. Ticks belong to the layout they were made in, so another layout starts with none.
+ */
+export interface TickedSamples {
+  layout: string | null
+  ids: string[]
+}
+export const acrossSamplesAtom = atom<TickedSamples>({ layout: null, ids: [] })
+
+/** The ticked samples that apply to a layout, in the order its sample list shows them. */
+export function tickedInScope(
+  ticked: TickedSamples,
+  layoutId: string | null | undefined,
+  scopeIds: readonly string[],
+): string[] {
+  if (!layoutId || ticked.layout !== layoutId) return []
+  const on = new Set(ticked.ids)
+  return scopeIds.filter((id) => on.has(id))
+}
+
+/**
+ * The ticks after a click on one sample: a plain click flips it; Shift+click from an anchor sets
+ * the whole run between them to the state the anchor has, as file managers do.
+ */
+export function clickTick(
+  chosen: readonly string[],
+  scopeIds: readonly string[],
+  id: string,
+  anchor: string | null,
+  shift: boolean,
+): string[] {
+  const i = scopeIds.indexOf(id)
+  if (i < 0) return [...chosen]
+  const a = anchor ? scopeIds.indexOf(anchor) : -1
+  const on = new Set(chosen)
+  if (shift && a >= 0 && a !== i) {
+    const run = scopeIds.slice(Math.min(a, i), Math.max(a, i) + 1)
+    const tickRun = on.has(scopeIds[a] as string)
+    for (const x of run) tickRun ? on.add(x) : on.delete(x)
+  } else if (on.has(id)) on.delete(id)
+  else on.add(id)
+  return scopeIds.filter((x) => on.has(x))
+}
 
 /** The drawing tool picked in the Layout sidebar: drag on the page to draw a line or an arrow. */
 export const layoutToolAtom = atom<'select' | 'arrow' | 'line'>('select')

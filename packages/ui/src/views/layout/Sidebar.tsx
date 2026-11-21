@@ -13,6 +13,7 @@ import {
   BarChart3,
   ChartColumn,
   ChartLine,
+  Check,
   Copy,
   LayoutGrid,
   Minus,
@@ -40,9 +41,11 @@ import {
   acrossSamplesAtom,
   activeLayoutAtom,
   activePageAtom,
+  clickTick,
   layoutSelectionAtom,
   layoutToolAtom,
   strategyOpenAtom,
+  tickedInScope,
 } from './atoms'
 import {
   chartItemFor,
@@ -105,29 +108,21 @@ export function Sidebar({
     () => (layout ? scopeSamples(doc, layout.groupId, layout.scope) : []),
     [doc, layout],
   )
-  const chosen = ticked.filter((id) => scopeIds.includes(id))
-  // a click ticks one sample; Shift+click ticks the run from the last one clicked
+  const chosen = useMemo(
+    () => tickedInScope(ticked, layout?.id, scopeIds),
+    [ticked, layout?.id, scopeIds],
+  )
+  const setChosen = (ids: string[]) => setTicked({ layout: layout?.id ?? null, ids })
+  // a click flips one sample; Shift+click sets the run from the last one clicked
   const tick = (e: MouseEvent, id: string) => {
-    e.preventDefault()
-    const i = scopeIds.indexOf(id)
-    const a = tickAnchor.current ? scopeIds.indexOf(tickAnchor.current) : -1
-    if (e.shiftKey && a >= 0) {
-      const run = scopeIds.slice(Math.min(a, i), Math.max(a, i) + 1)
-      setTicked([...new Set([...chosen, ...run])])
-    } else setTicked(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id])
+    const anchor =
+      tickAnchor.current && scopeIds.includes(tickAnchor.current) ? tickAnchor.current : null
+    setChosen(clickTick(chosen, scopeIds, id, anchor, e.shiftKey))
     tickAnchor.current = id
   }
   const addPop = (pop: string | null) => {
     if (!layout) return
-    if (chosen.length > 0)
-      setSelection(
-        addPlotsAcrossSamples(
-          layout,
-          doc,
-          scopeIds.filter((x) => chosen.includes(x)),
-          pop,
-        ),
-      )
+    if (chosen.length > 0) setSelection(addPlotsAcrossSamples(layout, doc, chosen, pop))
     else if (sample)
       add(() => ({
         ...plotItemFor(doc, sample, pop, { x: 0, y: 0 }),
@@ -137,11 +132,7 @@ export function Sidebar({
 
   const overlayPop = (pop: string | null) => {
     if (!layout) return
-    const item = overlayItemForSamples(
-      doc,
-      scopeIds.filter((x) => chosen.includes(x)),
-      pop,
-    )
+    const item = overlayItemForSamples(doc, chosen, pop)
     if (item)
       setSelection([
         addItemAuto(layout, { ...item, ...plotTileSize(pageDims(layout.page), layout.items) }),
@@ -448,7 +439,7 @@ export function Sidebar({
                     <button
                       type="button"
                       className="fs-lay-btn"
-                      onClick={() => setTicked(scopeIds)}
+                      onClick={() => setChosen([...scopeIds])}
                     >
                       All
                     </button>
@@ -456,7 +447,7 @@ export function Sidebar({
                       type="button"
                       className="fs-lay-btn"
                       disabled={chosen.length === 0}
-                      onClick={() => setTicked([])}
+                      onClick={() => setChosen([])}
                     >
                       None
                     </button>
@@ -464,19 +455,31 @@ export function Sidebar({
                 </legend>
                 <ResizableList storageKey="samples" label="Samples" fallback={150}>
                   <ul className="fs-lay-list" aria-label="Samples to plot">
-                    {scopeIds.map((id) => (
-                      <li key={id}>
-                        <label className="fs-lay-sample" title="Shift+click ticks a run of samples">
-                          <input
-                            type="checkbox"
-                            checked={chosen.includes(id)}
+                    {scopeIds.map((id) => {
+                      const on = chosen.includes(id)
+                      const name = doc.samples[id]?.name ?? id
+                      return (
+                        <li key={id}>
+                          {/* biome-ignore lint/a11y/useSemanticElements: a button, not a native checkbox, so the tick shown is only ever React's (a native one cancelled for Shift+click drifted out of step, issue #61) */}
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            className={`fs-lay-sample${on ? ' is-on' : ''}`}
+                            data-testid="layout-sample-tick"
+                            title={`${name}\nClick to tick; Shift+click ticks a run of samples`}
+                            // Shift+click would otherwise select text across the list
+                            onMouseDown={(e) => e.shiftKey && e.preventDefault()}
                             onClick={(e) => tick(e, id)}
-                            onChange={() => undefined}
-                          />
-                          <span>{doc.samples[id]?.name ?? id}</span>
-                        </label>
-                      </li>
-                    ))}
+                          >
+                            <span className="fs-lay-tickbox" aria-hidden="true">
+                              {on && <Check size={10} strokeWidth={3} />}
+                            </span>
+                            <span>{name}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </ResizableList>
               </fieldset>

@@ -27,9 +27,11 @@ import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
 import {
   COLOR_MAP_LABELS,
   colorMapLabel,
+  layoutNameTrim,
   normalizeColorMap,
   tableHeightFor,
   tableRowHeight,
+  trimSampleName,
 } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { shortName } from '../tables/compute'
@@ -1439,6 +1441,71 @@ function ScopeField({ layout }: { layout: LayoutSheet }) {
   )
 }
 
+/**
+ * Shorter sample names on the pages: drop the prefix every sample of the layout shares, and/or
+ * remove typed text wherever it appears. The preview shows the first sample before and after.
+ */
+function SampleNameFields({
+  layout,
+  setStyle,
+}: {
+  layout: LayoutSheet
+  setStyle: (p: Partial<LayoutSheet['style']>) => void
+}) {
+  const doc = useWorkspace((s) => s.doc)
+  const s = layout.style
+  const ids = scopeSamples(doc, layout.groupId, layout.scope)
+  const trim = layoutNameTrim(doc, layout)
+  const shown = ids.slice(0, 3).flatMap((id) => {
+    const name = doc.samples[id]?.name
+    return name === undefined ? [] : [{ id, name, short: trimSampleName(name, trim) }]
+  })
+  const changed = shown.some((x) => x.short !== x.name)
+  return (
+    <Field label="Sample names on the pages">
+      <div className="fs-lay-names" data-testid="layout-sample-names">
+        <Check
+          label="Drop the prefix all samples share"
+          value={s.trimSamplePrefix ?? false}
+          testId="layout-trim-prefix"
+          title="Plot titles, {sample} and overlay legends leave out the start every sample of this layout has in common (cut at _ - . or a space). File names stay whole."
+          onChange={(v) => setStyle({ trimSamplePrefix: v })}
+        />
+        {s.trimSamplePrefix &&
+          (trim.prefix ? (
+            <span className="fs-hint" data-testid="layout-trim-prefix-found">
+              Removing “{trim.prefix}”
+            </span>
+          ) : (
+            <span className="fs-hint">
+              {ids.length < 2
+                ? 'Needs two or more samples in the layout.'
+                : 'The samples share no prefix ending in _ - . or a space.'}
+            </span>
+          ))}
+        <input
+          type="text"
+          value={s.sampleNameRemove ?? ''}
+          placeholder="Text to remove, e.g. 20251218_ExperimentX_"
+          aria-label="Remove from sample names"
+          data-testid="layout-name-remove"
+          title="Removed from every sample name on the pages wherever it appears (case-sensitive)"
+          onChange={(e) => setStyle({ sampleNameRemove: e.target.value })}
+        />
+        {changed && (
+          <ul className="fs-lay-names-preview" aria-label="Shortened sample names">
+            {shown.map((x) => (
+              <li key={x.id} title={x.name}>
+                {x.short}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Field>
+  )
+}
+
 function PageSettings({ layout }: { layout: LayoutSheet }) {
   const dispatch = useWorkspace((s) => s.dispatch)
   const setStyle = (p: Partial<LayoutSheet['style']>) =>
@@ -1603,6 +1670,7 @@ function PageSettings({ layout }: { layout: LayoutSheet }) {
         />{' '}
         Mark tailored gates (†)
       </label>
+      <SampleNameFields layout={layout} setStyle={setStyle} />
       <Field label="Title and axis text (page default)">
         <div className="fs-lay-checks">
           {AXIS_KEYS.map(([k, label]) => (

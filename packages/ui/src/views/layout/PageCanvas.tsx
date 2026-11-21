@@ -4,6 +4,7 @@ import {
   newId,
   pageDims,
   type SampleDoc,
+  scopeSamples,
   useWorkspace,
 } from '@flowstate/state'
 import { getDefaultStore, useAtom } from 'jotai'
@@ -33,7 +34,7 @@ import {
   setItems,
   zOrder,
 } from './actions'
-import { acrossSamplesAtom, layoutSelectionAtom, layoutToolAtom } from './atoms'
+import { acrossSamplesAtom, layoutSelectionAtom, layoutToolAtom, tickedInScope } from './atoms'
 import { copyItemsWithImage } from './copyImage'
 import {
   type AlignMode,
@@ -418,10 +419,13 @@ export function PageCanvas({
     const y = Math.max(0, (e.clientY - rect.top) / zoom - 20)
     const { pop } = JSON.parse(raw) as { pop: string | null }
     const doc = useWorkspace.getState().doc
-    // samples ticked in the sidebar: one plot of the population per ticked sample
-    const ticked = getDefaultStore()
-      .get(acrossSamplesAtom)
-      .filter((id) => doc.samples[id])
+    // samples ticked in the sidebar for this layout: one plot of the population per ticked sample,
+    // the same ones (and order) the sidebar shows ticked
+    const ticked = tickedInScope(
+      getDefaultStore().get(acrossSamplesAtom),
+      layout.id,
+      scopeSamples(doc, layout.groupId, layout.scope),
+    )
     if (ticked.length > 0) {
       setSelection(addPlotsAcrossSamples(layout, doc, ticked, pop))
       return
