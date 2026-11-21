@@ -6,7 +6,7 @@ import {
   diffCsv,
   log2Ratio,
   pairing,
-} from './differential'
+} from './diffStats'
 
 const lv = ['A', 'A', 'A', 'B', 'B', 'B']
 const pairs = ['p1', 'p2', 'p3', 'p1', 'p2', 'p3']

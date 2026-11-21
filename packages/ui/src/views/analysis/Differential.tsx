@@ -17,7 +17,7 @@ import {
   diffCsv,
   log2Ratio,
   pairing as pairInfo,
-} from './differential'
+} from './diffStats'
 import { clusterNames } from './lib'
 import { moderatedRows } from './moderated'
 
