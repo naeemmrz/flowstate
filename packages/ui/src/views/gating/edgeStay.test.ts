@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import { clampAtAxis, FAR, type FullExtent, isFar, openAtAxis, sidesAtAxis } from './lib'
+
+const full: FullExtent = { x: [0, 1000], y: [0, 1000] }
+
+describe('gates that stay at the axis', () => {
+  it('a side dragged past the end of the scale stops at the axis limit', () => {
+    const r = clampAtAxis({ kind: 'rect', x: [-300, 400], y: [100, 1600] }, full, ['w', 'n'])
+    expect(r).toEqual({ kind: 'rect', x: [0, 400], y: [100, 1000] })
+  })
+  it('only the dragged sides are touched, and open sides stay open', () => {
+    const r = clampAtAxis({ kind: 'rect', x: [-300, null], y: [100, 1600] }, full, ['e'])
+    expect(r).toEqual({ kind: 'rect', x: [-300, null], y: [100, 1600] })
+  })
+  it('only the dragged polygon vertex is pulled back', () => {
+    const p = clampAtAxis(
+      {
+        kind: 'polygon',
+        points: [
+          [-50, 500],
+          [500, -80],
+          [500, 500],
+        ],
+      },
+      full,
+      [],
+      1,
+    )
+    expect(p).toEqual({
+      kind: 'polygon',
+      points: [
+        [-50, 500],
+        [500, 0],
+        [500, 500],
+      ],
+    })
+  })
+})
+
+describe('Include events beyond the axis', () => {
+  it('finds the sides a closed gate ends on', () => {
+    expect(sidesAtAxis({ kind: 'rect', x: [0, 400], y: [100, 1000] }, full)).toEqual(['w', 'n'])
+    expect(sidesAtAxis({ kind: 'rect', x: [10, 400], y: [100, 900] }, full)).toEqual([])
+    expect(sidesAtAxis({ kind: 'range', x: [300, 1000] }, { x: [0, 1000], y: null })).toEqual(['e'])
+  })
+  it('opens rect and range sides at the limit', () => {
+    expect(openAtAxis({ kind: 'rect', x: [0, 400], y: [100, 1000] }, full)).toEqual({
+      kind: 'rect',
+      x: [null, 400],
+      y: [100, null],
+    })
+  })
+  it('runs a polygon stretch on the axis out to FAR, keeping the rest', () => {
+    const shape = openAtAxis(
+      {
+        kind: 'polygon',
+        points: [
+          [200, 0],
+          [400, 0],
+          [400, 300],
+          [200, 300],
+        ],
+      },
+      full,
+    )
+    if (shape.kind !== 'polygon') throw new Error('not a polygon')
+    expect(shape.points.some((p) => p[1] === -FAR)).toBe(true)
+    expect(shape.points.filter((p) => !isFar(p[1])).every((p) => p[1] >= 0)).toBe(true)
+    expect(sidesAtAxis(shape, full)).toEqual([])
+  })
+})

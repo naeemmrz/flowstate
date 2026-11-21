@@ -11,6 +11,12 @@ import { defaultSpecFor } from '../views/compensation/transforms'
 export type UiDensity = 'compact' | 'default' | 'comfortable'
 export type FluorTransform = 'logicle' | 'biex' | 'asinh' | 'log'
 export type ScatterTransform = 'linear' | 'log'
+/**
+ * A gate drawn to the plot frame where the frame is the end of the scale: `stay` keeps it at the
+ * axis (events beyond the axis are not included until asked for); `open` runs it on beyond the
+ * axis at once (FlowJo style).
+ */
+export type EdgeGates = 'stay' | 'open'
 
 /** User preferences (per browser / per desktop install), persisted in localStorage. */
 export interface Settings {
@@ -29,6 +35,8 @@ export interface Settings {
   gatingLayout: 'single' | 'grid'
   /** On start with a session to restore: ask what to do, or carry on where it was left. */
   startup: 'ask' | 'continue'
+  /** Gates drawn or dragged to the axis limit: stay there, or run on beyond the axis. */
+  edgeGates: EdgeGates
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmDelete: false,
   gatingLayout: 'single',
   startup: 'ask',
+  edgeGates: 'stay',
 }
 
 interface SettingsStore extends Settings {

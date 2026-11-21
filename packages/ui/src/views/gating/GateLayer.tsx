@@ -33,9 +33,11 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { settings, useSettings } from '../../shell/settings'
 import { modalOpen } from '../../shell/useShortcuts'
 import { type GateTool, labelOffsetsAtom } from './atoms'
 import {
+  clampAtAxis,
   clampBodyDrag,
   clampToView,
   closeSides,
@@ -217,6 +219,12 @@ export function GateLayer(props: GateLayerProps) {
   const { m, gates, tool, selectedId, host } = props
   const P = useRef(props)
   P.current = props
+  /**
+   * Whether a gate drawn or dragged onto the end of the scale runs on beyond the axis at once
+   * (FlowJo style). Off by default: it stays at the axis, and the Inspector offers to include the
+   * events beyond it.
+   */
+  const autoOpen = useSettings((s) => s.edgeGates) === 'open'
   const rectRef = useRef<SVGRectElement>(null)
   const gesture = useRef<Gesture | null>(null)
   const latest = useRef<{ updates: { id: string; shape: Shape }[]; key: string } | null>(null)
@@ -277,7 +285,7 @@ export function GateLayer(props: GateLayerProps) {
       P.current.onCreate(
         {
           kind: 'polygon',
-          points: extendPolygon(pts, mm, f ?? NO_EXTENT),
+          points: settings().edgeGates === 'open' ? extendPolygon(pts, mm, f ?? NO_EXTENT) : pts,
         },
         sticky,
       )
@@ -597,12 +605,14 @@ export function GateLayer(props: GateLayerProps) {
       const [cx, cy] = clampToBox(px, py)
       if (cx !== px || cy !== py) {
         const v = m.toVal([cx, cy])
-        const sides = ALL_SIDES.filter((sd) =>
-          opensAt(sd, sd === 'w' || sd === 'e' ? v[0] : v[1], m, full),
-        )
-        clearTimeout(hintTimer.current)
-        setSnapping(sides)
-        hintTimer.current = setTimeout(() => setSnapping(null), 2500)
+        if (autoOpen) {
+          const sides = ALL_SIDES.filter((sd) =>
+            opensAt(sd, sd === 'w' || sd === 'e' ? v[0] : v[1], m, full),
+          )
+          clearTimeout(hintTimer.current)
+          setSnapping(sides)
+          hintTimer.current = setTimeout(() => setSnapping(null), 2500)
+        }
         const first0 = poly.pts[0]
         const closing0 =
           poly.pts.length >= 3 &&
@@ -677,12 +687,21 @@ export function GateLayer(props: GateLayerProps) {
       // A side dragged to the scale's full extent opens; dragged back in it gets a value again.
       const moved = dragShape(g.start, g.hit, g.from, to)
       const sides = sidesOfHit(g.hit)
-      let shape = openAtEdges(moved, m, full, sides)
-      if (shape.kind === 'polygon' && g.hit.part === 'vertex')
-        shape = {
-          kind: 'polygon',
-          points: extendPolygon(shape.points, m, full),
-        }
+      let shape: Shape
+      if (autoOpen) {
+        shape = openAtEdges(moved, m, full, sides)
+        if (shape.kind === 'polygon' && g.hit.part === 'vertex')
+          shape = {
+            kind: 'polygon',
+            points: extendPolygon(shape.points, m, full),
+          }
+      } else
+        shape = clampAtAxis(
+          moved,
+          full,
+          sides,
+          g.hit.part === 'vertex' && moved.kind === 'polygon' ? g.hit.index : undefined,
+        )
       const now = openSides(shape).filter((s) => sides.includes(s))
       setSnapping(g.hit.part === 'body' ? null : now)
       schedule([{ id: g.gateId, shape }], g.key)
@@ -697,8 +716,10 @@ export function GateLayer(props: GateLayerProps) {
       schedule(quadUpdates(g.ids, xs, ys), g.key)
     } else if (g.kind === 'draw') {
       setDraw({ tool: g.tool, p0: g.p0, p1: val })
-      const d = drawnShape(g.tool, g.p0, val)
-      setSnapping(d.kind === 'ellipse' ? [] : openSides(openAtEdges(d, m, full, ALL_SIDES)))
+      if (autoOpen) {
+        const d = drawnShape(g.tool, g.p0, val)
+        setSnapping(d.kind === 'ellipse' ? [] : openSides(openAtEdges(d, m, full, ALL_SIDES)))
+      }
     } else if (g.kind === 'label') {
       setOffsets((o) => ({
         ...o,
@@ -725,10 +746,7 @@ export function GateLayer(props: GateLayerProps) {
       setMagnet(null)
       if (shape)
         props.onCreate(
-          {
-            kind: 'polygon',
-            points: extendPolygon(shape.points, m, full),
-          },
+          autoOpen ? { kind: 'polygon', points: extendPolygon(shape.points, m, full) } : shape,
           e.shiftKey,
         )
       return
@@ -741,9 +759,14 @@ export function GateLayer(props: GateLayerProps) {
       setDraw(null)
       const big = g.tool === 'range' ? dx >= MIN_DRAG_PX : dx >= MIN_DRAG_PX && dy >= MIN_DRAG_PX
       if (!big) return
-      // Drawn to the scale's full extent (or past it): that side is open-ended. Past the edge of a
-      // zoomed view the side keeps the value under the pointer.
-      props.onCreate(openAtEdges(drawnShape(g.tool, g.p0, p1), m, full, ALL_SIDES), e.shiftKey)
+      // Drawn to the scale's full extent (or past it): with FlowJo-style edge gates that side is
+      // open-ended; otherwise it stops at the axis limit. Past the edge of a zoomed view the side
+      // keeps the value under the pointer.
+      const drawn = drawnShape(g.tool, g.p0, p1)
+      props.onCreate(
+        autoOpen ? openAtEdges(drawn, m, full, ALL_SIDES) : clampAtAxis(drawn, full, ALL_SIDES),
+        e.shiftKey,
+      )
     }
   }
 
@@ -1245,7 +1268,10 @@ export function GateLayer(props: GateLayerProps) {
         )
       }
       // The draft shows what release would make: open sides run to the frame.
-      const d = openAtEdges(drawnShape(draw.tool, draw.p0, draw.p1), m, full, ALL_SIDES)
+      const drawn = drawnShape(draw.tool, draw.p0, draw.p1)
+      const d = autoOpen
+        ? openAtEdges(drawn, m, full, ALL_SIDES)
+        : clampAtAxis(drawn, full, ALL_SIDES)
       const [lo, hi] = d.kind === 'range' || d.kind === 'rect' ? d.x : [null, null]
       const L = lo === null ? m.box.x : m.px(lo)
       const R = hi === null ? m.box.x + m.box.w : m.px(hi)

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page, test } from '@playwright/test'
+import { flowjoEdges } from './edgeGates'
 
 const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
 const SHOTS = fileURLToPath(new URL('../../../demo/out/shots/ui3_', import.meta.url))
@@ -88,7 +89,10 @@ test.describe('fitted child plots and open-ended gates', () => {
     await page.screenshot({ path: `${SHOTS}gating_fitted.png` })
   })
 
-  test('a rectangle drawn past the axis edge is open-ended on that side', async ({ page }) => {
+  test('FlowJo style: a rectangle drawn past the axis edge is open-ended on that side', async ({
+    page,
+  }) => {
+    await flowjoEdges(page)
     await loadDemo(page)
     await page.getByTestId('layout-single').click()
     // dragged from inside out past the bottom-left corner of the frame

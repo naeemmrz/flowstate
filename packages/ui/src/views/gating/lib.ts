@@ -1000,6 +1000,118 @@ export function openAtEdges(
   }
 }
 
+/**
+ * With gates staying at the axis: dragged sides (or the dragged polygon vertex) that went past the
+ * end of the scale stop at it, so a gate pulled past the frame ends at the axis limit instead of
+ * wherever the pointer was let go. Open sides and far-out vertices are left alone.
+ */
+export function clampAtAxis(
+  shape: Shape,
+  full: FullExtent,
+  sides: readonly GateSide[],
+  vertex?: number,
+): Shape {
+  const lim = (side: GateSide, v: number | null): number | null => {
+    if (v === null || !sides.includes(side)) return v
+    const ext = side === 'w' || side === 'e' ? full.x : full.y
+    if (!ext) return v
+    const [lo, hi] = ordered(ext)
+    return Math.min(hi, Math.max(lo, v))
+  }
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [lim('w', shape.x[0]), lim('e', shape.x[1])] }
+  if (shape.kind === 'rect')
+    return {
+      kind: 'rect',
+      x: [lim('w', shape.x[0]), lim('e', shape.x[1])],
+      y: [lim('s', shape.y[0]), lim('n', shape.y[1])],
+    }
+  if (shape.kind === 'polygon' && vertex !== undefined) {
+    const p = shape.points[vertex]
+    if (!p || isFar(p[0]) || isFar(p[1])) return shape
+    const c = (v: number, ext: Span | null) => {
+      if (!ext) return v
+      const [lo, hi] = ordered(ext)
+      return Math.min(hi, Math.max(lo, v))
+    }
+    const q: [number, number] = [c(p[0], full.x), c(p[1], full.y)]
+    if (q[0] === p[0] && q[1] === p[1]) return shape
+    return { kind: 'polygon', points: shape.points.map((r, i) => (i === vertex ? q : r)) }
+  }
+  return shape
+}
+
+/**
+ * Whether a closed gate reaches the end of the scale on some side (within `tol`, a fraction of the
+ * extent): the sides where "Include events beyond the axis" would open it.
+ */
+export function sidesAtAxis(shape: Shape, full: FullExtent, tol = 0.004): GateSide[] {
+  const near = (side: GateSide, v: number) => {
+    const ext = side === 'w' || side === 'e' ? full.x : full.y
+    if (!ext) return false
+    const [lo, hi] = ordered(ext)
+    const d = tol * (hi - lo)
+    return side === 'w' || side === 's' ? v <= lo + d : v >= hi - d
+  }
+  const out: GateSide[] = []
+  if (shape.kind === 'range' || shape.kind === 'rect') {
+    if (shape.x[0] !== null && near('w', shape.x[0])) out.push('w')
+    if (shape.x[1] !== null && near('e', shape.x[1])) out.push('e')
+  }
+  if (shape.kind === 'rect') {
+    if (shape.y[0] !== null && near('s', shape.y[0])) out.push('s')
+    if (shape.y[1] !== null && near('n', shape.y[1])) out.push('n')
+  }
+  if (shape.kind === 'polygon') {
+    // vertices of an open stretch (far out, or the cut points next to one) are already beyond
+    const far = (p: P2 | undefined) => !!p && (isFar(p[0]) || isFar(p[1]))
+    const n = shape.points.length
+    const pts = shape.points.filter(
+      (p, i) =>
+        !far(p) && !far(shape.points[(i + 1) % n]) && !far(shape.points[(i - 1 + n) % n]),
+    )
+    for (const side of ['w', 'e', 's', 'n'] as const) {
+      const ax = side === 'w' || side === 'e' ? 0 : 1
+      if (pts.some((p) => near(side, p[ax]))) out.push(side)
+    }
+  }
+  return out
+}
+
+/**
+ * The gate run on beyond the axis wherever it reaches the end of the scale (the deliberate form of
+ * what FlowJo does on drawing): rect and range sides there become open, polygon stretches there
+ * continue out to ±FAR. `tol` is the same fraction of the extent as in `sidesAtAxis`.
+ */
+export function openAtAxis(shape: Shape, full: FullExtent, tol = 0.004): Shape {
+  const sides = sidesAtAxis(shape, full, tol)
+  if (sides.length === 0) return shape
+  const has = (s: GateSide) => sides.includes(s)
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [has('w') ? null : shape.x[0], has('e') ? null : shape.x[1]] }
+  if (shape.kind === 'rect')
+    return {
+      kind: 'rect',
+      x: [has('w') ? null : shape.x[0], has('e') ? null : shape.x[1]],
+      y: [has('s') ? null : shape.y[0], has('n') ? null : shape.y[1]],
+    }
+  if (shape.kind === 'polygon') {
+    // a mapper over the full extent, 1000 px a side, whose snap zone is the same `tol`
+    const xr = ordered(full.x)
+    const yr = full.y ? ordered(full.y) : ([0, 1] as Span)
+    const box = { x: 0, y: 0, w: 1000, h: 1000 }
+    const m: EdgeMapper = {
+      xr,
+      yr,
+      box,
+      px: (v) => ((v - xr[0]) / (xr[1] - xr[0] || 1)) * box.w,
+      py: (v) => box.h - ((v - yr[0]) / (yr[1] - yr[0] || 1)) * box.h,
+    }
+    return { kind: 'polygon', points: extendPolygon(shape.points, m, full, tol * 1000) }
+  }
+  return shape
+}
+
 /** Open sides among `sides` get the value of the plot edge, so a handle can drag them back in. */
 export function closeSides(shape: Shape, m: EdgeMapper, sides: readonly GateSide[]): Shape {
   const [xl, xh] = ordered(m.xr)
@@ -1040,10 +1152,15 @@ type P2 = [number, number]
  * on the plot is kept and every event beyond the axis on that stretch is inside (the polygon
  * counterpart of an open side). Already-extended polygons come back unchanged in shape.
  */
-export function extendPolygon(points: readonly P2[], m: EdgeMapper, full: FullExtent): P2[] {
+export function extendPolygon(
+  points: readonly P2[],
+  m: EdgeMapper,
+  full: FullExtent,
+  snapPx = OPEN_SNAP_PX,
+): P2[] {
   let pts = points.map((p): P2 => [p[0], p[1]])
   for (const side of ['w', 'e', 's', 'n'] as const) {
-    const line = snapLine(side, m, full)
+    const line = snapLine(side, m, full, snapPx)
     if (line === null) continue
     const ax = side === 'w' || side === 'e' ? 0 : 1
     const low = side === 'w' || side === 's'

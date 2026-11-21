@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page, test } from '@playwright/test'
+import { flowjoEdges } from './edgeGates'
 
 const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
 
@@ -843,6 +844,8 @@ test("the stats strip never shows a new population's name with another populatio
 
 test.describe('gating round 4: open-ended edges, geometry fields', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
+  // these check FlowJo-style edge gates (Settings), which open at the axis on drawing
+  test.beforeEach(({ page }) => flowjoEdges(page))
   const SHOTS = fileURLToPath(new URL('../../../demo/out/shots/g4_', import.meta.url))
   /** Page position `dx` px right of the plot's left edge and `dy` px above its bottom edge. */
   const fromCorner = async (page: Page, dx: number, dy: number) => {
@@ -907,7 +910,7 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await page.addInitScript(() =>
       localStorage.setItem(
         'flowstate.settings',
-        JSON.stringify({ state: { fluorTransform: 'log' }, version: 3 }),
+        JSON.stringify({ state: { fluorTransform: 'log', edgeGates: 'open' }, version: 3 }),
       ),
     )
     await single(page)

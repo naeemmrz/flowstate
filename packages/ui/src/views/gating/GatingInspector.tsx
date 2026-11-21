@@ -34,18 +34,22 @@ import {
   closePolygon,
   derivedRange,
   ellipseCrossesAxis,
+  type FullExtent,
   firstPasted,
   fmtCount,
   fmtPct,
+  type GateSide,
   gatesMissingParams,
   isFar,
   lackText,
   NAME_MAX,
   numberChanges,
   numberProblem,
+  openAtAxis,
   parseNumber,
   popKey,
   resolveView,
+  sidesAtAxis,
   sig4,
   sig4Grouped,
   TRANSFORM_LABELS,
@@ -806,6 +810,13 @@ function GateProps() {
           )}
         </p>
       )}
+      {ext?.scale[0] && (
+        <AxisLimitNote
+          shape={shape}
+          full={{ x: ext.scale[0], y: ext.scale[1] ?? null }}
+          onOpen={setShape}
+        />
+      )}
       {ext?.scale[0] && ellipseCrossesAxis(shape, { x: ext.scale[0], y: ext.scale[1] ?? null }) && (
         <p className="fs-g-hint fs-g-warnhint" data-testid="ellipse-axis-note">
           Part of this ellipse lies beyond the axis limit: events off the scale there are not
@@ -1069,5 +1080,43 @@ export function GatingInspector() {
       <PlotStyle />
       <ContourStyle />
     </>
+  )
+}
+
+const SIDE_WORDS: Record<GateSide, string> = {
+  w: 'left',
+  e: 'right',
+  s: 'bottom',
+  n: 'top',
+}
+
+/**
+ * A closed gate that ends at the axis limit: events off the scale there (piled on the axis) are not
+ * in it. One click runs those stretches on beyond the axis, the FlowJo way.
+ */
+function AxisLimitNote({
+  shape,
+  full,
+  onOpen,
+}: {
+  shape: Shape
+  full: FullExtent
+  onOpen: (s: Shape) => void
+}) {
+  const sides = sidesAtAxis(shape, full)
+  if (sides.length === 0) return null
+  const where = sides.map((s) => SIDE_WORDS[s]).join(' and ')
+  return (
+    <p className="fs-g-hint" data-testid="gate-at-axis-note">
+      Ends at the axis limit ({where}): events off the scale there are not in the gate.{' '}
+      <button
+        type="button"
+        className="fs-g-linkbtn"
+        data-testid="gate-open-at-axis"
+        onClick={() => onOpen(openAtAxis(shape, full))}
+      >
+        Include events beyond the axis
+      </button>
+    </p>
   )
 }

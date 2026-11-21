@@ -9,6 +9,7 @@ import { themeAtom } from './atoms'
 import { Logo } from './Logo'
 import {
   DEFAULT_SETTINGS,
+  type EdgeGates,
   type FluorTransform,
   type ScatterTransform,
   type Settings,
@@ -220,6 +221,23 @@ export function SettingsView() {
                 {n.toLocaleString()}
               </option>
             ))}
+          </select>
+        </Row>
+        <Row
+          label="Gates drawn to the axis"
+          hintId="set-edge-hint"
+          hint="A gate drawn or dragged onto the end of an axis stays there; the Inspector can still include the events beyond the axis. FlowJo style includes them at once."
+        >
+          <select
+            className="fsx-select"
+            aria-label="Gates drawn to the axis"
+            aria-describedby="set-edge-hint"
+            data-testid="set-edge-gates"
+            value={s.edgeGates}
+            onChange={(e) => update({ edgeGates: e.target.value as EdgeGates })}
+          >
+            <option value="stay">Stay at the axis</option>
+            <option value="open">Run on beyond the axis (FlowJo style)</option>
           </select>
         </Row>
         <Row
