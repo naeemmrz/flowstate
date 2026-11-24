@@ -1354,3 +1354,96 @@ export function isToolKeyOverAutoName(
     t.selectionEnd === name.length
   )
 }
+
+/**
+ * A population name cut into plain and superscript parts, so "CD3+ CD4-" shows its signs raised
+ * ("CD3⁺ CD4⁻"). A run of + - − after a letter or digit is a sign when it ends the name, a word, a
+ * path part or a bracket, or (a "+" run) runs straight into the next marker ("CD3+CD4-"). A hyphen
+ * inside a name ("HLA-DR", "CD45-RA") stays a hyphen.
+ */
+export function signParts(name: string): { text: string; sup: boolean }[] {
+  const out: { text: string; sup: boolean }[] = []
+  let plain = ''
+  const re = /[+\-−]+/g
+  let last = 0
+  for (let m = re.exec(name); m; m = re.exec(name)) {
+    const before = name[m.index - 1]
+    const after = name[m.index + m[0].length]
+    const ends = after === undefined || /[\s/),;\]]/.test(after)
+    const joins = m[0].endsWith('+') && after !== undefined && /[A-Za-z(]/.test(after)
+    if (!before || !/[A-Za-z0-9)]/.test(before) || !(ends || joins)) continue
+    plain += name.slice(last, m.index)
+    if (plain) out.push({ text: plain, sup: false })
+    plain = ''
+    out.push({ text: m[0].replaceAll('-', '−'), sup: true })
+    last = m.index + m[0].length
+  }
+  plain += name.slice(last)
+  if (plain) out.push({ text: plain, sup: false })
+  return out
+}
+
+export type QuadPartId = 'ul' | 'ur' | 'll' | 'lr'
+
+/** Which corner of its quadrant a straight quadrant rectangle is (null for anything else). */
+export function quadPartOfRect(s: Shape): QuadPartId | null {
+  if (s.kind !== 'rect') return null
+  const left = s.x[0] === null
+  const lower = s.y[0] === null
+  return `${lower ? 'l' : 'u'}${left ? 'l' : 'r'}` as QuadPartId
+}
+
+/**
+ * The four quadrants of lines crossing at (`cx`, `cy`), the horizontal one turned `h` degrees and
+ * the vertical one `v` degrees (scale units, positive turns anticlockwise for `h` and clockwise for
+ * `v`, so a positive `v` leans the top of the line to the right). Straight lines give the usual
+ * open rectangles. Tilted wedges are polygons run out to ±FAR, so they take every event beyond the
+ * axes like open sides do.
+ */
+export function quadShapes(
+  cx: number,
+  cy: number,
+  h: number,
+  v: number,
+): Record<QuadPartId, Shape> {
+  if (h === 0 && v === 0)
+    return {
+      ul: { kind: 'rect', x: [null, cx], y: [cy, null] },
+      ur: { kind: 'rect', x: [cx, null], y: [cy, null] },
+      ll: { kind: 'rect', x: [null, cx], y: [null, cy] },
+      lr: { kind: 'rect', x: [cx, null], y: [null, cy] },
+    }
+  const rad = (d: number) => (d * Math.PI) / 180
+  const dh: P2 = [Math.cos(rad(h)), Math.sin(rad(h))]
+  const dv: P2 = [Math.sin(rad(v)), Math.cos(rad(v))]
+  const neg = (d: P2): P2 => [-d[0], -d[1]]
+  /** Where a ray from the centre leaves the ±FAR box. */
+  const hit = (d: P2): P2 => {
+    const t = Math.min(
+      d[0] === 0 ? Number.POSITIVE_INFINITY : ((d[0] > 0 ? FAR : -FAR) - cx) / d[0],
+      d[1] === 0 ? Number.POSITIVE_INFINITY : ((d[1] > 0 ? FAR : -FAR) - cy) / d[1],
+    )
+    return [cx + t * d[0], cy + t * d[1]]
+  }
+  const cross = (a: P2, b: P2) => a[0] * b[1] - a[1] * b[0]
+  const wedge = (r1: P2, r2: P2): Shape => {
+    const turn = Math.sign(cross(r1, r2))
+    const corners = ([-FAR, FAR] as const).flatMap((x) =>
+      ([-FAR, FAR] as const).flatMap((y): P2[] => {
+        const k: P2 = [x - cx, y - cy]
+        return Math.sign(cross(r1, k)) === turn && Math.sign(cross(k, r2)) === turn ? [[x, y]] : []
+      }),
+    )
+    const angle = (p: P2) =>
+      Math.atan2(cross(r1, [p[0] - cx, p[1] - cy]), r1[0] * (p[0] - cx) + r1[1] * (p[1] - cy)) *
+      turn
+    corners.sort((a, b) => angle(a) - angle(b))
+    return { kind: 'polygon', points: [[cx, cy], hit(r1), ...corners, hit(r2)] }
+  }
+  return {
+    ul: wedge(neg(dh), dv),
+    ur: wedge(dh, dv),
+    ll: wedge(neg(dh), neg(dv)),
+    lr: wedge(dh, neg(dv)),
+  }
+}

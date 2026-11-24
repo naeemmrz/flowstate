@@ -354,3 +354,23 @@ test.describe('Layout: sample ticks and shorter sample names (#61, #62)', () => 
     await expect(svg).not.toContainText('20251218')
   })
 })
+
+test('several plots selected: one Sample choice changes them all (#63.9)', async ({ page }) => {
+  await loadDemo(page, ['s1.fcs', 's2.fcs', 's3.fcs'])
+  await drawGate(page)
+  await openLayout(page)
+  const side = page.getByTestId('layout-across-samples')
+  await side.getByRole('button', { name: 'All', exact: true }).click()
+  await page.getByTestId('layout-pop').filter({ hasText: 'Gate 1' }).click()
+  const plots = page.getByTestId('layout-item-plot')
+  await expect(plots).toHaveCount(4)
+  await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+  await page.keyboard.press('Control+a')
+  const inspector = page.getByTestId('layout-multi-inspector')
+  await expect(inspector).toBeVisible()
+  await inspector.getByLabel('Sample', { exact: true }).selectOption({ label: 's3' })
+  // every plot of the selection now shows s3
+  await expect(page.getByTestId('layout-page')).toContainText('s3 · Gate 1')
+  await expect(page.getByTestId('layout-page')).not.toContainText('s2 · Gate 1')
+  await expect(page.getByTestId('layout-page')).not.toContainText('s1 · Gate 1')
+})

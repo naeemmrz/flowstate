@@ -119,3 +119,29 @@ test('tabs: closing asks about unsaved changes; Cancel keeps the tab, the last t
   await expect(tabs(page)).toHaveCount(1)
   await expect(tabs(page).nth(0)).toContainText('New tab', { timeout: 30_000 })
 })
+
+test('tabs: a tab moves to a window of its own, and the project goes with it', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await load(frameOf(page, 0), 'travel.fcs')
+  await page.getByTestId('tab-new').click()
+  await expect(tabs(page)).toHaveCount(2)
+  await expect(frameOf(page, 1).getByTestId('getting-started')).toBeVisible({ timeout: 30_000 })
+  await tabs(page).nth(0).click({ button: 'right' })
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByTestId('tab-move-window').click(),
+  ])
+  // this window keeps the other tab; the first tab is gone from it
+  await expect(tabs(page)).toHaveCount(1)
+  await expect(tabs(page).nth(0)).toContainText('New tab')
+  // the new window has the project, unsaved changes and all
+  await popup.waitForLoadState()
+  await expect(popup.getByTestId('tab')).toHaveCount(1, { timeout: 30_000 })
+  await expect(
+    popup.frameLocator('[data-testid="tab-frame"]').getByText('travel').first(),
+  ).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(popup.getByTestId('tab').first()).toContainText('travel')
+})

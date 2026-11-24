@@ -70,7 +70,13 @@ export function initialTabs(
   session: Saved | null,
   saved: Saved | null,
   primary: boolean,
+  open: string | null = null,
 ): { tabs: HostTab[]; active: string } {
+  // a window opened for a tab moved out of another window: that project, alone
+  if (open) {
+    const id = newTabId()
+    return { tabs: [{ id, doc: open }], active: id }
+  }
   if (session) {
     const tabs = session.tabs.map((t) => ({ ...t }))
     const active = tabs.some((t) => t.id === session.active) ? session.active : tabs[0]?.id
@@ -152,9 +158,17 @@ export function TabHost() {
   )
   useEffect(() => {
     void claimPrimary().then((primary) => {
-      const session = read(() => sessionStorage, SESSION_KEY)
-      const saved = primary ? read(() => localStorage, SAVED_KEY) : null
-      setBoot({ ...initialTabs(session, saved, primary), primary })
+      const q = new URLSearchParams(window.location.search)
+      const open = q.get('open')
+      // the window's own tabs are remembered from here on: a reload must not reopen the moved tab
+      if (open) {
+        q.delete('open')
+        const rest = q.toString()
+        history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+      }
+      const session = open ? null : read(() => sessionStorage, SESSION_KEY)
+      const saved = primary && !open ? read(() => localStorage, SAVED_KEY) : null
+      setBoot({ ...initialTabs(session, saved, primary && !open, open), primary: primary && !open })
     })
   }, [])
   if (!boot) return <div className="fs-tabs-host" />
@@ -193,6 +207,8 @@ function Tabs({
   activeRef.current = active
   const base = window.location.pathname
   const dragFrom = useRef<string | null>(null)
+  /** Right-click (or the menu key) on a tab. */
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
 
   // ---------- persistence ----------
   useEffect(() => {
@@ -344,6 +360,72 @@ function Tabs({
     return () => ro?.disconnect()
   }, [tabs.length])
 
+  /** Open a window on a project: a Tauri window on the desktop, a browser window on the web. */
+  const openWindow = useCallback(
+    async (docId: string, reserved: Window | null): Promise<boolean> => {
+      const path = `${base}?open=${encodeURIComponent(docId)}`
+      if (inTauri()) {
+        try {
+          const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
+          const label = `win-${newTabId()}`
+          const w = new WebviewWindow(label, {
+            url: path,
+            title: 'FlowState',
+            width: 1440,
+            height: 900,
+            minWidth: 1024,
+            minHeight: 600,
+            dragDropEnabled: false,
+          })
+          return await new Promise<boolean>((resolve) => {
+            void w.once('tauri://created', () => resolve(true))
+            void w.once('tauri://error', () => resolve(false))
+          })
+        } catch {
+          return false
+        }
+      }
+      if (!reserved) return false
+      reserved.location.href = path
+      return true
+    },
+    [base],
+  )
+
+  /**
+   * Move a tab to a window of its own: the project is saved as it is (unsaved changes included, no
+   * question), the tab leaves this window and the new window opens on that project.
+   */
+  const detachTab = useCallback(
+    async (id: string) => {
+      const t = tabsRef.current.find((x) => x.id === id)
+      if (!t?.docId || !ready.current.has(id) || askingRef.current) return
+      // a browser only allows a window to open straight from a click or key: reserve it now
+      const reserved = inTauri() ? null : window.open('', '_blank')
+      if (!inTauri() && !reserved) {
+        setNote('Your browser blocked the new window: allow pop-ups for this site and try again.')
+        return
+      }
+      const n = nonce.current++
+      const flushed = await new Promise<boolean>((resolve) => {
+        closing.current.set(n, resolve)
+        send(id, { fs: 'tabs', type: 'release', nonce: n })
+      })
+      if (!flushed || !(await openWindow(t.docId, reserved))) {
+        reserved?.close()
+        if (flushed) setNote('The new window could not be opened.')
+        return
+      }
+      const after = nextAfterClose(tabsRef.current, id)
+      const wasFront = id === activeRef.current
+      setTabs((ts) => ts.filter((x) => x.id !== id))
+      drop(id)
+      if (!after) newTab()
+      else if (wasFront) activate(after)
+    },
+    [activate, drop, newTab, openWindow, send],
+  )
+
   const runCommand = useCallback(
     (command: TabCommand, index?: number) => {
       // a tab is asking whether to save before it closes: nothing else happens until it is answered
@@ -356,6 +438,8 @@ function Tabs({
         const n = ts.length
         const t = ts[(i + (command === 'next' ? 1 : n - 1)) % n]
         if (t) activate(t.id)
+      } else if (command === 'detach') {
+        void detachTab(activeRef.current)
       } else if (command === 'focus-bar') {
         document.getElementById(`fs-tab-${activeRef.current}`)?.focus()
       } else if (command === 'goto' && index !== undefined) {
@@ -364,7 +448,7 @@ function Tabs({
         if (t) activate(t.id)
       }
     },
-    [activate, closeTab, newTab],
+    [activate, closeTab, detachTab, newTab],
   )
 
   /** A project file to open: in the front tab when it is empty, else in a new tab. */
@@ -471,6 +555,8 @@ function Tabs({
       const { listen } = await import('@tauri-apps/api/event')
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
       if (!live) return
+      // files from a second launch and the launch file belong to the first window only
+      if (getCurrentWindow().label !== 'main') return
       keep(await listen<string>('open-file', (e) => openPathInTab(e.payload)))
       keep(
         await getCurrentWindow().onCloseRequested(async (e) => {
@@ -506,7 +592,10 @@ function Tabs({
     else if (e.key === 'Home') go(0)
     else if (e.key === 'End') go(tabs.length - 1)
     else if (e.key === 'Delete') void closeTab(id, true)
-    else if (e.key === 'Enter' || e.key === ' ') focusTab(id)
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+      setMenu({ id, x: r.left, y: r.bottom })
+    } else if (e.key === 'Enter' || e.key === ' ') focusTab(id)
     else return
     e.preventDefault()
   }
@@ -568,6 +657,22 @@ function Tabs({
                   if (dragFrom.current) e.preventDefault()
                 }}
                 onDrop={(e) => onDrop(e, t.id)}
+                onDragEnd={(e) => {
+                  dragFrom.current = null
+                  // dropped away from the bar (outside it or the window): a window of its own
+                  if (
+                    e.dataTransfer.dropEffect === 'none' &&
+                    (e.clientY > 80 ||
+                      e.clientY < -8 ||
+                      e.clientX < -8 ||
+                      e.clientX > window.innerWidth + 8)
+                  )
+                    void detachTab(t.id)
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenu({ id: t.id, x: e.clientX, y: e.clientY })
+                }}
                 onMouseDown={(e) => {
                   // middle click closes, as in a browser
                   if (e.button === 1) {
@@ -639,6 +744,20 @@ function Tabs({
           </output>
         )}
       </div>
+      {menu && (
+        <TabMenu
+          x={menu.x}
+          y={menu.y}
+          canMove={!!tabs.find((t) => t.id === menu.id)?.docId}
+          onMove={() => void detachTab(menu.id)}
+          onClose={() => void closeTab(menu.id)}
+          onDismiss={() => {
+            setMenu(null)
+            document.getElementById(`fs-tab-${menu.id}`)?.focus()
+          }}
+          onDone={() => setMenu(null)}
+        />
+      )}
       <div className="fs-tabframes">
         {tabs.map((t) => {
           const on = t.id === active
@@ -668,6 +787,78 @@ function Tabs({
           )
         })}
       </div>
+    </div>
+  )
+}
+
+/** The tab's context menu: move it to its own window, or close it. */
+function TabMenu({
+  x,
+  y,
+  canMove,
+  onMove,
+  onClose,
+  onDismiss,
+  onDone,
+}: {
+  x: number
+  y: number
+  canMove: boolean
+  onMove: () => void
+  onClose: () => void
+  onDismiss: () => void
+  onDone: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+    const down = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onDone()
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onDismiss()
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [onDone, onDismiss])
+  const items = [
+    ...(canMove ? [{ label: 'Move to new window', run: onMove, id: 'tab-move-window' }] : []),
+    { label: 'Close tab', run: onClose, id: 'tab-menu-close' },
+  ]
+  return (
+    <div
+      ref={ref}
+      className="fs-tab-menu"
+      role="menu"
+      aria-label="Tab"
+      style={{ left: Math.min(x, window.innerWidth - 200), top: y }}
+      onKeyDown={(e) => {
+        const bs = [...(ref.current?.querySelectorAll<HTMLElement>('button') ?? [])]
+        const i = bs.indexOf(document.activeElement as HTMLElement)
+        if (e.key === 'ArrowDown') bs[(i + 1) % bs.length]?.focus()
+        else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length]?.focus()
+        else return
+        e.preventDefault()
+      }}
+    >
+      {items.map((it) => (
+        <button
+          key={it.id}
+          type="button"
+          role="menuitem"
+          data-testid={it.id}
+          onClick={() => {
+            onDone()
+            it.run()
+          }}
+        >
+          {it.label}
+        </button>
+      ))}
     </div>
   )
 }

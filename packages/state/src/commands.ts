@@ -91,7 +91,15 @@ export type Command =
       type: 'updateGate'
       groupId: string
       gateId: string
-      patch: { name?: string; shape?: Shape; color?: string; dims?: Dim[]; stepId?: string }
+      patch: {
+        name?: string
+        shape?: Shape
+        color?: string
+        dims?: Dim[]
+        stepId?: string
+        /** A tilted quadrant's lines (null: straight again). */
+        quadTilt?: GateDoc['quadTilt'] | null
+      }
     }
   | { type: 'removeGate'; groupId: string; gateId: string }
   | { type: 'convertGateToPolygon'; groupId: string; gateId: string }
@@ -309,6 +317,8 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       if (cmd.patch.color !== undefined) gate.color = cmd.patch.color
       if (cmd.patch.dims !== undefined) gate.dims = cmd.patch.dims
       if (cmd.patch.stepId !== undefined) gate.stepId = cmd.patch.stepId
+      if (cmd.patch.quadTilt === null) delete gate.quadTilt
+      else if (cmd.patch.quadTilt !== undefined) gate.quadTilt = cmd.patch.quadTilt
       break
     }
     case 'reparentGate': {

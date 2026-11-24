@@ -219,6 +219,39 @@ fieldset.fs-g-swatches {
   position: absolute;
   background: var(--fs-plot-bg);
 }
+/* backgating events lie over the plot's own canvas and never take the pointer */
+.fs-g-canvas.fs-g-backgate {
+  background: transparent;
+  pointer-events: none;
+}
+.fs-g-bgnote {
+  position: absolute;
+  z-index: 4;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 80%;
+  padding: 2px 8px;
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-elev);
+  border: 1px solid var(--fs-border);
+  font-size: 12px;
+  pointer-events: none;
+}
+.fs-g-bgnote i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.fs-g-bgnote span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fs-g-svg {
   position: absolute;
   inset: 0;
@@ -523,6 +556,9 @@ fieldset.fs-g-swatches {
   flex-direction: column;
   gap: 6px;
 }
+.fs-g-pop:has(.fs-g-list) {
+  width: min(400px, calc(100vw - 48px));
+}
 .fs-g-pop-x {
   bottom: 32px;
   left: 50%;
@@ -560,6 +596,21 @@ fieldset.fs-g-swatches {
   padding: 0 8px;
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
+}
+/* name, marker and laser/fluorophore stay on one line; a name too long for the row ends in "…" */
+.fs-g-list [role="option"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+.fs-g-list [role="option"] > span:first-child {
+  flex-shrink: 0;
+  max-width: 55%;
+}
+.fs-g-list [role="option"] > .fs-g-kind {
+  flex: none;
 }
 .fs-g-list [role="option"][data-active] {
   background: var(--fs-selection);
@@ -1729,4 +1780,38 @@ fieldset.fs-g-swatches {
 }
 .fs-chmap-warn {
   color: var(--fs-warning);
+}
+
+.fs-g-range {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--fs-border);
+}
+.fs-g-range-head {
+  font-weight: 600;
+  font-size: 12px;
+}
+.fs-g-range-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.fs-g-range-row .fs-g-field {
+  flex: 1;
+  min-width: 0;
+}
+.fs-g-sign {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: baseline;
+  position: relative;
+  top: -0.45em;
+}
+fieldset.fs-g-range-row {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
 }

@@ -100,6 +100,8 @@ export interface PlotSurfaceProps {
   contour?: ContourOptions | undefined
   /** Axes whose parameter has no finite value at all (see `isFlatParam`). */
   flat?: { x: boolean; y: boolean }
+  /** Events of a descendant population drawn over the plot (backgating). */
+  backgate?: { points: Float32Array; color: string; name: string } | null
 }
 
 /** Events a plot result actually draws: histogram mass or subsampled points. */
@@ -189,6 +191,7 @@ function clampMarks(
 export function PlotSurface(p: PlotSurfaceProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const bgCanvas = useRef<HTMLCanvasElement>(null)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [size, setSize] = useState({ w: 640, h: 480 })
   const theme = useThemeVersion()
@@ -270,6 +273,34 @@ export function PlotSurface(p: PlotSurfaceProps) {
     }
     return none
   }, [fresh, mapper])
+
+  // Backgating: events of a descendant population over this plot, in that population's colour.
+  const bg = p.backgate
+  useEffect(() => {
+    const c = bgCanvas.current
+    if (!c || !mapper) return
+    const dpr = window.devicePixelRatio || 1
+    c.width = Math.round(box.w * dpr)
+    c.height = Math.round(box.h * dpr)
+    const ctx = c.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, box.w, box.h)
+    c.dataset.points = '0'
+    if (!bg || !fresh) return
+    const local = makeMapper({ x: 0, y: 0, w: box.w, h: box.h }, mapper.xr, mapper.yr)
+    const px: number[] = []
+    for (let i = 0; i + 1 < bg.points.length; i += 2) {
+      const x = local.px(bg.points[i] as number)
+      const y = local.py(bg.points[i + 1] as number)
+      if (x >= 0 && x <= box.w && y >= 0 && y <= box.h) px.push(x, y)
+    }
+    c.dataset.points = String(px.length / 2)
+    ctx.globalAlpha = 0.9
+    ctx.fillStyle = bg.color
+    drawPointMarkers(ctx, px, shape, Math.max(2, (p.dotSize ?? DOT_SIZE_DEFAULT) * 1.15))
+    ctx.globalAlpha = 1
+  }, [bg, mapper, box, fresh, shape, p.dotSize])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: theme bumps force a repaint
   useEffect(() => {
@@ -561,6 +592,18 @@ export function PlotSurface(p: PlotSurfaceProps) {
       <canvas
         ref={canvas}
         className="fs-g-canvas"
+        style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+      />
+      {bg && fresh && (
+        <div className="fs-g-bgnote" data-testid="backgate-note">
+          <i style={{ background: bg.color }} />
+          <span>Backgating: {bg.name}</span>
+        </div>
+      )}
+      <canvas
+        ref={bgCanvas}
+        className="fs-g-canvas fs-g-backgate"
+        data-testid="backgate-canvas"
         style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
       />
       <svg

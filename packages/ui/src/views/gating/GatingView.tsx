@@ -59,6 +59,7 @@ import { AxisControl } from './AxisControl'
 import { planApplyToGroups } from './applyToGroups'
 import {
   axisPickerAtom,
+  backgateAtom,
   dotSizeAtom,
   editForSampleAtom,
   type GateTool,
@@ -72,6 +73,7 @@ import {
   zoomAtom,
 } from './atoms'
 import { BooleanForm } from './BooleanForm'
+import { useBackgate } from './backgate'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { axisIndexOf, reexpressShape } from './convert'
 import { GateLayer } from './GateLayer'
@@ -112,7 +114,6 @@ import {
   fitSamplesOf,
   fitsAxis,
   type PopFitRequest,
-  popFittedRange,
   rememberPopFit,
   useFitSamples,
   usePopFit,
@@ -239,6 +240,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const setToast = useSetAtom(toastAtom)
   const setSelSample = useSetAtom(selectedSampleAtom)
   const [selPop, setSelPop] = useAtom(selectedPopAtom)
+  const [bgPop, setBgPop] = useAtom(backgateAtom)
   const [selGate, setSelGate] = useAtom(selectedGateAtom)
   const [tool, setTool] = useAtom(toolAtom)
   const [editSample, setEditSample] = useAtom(editForSampleAtom)
@@ -405,6 +407,17 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       : null,
   )
 
+  const backgate = useBackgate({
+    engine,
+    engineId,
+    compVersion,
+    engineGates,
+    gates: group.gates,
+    gateOrder: group.gateOrder,
+    pop,
+    x: view.x,
+    y: isHist ? null : yDim,
+  })
   const shownGates = useMemo(
     () => gatesOnPlot(allGates, pop, { ...view, y: isHist ? null : yDim }),
     [allGates, pop, view, isHist, yDim],
@@ -1136,23 +1149,71 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
 
   const fitAxes = useCallback(async () => {
     const s = S.current
+    /**
+     * Fit means every event is on the plot: the exact smallest and largest value (scale units) of
+     * the plotted events over the group's samples, plus a small margin. Null when it can't be told.
+     */
+    const exact = async (d: Dim): Promise<[number, number] | null> => {
+      const rt = useRuntime.getState()
+      let lo = Number.POSITIVE_INFINITY
+      let hi = Number.NEGATIVE_INFINITY
+      const take = (a: unknown, b: unknown) => {
+        if (typeof a === 'number' && Number.isFinite(a)) lo = Math.min(lo, a)
+        if (typeof b === 'number' && Number.isFinite(b)) hi = Math.max(hi, b)
+      }
+      if (s.pop) {
+        for (const smp of fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion)) {
+          const res = await engine
+            .stats({
+              sample: smp.engineId,
+              gates: smp.chain,
+              populations: [s.pop],
+              params: [d],
+              stats: ['min', 'max'],
+              space: 'scale',
+            })
+            .catch(() => null)
+          const st = res?.results[s.pop]
+          if (st && st.count > 0) take(st.params[d.param]?.min, st.params[d.param]?.max)
+        }
+      } else {
+        for (const id of s.doc.sampleOrder) {
+          const smp = s.doc.samples[id]
+          const info =
+            smp?.groupId === s.group.id ? smp.params.find((q) => q.name === d.param) : null
+          if (!info) continue
+          // a log scale cannot place a value at or below zero: that end falls back to the 1st/99th percentile
+          const c = await engine
+            .convert(d.transform, [info.min, info.p01, info.p99, info.max], false)
+            .catch(() => [] as number[])
+          take(c[0] ?? c[1], c[3] ?? c[2])
+          if (!Number.isFinite(c[0] ?? Number.NaN)) take(c[1], null)
+          if (!Number.isFinite(c[3] ?? Number.NaN)) take(null, c[2])
+        }
+      }
+      if (!(hi > lo)) return null
+      const pad = (hi - lo) * 0.04
+      return [lo - pad, hi + pad]
+    }
     const range = async (d: Dim): Promise<[number, number] | null> => {
       const eid = useRuntime.getState().engineIds[s.sample.id]
-      // A gated population: fit to its own events (and remember it for when the plot reopens).
-      if (s.pop && eid) {
+      const all = await exact(d)
+      // Remember the fit for a gated population, for when the plot reopens.
+      if (s.pop && eid && all) {
         const rt = useRuntime.getState()
-        const req: PopFitRequest = {
-          engine,
-          samples: fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion),
-          pop: s.pop,
-          dim: d,
-          paramRange: s.sample.params.find((p) => p.name === d.param)?.range ?? 262144,
-          derived: derivedRange(s.sample, d),
-        }
-        const r = await popFittedRange(req).catch(() => null)
-        rememberPopFit(req, r)
-        if (r) return r
+        rememberPopFit(
+          {
+            engine,
+            samples: fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion),
+            pop: s.pop,
+            dim: d,
+            paramRange: s.sample.params.find((p) => p.name === d.param)?.range ?? 262144,
+            derived: derivedRange(s.sample, d),
+          },
+          all,
+        )
       }
+      if (all) return all
       // Derived axes (embeddings, PCs): every event, negatives included.
       const der = derivedRange(s.sample, d)
       if (der) return der
@@ -1293,6 +1354,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     [setSelSample, setSelPop, setSelGate],
   )
 
+  /** Backgating on for the selected population, or off. */
+  const toggleBackgate = useCallback(() => {
+    const s = S.current
+    // the population highlighted in the tree (what the Inspector shows), else the one plotted
+    setBgPop((cur) => (cur ? null : (s.selGate ?? s.pop)))
+  }, [setBgPop])
+
   // ---------- commands & shortcuts ----------
   useEffect(() => {
     const tools: [GateTool, string, string][] = [
@@ -1338,6 +1406,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         group: 'Gating',
         shortcut: 'f',
         run: () => void fitAxes(),
+      },
+      {
+        id: 'gating.backgate',
+        title: 'Backgate the selected population',
+        group: 'Gating',
+        shortcut: 'b',
+        run: toggleBackgate,
       },
       {
         id: 'gating.sample.prev',
@@ -1462,7 +1537,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         run: () => setCoordsOpen(true),
       },
     ])
-  }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti])
+  }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti, toggleBackgate])
   const actions = useRef({
     copyGate,
     copySelection,
@@ -1705,6 +1780,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       ) : (
         <section className="fs-g-main" ref={setMainEl}>
           <Toolbar
+            backgateName={bgPop ? (group.gates[bgPop]?.name ?? null) : null}
+            canBackgate={!!(selGate ?? pop)}
+            onBackgate={toggleBackgate}
             tool={tool}
             onTool={setTool}
             kind={plotKind}
@@ -1841,6 +1919,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     xAxis={xAxis}
                     yAxis={yAxis}
                     data={data}
+                    backgate={backgate}
                     busy={busy || counts.pending}
                     error={error}
                     lacking={plotLacking(sample, pop ? missing.get(pop) : undefined, [
@@ -1867,6 +1946,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                         params={params}
                         onPick={(n) => setAxisParam('x', n)}
                         onTransform={(t, d) => applyTransform('x', t, d)}
+                        range={xAxis?.range ?? null}
+                        onRange={(r) =>
+                          setZooms((z) => ({
+                            ...z,
+                            [zk]: { xRange: r, yRange: z[zk]?.yRange ?? yRange },
+                          }))
+                        }
                       />
                     }
                     yControl={
@@ -1877,6 +1963,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                         {...(isHist ? { fixedLabel: '% of max' } : {})}
                         onPick={(n) => setAxisParam('y', n)}
                         onTransform={(t, d) => applyTransform('y', t, d)}
+                        range={isHist ? null : (yAxis?.range ?? null)}
+                        {...(isHist
+                          ? {}
+                          : {
+                              onRange: (r: [number, number] | null) =>
+                                setZooms((z) => ({
+                                  ...z,
+                                  [zk]: { xRange: z[zk]?.xRange ?? xRange, yRange: r },
+                                })),
+                            })}
                       />
                     }
                   >

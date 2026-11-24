@@ -579,7 +579,7 @@ test.describe('gating', () => {
     }) => {
       await loadDemo(page)
       await page.getByTestId('layout-single').click()
-      const canvas = page.locator('canvas.fs-g-canvas')
+      const canvas = page.locator('canvas.fs-g-canvas:not(.fs-g-backgate)')
       await expect(canvas).toBeVisible()
       const cb = await canvas.boundingBox()
       if (!cb) throw new Error('no canvas')

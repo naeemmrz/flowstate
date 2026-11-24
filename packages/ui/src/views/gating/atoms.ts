@@ -42,3 +42,10 @@ export const zoomAtom = atom<
 
 /** Workspace groups folded in the Gating sample list (kept when the view remounts for another group). */
 export const gatingCollapsedAtom = atom<string[]>([])
+
+/**
+ * Backgating: the population whose events are drawn (in its own colour) on the plots of the
+ * populations it came from, so an interesting nested population can be traced back through its
+ * parents (null: off). Kept while moving up the tree, so it is not the selected population.
+ */
+export const backgateAtom = atom<string | null>(null)

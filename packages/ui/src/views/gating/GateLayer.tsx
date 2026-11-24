@@ -61,6 +61,7 @@ import {
   snapLine,
   viewIncluding,
 } from './lib'
+import { SignedSvg } from './SignedName'
 
 const MIN_DRAG_PX = 5
 /** Band (px) outside the frame where a drawing drag may start or end (the axis margin). */
@@ -918,7 +919,7 @@ export function GateLayer(props: GateLayerProps) {
           props.onStartRename(g.id)
         }}
       >
-        {labelOf(g)}
+        <SignedSvg text={labelOf(g)} />
       </text>
     )
   }
@@ -1445,7 +1446,7 @@ export function GateLayer(props: GateLayerProps) {
         onContextMenu={onContextMenu}
       />
       <g style={{ pointerEvents: 'none' }}>
-        {snapZones()}
+        {autoOpen && snapZones()}
         {plain.filter((g) => !selected(g)).map(drawGate)}
         {[...quads].map(([qid, list]) => drawQuad(qid, list))}
         {plain.filter(selected).map(drawGate)}

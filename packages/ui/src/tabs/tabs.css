@@ -218,3 +218,31 @@
     border: 1px solid CanvasText;
   }
 }
+
+.fs-tab-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  background: var(--fs-bg-elev);
+  box-shadow: var(--fs-shadow);
+  display: flex;
+  flex-direction: column;
+}
+.fs-tab-menu button {
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.fs-tab-menu button:hover,
+.fs-tab-menu button:focus-visible {
+  background: var(--fs-selection);
+  outline: none;
+}

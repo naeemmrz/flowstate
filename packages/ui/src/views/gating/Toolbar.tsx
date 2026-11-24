@@ -81,6 +81,11 @@ interface Props {
   oneDim?: boolean
   layout: 'single' | 'grid'
   onLayout: (v: 'single' | 'grid') => void
+  /** Backgating (events of a nested population shown on its parents' plots): name when on. */
+  backgateName: string | null
+  /** Whether it can be switched on now (a population is selected). */
+  canBackgate: boolean
+  onBackgate: () => void
 }
 
 export function Toolbar(p: Props) {
@@ -161,6 +166,24 @@ export function Toolbar(p: Props) {
           onClick={p.onFit}
         >
           <Maximize2 size={13} /> Fit
+        </button>
+      </fieldset>
+      <fieldset className="fs-g-seg" aria-label="Backgating">
+        <button
+          type="button"
+          className="fs-g-textbtn"
+          aria-pressed={p.backgateName !== null}
+          disabled={p.disabled || (p.backgateName === null && !p.canBackgate)}
+          title={
+            p.backgateName !== null
+              ? `Backgating ${p.backgateName}: its events are drawn on the plots of the populations above it. Click to stop (B)`
+              : 'Backgating (B): select a population, then click to draw its events on the plots of the populations above it (its parents, up to all events)'
+          }
+          data-testid="backgate-toggle"
+          onClick={p.onBackgate}
+        >
+          <Crosshair size={13} /> Backgate
+          {p.backgateName !== null && <span className="fs-g-bgname">: {p.backgateName}</span>}
         </button>
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot layout">

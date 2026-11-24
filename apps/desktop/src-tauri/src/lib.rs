@@ -159,7 +159,8 @@ pub fn run() {
         // Must be registered first: a second launch hands its file to this window and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(path) = project_arg(&argv) {
-                let _ = app.emit("open-file", path);
+                // only the first window opens files handed over by a second launch
+                let _ = app.emit_to("main", "open-file", path);
             }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();

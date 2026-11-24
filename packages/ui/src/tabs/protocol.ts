@@ -39,8 +39,10 @@ export type HostMessage =
   | { fs: 'tabs'; type: 'open-path'; path: string }
   /** The tab is about to close: ask about unsaved changes, write the autosave, then answer. */
   | { fs: 'tabs'; type: 'close'; nonce: number }
+  /** The tab moves to a new window: write the autosave (no question), then answer. */
+  | { fs: 'tabs'; type: 'release'; nonce: number }
 
-export type TabCommand = 'new' | 'close' | 'next' | 'prev' | 'goto' | 'focus-bar'
+export type TabCommand = 'new' | 'close' | 'next' | 'prev' | 'goto' | 'focus-bar' | 'detach'
 
 export const isTabsMessage = (d: unknown): d is { fs: 'tabs'; type: string } =>
   typeof d === 'object' && d !== null && (d as { fs?: unknown }).fs === 'tabs'

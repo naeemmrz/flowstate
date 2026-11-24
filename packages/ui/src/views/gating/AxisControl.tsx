@@ -6,6 +6,7 @@ import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { TransformTag } from '../../design-system/transformTag'
 import { useRuntime } from '../../runtime'
 import { selectedSampleAtom } from '../../shell/atoms'
+import { formatLimit, parseLimit } from '../layout/limits'
 import { axisPickerAtom } from './atoms'
 import { useClampedShare } from './clampFraction'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS } from './lib'
@@ -20,6 +21,10 @@ interface Props {
   onTransform: (t: TransformSpec, asDefault: boolean) => void
   /** Respond to the X / Y keyboard shortcuts (only one plot at a time should). */
   listenKeys?: boolean
+  /** The axis range shown now (scale units); with `onRange` the popover offers typed limits. */
+  range?: [number, number] | null | undefined
+  /** Set the axis range (scale units), or null to go back to the automatic range. */
+  onRange?: ((r: [number, number] | null) => void) | undefined
 }
 
 type Open = null | 'param' | 'transform'
@@ -58,6 +63,8 @@ export function AxisControl({
   onPick,
   onTransform,
   listenKeys = true,
+  range,
+  onRange,
 }: Props) {
   const [open, setOpen] = useState<Open>(null)
   const [pickerFor, setPickerFor] = useAtom(axisPickerAtom)
@@ -83,6 +90,7 @@ export function AxisControl({
         aria-haspopup="listbox"
         aria-expanded={open === 'param'}
         aria-label={`${axis.toUpperCase()} axis: ${label}`}
+        title={label}
         disabled={!!fixedLabel}
         onClick={() => setOpen(open === 'param' ? null : 'param')}
       >
@@ -109,7 +117,14 @@ export function AxisControl({
         />
       )}
       {open === 'transform' && (
-        <TransformEditor axis={axis} spec={dim.transform} param={info} onChange={onTransform} />
+        <TransformEditor
+          axis={axis}
+          spec={dim.transform}
+          param={info}
+          onChange={onTransform}
+          range={range}
+          onRange={onRange}
+        />
       )}
     </div>
   )
@@ -194,6 +209,7 @@ function ParamPicker({
             tabIndex={-1}
             id={`${id}-${p.index}`}
             role="option"
+            title={paramLabel(p)}
             aria-selected={p.name === current}
             data-active={i === idx || undefined}
             onPointerDown={(e) => {
@@ -239,11 +255,15 @@ function TransformEditor({
   spec,
   param,
   onChange,
+  range,
+  onRange,
 }: {
   axis: 'x' | 'y'
   spec: TransformSpec
   param: ParamInfo | undefined
   onChange: (t: TransformSpec, asDefault: boolean) => void
+  range?: [number, number] | null | undefined
+  onRange?: ((r: [number, number] | null) => void) | undefined
 }) {
   const [asDefault, setAsDefault] = useState(false)
   const [local, setLocal] = useState<TransformSpec>(spec)
@@ -302,6 +322,7 @@ function TransformEditor({
           />
         </label>
       ))}
+      {onRange && <RangeEditor spec={spec} param={param} range={range} onRange={onRange} />}
       <label className="fs-g-check">
         <input
           type="checkbox"
@@ -332,6 +353,129 @@ function TransformEditor({
         {asDefault &&
           ` Every sample then shows ${param?.name ?? 'this parameter'} on this scale; per-sample scales for it are cleared.`}
       </p>
+    </div>
+  )
+}
+
+/**
+ * Typed axis limits in the parameter's own units (`500K`, `-2k`, `1e5`): the plot shows exactly
+ * that window. Auto goes back to the fitted or default range.
+ */
+function RangeEditor({
+  spec,
+  param,
+  range,
+  onRange,
+}: {
+  spec: TransformSpec
+  param: ParamInfo | undefined
+  range: [number, number] | null | undefined
+  onRange: (r: [number, number] | null) => void
+}) {
+  const engine = useRuntime((s) => s.engine)
+  const [lo, setLo] = useState('')
+  const [hi, setHi] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const id = useId()
+  // the window shown now, in data units
+  const rk = range ? `${range[0]},${range[1]}` : ''
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rk stands for range
+  useEffect(() => {
+    if (!engine || !range) return
+    let live = true
+    void engine
+      .convert(spec, range, true)
+      .then((v) => {
+        if (!live) return
+        setLo(formatLimit(v[0]))
+        setHi(formatLimit(v[1]))
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [engine, rk, spec])
+  const apply = async () => {
+    const a = parseLimit(lo)
+    const b = parseLimit(hi)
+    if (a === undefined || b === undefined)
+      return setProblem('Enter numbers such as 500K, -2k or 1e5')
+    if (a === null || b === null) return setProblem('Enter both limits, or press Auto')
+    if (spec.type === 'log' && (a <= 0 || b <= 0))
+      return setProblem('A log axis needs values above 0')
+    if (a >= b) return setProblem('The minimum must be below the maximum')
+    const v = await engine?.convert(spec, [a, b], false).catch(() => null)
+    const x = v?.[0]
+    const y = v?.[1]
+    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) || x >= y)
+      return setProblem('That window is not possible on this scale')
+    setProblem(null)
+    onRange([x, y])
+  }
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      void apply()
+    }
+    // typed text keeps its keys: single-letter shortcuts must not fire while typing
+    if (e.key !== 'Escape') e.stopPropagation()
+  }
+  return (
+    <div className="fs-g-range" data-testid="axis-range">
+      <div className="fs-g-range-head" id={id}>
+        Axis range{param ? ` of ${param.name}` : ''}
+      </div>
+      <fieldset className="fs-g-range-row" aria-labelledby={id}>
+        <label className="fs-g-field">
+          <span>Min</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={lo}
+            data-testid="axis-range-min"
+            onChange={(e) => setLo(e.target.value)}
+            onKeyDown={keys}
+          />
+        </label>
+        <label className="fs-g-field">
+          <span>Max</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={hi}
+            data-testid="axis-range-max"
+            onChange={(e) => setHi(e.target.value)}
+            onKeyDown={keys}
+          />
+        </label>
+      </fieldset>
+      {problem && (
+        <p className="fs-g-hint fs-g-warnhint" role="alert" data-testid="axis-range-problem">
+          {problem}
+        </p>
+      )}
+      <div className="fs-g-range-row">
+        <button
+          type="button"
+          className="fsx-btn fsx-btn-primary"
+          data-testid="axis-range-apply"
+          onClick={() => void apply()}
+        >
+          Set range
+        </button>
+        <button
+          type="button"
+          className="fsx-btn"
+          data-testid="axis-range-auto"
+          title="Back to the fitted or default range"
+          onClick={() => {
+            setProblem(null)
+            onRange(null)
+          }}
+        >
+          Auto
+        </button>
+      </div>
     </div>
   )
 }

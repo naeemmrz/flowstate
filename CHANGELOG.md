@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.18
+
+Tabs
+- **A tab can leave for a window of its own** (#63): right-click a tab (or press the menu key on it) and choose "Move to new window", drag it off the tab bar, or use the command "Move tab to a new window". The project goes with it, unsaved changes included, with no save question; the new window has its own tabs and can be dragged to another screen. In the desktop app the new window is a real application window. The browser may ask to allow pop-ups the first time.
+
+Gating
+- **Fit puts every event on the plot.** It used the 1st to 99th percentile with a margin, so about 2% of events stayed outside the axes. It now fits the exact smallest and largest value of the plotted population over the group's samples (a log scale falls back to the percentile at an end it cannot place), with a small margin.
+- **Axis limits can be typed.** Click the scale tag of an axis (Lin, Log, Logicle) and set Min and Max in the parameter's own units (`500K`, `-2k`, `1e5`); Auto goes back. Works in the single plot and in the 2×2 grid, and refuses a window the wrong way round or one the scale cannot show.
+- **No more shaded strips along the plot edges** while drawing: they marked the zone where a gate used to open to infinity, which is no longer the default, and looked like a wall. They show only with "Include events beyond the axis (FlowJo style)" in Settings. Dragging to the frame, or past it, reaches the axis limit.
+- **Backgating** (B, or the Backgate button): select a population nested anywhere in the tree and switch it on; its events are drawn in its own colour over the plots of every population above it, up to all events, so you can see where it sits in the lymphocyte gate, the live/dead gate and so on. The plot says what is being traced. It stays on while you move up the tree and works in the grid too.
+- **Raised + and − in population names** (default on; Settings > Plots): "CD3+ CD4-" reads CD3⁺ CD4⁻ in the tree and on plot labels. Hyphens inside names (HLA-DR) stay hyphens.
+- **Quadrant lines can be tilted.** With a quadrant gate selected, the Inspector has Horizontal line (°) and Vertical line (°); the four gates change together in one undo step and every event stays in exactly one of them. A tilted quadrant is four polygons that run out beyond the axes; set both angles to 0 (or press Straighten) for the usual quadrant. Dragging the lines to an angle on the plot is not there yet.
+- Parameter lists keep name, marker and laser/fluorophore on one line (wider list, long names end in "…" with the full name as a tooltip), so scrolling and picking no longer misalign.
+
+Layout
+- **Several plots selected: choose their sample once.** Plots, tables and labels in a multi-selection share a Sample choice (Mixed when they differ).
+
 ## 0.7.17
 
 Tabs

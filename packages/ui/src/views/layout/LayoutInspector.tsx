@@ -549,18 +549,26 @@ function PlotEditor({
 function SampleSelect({
   value,
   onChange,
+  mixed = false,
 }: {
   value: string | null
   onChange: (v: string | null) => void
+  /** The selected items show different samples: nothing is picked until one is chosen. */
+  mixed?: boolean
 }) {
   const doc = useWorkspace((s) => s.doc)
   // Samples of every group: populations resolve by path in the sample's own group.
   return (
     <select
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value || null)}
+      value={mixed ? '__mixed' : (value ?? '')}
+      onChange={(e) => e.target.value !== '__mixed' && onChange(e.target.value || null)}
       aria-label="Sample"
     >
+      {mixed && (
+        <option value="__mixed" disabled>
+          Mixed
+        </option>
+      )}
       <option value="">Page’s sample</option>
       {doc.groupOrder.map((g) => {
         const ids = doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === g)
@@ -1183,6 +1191,9 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
   const twoD = plots.filter((p) => p.y_dim !== null)
   const kind = common(twoD.map((p) => p.plotKind))
   const dot = common(twoD.map((p) => p.dotSize ?? layout.style.dotSize))
+  // plots, tables and labels each show one sample: change them all at once
+  const sampled = items.filter((i) => i.kind === 'plot' || i.kind === 'table' || i.kind === 'label')
+  const sample = common(sampled.map((i) => ('sample' in i ? (i.sample ?? null) : null)))
   return (
     <>
       <header className="fs-lay-ih">
@@ -1210,6 +1221,21 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
         />
       </div>
       <Rotation layout={layout} items={items} />
+      {sampled.length > 0 && (
+        <Field label={`Sample (${sampled.length} item${sampled.length === 1 ? '' : 's'})`}>
+          <SampleSelect
+            value={sample === 'mixed' ? null : sample}
+            mixed={sample === 'mixed'}
+            onChange={(v) =>
+              patchItems(
+                layout,
+                sampled.map((i) => i.id),
+                { sample: v },
+              )
+            }
+          />
+        </Field>
+      )}
       {twoD.length > 0 && (
         <Field label="Plot type">
           <select

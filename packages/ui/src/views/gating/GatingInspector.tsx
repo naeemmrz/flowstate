@@ -5,6 +5,7 @@ import {
   CONTOUR_LIMITS,
   type ContourOptions,
   descendants,
+  type GateDoc,
   gatesForSample,
   populationPath,
   resolveContour,
@@ -49,6 +50,8 @@ import {
   openAtAxis,
   parseNumber,
   popKey,
+  quadPartOfRect,
+  quadShapes,
   resolveView,
   sidesAtAxis,
   sig4,
@@ -788,6 +791,16 @@ function GateProps() {
           The centre is shared by all four quadrant gates; changing it moves them together.
         </p>
       )}
+      {gate.quadId && (quadOn || gate.quadTilt) && !editSample && (
+        <QuadTilt
+          gate={gate}
+          members={group.gateOrder
+            .map((id) => group.gates[id])
+            .filter((g): g is GateDoc => !!g && g.quadId === gate.quadId)}
+          groupId={group.id}
+          dispatch={dispatch}
+        />
+      )}
       {shape.kind === 'polygon' && shape.points.some((p) => isFar(p[0]) || isFar(p[1])) && (
         <p className="fs-g-hint" data-testid="poly-open-note">
           Drawn to the axis limit: the dashed stretches run on beyond the axis, so events off the
@@ -1172,5 +1185,89 @@ function AxisLimitNote({
         Include events beyond the axis
       </button>
     </p>
+  )
+}
+
+/**
+ * Tilt the two lines of a quadrant set (the four gates change together, in one undo step). Angles
+ * are in the plot's scale units, so they read as drawn on the plot. 0 and 0 is a straight
+ * quadrant again.
+ */
+function QuadTilt({
+  gate,
+  members,
+  groupId,
+  dispatch,
+}: {
+  gate: GateDoc
+  members: GateDoc[]
+  groupId: string
+  dispatch: ReturnType<typeof useWorkspace.getState>['dispatch']
+}) {
+  const straight = gate.shape.kind === 'rect' ? quadSplit(gate.shape) : null
+  const cx = gate.quadTilt?.cx ?? straight?.x
+  const cy = gate.quadTilt?.cy ?? straight?.y
+  const h = gate.quadTilt?.h ?? 0
+  const v = gate.quadTilt?.v ?? 0
+  const id = useId()
+  if (cx === undefined || cy === undefined) return null
+  const apply = (nh: number, nv: number) => {
+    const shapes = quadShapes(cx, cy, nh, nv)
+    const key = `quad-tilt-${gate.quadId}`
+    for (const g of members) {
+      const part = g.quadTilt?.part ?? (g.shape.kind === 'rect' ? quadPartOfRect(g.shape) : null)
+      if (!part) continue
+      dispatch(
+        {
+          type: 'updateGate',
+          groupId,
+          gateId: g.id,
+          patch: {
+            shape: shapes[part],
+            quadTilt: nh === 0 && nv === 0 ? null : { part, cx, cy, h: nh, v: nv },
+          },
+        },
+        key,
+      )
+    }
+  }
+  const field = (label: string, value: number, set: (n: number) => void, testId: string) => (
+    <label className="fs-g-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        min={-75}
+        max={75}
+        step={1}
+        defaultValue={value}
+        key={`${testId}-${value}`}
+        data-testid={testId}
+        onChange={(e) => {
+          const n = Number(e.target.value)
+          if (e.target.value.trim() !== '' && Number.isFinite(n) && Math.abs(n) <= 75) set(n)
+        }}
+      />
+    </label>
+  )
+  return (
+    <fieldset className="fs-g-quadtilt" aria-labelledby={id} data-testid="quad-tilt">
+      <div className="fs-panel-subheader" id={id}>
+        Tilt the quadrant lines
+      </div>
+      <div className="fs-g-fields">
+        {field('Horizontal line (°)', h, (n) => apply(n, v), 'quad-tilt-h')}
+        {field('Vertical line (°)', v, (n) => apply(h, n), 'quad-tilt-v')}
+      </div>
+      <p className="fs-g-hint">
+        Turns a line about the shared centre (−75 to 75°). Positive turns the horizontal line
+        anticlockwise and leans the top of the vertical line to the right. Tilted quadrants are
+        polygons: move one by its centre vertex, or set both to 0 for a straight quadrant.
+      </p>
+      {(h !== 0 || v !== 0) && (
+        <button type="button" className="fs-g-linkbtn" onClick={() => apply(0, 0)}>
+          Straighten
+        </button>
+      )}
+    </fieldset>
   )
 }

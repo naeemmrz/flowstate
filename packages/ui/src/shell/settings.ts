@@ -37,6 +37,8 @@ export interface Settings {
   startup: 'ask' | 'continue'
   /** Gates drawn or dragged to the axis limit: stay there, or run on beyond the axis. */
   edgeGates: EdgeGates
+  /** Population names show their + and − signs raised ("CD3⁺ CD4⁻"). */
+  superscriptSigns: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gatingLayout: 'single',
   startup: 'ask',
   edgeGates: 'stay',
+  superscriptSigns: true,
 }
 
 interface SettingsStore extends Settings {

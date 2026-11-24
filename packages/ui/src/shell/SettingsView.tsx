@@ -241,6 +241,24 @@ export function SettingsView() {
           </select>
         </Row>
         <Row
+          label="Raised + and − in names"
+          hintId="set-sign-hint"
+          hint="Population names such as CD3+ CD4- show their signs as superscripts in the tree and on plots"
+        >
+          <label className="fs-switch" data-tip="Raise + and − in population names">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={s.superscriptSigns}
+              aria-label="Raised plus and minus signs in names"
+              aria-describedby="set-sign-hint"
+              checked={s.superscriptSigns}
+              onChange={(e) => update({ superscriptSigns: e.target.checked })}
+            />
+            <span>{s.superscriptSigns ? 'On' : 'Off'}</span>
+          </label>
+        </Row>
+        <Row
           label="Density colours"
           hint="Colour map for density plots; Automatic follows the theme"
         >

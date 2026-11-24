@@ -25,8 +25,16 @@ Each tab at the top of the window is a separate FlowState with its own project, 
 - **+** (or Alt+T) opens an empty tab; the desktop app also takes Ctrl+T (⌘T on a Mac). Click a tab to bring it to the front, drag tabs to reorder them, middle-click or press Alt+W to close one (Ctrl+W in the desktop app on Windows and Linux). Alt+Page Down / Page Up go to the next or previous tab; in the desktop app Ctrl+Tab and Ctrl+1..9 do too.
 - A tab with changes not saved to a file shows a dot. Closing it asks whether to save; either way its autosave stays in Open recent.
 - Opening a `.flowstate` file from outside the app (double-click, a second launch) uses the front tab when it is empty, otherwise a new tab.
+- Right-click a tab, or drag it off the tab bar, to move it to a window of its own (the project goes with it); the web version may ask to allow pop-ups once.
 - A reload brings back the tabs; the desktop app brings them back after a restart too, each with its project.
 - Every tab keeps its own data in memory. With many large projects open, close the tabs you are not using.
+
+## Gating tools worth knowing
+
+- **Fit** (F) shows every event of the plotted population. To set the window yourself, click the scale tag of an axis and type Min and Max (`500K`, `-2k`).
+- **Backgating** (B): select a population, switch Backgate on, then look at the plots of the populations above it: its events are drawn over them in its colour.
+- **Quadrants** can be tilted: select one, then set the horizontal and vertical line angles in the Inspector.
+- Names like `CD3+ CD4-` show raised signs; turn that off in Settings > Plots.
 
 ## Saving
 

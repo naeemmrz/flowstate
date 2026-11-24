@@ -100,6 +100,20 @@ export function useTabFrame(): void {
       if (!isTabsMessage(e.data)) return
       const m = e.data as HostMessage
       if (m.type === 'open-path') void openPath(m.path)
+      if (m.type === 'release') {
+        // moving to another window: keep the project exactly as it is, no question
+        void (async () => {
+          try {
+            window.dispatchEvent(new Event('pagehide'))
+            await saveAutosave(
+              useWorkspace.getState().doc,
+              useProjectFile.getState().file?.path,
+            ).catch(() => undefined)
+          } finally {
+            postToHost({ fs: 'tabs', type: 'close-answer', ok: true, nonce: m.nonce })
+          }
+        })()
+      }
       if (m.type === 'close') {
         void (async () => {
           let ok = false
@@ -135,7 +149,7 @@ export function useTabFrame(): void {
     window.addEventListener('message', onMessage)
     window.addEventListener('keydown', onKey, true)
     // the same actions in the command palette (Ctrl+K)
-    const send = (command: 'new' | 'close' | 'next' | 'prev' | 'focus-bar') => () =>
+    const send = (command: 'new' | 'close' | 'next' | 'prev' | 'focus-bar' | 'detach') => () =>
       postToHost({ fs: 'tabs', type: 'command', command })
     const offCommands = commands.registerAll([
       { id: 'tab.new', title: 'New tab', group: 'View', viewKey: 'alt+t', run: send('new') },
@@ -147,6 +161,12 @@ export function useTabFrame(): void {
         group: 'View',
         viewKey: 'alt+PgUp',
         run: send('prev'),
+      },
+      {
+        id: 'tab.detach',
+        title: 'Move tab to a new window',
+        group: 'View',
+        run: send('detach'),
       },
       {
         id: 'tab.focusBar',

@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { useWaitingGates, waitingText } from '../../runtime'
 import { childrenOf, fmtCount, fmtPct, lackText, NAME_MAX, treeRows } from './lib'
+import { SignedName } from './SignedName'
 
 interface Props {
   gates: GateDoc[]
@@ -345,7 +346,7 @@ export function PopulationTree(p: Props) {
               />
             ) : (
               <span className="fs-g-rowname" data-tip={g.name.length > 24 ? g.name : undefined}>
-                {g.name}
+                <SignedName name={g.name} />
               </span>
             )}
             {multiRun && g.stepId && steps[g.stepId] && (

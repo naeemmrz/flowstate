@@ -37,6 +37,12 @@ export interface GateDoc extends Gate {
   color?: string
   /** Quadrant gates created together share a quad id so their split lines move together. */
   quadId?: string
+  /**
+   * Set when a quadrant's two lines are tilted: the gate is then a polygon wedge of that corner
+   * (`part`), cut by a horizontal line turned `h` degrees and a vertical line turned `v` degrees,
+   * crossing at (`cx`, `cy`) in scale units. Absent for straight quadrants (plain rectangles).
+   */
+  quadTilt?: { part: 'ul' | 'ur' | 'll' | 'lr'; cx: number; cy: number; h: number; v: number }
   /** Analysis run (step id) a cluster or embedding gate was made from; deleting the run removes it. */
   stepId?: string
 }

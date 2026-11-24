@@ -14,6 +14,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { formatShortcut } from '../../commands/registry'
 import { AxisControl } from './AxisControl'
 import { type GateTool, zoomAtom } from './atoms'
+import { useBackgate } from './backgate'
 import { GateLayer, type GateLayerProps } from './GateLayer'
 import {
   chainGates,
@@ -169,6 +170,17 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         }
       : null,
   )
+  const backgate = useBackgate({
+    engine: s.engine,
+    engineId: s.engineId,
+    compVersion: s.compVersion,
+    engineGates: s.engineGates,
+    gates: s.group.gates,
+    gateOrder: s.group.gateOrder,
+    pop,
+    x: view.x,
+    y: isHist ? null : yDim,
+  })
   const shown = useMemo(
     () => gatesOnPlot(s.allGates, pop, { ...view, y: isHist ? null : yDim }),
     [s.allGates, pop, view, isHist, yDim],
@@ -222,6 +234,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
         xAxis={xAxis}
         yAxis={yAxis}
         data={data}
+        backgate={backgate}
         busy={busy}
         error={error}
         lacking={lacking}
@@ -241,6 +254,10 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             listenKeys={active}
             onPick={(n) => pick('x', n)}
             onTransform={(t, d) => s.onTransform('x', t, d)}
+            range={xAxis?.range ?? null}
+            onRange={(r) =>
+              setZooms((z) => ({ ...z, [zk]: { xRange: r, yRange: z[zk]?.yRange ?? ySet } }))
+            }
           />
         }
         yControl={
@@ -252,6 +269,13 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             {...(isHist ? { fixedLabel: '% of max' } : {})}
             onPick={(n) => pick('y', n)}
             onTransform={(t, d) => s.onTransform('y', t, d)}
+            range={isHist ? null : (yAxis?.range ?? null)}
+            {...(isHist
+              ? {}
+              : {
+                  onRange: (r: [number, number] | null) =>
+                    setZooms((z) => ({ ...z, [zk]: { xRange: z[zk]?.xRange ?? xSet, yRange: r } })),
+                })}
           />
         }
       >
