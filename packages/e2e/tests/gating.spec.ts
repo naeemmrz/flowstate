@@ -740,8 +740,8 @@ test.describe('gating: default grid and gates outside the view', () => {
     await expect.poll(() => treeCount(page, 'Gate 1'), { timeout: 15_000 }).not.toBe(before)
     await expect.poll(() => pinned.count()).toBe(1)
 
-    // A vertex dragged past the edge of the zoomed view follows the pointer (the zoom edge is not
-    // the scale limit): its handle is pinned to the border, pointing at it.
+    // A vertex dragged past the edge of the view stops on the frame: the gate never runs on beyond
+    // what the plot shows, so no handle goes off the plot.
     const v = page.locator('circle.fs-g-handle:not(.fs-g-handle-off)').first()
     const vb = await v.boundingBox()
     if (!vb) throw new Error('no vertex')
@@ -749,21 +749,13 @@ test.describe('gating: default grid and gates outside the view', () => {
     await page.mouse.down()
     await page.mouse.move(area.x - 40, area.y + area.height * 0.5, { steps: 8 })
     await page.mouse.up()
-    await expect.poll(() => pinned.count()).toBe(2)
-    const p2 = await pinned.nth(0).boundingBox()
-    const p3 = await pinned.nth(1).boundingBox()
-    if (!p2 || !p3) throw new Error('no pinned handle')
-    const onBorder = (b: { x: number; y: number; width: number; height: number }) => {
-      const cx = b.x + b.width / 2
-      const cy = b.y + b.height / 2
-      return (
-        Math.abs(cx - area.x) < 3 ||
-        Math.abs(cx - area.x - area.width) < 3 ||
-        Math.abs(cy - area.y) < 3 ||
-        Math.abs(cy - area.y - area.height) < 3
+    await expect.poll(() => pinned.count()).toBe(1)
+    const moved = await page
+      .locator('circle.fs-g-handle:not(.fs-g-handle-off)')
+      .evaluateAll((els) =>
+        els.map((e) => e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2),
       )
-    }
-    expect(onBorder(p2) && onBorder(p3)).toBe(true)
+    expect(Math.min(...moved)).toBeGreaterThanOrEqual(area.x - 1)
   })
 
   test('a gate entirely outside the view is listed in a chip that brings it back', async ({

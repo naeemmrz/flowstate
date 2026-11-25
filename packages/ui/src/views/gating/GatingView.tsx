@@ -76,7 +76,7 @@ import { BooleanForm } from './BooleanForm'
 import { useBackgate } from './backgate'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { axisIndexOf, reexpressShape } from './convert'
-import { GateLayer } from './GateLayer'
+import { type EditUpdate, GateLayer } from './GateLayer'
 import {
   booleanParent,
   chainGates,
@@ -119,6 +119,7 @@ import {
   usePopFit,
 } from './popFit'
 import type { AppliedPreset, GatingPreset } from './presets'
+import { SignedName } from './SignedName'
 import { StatsStrip } from './StatsStrip'
 import { Toolbar } from './Toolbar'
 import {
@@ -545,7 +546,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     // Name the quadrants right away (Tab moves to the next one).
     setRenaming(gates[0]?.id ?? null)
   }
-  const editGates = (updates: { id: string; shape: Shape }[], key: string) => {
+  const editGates = (updates: EditUpdate[], key: string) => {
     const now = useWorkspace.getState().doc.groups[group.id]?.gates ?? {}
     for (const u of updates) {
       // the gate went while it was being dragged (deleted, undone): nothing to edit
@@ -563,7 +564,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         )
       } else {
         dispatch(
-          { type: 'updateGate', groupId: group.id, gateId: u.id, patch: { shape: u.shape } },
+          {
+            type: 'updateGate',
+            groupId: group.id,
+            gateId: u.id,
+            patch: {
+              shape: u.shape,
+              ...(u.quadTilt !== undefined ? { quadTilt: u.quadTilt } : {}),
+            },
+          },
           key,
         )
       }
@@ -1885,7 +1894,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 title="Plotting this population. Double-click a population in the tree to plot it."
               >
                 <span className="fs-g-cellname">
-                  {pop ? populationPath(group.gates, pop).replace(/^\//, '') : 'All events'}
+                  <SignedName
+                    name={pop ? populationPath(group.gates, pop).replace(/^\//, '') : 'All events'}
+                  />
                 </span>
                 <span className="fs-g-dim fs-num">{fmtCount(countOf(pop))}</span>
                 <span className="fs-g-dim fs-g-headhint">

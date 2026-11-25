@@ -81,7 +81,8 @@ export function CompensationInspector() {
       ) : (
         summary.origin === 'acquisition' && (
           <p className="fsx-faint">
-            The spillover matrix from the file comes from the FCS file and cannot be deleted.
+            This is the spillover matrix stored in the FCS file. Use the bin beside it in the list
+            to remove it from the samples (Undo brings it back).
           </p>
         )
       )}

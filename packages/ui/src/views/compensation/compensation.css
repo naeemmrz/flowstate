@@ -392,7 +392,7 @@
   background: transparent;
   color: var(--fs-fg-faint);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.55;
 }
 .fsx-ctree-item:hover .fsx-ctree-del,
 .fsx-ctree-item:focus-within .fsx-ctree-del,

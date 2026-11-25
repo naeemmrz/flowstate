@@ -187,6 +187,12 @@ function Tabs({
   const [tabs, setTabs] = useState<HostTab[]>(initial)
   const [active, setActive] = useState(initialActive)
   const [note, setNote] = useState<string | null>(null)
+  // a note says its piece and goes
+  useEffect(() => {
+    if (!note) return
+    const t = setTimeout(() => setNote(null), 8000)
+    return () => clearTimeout(t)
+  }, [note])
   /** A tab asking about its unsaved changes before it closes: the bar waits for the answer. */
   const [asking, setAsking] = useState<string | null>(null)
   const askingRef = useRef(asking)
@@ -301,6 +307,23 @@ function Tabs({
         .catch(() => undefined)
   }, [])
 
+  /** Close this window (its last tab is gone). False when the page cannot close its own window. */
+  const closeWindow = useCallback(async (): Promise<boolean> => {
+    if (inTauri()) {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window')
+        await getCurrentWindow().destroy()
+        return true
+      } catch {
+        return false
+      }
+    }
+    window.close()
+    // still here a moment later: the browser kept the window (it was not opened by FlowState)
+    await new Promise((r) => setTimeout(r, 200))
+    return false
+  }, [])
+
   /**
    * Close a tab (asking first when it has unsaved changes). `fromBar`: closed from the tab bar's
    * keyboard, where focus stays (on the next tab, or on this one when the close is cancelled).
@@ -323,14 +346,15 @@ function Tabs({
       const after = nextAfterClose(tabsRef.current, id)
       setTabs((ts) => ts.filter((t) => t.id !== id))
       drop(id)
-      // the last tab closed: start again with an empty one, as an app window stays open
-      if (!after) newTab()
+      // the last tab closed: the window closes, as in a browser; a browser tab FlowState did not
+      // open cannot be closed by a page, so that one starts again with an empty tab
+      if (!after) void closeWindow().then((gone) => !gone && newTab())
       else if (fromBar) {
         barFocus.current = after
         setActive(after)
       } else if (wasFront) activate(after)
     },
-    [activate, askClose, drop, newTab],
+    [activate, askClose, closeWindow, drop, newTab],
   )
 
   // keyboard closing from the bar: focus the tab left in front, in the bar
@@ -400,6 +424,11 @@ function Tabs({
     async (id: string) => {
       const t = tabsRef.current.find((x) => x.id === id)
       if (!t?.docId || !ready.current.has(id) || askingRef.current) return
+      // the only tab already is a window of its own; moving it would leave an empty one behind
+      if (tabsRef.current.length < 2) {
+        setNote('This is the only tab in this window, so it already has a window of its own.')
+        return
+      }
       // a browser only allows a window to open straight from a click or key: reserve it now
       const reserved = inTauri() ? null : window.open('', '_blank')
       if (!inTauri() && !reserved) {
@@ -420,10 +449,9 @@ function Tabs({
       const wasFront = id === activeRef.current
       setTabs((ts) => ts.filter((x) => x.id !== id))
       drop(id)
-      if (!after) newTab()
-      else if (wasFront) activate(after)
+      if (after && wasFront) activate(after)
     },
-    [activate, drop, newTab, openWindow, send],
+    [activate, drop, openWindow, send],
   )
 
   const runCommand = useCallback(
@@ -737,7 +765,9 @@ function Tabs({
         )}
         {note && (
           <output className="fs-tab-note" data-testid="tab-note">
-            {note}
+            <span className="fs-tab-note-text" title={note}>
+              {note}
+            </span>
             <button type="button" aria-label="Dismiss" onClick={() => setNote(null)}>
               <X size={12} aria-hidden="true" />
             </button>
@@ -748,7 +778,7 @@ function Tabs({
         <TabMenu
           x={menu.x}
           y={menu.y}
-          canMove={!!tabs.find((t) => t.id === menu.id)?.docId}
+          canMove={tabs.length > 1 && !!tabs.find((t) => t.id === menu.id)?.docId}
           onMove={() => void detachTab(menu.id)}
           onClose={() => void closeTab(menu.id)}
           onDismiss={() => {

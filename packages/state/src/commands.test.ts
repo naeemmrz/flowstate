@@ -330,6 +330,27 @@ describe('layouts', () => {
   })
 })
 
+describe('dropSpillover', () => {
+  it('forgets the matrix from the file, stops applying it and undoes in one step', () => {
+    const spec = { detectors: ['A'], values: [1] }
+    const withSpill = { ...sample('a'), spillover: spec, compensationId: 'q' }
+    const d0 = apply(newWorkspace(), {
+      type: 'addCompensation',
+      comp: { id: 'q', name: 'acq', spec, origin: 'acquisition' },
+    })
+    const d1 = apply(d0.doc, { type: 'addSample', sample: withSpill })
+    const d2 = apply(d1.doc, { type: 'dropSpillover', sampleIds: ['a'] })
+    expect(d2.doc.samples.a?.spillover).toBeNull()
+    expect(d2.doc.samples.a?.compensationId).toBeNull()
+    expect(d2.doc.compensations.q).toBeUndefined()
+    expect(d2.doc.compensationOrder).toEqual([])
+    const back = undo(d2.doc, { past: [d0.entry, d1.entry, d2.entry], future: [] })
+    expect(back.doc.samples.a?.spillover).toEqual(spec)
+    expect(back.doc.samples.a?.compensationId).toBe('q')
+    expect(back.doc.compensations.q?.origin).toBe('acquisition')
+  })
+})
+
 describe('removeGate and tables', () => {
   it('keeps table columns of removed populations, marked missing, and undo restores them', () => {
     let d = newWorkspace()

@@ -426,7 +426,7 @@ function RangeEditor({
         Axis range{param ? ` of ${param.name}` : ''}
       </div>
       <fieldset className="fs-g-range-row" aria-labelledby={id}>
-        <label className="fs-g-field">
+        <label className="fs-g-range-field">
           <span>Min</span>
           <input
             type="text"
@@ -437,7 +437,7 @@ function RangeEditor({
             onKeyDown={keys}
           />
         </label>
-        <label className="fs-g-field">
+        <label className="fs-g-range-field">
           <span>Max</span>
           <input
             type="text"

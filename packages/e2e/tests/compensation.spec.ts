@@ -96,7 +96,7 @@ test('editing a matrix cell redraws the single and all-pairs previews', async ({
   expect(errors).toEqual([])
 })
 
-test('edited matrices can be deleted and restored; the spillover matrix from the file cannot', async ({
+test('edited matrices and the spillover matrix from the file can be deleted and restored', async ({
   page,
 }) => {
   const errors: string[] = []
@@ -106,16 +106,16 @@ test('edited matrices can be deleted and restored; the spillover matrix from the
   const tree = page.getByRole('list', { name: 'Compensation by group' })
   const toolbar = page.getByRole('toolbar', { name: 'Matrix' })
 
-  // spillover matrix from the file: no delete anywhere
-  await expect(tree.getByRole('button', { name: /^Spillover matrix from the file/ })).toBeVisible()
-  await expect(
-    tree.getByRole('button', { name: /^Delete Spillover matrix from the file/ }),
-  ).toHaveCount(0)
+  // the spillover matrix from the file has a bin in the list: it is removed from the samples, and
+  // one undo brings it back
+  const fileMatrix = tree.getByRole('button', { name: /^Spillover matrix from the file/ })
+  await expect(fileMatrix).toBeVisible()
   await expect(toolbar.getByRole('button', { name: 'Delete matrix' })).toHaveCount(0)
-  await tree
-    .getByRole('button', { name: /^Spillover matrix from the file/ })
-    .click({ button: 'right' })
-  await expect(page.getByRole('menuitem', { name: 'Delete matrix' })).toHaveCount(0)
+  await page.getByTestId('delete-file-matrix').click()
+  await expect(fileMatrix).toHaveCount(0)
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Control+z')
+  await expect(fileMatrix).toBeVisible()
 
   await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
   await page

@@ -1,3 +1,4 @@
+import { quadSplit } from '@flowstate/plot-engine'
 import type { Dim, Gate, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   type GateDoc,
@@ -747,7 +748,7 @@ export interface Bounds {
   x: Span
   y: Span
 }
-const ordered = (r: Span): Span => (r[0] <= r[1] ? r : [r[1], r[0]])
+export const ordered = (r: Span): Span => (r[0] <= r[1] ? r : [r[1], r[0]])
 
 /** Scale-space bounding box of a gate; open sides are infinite. `null` for booleans. */
 export function shapeBounds(s: Shape): Bounds | null {
@@ -1383,6 +1384,7 @@ export function signParts(name: string): { text: string; sup: boolean }[] {
   return out
 }
 
+type QuadTiltDoc = NonNullable<GateDoc['quadTilt']>
 export type QuadPartId = 'ul' | 'ur' | 'll' | 'lr'
 
 /** Which corner of its quadrant a straight quadrant rectangle is (null for anything else). */
@@ -1405,6 +1407,8 @@ export function quadShapes(
   cy: number,
   h: number,
   v: number,
+  ux = 1,
+  uy = 1,
 ): Record<QuadPartId, Shape> {
   if (h === 0 && v === 0)
     return {
@@ -1414,8 +1418,9 @@ export function quadShapes(
       lr: { kind: 'rect', x: [cx, null], y: [null, cy] },
     }
   const rad = (d: number) => (d * Math.PI) / 180
-  const dh: P2 = [Math.cos(rad(h)), Math.sin(rad(h))]
-  const dv: P2 = [Math.sin(rad(v)), Math.cos(rad(v))]
+  // angles read on the plot: an axis' full width counts as one unit, however different the scales
+  const dh: P2 = [Math.cos(rad(h)) * ux, Math.sin(rad(h)) * uy]
+  const dv: P2 = [Math.sin(rad(v)) * ux, Math.cos(rad(v)) * uy]
   const neg = (d: P2): P2 => [-d[0], -d[1]]
   /** Where a ray from the centre leaves the ±FAR box. */
   const hit = (d: P2): P2 => {
@@ -1446,4 +1451,96 @@ export function quadShapes(
     ll: wedge(neg(dh), neg(dv)),
     lr: wedge(dh, neg(dv)),
   }
+}
+
+/** A quadrant set's cross: centre, tilt of each line (degrees) and the units the angles read in. */
+export interface QuadGeom {
+  x: number
+  y: number
+  h: number
+  v: number
+  ux: number
+  uy: number
+}
+
+/** The cross a quadrant gate belongs to: straight (an open rectangle) or tilted (`quadTilt`). */
+export function quadGeom(g: {
+  shape: Shape
+  quadTilt?: { cx: number; cy: number; h: number; v: number; ux?: number; uy?: number } | undefined
+}): QuadGeom | null {
+  const t = g.quadTilt
+  if (t) return { x: t.cx, y: t.cy, h: t.h, v: t.v, ux: t.ux ?? 1, uy: t.uy ?? 1 }
+  const s = g.shape.kind === 'rect' ? quadSplit(g.shape) : null
+  return s ? { x: s.x, y: s.y, h: 0, v: 0, ux: 1, uy: 1 } : null
+}
+
+export type QuadEnd = 'hl' | 'hr' | 'vt' | 'vb'
+
+/** Update for each gate of a quadrant set with the cross at (cx, cy) and these tilts. */
+export function quadSetUpdates(
+  members: readonly { id: string; shape: Shape; quadTilt?: QuadTiltDoc | undefined }[],
+  cx: number,
+  cy: number,
+  h: number,
+  v: number,
+  ux: number,
+  uy: number,
+): { id: string; shape: Shape; quadTilt: QuadTiltDoc | null }[] {
+  const shapes = quadShapes(cx, cy, h, v, ux, uy)
+  return members.flatMap((g) => {
+    const part = g.quadTilt?.part ?? (g.shape.kind === 'rect' ? quadPartOfRect(g.shape) : null)
+    if (!part) return []
+    return [
+      {
+        id: g.id,
+        shape: shapes[part],
+        quadTilt: h === 0 && v === 0 ? null : { part, cx, cy, h, v, ux, uy },
+      },
+    ]
+  })
+}
+
+/** The angle (degrees, within ±75) a line end dragged to `val` gives, snapping to straight near 0. */
+export function tiltAtPoint(end: QuadEnd, g: QuadGeom, val: [number, number]): number {
+  const dx = (val[0] - g.x) / g.ux
+  const dy = (val[1] - g.y) / g.uy
+  const sign = end === 'hl' || end === 'vb' ? -1 : 1
+  const a =
+    end === 'hl' || end === 'hr'
+      ? Math.atan2(sign * dy, sign * dx)
+      : Math.atan2(sign * dx, sign * dy)
+  let deg = (a * 180) / Math.PI
+  // dragged round past the line's own side: hold at the limit on the side it went
+  if (Math.abs(deg) > 90) deg = deg > 0 ? 75 : -75
+  deg = Math.max(-75, Math.min(75, deg))
+  if (Math.abs(deg) < 1.5) deg = 0
+  return Math.round(deg * 10) / 10
+}
+
+/** Where each half of the cross meets the plot frame (null when it does not), in pixels. */
+export function quadEnds(
+  g: QuadGeom,
+  m: {
+    px: (v: number) => number
+    py: (v: number) => number
+    box: { x: number; y: number; w: number; h: number }
+  },
+): Record<QuadEnd, [number, number] | null> {
+  const c: [number, number] = [m.px(g.x), m.py(g.y)]
+  const kx = m.px(g.x + 1) - c[0]
+  const ky = m.py(g.y + 1) - c[1]
+  const rad = (d: number) => (d * Math.PI) / 180
+  const dh: [number, number] = [Math.cos(rad(g.h)) * g.ux * kx, Math.sin(rad(g.h)) * g.uy * ky]
+  const dv: [number, number] = [Math.sin(rad(g.v)) * g.ux * kx, Math.cos(rad(g.v)) * g.uy * ky]
+  const { x, y, w, h } = m.box
+  const ray = (d: [number, number]): [number, number] | null => {
+    let t = Number.POSITIVE_INFINITY
+    if (d[0] > 1e-9) t = Math.min(t, (x + w - c[0]) / d[0])
+    else if (d[0] < -1e-9) t = Math.min(t, (x - c[0]) / d[0])
+    if (d[1] > 1e-9) t = Math.min(t, (y + h - c[1]) / d[1])
+    else if (d[1] < -1e-9) t = Math.min(t, (y - c[1]) / d[1])
+    return Number.isFinite(t) && t >= 0 ? [c[0] + t * d[0], c[1] + t * d[1]] : null
+  }
+  const neg = (d: [number, number]): [number, number] => [-d[0], -d[1]]
+  return { hr: ray(dh), hl: ray(neg(dh)), vt: ray(dv), vb: ray(neg(dv)) }
 }

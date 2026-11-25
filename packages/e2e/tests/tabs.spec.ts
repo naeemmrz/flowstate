@@ -145,3 +145,46 @@ test('tabs: a tab moves to a window of its own, and the project goes with it', a
   })
   await expect(popup.getByTestId('tab').first()).toContainText('travel')
 })
+
+test('tabs: the only tab cannot be moved out (it already is a window); closing it replaces it', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await load(frameOf(page, 0), 'solo.fcs')
+  await tabs(page).nth(0).click({ button: 'right' })
+  await expect(page.getByTestId('tab-menu-close')).toBeVisible()
+  await expect(page.getByTestId('tab-move-window')).toHaveCount(0)
+  // a page the browser did not open cannot close itself: the last tab is replaced by an empty one
+  await page.getByTestId('tab-menu-close').click()
+  await frameOf(page, 0).getByRole('button', { name: "Don't save" }).click()
+  await expect(tabs(page)).toHaveCount(1)
+  await expect(tabs(page).nth(0)).toContainText('New tab', { timeout: 30_000 })
+})
+
+test('tabs: the last tab of a window FlowState opened closes that window', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await load(frameOf(page, 0), 'one.fcs')
+  await page.getByTestId('tab-new').click()
+  await expect(tabs(page)).toHaveCount(2)
+  await expect(frameOf(page, 1).getByTestId('getting-started')).toBeVisible({ timeout: 30_000 })
+  await tabs(page).nth(0).click({ button: 'right' })
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByTestId('tab-move-window').click(),
+  ])
+  await popup.waitForLoadState()
+  await expect(popup.getByTestId('tab')).toHaveCount(1, { timeout: 30_000 })
+  await expect(popup.getByTestId('tab').first()).toContainText('one', { timeout: 30_000 })
+  // closing its only tab closes the window
+  const closed = popup.waitForEvent('close')
+  await popup.getByTestId('tab').first().getByTestId('tab-close').click()
+  await popup
+    .frameLocator('[data-testid="tab-frame"]')
+    .getByRole('button', { name: "Don't save" })
+    .click()
+  await closed
+  // the first window is untouched: still one tab
+  await expect(tabs(page)).toHaveCount(1)
+})

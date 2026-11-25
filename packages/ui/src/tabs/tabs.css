@@ -156,7 +156,13 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.fs-tab-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .fs-tab-note button {
+  flex: none;
   display: inline-grid;
   place-items: center;
   border: 0;

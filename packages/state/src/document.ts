@@ -42,7 +42,16 @@ export interface GateDoc extends Gate {
    * (`part`), cut by a horizontal line turned `h` degrees and a vertical line turned `v` degrees,
    * crossing at (`cx`, `cy`) in scale units. Absent for straight quadrants (plain rectangles).
    */
-  quadTilt?: { part: 'ul' | 'ur' | 'll' | 'lr'; cx: number; cy: number; h: number; v: number }
+  quadTilt?: {
+    part: 'ul' | 'ur' | 'll' | 'lr'
+    cx: number
+    cy: number
+    h: number
+    v: number
+    /** Scale units per unit of the angle's axes (the axes' full widths), so degrees read as drawn. */
+    ux?: number
+    uy?: number
+  }
   /** Analysis run (step id) a cluster or embedding gate was made from; deleting the run removes it. */
   stepId?: string
 }

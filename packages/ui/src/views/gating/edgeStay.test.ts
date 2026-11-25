@@ -7,9 +7,13 @@ import {
   type FullExtent,
   isFar,
   openAtAxis,
+  quadEnds,
+  quadGeom,
+  quadSetUpdates,
   quadShapes,
   sidesAtAxis,
   signParts,
+  tiltAtPoint,
 } from './lib'
 
 const full: FullExtent = { x: [0, 1000], y: [0, 1000] }
@@ -139,5 +143,67 @@ describe('tilted quadrants', () => {
     // a point just above the turned horizontal line (y = x tan 10° = 0.88 at x = 5), right of the vertical
     expect(inside(q.ur, [5, 1])).toBe(true)
     expect(inside(q.lr, [5, 0.5])).toBe(true)
+  })
+})
+
+describe('turning the lines of a quadrant', () => {
+  const g = { x: 100, y: 100, h: 0, v: 0, ux: 1000, uy: 1000 }
+  it('an end dragged up or down gives the angle on the plot (scale units differ per axis)', () => {
+    // the right end of the horizontal line pulled up by as much as it is long: 45 degrees
+    expect(tiltAtPoint('hr', g, [1100, 1100])).toBeCloseTo(45, 0)
+    // the left end pulled down turns the line the same way as the right end up
+    expect(tiltAtPoint('hl', g, [-900, -900])).toBeCloseTo(45, 0)
+    // the top of the vertical line pulled to the right leans it right (positive)
+    expect(tiltAtPoint('vt', g, [600, 1100])).toBeGreaterThan(20)
+  })
+  it('snaps to straight near zero and holds at 75 degrees', () => {
+    expect(tiltAtPoint('hr', g, [1100, 110])).toBe(0)
+    expect(tiltAtPoint('hr', g, [100.5, 5000])).toBe(75)
+    expect(tiltAtPoint('hr', g, [-5000, 100.5])).not.toBeNaN()
+  })
+  it('the set of four gates round-trips: tilt, then back to straight rectangles', () => {
+    const members = (['ul', 'ur', 'll', 'lr'] as const).map((part, i) => ({
+      id: `g${i}`,
+      shape: quadShapes(100, 100, 0, 0)[part],
+    }))
+    const tilted = quadSetUpdates(members, 100, 100, 20, -10, 1000, 1000)
+    expect(tilted).toHaveLength(4)
+    expect(tilted[0]?.quadTilt).toMatchObject({ part: 'ul', h: 20, v: -10, ux: 1000, uy: 1000 })
+    const asDocs = tilted.map((u) => ({
+      shape: u.shape,
+      ...(u.quadTilt ? { quadTilt: u.quadTilt } : {}),
+    }))
+    expect(quadGeom(asDocs[1] as (typeof asDocs)[number])).toMatchObject({
+      x: 100,
+      y: 100,
+      h: 20,
+      v: -10,
+    })
+    const straight = quadSetUpdates(
+      tilted.map((u) => ({
+        id: u.id,
+        shape: u.shape,
+        ...(u.quadTilt ? { quadTilt: u.quadTilt } : {}),
+      })),
+      100,
+      100,
+      0,
+      0,
+      1000,
+      1000,
+    )
+    expect(straight.every((u) => u.quadTilt === null && u.shape.kind === 'rect')).toBe(true)
+  })
+  it('each line ends where it meets the frame', () => {
+    const m = {
+      px: (v: number) => v / 10,
+      py: (v: number) => 100 - v / 10,
+      box: { x: 0, y: 0, w: 100, h: 100 },
+    }
+    const e = quadEnds({ x: 500, y: 500, h: 0, v: 0, ux: 1000, uy: 1000 }, m)
+    expect(e.hr).toEqual([100, 50])
+    expect(e.hl?.[0]).toBeCloseTo(0)
+    expect(e.vt?.[1]).toBeCloseTo(0)
+    expect(e.vb?.[1]).toBeCloseTo(100)
   })
 })

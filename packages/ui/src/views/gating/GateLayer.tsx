@@ -4,6 +4,7 @@ import {
   ellipseFromDrag,
   ellipseHandles,
   ellipsePolygon,
+  HIT_TOLERANCE,
   type Hit,
   hitTestQuad,
   hitTestShape,
@@ -13,7 +14,6 @@ import {
   nudgeLabels,
   type Pt,
   type QuadPart,
-  quadSplit,
   rangeFromDrag,
   rectFromDrag,
   removeVertex,
@@ -55,10 +55,17 @@ import {
   openAtEdges,
   openSides,
   opensAt,
+  ordered,
   outsideView,
   polygonOpenStretches,
+  type QuadEnd,
+  type QuadGeom,
+  quadEnds,
+  quadGeom,
+  quadSetUpdates,
   sidesOfHit,
   snapLine,
+  tiltAtPoint,
   viewIncluding,
 } from './lib'
 import { SignedSvg } from './SignedName'
@@ -83,6 +90,8 @@ export const openHint = (sides: readonly GateSide[]): string | null =>
     : `Open-ended: includes ${sides.map((s) => SIDE_WORDS[s]).join(' and ')}`
 /** Pick radius (px) of a handle pinned to the plot border. */
 const PIN_TOL = 9
+/** Reach of the handle that turns a quadrant line, at its end on the plot frame (px). */
+const TILT_TOL = 10
 
 /** A draggable handle of the selected gate: where it is (px) and the scale-space point it moves. */
 interface GateHandle {
@@ -97,6 +106,9 @@ interface GateHandle {
 }
 
 const sameHit = (a: Hit, b: Hit) => JSON.stringify(a) === JSON.stringify(b)
+
+/** A shape change; `quadTilt` rides along for quadrant gates (null: straight again). */
+export type EditUpdate = { id: string; shape: Shape; quadTilt?: GateDoc['quadTilt'] | null }
 
 type Gesture =
   /** `anchor`: scale-space position of the grabbed handle, so the drag can be clamped near the plot. */
@@ -113,10 +125,11 @@ type Gesture =
       kind: 'quad'
       ids: string[]
       part: QuadPart
-      start: { x: number; y: number }
+      start: QuadGeom
       from: Pt
       key: string
     }
+  | { kind: 'qtilt'; ids: string[]; end: QuadEnd; geom: QuadGeom; key: string }
   | { kind: 'draw'; tool: 'rect' | 'ellipse' | 'range'; p0: Pt }
   | { kind: 'label'; gateId: string; start: [number, number]; fromPx: Pt }
   /** Magnetic and quadrant gates are made on release, so the name box opened after it keeps focus. */
@@ -142,7 +155,7 @@ export interface GateLayerProps {
   onDrill: (id: string) => void
   onCreate: (shape: Shape, sticky: boolean) => void
   onCreateQuad: (x: number, y: number, sticky: boolean) => void
-  onEdit: (updates: { id: string; shape: Shape }[], key: string) => void
+  onEdit: (updates: EditUpdate[], key: string) => void
   onStartRename: (id: string) => void
   /** `null` cancels. */
   onRename: (id: string, name: string | null) => void
@@ -168,6 +181,13 @@ const escDecision = new WeakMap<KeyboardEvent, { clear: boolean; done: boolean }
 const at = <T,>(a: readonly T[], i: number): T => a[i] as T
 
 /** Full extent not known (yet): no side opens. */
+/** The smallest range holding both (kept in the order of `a`). */
+const spanUnion = (a: [number, number], b: [number, number]): [number, number] => {
+  const lo = Math.min(a[0], a[1], b[0], b[1])
+  const hi = Math.max(a[0], a[1], b[0], b[1])
+  return a[0] <= a[1] ? [lo, hi] : [hi, lo]
+}
+
 const NO_EXTENT: FullExtent = {
   x: [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY],
   y: [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY],
@@ -250,7 +270,7 @@ export function GateLayer(props: GateLayerProps) {
     latest.current = null
     if (l) onEdit(l.updates, l.key)
   }
-  const schedule = (updates: { id: string; shape: Shape }[], key: string) => {
+  const schedule = (updates: EditUpdate[], key: string) => {
     latest.current = { updates, key }
     if (!raf.current) raf.current = requestAnimationFrame(flush)
   }
@@ -348,10 +368,17 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   // Quadrant groups (four rects sharing a quad id) act as one object with a movable cross.
+  /** The cross of a quadrant gate; angles read in each axis' full width (as the Inspector's do). */
+  const geomOf = (g: GateDoc): QuadGeom | null => {
+    const q = quadGeom(g)
+    if (!q || g.quadTilt?.ux) return q
+    const w = (a: [number, number] | null) => (a ? Math.abs(a[1] - a[0]) : 0)
+    return { ...q, ux: w(props.full?.x ?? null) || 1, uy: w(props.full?.y ?? null) || 1 }
+  }
   const quads = new Map<string, GateDoc[]>()
   const plain: GateDoc[] = []
   for (const g of gates) {
-    if (g.quadId && quadSplit(g.shape)) {
+    if (g.quadId && geomOf(g)) {
       const arr = quads.get(g.quadId) ?? []
       arr.push(g)
       quads.set(g.quadId, arr)
@@ -370,13 +397,32 @@ export function GateLayer(props: GateLayerProps) {
   }
   const pickQuad = (px: number, py: number) => {
     for (const [qid, list] of quads) {
-      const s = list[0] ? quadSplit(list[0].shape) : null
+      const s = list[0] ? geomOf(list[0]) : null
       if (!s) continue
       // A split point outside the plot is grabbed by its pinned handle and jumps to the pointer.
       const c = m.toPx([s.x, s.y])
       const pc = pin(c)
       if (isPinned(c, pc) && Math.hypot(px - pc[0], py - pc[1]) <= PIN_TOL)
         return { qid, list, part: 'center' as const, split: s, pinned: true }
+      // the end of a line on the frame turns it (the selected quadrant's handles)
+      if (list.some(selected)) {
+        const ends = quadEnds(s, m)
+        for (const end of ['hl', 'hr', 'vt', 'vb'] as const) {
+          const q = ends[end]
+          if (q && Math.hypot(px - q[0], py - q[1]) <= TILT_TOL)
+            return { qid, list, part: end, split: s, pinned: false }
+        }
+      }
+      if (s.h !== 0 || s.v !== 0) {
+        // a tilted cross is picked along its lines and moves as one
+        const ends = quadEnds(s, m)
+        for (const end of ['hl', 'hr', 'vt', 'vb'] as const) {
+          const q = ends[end]
+          if (q && distToSegment([px, py], c, q).d <= HIT_TOLERANCE)
+            return { qid, list, part: 'center' as const, split: s, pinned: false }
+        }
+        continue
+      }
       const part = hitTestQuad(s, m, px, py)
       if (part) return { qid, list, part, split: s, pinned: false }
     }
@@ -385,7 +431,14 @@ export function GateLayer(props: GateLayerProps) {
 
   // ---------- handles outside the plot ----------
   const { box } = m
-  const full = props.full ?? NO_EXTENT
+  // The axis limit is where the plot ends: a fitted linear axis can run below the scale's own start
+  // (0), and a gate dragged to the edge of what is shown must reach that edge, not stop short of it.
+  const full: FullExtent = props.full
+    ? {
+        x: spanUnion(props.full.x, m.xr),
+        y: props.full.y ? spanUnion(props.full.y, m.yr) : null,
+      }
+    : NO_EXTENT
   /** Pixel position clamped to the plot border (huge values are kept finite first). */
   const pin = (p: Pt): Pt => {
     const f = (v: number, lo: number, hi: number) =>
@@ -495,19 +548,14 @@ export function GateLayer(props: GateLayerProps) {
     }
     return null
   }
-  /** Updates moving every rect of a quadrant group to a new split point. */
-  const quadUpdates = (ids: string[], xs: number, ys: number) =>
-    ids.flatMap((id) => {
-      const gd = gates.find((x) => x.id === id)
-      if (gd?.shape.kind !== 'rect') return []
-      const s = gd.shape
-      const shape: Shape = {
-        kind: 'rect',
-        x: [s.x[0] === null ? null : xs, s.x[1] === null ? null : xs],
-        y: [s.y[0] === null ? null : ys, s.y[1] === null ? null : ys],
-      }
-      return [{ id, shape }]
-    })
+  /** Updates moving every gate of a quadrant group (straight or tilted) to a new centre. */
+  const quadUpdates = (ids: string[], xs: number, ys: number): EditUpdate[] => {
+    const members = gates.filter((x) => ids.includes(x.id))
+    const first = members[0]
+    const geom = first ? geomOf(first) : null
+    if (!geom) return []
+    return quadSetUpdates(members, xs, ys, geom.h, geom.v, geom.ux, geom.uy)
+  }
 
   const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(hintTimer.current), [])
@@ -546,6 +594,16 @@ export function GateLayer(props: GateLayerProps) {
         }
         target.setPointerCapture(e.pointerId)
         props.onSelect(q.list[0]?.id ?? null)
+        if (q.part !== 'center' && q.part !== 'hline' && q.part !== 'vline') {
+          gesture.current = {
+            kind: 'qtilt',
+            ids: q.list.map((g) => g.id),
+            end: q.part,
+            geom: q.split,
+            key: `quad-tilt-${q.qid}-${Date.now()}`,
+          }
+          return
+        }
         gesture.current = {
           kind: 'quad',
           ids: q.list.map((g) => g.id),
@@ -658,7 +716,13 @@ export function GateLayer(props: GateLayerProps) {
         const q = pickQuad(px, py)
         if (q)
           return setHoverCursor(
-            q.part === 'center' ? 'move' : q.part === 'vline' ? 'col-resize' : 'row-resize',
+            q.part === 'center'
+              ? 'move'
+              : q.part === 'vline'
+                ? 'col-resize'
+                : q.part === 'hline'
+                  ? 'row-resize'
+                  : 'grab',
           )
         const picked = pickGate(px, py)
         if (!picked) return setHoverCursor('default')
@@ -679,9 +743,15 @@ export function GateLayer(props: GateLayerProps) {
       // A dragged body keeps a part inside and ellipse handles stop a little past the plot edge, so
       // a gate can't be lost off the plot. Sides and vertices follow the pointer past a zoomed edge.
       let to = val
-      const free = g.hit.part !== 'body' && g.hit.part !== 'handle'
+      // Gates staying at the axis: sides and vertices stop at the plot frame. The frame can be tighter
+      // than the scale (a fitted fluorescence axis), and a gate must not run off to the far limit.
+      const free = autoOpen && g.hit.part !== 'body' && g.hit.part !== 'handle'
       if (g.hit.part === 'body') to = clampBodyDrag(g.start, g.from, val, m.xr, m.yr)
-      else if (g.anchor && !free) {
+      else if (!autoOpen && g.hit.part !== 'handle') {
+        const [xl, xh] = ordered(m.xr)
+        const [yl, yh] = ordered(m.yr)
+        to = [Math.min(xh, Math.max(xl, val[0])), Math.min(yh, Math.max(yl, val[1]))]
+      } else if (g.anchor && !free) {
         const off: Pt = [g.anchor[0] - g.from[0], g.anchor[1] - g.from[1]]
         const c = clampToView([val[0] + off[0], val[1] + off[1]], m.xr, m.yr)
         to = [c[0] - off[0], c[1] - off[1]]
@@ -707,6 +777,13 @@ export function GateLayer(props: GateLayerProps) {
       const now = openSides(shape).filter((s) => sides.includes(s))
       setSnapping(g.hit.part === 'body' ? null : now)
       schedule([{ id: g.gateId, shape }], g.key)
+    } else if (g.kind === 'qtilt') {
+      const val2 = m.toVal(clampToBox(px, py))
+      const a = tiltAtPoint(g.end, g.geom, val2)
+      const horizontal = g.end === 'hl' || g.end === 'hr'
+      const { x, y, h, v, ux, uy } = g.geom
+      const members = gates.filter((x2) => g.ids.includes(x2.id))
+      schedule(quadSetUpdates(members, x, y, horizontal ? a : h, horizontal ? v : a, ux, uy), g.key)
     } else if (g.kind === 'quad') {
       const c = clampToView(
         [g.start.x + val[0] - g.from[0], g.start.y + val[1] - g.from[1]],
@@ -806,11 +883,11 @@ export function GateLayer(props: GateLayerProps) {
     if (multiSel) {
       // Every selected gate on this plot moves by the same step; a quadrant moves once.
       const key = `nudge-multi-${[...multiSel].sort().join(',')}`
-      const updates: { id: string; shape: Shape }[] = []
+      const updates: EditUpdate[] = []
       const doneQuads = new Set<string>()
       for (const g of gates) {
         if (!multiSel.has(g.id) || g.shape.kind === 'boolean') continue
-        const qs = quadSplit(g.shape)
+        const qs = geomOf(g)
         if (g.quadId && qs) {
           if (doneQuads.has(g.quadId)) continue
           doneQuads.add(g.quadId)
@@ -828,7 +905,7 @@ export function GateLayer(props: GateLayerProps) {
     if (!g || g.shape.kind === 'boolean') return
     e.preventDefault()
     const key = `nudge-${g.id}`
-    const qs = quadSplit(g.shape)
+    const qs = geomOf(g)
     if (g.quadId && qs) {
       const ids = gates.filter((x) => x.quadId === g.quadId).map((x) => x.id)
       onEdit(quadUpdates(ids, qs.x + delta[0], qs.y + delta[1]), key)
@@ -1196,7 +1273,7 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   const drawQuad = (qid: string, list: GateDoc[]) => {
-    const s = list[0] ? quadSplit(list[0].shape) : null
+    const s = list[0] ? geomOf(list[0]) : null
     if (!s) return null
     const cx = m.px(s.x)
     const cy = m.py(s.y)
@@ -1204,12 +1281,49 @@ export function GateLayer(props: GateLayerProps) {
     const sel = list.some(selected)
     const col = list[0]?.color ?? 'var(--fs-accent)'
     const c = pin([cx, cy])
+    const tilted = s.h !== 0 || s.v !== 0
+    const ends = quadEnds(s, m)
     return (
       <g key={qid}>
         <g clipPath={clip}>
-          <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
-          <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
+          {tilted ? (
+            (['hl', 'hr', 'vt', 'vb'] as const).map((end) => {
+              const q = ends[end]
+              return q ? (
+                <line
+                  key={end}
+                  x1={cx}
+                  y1={cy}
+                  x2={q[0]}
+                  y2={q[1]}
+                  stroke={col}
+                  strokeWidth={sel ? 3.2 : 2.4}
+                />
+              ) : null
+            })
+          ) : (
+            <>
+              <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
+              <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
+            </>
+          )}
         </g>
+        {(sel || tilted) &&
+          (['hl', 'hr', 'vt', 'vb'] as const).map((end) => {
+            const q = ends[end]
+            return q ? (
+              <g key={`tilt-${end}`} data-testid={`quad-tilt-handle-${end}`}>
+                <title>Drag to tilt this line (drag back to the middle to straighten it)</title>
+                <circle
+                  cx={q[0]}
+                  cy={q[1]}
+                  r={sel ? 5.5 : 3.5}
+                  className="fs-g-handle fs-g-tilt-handle"
+                  style={{ stroke: col }}
+                />
+              </g>
+            ) : null
+          })}
         {isPinned([cx, cy], c) ? (
           handle('c', [cx, cy], true)
         ) : (
@@ -1226,7 +1340,7 @@ export function GateLayer(props: GateLayerProps) {
     if (outsideView(g.shape, m.xr, m.yr))
       offList.push({ id: g.id, name: g.name, ids: [g.id], shape: g.shape })
   for (const [qid, list] of quads) {
-    const s = list[0] ? quadSplit(list[0].shape) : null
+    const s = list[0] ? geomOf(list[0]) : null
     const [x0, x1] = [Math.min(...m.xr), Math.max(...m.xr)]
     const [y0, y1] = [Math.min(...m.yr), Math.max(...m.yr)]
     if (s && (s.x < x0 || s.x > x1) && (s.y < y0 || s.y > y1))
@@ -1243,7 +1357,7 @@ export function GateLayer(props: GateLayerProps) {
     const key = `bring-${o.id}-${Date.now()}`
     const first = gates.find((g) => g.id === o.ids[0])
     if (!first) return
-    const qs = quadSplit(first.shape)
+    const qs = geomOf(first)
     if (first.quadId && qs) onEdit(quadUpdates(o.ids, qs.x + dx, qs.y + dy), key)
     else
       onEdit(

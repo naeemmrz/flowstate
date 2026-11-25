@@ -150,6 +150,9 @@ fieldset.fs-g-swatches {
   background: var(--fs-bg-elev);
   overflow: hidden;
 }
+.fs-g-seg > :focus-visible {
+  outline-offset: -2px;
+}
 .fs-g-toolbtn,
 .fs-g-textbtn,
 .fs-g-iconbtn {
@@ -546,6 +549,8 @@ fieldset.fs-g-swatches {
 .fs-g-pop {
   position: absolute;
   z-index: 20;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
   width: 260px;
   padding: 8px;
   border: 1px solid var(--fs-border);
@@ -1798,9 +1803,31 @@ fieldset.fs-g-swatches {
   gap: 8px;
   align-items: flex-end;
 }
-.fs-g-range-row .fs-g-field {
-  flex: 1;
+.fs-g-range-field {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+.fs-g-range-field > span {
+  color: var(--fs-fg-muted);
+  font-size: 11.5px;
+}
+.fs-g-range-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--fs-border-strong);
+  border-radius: 4px;
+  background: var(--fs-bg);
+  color: var(--fs-fg);
+  font: inherit;
+}
+.fs-g-range .fs-g-range-row:last-child {
+  flex-wrap: wrap;
 }
 .fs-g-sign {
   font-size: 0.75em;

@@ -121,6 +121,8 @@ export type Command =
       /** Fallback matrices to create in the same undo step. */
       add?: CompDoc[]
     }
+  /** Forget the spillover matrix read from these samples' files (and stop applying it). */
+  | { type: 'dropSpillover'; sampleIds: string[] }
   | {
       type: 'assignCompensation'
       sampleIds: string[]
@@ -441,6 +443,22 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       for (const s of Object.values(doc.samples))
         if (s.compensationId === cmd.id) s.compensationId = cmd.fallback?.[s.id] ?? null
       break
+    case 'dropSpillover': {
+      for (const id of cmd.sampleIds) {
+        const s = doc.samples[id]
+        if (!s) continue
+        s.spillover = null
+        const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
+        if (c?.origin === 'acquisition') s.compensationId = null
+      }
+      const used = new Set(Object.values(doc.samples).map((s) => s.compensationId))
+      for (const [id, c] of Object.entries(doc.compensations))
+        if (c.origin === 'acquisition' && !used.has(id)) {
+          delete doc.compensations[id]
+          doc.compensationOrder = doc.compensationOrder.filter((x) => x !== id)
+        }
+      break
+    }
     case 'assignCompensation':
       if (cmd.add) {
         doc.compensations[cmd.add.id] = cmd.add

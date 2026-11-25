@@ -20,6 +20,7 @@ import '../../project/ui.css'
 import { EmptyState, PanelHeader, TabStrip } from '../../design-system/components'
 import { syncCompensation } from '../../runtime'
 import { selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { confirmDelete } from '../../shell/settings'
 import { ContextMenu } from '../gating/ContextMenu'
 import '../gating/gating.css'
 import { ApplyGroupsPanel } from './ApplyGroups'
@@ -489,6 +490,18 @@ export function CompensationView() {
     void deleteMatrix(id).then((ok) => ok && setNotice({ kind: 'ok', text: `Deleted ${name}` }))
   }
 
+  /** Forget the matrix read from the files (the samples fall back to no compensation). Undoable. */
+  const removeFileMatrix = (sampleIds: string[], label: string) => {
+    void confirmDelete(`${label} from ${plural(sampleIds.length, 'sample')}`).then((ok) => {
+      if (!ok) return
+      dispatch({ type: 'dropSpillover', sampleIds })
+      setNotice({
+        kind: 'ok',
+        text: `${label} removed from ${plural(sampleIds.length, 'sample')}; Undo brings it back`,
+      })
+    })
+  }
+
   const onEdit = (spec: CompSpec, key: string) => {
     if (entry?.docId)
       dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
@@ -675,12 +688,27 @@ export function CompensationView() {
                               if (deletable && e.docId && ev.key === 'Delete') {
                                 ev.preventDefault()
                                 removeMatrix(e.docId)
+                              } else if (e.kind === 'acq' && ev.key === 'Delete') {
+                                ev.preventDefault()
+                                removeFileMatrix(e.sampleIds, e.label)
                               } else treeArrows(ev)
                             }}
                           >
                             <span className="fsx-comp-item-name">{e.label}</span>
                             {e.inUse && <span className="fsx-chip fsx-chip-ok">in use</span>}
                           </button>
+                          {e.kind === 'acq' && (
+                            <button
+                              type="button"
+                              className="fsx-ctree-del"
+                              aria-label={`Delete ${e.label}`}
+                              title={`Delete ${e.label}: remove it from ${plural(e.sampleIds.length, 'sample')} (undoable)`}
+                              data-testid="delete-file-matrix"
+                              onClick={() => removeFileMatrix(e.sampleIds, e.label)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                           {deletable && e.docId && (
                             <button
                               type="button"
@@ -696,7 +724,7 @@ export function CompensationView() {
                       )
                     })}
                     {list.length === 0 && (
-                      <li className="fsx-faint fsx-ctree-empty">No matrix in these files</li>
+                      <li className="fsx-faint fsx-ctree-empty">No matrix in this project</li>
                     )}
                   </ul>
                 )}
@@ -797,8 +825,9 @@ export function CompensationView() {
               <p className="fsx-muted fsx-comp-help">{help}</p>
               {variants.length === 0 && mode !== 'edit' && (
                 <p className="fsx-faint fsx-comp-help">
-                  These files carry no spillover matrix from the file, so “Use spillover from the
-                  file” is unavailable. Choose “Edit matrix” to build or import one.
+                  This project holds no spillover matrix from the file (the files have none, or it
+                  was deleted: Undo brings it back, or import the file again), so “Use spillover
+                  from the file” is unavailable. Choose “Edit matrix” to build or import one.
                 </p>
               )}
             </section>
@@ -1120,7 +1149,7 @@ export function CompensationView() {
               <EmptyState
                 icon={Sigma}
                 title="No matrix yet"
-                hint="These files carry no spillover matrix from the file. Start a blank one, then import a file or compute one from single-stain controls."
+                hint="This project holds no spillover matrix from the file (none in the files, or it was deleted; Undo brings it back). Start a blank one, then import a file or compute one from single-stain controls."
                 action={{ label: 'New matrix', onClick: startEdit }}
                 style={{ flex: 1, minHeight: 200 }}
               />

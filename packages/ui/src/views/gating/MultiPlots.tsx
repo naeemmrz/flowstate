@@ -33,6 +33,7 @@ import {
 } from './lib'
 import { PlotSurface } from './PlotSurface'
 import { fitsAxis, type PopFitRequest, useFitSamples, usePopFit } from './popFit'
+import { SignedName } from './SignedName'
 import { HIST_AXIS, type PlotKindLite, useAxis, useFullRange, usePlotData } from './usePlotData'
 
 const clampBins = (n: number) => Math.min(512, Math.max(96, Math.round(n / 32) * 32))
@@ -224,7 +225,9 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
       }}
     >
       <div className="fs-g-cellhead" title={title}>
-        <span className="fs-g-cellname">{title}</span>
+        <span className="fs-g-cellname">
+          <SignedName name={title} />
+        </span>
         <span className="fs-g-dim fs-num">{fmtCount(count)}</span>
       </div>
       <PlotSurface

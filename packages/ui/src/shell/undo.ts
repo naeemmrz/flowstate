@@ -26,6 +26,7 @@ const LABELS: Partial<Record<Command['type'], string>> = {
   addCompensation: 'New matrix',
   updateCompensation: 'Edit matrix',
   removeCompensation: 'Delete matrix',
+  dropSpillover: 'Remove spillover matrix',
   assignCompensation: 'Assign matrix',
   addStep: 'Run analysis',
   updateStep: 'Update analysis',

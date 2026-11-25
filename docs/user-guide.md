@@ -33,7 +33,7 @@ Each tab at the top of the window is a separate FlowState with its own project, 
 
 - **Fit** (F) shows every event of the plotted population. To set the window yourself, click the scale tag of an axis and type Min and Max (`500K`, `-2k`).
 - **Backgating** (B): select a population, switch Backgate on, then look at the plots of the populations above it: its events are drawn over them in its colour.
-- **Quadrants** can be tilted: select one, then set the horizontal and vertical line angles in the Inspector.
+- **Quadrants** can be tilted: select one, then drag the round handle where a line meets the edge of the plot, or type the horizontal and vertical line angles in the Inspector.
 - Names like `CD3+ CD4-` show raised signs; turn that off in Settings > Plots.
 
 ## Saving
