@@ -5,14 +5,16 @@
 Gating
 - **A gate dragged to the edge of a fluorescence plot now reaches the edge.** On a linear fluorescence axis the fitted frame runs below 0 (compensated events are negative), but a dragged vertex or side stopped at 0, well short of the frame. The axis limit is now where the plot ends. Sides and vertices of an existing gate also stop at the frame instead of following the pointer past it, so a gate cannot be left running off the plot.
 - **Quadrant lines turn by dragging.** A round handle sits where each quadrant line meets the edge of the plot (shown on the selected quadrant, and always on a tilted one): drag it to set the angle, back to the middle to straighten it. Dragging the centre or any line of a tilted quadrant moves all four gates; the arrow keys nudge it. The angles read as drawn on the plot even when the two axes have very different scales (FSC against a fluorescence channel). The Inspector fields stay for typing exact angles.
-- The Min and Max boxes of the axis range pop-up sit side by side inside it (they ran out of the pop-up).
+- The Min and Max boxes of the axis range pop-up sit side by side inside it (they ran out of the pop-up). Pop-ups scroll when the window is short (125-150% zoom), the toolbar focus ring is no longer clipped, and raised + and − also show in the plot header.
+- Typing a tilt beyond 75° holds it at 75; Straighten is its own undo step.
 
 Tabs and windows
 - **A window's only tab can no longer be moved out.** It already is a window; moving it left an empty window behind and could be repeated without end. The menu item is hidden and a drag-out says why.
+- The note a tab shows (blocked pop-up, only tab) fits the bar and goes after a few seconds.
 - **Closing the last tab closes the window** (after the usual save question), as in a browser. The desktop app closes the window; in the web app a window FlowState opened closes, and the first browser tab, which a page cannot close, starts again with an empty tab.
 
 Compensation
-- **The spillover matrix from the file can be deleted.** A bin beside it in the list (or the Delete key) removes it from the samples that carry it; Undo brings it back. Edited, computed and imported matrices could already be deleted; their bin is now always visible instead of only on hover.
+- **The spillover matrix from the file can be deleted.** A bin beside it in the list (or the Delete key) removes it from the samples that carry it; Undo brings it back (the list says so when nothing is left). Edited, computed and imported matrices could already be deleted; their bin is now always visible instead of only on hover.
 
 ## 0.7.18
 
