@@ -207,7 +207,7 @@ test('a file above what the browser engine can hold offers a subsample; one even
     {
       name: 'giant.fcs',
       mimeType: 'application/octet-stream',
-      buffer: fcsHeaderOnly(10_000_000, 47),
+      buffer: fcsHeaderOnly(20_000_000, 47),
     },
     { name: 'notes.fcs', mimeType: 'application/octet-stream', buffer: Buffer.from('hello') },
   ])
@@ -218,8 +218,11 @@ test('a file above what the browser engine can hold offers a subsample; one even
   await expect(ask.getByRole('button', { name: 'Load all events anyway' })).toHaveCount(0)
   await expect(ask.getByRole('button', { name: 'Load a subsample' })).toBeFocused()
   await ask.getByRole('button', { name: "Don't import" }).click()
+  // skipped at the user's choice is listed apart from real failures
+  await expect(page.getByLabel('Skipped files')).toContainText(
+    'giant.fcs: Not imported: skipped at your choice',
+  )
   const failed = page.getByLabel('Failed files')
-  await expect(failed).toContainText('giant.fcs: Not imported: skipped at your choice')
   await expect(failed).toContainText('notes.fcs: Not an FCS file')
   expect(await fcsKeys(page)).toEqual([])
 
@@ -231,7 +234,7 @@ test('a file above what the browser engine can hold offers a subsample; one even
     },
   ])
   await expect(failed).toContainText(
-    '4,000,000,000 events × 47 parameters); this exceeds what the browser engine can hold (about 1,600 MB), even as a subsample. Use the desktop app.',
+    '4,000,000,000 events × 47 parameters); this exceeds what the browser engine can hold (about 3,618 MB), even as a subsample. Use the desktop app.',
   )
   await expect(page.getByTestId('memory-prompt')).toHaveCount(0)
   // the engine is still usable
@@ -411,21 +414,21 @@ test('a file over the memory budget asks first: load anyway, a subsample, or not
 }) => {
   const errors: string[] = []
   await start(page, errors)
-  // 7.5M x 47 (1.4 GB of events): fits the engine, but not comfortably
+  // 18M x 47 (3.4 GB of events): fits the engine, but over its budget
   await page.getByTestId('fcs-input').setInputFiles([
     {
       name: 'big.fcs',
       mimeType: 'application/octet-stream',
-      buffer: fcsHeaderOnly(7_500_000, 47),
+      buffer: fcsHeaderOnly(18_000_000, 47),
     },
   ])
   const ask = page.getByTestId('memory-prompt')
   await expect(ask).toContainText('big.fcs is very large')
-  await expect(ask).toContainText('7,500,000 events × 47 parameters')
+  await expect(ask).toContainText('18,000,000 events × 47 parameters')
   await expect(ask.getByRole('button', { name: 'Load a subsample' })).toBeVisible()
   await expect(ask.getByRole('button', { name: 'Load all events anyway' })).toBeVisible()
   await ask.getByRole('button', { name: "Don't import" }).click()
-  await expect(page.getByLabel('Failed files')).toContainText('big.fcs: Not imported')
+  await expect(page.getByLabel('Skipped files')).toContainText('big.fcs: Not imported')
   expect(await fcsKeys(page)).toEqual([])
   expect(errors).toEqual([])
 })
@@ -554,8 +557,9 @@ const well = (name: string) => ({
 test('a drop that does not fit asks once for the whole batch; a subsample applies to every file', async ({
   page,
 }) => {
-  // a tiny memory budget: two of these files fit with all their events, four only as a subsample
-  await page.addInitScript(() => localStorage.setItem('flowstate.memoryBudget', '352500000'))
+  // a tiny memory budget (the engine's 20 MB plus 0.56 MB per file): two of these files fit with
+  // all their events, four only as a subsample
+  await page.addInitScript(() => localStorage.setItem('flowstate.memoryBudget', '21200000'))
   const errors: string[] = []
   await start(page, errors)
   await page
@@ -586,9 +590,9 @@ test('a drop that does not fit asks once for the whole batch; a subsample applie
   // only the first ones that fit: the others are reported as skipped by choice
   await page.getByTestId('fcs-input').setInputFiles([well('well_5.fcs'), well('well_6.fcs')])
   await page.getByTestId('memory-prompt').getByRole('button', { name: 'Cancel import' }).click()
-  const failed = page.getByLabel('Failed files')
-  await expect(failed).toContainText('well_5.fcs: Not imported: skipped at your choice')
-  await expect(failed).not.toContainText('more memory than the browser engine has room for')
+  const skipped = page.getByLabel('Skipped files')
+  await expect(skipped).toContainText('well_5.fcs: Not imported: skipped at your choice')
+  await expect(skipped).not.toContainText('more memory than the browser engine has room for')
   expect(errors).toEqual([])
 })
 
@@ -607,8 +611,11 @@ test('re-importing a file that is already in the project offers skip, replace or
   await expect(ask).toContainText('fortessa_fcs30.fcs is already in the project')
   await expect(ask.getByRole('button', { name: 'Skip it' })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByLabel('Failed files')).toContainText(
+  await expect(page.getByLabel('Skipped files')).toContainText(
     'fortessa_fcs30.fcs: Not imported: already in the project (skipped at your choice)',
+  )
+  await expect(page.getByTestId('import-report')).toContainText(
+    '1 file skipped: already in the project',
   )
   await expect(row).toHaveCount(1)
 
@@ -684,4 +691,79 @@ test('a reload during an import reports the files that were not imported', async
   await expect(rowOf(page, 'fortessa_fcs30')).toContainText('ready', { timeout: 30_000 })
   await expect(page.getByTestId('import-interrupted')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+/** The memory meter's figure ("Memory ~22 MB of 22 MB"), without "working…". */
+const meterFigure = (page: Page) => page.getByTestId('resource-meter').locator('.fs-num').first()
+
+test('the import question counts the samples already loaded, against the meter’s budget', async ({
+  page,
+}) => {
+  // the engine's 20 MB, demo_pbmc 1.8 MB and fortessa 0.6 MB: each fits alone, not both
+  await page.addInitScript(() => localStorage.setItem('flowstate.memoryBudget', '22000000'))
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles(DEMO)
+  await expect(rowOf(page, 'demo_pbmc')).toContainText('ready', { timeout: 30_000 })
+  await expect(page.getByTestId('memory-prompt')).toHaveCount(0)
+  await expect(meterFigure(page)).toHaveText(/Memory ~22 MB of 22 MB/)
+  await page.getByTestId('fcs-input').setInputFiles(FORTESSA)
+  const ask = page.getByTestId('memory-prompt')
+  await expect(ask).toContainText('fortessa_fcs30.fcs is very large')
+  await expect(ask).toContainText('counting the')
+  await expect(ask).toContainText('the memory meter in the status bar shows the same figure')
+  await ask.getByRole('button', { name: "Don't import" }).click()
+  await expect(page.getByLabel('Skipped files')).toContainText('fortessa_fcs30.fcs: Not imported')
+  expect(errors).toEqual([])
+})
+
+test('the memory meter reads the same after a reload as after plotting every sample', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  await start(page, errors)
+  await page.getByTestId('fcs-input').setInputFiles([DEMO, FORTESSA])
+  for (const n of ['demo_pbmc', 'fortessa_fcs30'])
+    await expect(rowOf(page, n)).toContainText('ready', { timeout: 30_000 })
+  const meter = page.getByTestId('resource-meter')
+  await expect(meter).toHaveAttribute('data-tip', /the 2 samples with their working copies/)
+  const loaded = await meterFigure(page).textContent()
+  expect(loaded).toMatch(/^Memory ~\d+ MB of 3\.60 GB$/)
+
+  await page.reload()
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  // counted from the load (queued samples included), not from the first plot
+  await expect(meterFigure(page)).toHaveText(loaded ?? '', { timeout: 30_000 })
+  await expect(meter).toHaveAttribute('data-tip', /the 2 samples/)
+  for (const n of ['demo_pbmc', 'fortessa_fcs30']) {
+    await expect(rowOf(page, n)).toContainText('ready', { timeout: 30_000 })
+    await rowOf(page, n).click()
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
+    await expect(page.locator('canvas').first()).toBeVisible({ timeout: 30_000 })
+    await expect(meterFigure(page)).toHaveText(loaded ?? '')
+    await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+  }
+  expect(errors).toEqual([])
+})
+
+test('with several tabs the meter’s tooltip gives the total of the window', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.addInitScript(() => localStorage.removeItem('flowstate.tabs.off'))
+  await page.goto('/')
+  const frame = (i: number) => page.frameLocator(`[data-testid="tab-frame"] >> nth=${i}`)
+  for (const i of [0, 1]) {
+    if (i === 1) await page.getByTestId('tab-new').click()
+    const f = frame(i)
+    await expect(f.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+    await f.getByTestId('fcs-input').setInputFiles(i === 0 ? DEMO : FORTESSA)
+    await expect(
+      f.getByRole('row', { name: i === 0 ? /^Select demo_pbmc/ : /^Select fortessa/ }),
+    ).toContainText('ready', { timeout: 30_000 })
+  }
+  await expect(frame(1).getByTestId('resource-meter')).toHaveAttribute(
+    'data-tip',
+    /All 2 FlowState tabs in this window: \d+ MB in total/,
+    { timeout: 10_000 },
+  )
 })

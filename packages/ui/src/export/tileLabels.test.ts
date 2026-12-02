@@ -1,0 +1,71 @@
+import { makeMapper, nameSigns } from '@flowstate/plot-engine'
+import { describe, expect, it } from 'vitest'
+import { placeGateLabels, textWidth } from './tile'
+
+describe('gate labels on layout pages', () => {
+  const names = { UL: 'CD3- CD4+', UR: 'CD3+ CD4+', LR: 'CD3+ CD4-', LL: 'CD3- CD4-' }
+  const quads = (['UL', 'UR', 'LR', 'LL'] as const).map((q) => ({
+    id: q,
+    name: names[q],
+    shape: {
+      kind: 'rect' as const,
+      x: (q.endsWith('L') ? [null, 50] : [50, null]) as [number | null, number | null],
+      y: (q.startsWith('U') ? [50, null] : [null, 50]) as [number | null, number | null],
+    },
+    text: `${names[q]}  12.5%`,
+  }))
+
+  it('keeps every quadrant sign however narrow the plot', () => {
+    for (const w of [200, 120, 90, 70, 50]) {
+      const m = makeMapper({ x: 40, y: 20, w, h: 120 }, [0, 100], [0, 100])
+      const placed = placeGateLabels(m, quads, 10)
+      const shown = placed.map((l) => l.lines[0] as string)
+      for (const [i, l] of placed.entries())
+        expect(nameSigns(shown[i] as string).map((s) => s.sign)).toEqual(
+          nameSigns(names[l.id as keyof typeof names]).map((s) => s.sign),
+        )
+      expect(new Set(shown).size).toBe(4)
+    }
+  })
+
+  it('shortens a long gate name to the gate width', () => {
+    const m = makeMapper({ x: 40, y: 20, w: 300, h: 200 }, [0, 100], [0, 100])
+    const name = 'CD3+ CD4+ helper T cells activated memory subset'
+    const gate = {
+      id: 'g',
+      name,
+      shape: {
+        kind: 'rect' as const,
+        x: [40, 70] as [number, number],
+        y: [20, 60] as [number, number],
+      },
+      text: `${name}  16.1%`,
+    }
+    const [l] = placeGateLabels(m, [gate], 8)
+    expect(l?.text).toContain('…')
+    expect(l?.text.endsWith('  16.1%')).toBe(true)
+    // the gate is 90 points wide
+    expect(textWidth(l?.text ?? '', 8)).toBeLessThanOrEqual(90)
+  })
+
+  it('keeps quadrant labels in the plot corners unless they would cover the dense core', () => {
+    const m = makeMapper({ x: 40, y: 20, w: 200, h: 160 }, [0, 100], [0, 100])
+    const nx = 20
+    // a few events in the lower-right corner, the core well inside the quadrant
+    const counts = new Float32Array(nx * nx)
+    for (let j = 0; j < 3; j++) for (let i = 15; i < 20; i++) counts[j * nx + i] = 5
+    for (let j = 3; j < 8; j++) for (let i = 13; i < 17; i++) counts[j * nx + i] = 100
+    const placed = placeGateLabels(m, quads, 8, { counts, nx, ny: nx })
+    const lr = placed.find((l) => l.id === 'LR')
+    expect(lr?.anchor).toBe('end')
+    expect(lr?.x).toBeGreaterThan(m.px(90))
+    // a label moved beside a split line keeps clear of it
+    const core = new Float32Array(nx * nx)
+    for (let j = 0; j < 10; j++) for (let i = 15; i < 20; i++) core[j * nx + i] = 100
+    const moved = placeGateLabels(m, quads, 8, { counts: core, nx, ny: nx }).find(
+      (l) => l.id === 'LR',
+    )
+    expect(moved?.anchor).toBe('start')
+    expect(moved?.x).toBeGreaterThanOrEqual(m.px(50) + 6)
+  })
+})

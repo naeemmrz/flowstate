@@ -40,6 +40,7 @@ import {
   firstPasted,
   fmtCount,
   fmtPct,
+  fmtSpanValue,
   type GateSide,
   gatesMissingParams,
   isFar,
@@ -54,10 +55,10 @@ import {
   resolveView,
   sidesAtAxis,
   sig4,
-  sig4Grouped,
   TRANSFORM_LABELS,
   unmapCommand,
 } from './lib'
+import { SignedName } from './SignedName'
 import { MaxPointsInput } from './Toolbar'
 
 /** Human names of gate shapes. */
@@ -127,10 +128,35 @@ function useRawGeometry(
 }
 
 const shown = (v: number | null | undefined) => (v === null || v === undefined ? '' : sig4(v))
-const grouped = (v: number | null | undefined) =>
-  v === null || v === undefined ? '' : sig4Grouped(v)
+/** A value for display, in the style of the other end of its span (min beside max). */
+const grouped = (v: number | null | undefined, other?: number | null) => fmtSpanValue(v, other)
 
 type Span = [number, number]
+
+/**
+ * How close to an end of the axis (share of its span) a value counts as on it. The extent comes
+ * back through the inverse transform, a little off the exact limit, and a side snapped to the top
+ * sits one float step above it: 1e-4 of the span absorbs both and is far below a visible pixel.
+ */
+const AXIS_TOL = 1e-4
+
+/** The end of `range` (data values) that `v` sits on (a hair above it at the top), else null. */
+function axisEnd(v: number, range: Span): number | null {
+  const [lo, hi] = range[0] <= range[1] ? range : [range[1], range[0]]
+  const tiny = (hi - lo) * AXIS_TOL
+  if (Math.abs(v - hi) <= tiny) return hi
+  if (Math.abs(v - lo) <= tiny) return lo
+  return null
+}
+
+/** Note for a value accepted beyond the parameter's extent (`range`, data values), else null. */
+function beyondAxis(v: number, range: Span): string | null {
+  const [lo, hi] = range[0] <= range[1] ? range : [range[1], range[0]]
+  // a side at the top of the scale sits a hair above it (axisTop): that is on the axis
+  const tiny = (hi - lo) * AXIS_TOL
+  if (v >= lo - tiny && v <= hi + tiny) return null
+  return `Beyond the axis (${fmtSpanValue(lo, hi, 6)} to ${fmtSpanValue(hi, lo, 6)}): drawn on its edge`
+}
 
 const BOUNDARY_NOTE =
   'Min is included, max is excluded (Gating-ML 2.0); polygons and ellipses include their outline.'
@@ -159,7 +185,11 @@ function Num({
   /** Grid cell of a table (vertex editor): no visible label, `label` is the accessible name. */
   compact?: boolean
 }) {
-  const [t, setT] = useState(shown(value))
+  /** A value at the end of the scale reads as that end in full (262,144), not 4 digits (262,100). */
+  const end = value != null && range ? axisEnd(value, range) : null
+  const plainOf = (v: number | null | undefined) =>
+    v === value && end !== null ? String(Number(end.toPrecision(7))) : shown(v)
+  const [t, setT] = useState(plainOf(value))
   const text = useRef(t)
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -169,9 +199,15 @@ function Num({
   const errId = useId()
   const setToast = useSetAtom(toastAtom)
   const bound = / (max|min)$/.test(label)
+  // Accepted but off the scale (the typed margin): said, so it is not mistaken for kept silently.
+  const beyond =
+    !error && !editing && value != null && range && !label.startsWith('Centre ')
+      ? beyondAxis(value, range)
+      : null
+  const plainNow = plainOf(value)
   useEffect(() => {
-    if (!editing) setT(shown(value))
-  }, [value, editing])
+    if (!editing) setT(plainNow)
+  }, [plainNow, editing])
   const edit = (v: string) => {
     text.current = v
     setT(v)
@@ -210,10 +246,12 @@ function Num({
         type="text"
         inputMode="decimal"
         className="fs-num"
-        value={editing ? t : grouped(value)}
+        value={editing ? t : end !== null ? fmtSpanValue(end, other, 6) : grouped(value, other)}
         aria-label={compact ? label : undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errId : note ? `${errId}n` : undefined}
+        data-beyond={beyond ? true : undefined}
+        data-tip={compact && beyond ? beyond : undefined}
+        aria-describedby={error ? errId : note ? `${errId}n` : beyond ? `${errId}b` : undefined}
         placeholder={
           value === null
             ? / max$/.test(label)
@@ -227,7 +265,7 @@ function Num({
         }
         onFocus={(e) => {
           // The plain number goes in before React re-renders, so the selection survives.
-          const plain = shown(value)
+          const plain = plainOf(value)
           e.currentTarget.value = plain
           edit(plain)
           touched.current = false
@@ -258,7 +296,7 @@ function Num({
           // Leaving with an unusable value keeps the old one (the reason stays shown).
           commit()
           touched.current = false
-          edit(shown(value))
+          edit(plainOf(value))
           setEditing(false)
           setNote(null)
         }}
@@ -272,7 +310,7 @@ function Num({
             e.preventDefault()
             if (commit()) {
               touched.current = false
-              edit(shown(value))
+              edit(plainOf(value))
               e.currentTarget.blur()
             } else e.currentTarget.select()
           } else if (e.key === 'Escape') {
@@ -280,8 +318,8 @@ function Num({
             touched.current = false
             setError(null)
             setNote(null)
-            edit(shown(value))
-            e.currentTarget.value = shown(value)
+            edit(plainOf(value))
+            e.currentTarget.value = plainOf(value)
             e.currentTarget.blur()
           }
         }}
@@ -294,6 +332,16 @@ function Num({
       {!error && note && (
         <span className="fs-g-fieldnote" id={`${errId}n`} role="status">
           {note}
+        </span>
+      )}
+      {!error && !note && beyond && (
+        // in a vertex cell the box itself shows it (dashed, tooltip); the words go to screen readers
+        <span
+          className={compact ? 'fs-g-srnote' : 'fs-g-fieldnote'}
+          id={`${errId}b`}
+          data-testid="field-beyond-axis"
+        >
+          {beyond}
         </span>
       )}
     </label>
@@ -708,7 +756,8 @@ function GateProps() {
         )
       case 'boolean':
         return (
-          <p className="fs-hint" data-testid="bool-expr">
+          // population paths have no break opportunity: wrap anywhere rather than run off the panel
+          <p className="fs-hint" data-testid="bool-expr" style={{ overflowWrap: 'anywhere' }}>
             {shape.operands
               .map((o, i) => {
                 const n = group.gates[o] ? populationPath(group.gates, o) : 'missing'
@@ -722,11 +771,13 @@ function GateProps() {
 
   return (
     <div className="fs-g-insp">
-      <label className="fs-g-field">
+      {/* the box takes the row's width, so a long name shows whole (it scrolls past 64 chars) */}
+      <label className="fs-g-field fs-g-field-wide">
         <span>Name</span>
         <input
           defaultValue={gate.name}
           key={gate.id + gate.name}
+          title={gate.name}
           maxLength={NAME_MAX}
           onBlur={(e) => {
             if (e.currentTarget.value === gate.name) return
@@ -759,7 +810,9 @@ function GateProps() {
       </div>
       <dl className="fs-props fs-g-statsdl">
         <dt>Path</dt>
-        <dd title={populationPath(group.gates, gate.id)}>{populationPath(group.gates, gate.id)}</dd>
+        <dd title={populationPath(group.gates, gate.id)}>
+          <SignedName name={populationPath(group.gates, gate.id)} />
+        </dd>
         <dt>Events</dt>
         <dd className="fs-num">{fmtCount(count)}</dd>
         <dt>% parent</dt>
@@ -1160,16 +1213,20 @@ function AxisLimitNote({
     }
   }, [key, engine, eid, count, gateId, sampleId, doc.groups])
   if (!opened) return null
-  const where = sides.map((s) => SIDE_WORDS[s]).join(' and ')
-  const n = more === null ? null : more
+  const words = sides.map((s) => SIDE_WORDS[s])
+  const where =
+    words.length > 2 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(' and ')
+  const n = more
+  // Nothing beyond the axis in this sample: the gate is shared by the group, whose other samples
+  // may have some, so the choice stays, worded so it does not read as a contradiction.
   return (
     <p className="fs-g-hint" data-testid="gate-at-axis-note">
-      Ends at the axis limit ({where}):{' '}
+      Ends at the axis limit ({where}){n === 0 ? '; ' : ': '}
       {n === null
-        ? 'events off the scale there are not in the gate.'
+        ? 'events beyond the axis there are not in the gate.'
         : n === 0
-          ? 'no events lie beyond it, so nothing is left out.'
-          : `${fmtCount(n)} event${n === 1 ? '' : 's'} off the scale there ${n === 1 ? 'is' : 'are'} not in the gate.`}{' '}
+          ? 'this sample has no events beyond it.'
+          : `${fmtCount(n)} event${n === 1 ? ' lies' : 's lie'} beyond the axis here and ${n === 1 ? 'is' : 'are'} not in the gate.`}{' '}
       <button
         type="button"
         className="fs-g-linkbtn"
@@ -1188,6 +1245,77 @@ function AxisLimitNote({
         Include events beyond the axis
       </button>
     </p>
+  )
+}
+
+/**
+ * One tilt angle (degrees). Typing applies the angle as it goes, but the box keeps what is typed
+ * (a box rebuilt on each change lost focus after the first digit, and the next digits reached the
+ * global shortcuts); it takes the stored angle back when it is not being edited.
+ */
+function TiltField({
+  label,
+  value,
+  testId,
+  onSet,
+  onHeld,
+}: {
+  label: string
+  value: number
+  testId: string
+  onSet: (n: number) => void
+  onHeld: (note: string | null) => void
+}) {
+  // a dragged angle is any fraction: one decimal is plenty to read
+  const shownAngle = String(Math.round(value * 10) / 10)
+  const [draft, setDraft] = useState(shownAngle)
+  const editing = useRef(false)
+  useEffect(() => {
+    if (!editing.current) setDraft(shownAngle)
+  }, [shownAngle])
+  return (
+    <label className="fs-g-field">
+      <span>{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        data-testid={testId}
+        onFocus={() => {
+          editing.current = true
+        }}
+        onBlur={() => {
+          editing.current = false
+          setDraft(shownAngle)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+          // arrow keys step by a degree, as the number box did
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            const n = Math.max(
+              -75,
+              Math.min(75, (Number(draft) || 0) + (e.key === 'ArrowUp' ? 1 : -1)),
+            )
+            setDraft(String(n))
+            onHeld(null)
+            onSet(n)
+          }
+        }}
+        onChange={(e) => {
+          const text = e.target.value
+          setDraft(text)
+          const n = Number(text.replace(/^\u2212/, '-'))
+          // "", "-" and "1." are on the way to a number: wait for it
+          if (text.trim() === '' || !Number.isFinite(n) || /[-.]$/.test(text.trim())) return
+          // beyond the limit it holds at the limit, and the box and a note say so
+          const c = Math.max(-75, Math.min(75, n))
+          if (c !== n) setDraft(String(c))
+          onHeld(c !== n ? `${n}° is beyond the limit: held at ${c}°` : null)
+          onSet(c)
+        }}
+      />
+    </label>
   )
 }
 
@@ -1218,6 +1346,8 @@ function QuadTilt({
   const ux = gate.quadTilt?.ux ?? (units.x > 0 ? units.x : 1)
   const uy = gate.quadTilt?.uy ?? (units.y > 0 ? units.y : 1)
   const id = useId()
+  /** A typed angle beyond the limit was held at it: said under the fields. */
+  const [held, setHeld] = useState<string | null>(null)
   if (cx === undefined || cy === undefined) return null
   const apply = (nh: number, nv: number, fresh = false) => {
     const key = `quad-tilt-${gate.quadId}${fresh ? `-${Date.now()}` : ''}`
@@ -1234,26 +1364,7 @@ function QuadTilt({
     }
   }
   const field = (label: string, value: number, set: (n: number) => void, testId: string) => (
-    <label className="fs-g-field">
-      <span>{label}</span>
-      <input
-        type="number"
-        min={-75}
-        max={75}
-        step={1}
-        defaultValue={value}
-        key={`${testId}-${value}`}
-        data-testid={testId}
-        onChange={(e) => {
-          const n = Number(e.target.value)
-          if (e.target.value.trim() === '' || !Number.isFinite(n)) return
-          // beyond the limit it holds at the limit, and the box says so
-          const c = Math.max(-75, Math.min(75, n))
-          if (c !== n) e.target.value = String(c)
-          set(c)
-        }}
-      />
-    </label>
+    <TiltField label={label} value={value} testId={testId} onHeld={setHeld} onSet={set} />
   )
   return (
     <fieldset className="fs-g-quadtilt" aria-labelledby={id} data-testid="quad-tilt">
@@ -1264,6 +1375,11 @@ function QuadTilt({
         {field('Horizontal line (°)', h, (n) => apply(n, v), 'quad-tilt-h')}
         {field('Vertical line (°)', v, (n) => apply(h, n), 'quad-tilt-v')}
       </div>
+      {held && (
+        <p className="fs-g-hint fs-g-warnhint" role="status" data-testid="quad-tilt-held">
+          {held}
+        </p>
+      )}
       <p className="fs-g-hint">
         Turns a line about the shared centre (−75 to 75°). You can also drag the round handle where
         a line meets the edge of the plot. Positive turns the horizontal line anticlockwise and

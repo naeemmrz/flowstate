@@ -4,6 +4,7 @@
  */
 export * from './colors'
 export * from './density'
+export * from './labels'
 export * from './magnetic'
 export * from './mapper'
 export * from './offscale'

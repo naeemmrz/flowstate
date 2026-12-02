@@ -1,7 +1,7 @@
 import type { ChartDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import { type ChartData, renderChartSvg } from '../../export/charts'
-import { chartGroupOrder, chartGroups, followValues, orderedGroups } from './data'
+import { chartGroupOrder, chartGroups, followValues, groupByKeywords, orderedGroups } from './data'
 
 describe('chart group order', () => {
   it('follows the manual order, unknown groups go last in their given order', () => {
@@ -174,5 +174,49 @@ describe('an edited keyword value keeps its place', () => {
   })
   it('groups by group id never need it', () => {
     expect(followValues({ groupBy: 'group', groupOrder: ['a'] }, rows(['x']), name)).toBeNull()
+  })
+})
+
+describe('group by keywords', () => {
+  const kw = (o: Record<string, string>) => ({ keywords: o })
+  const samples = [
+    kw({
+      $FIL: 'a.fcs',
+      $DATE: '1-JAN',
+      $CYT: 'Fortessa',
+      $BEGINDATA: '1',
+      $P1B: '32',
+      LASER1DELAY: '1',
+      Condition: 'Stim',
+      'TUBE NAME': 'A1',
+      GUID: 'x1',
+    }),
+    kw({
+      $FIL: 'b.fcs',
+      $DATE: '2-JAN',
+      $CYT: 'Fortessa',
+      $BEGINDATA: '9',
+      $P1B: '32',
+      LASER1DELAY: '2',
+      Condition: 'Ctrl',
+      'TUBE NAME': 'A2',
+      GUID: 'x2',
+    }),
+  ]
+  const keys = [
+    '$FIL',
+    '$DATE',
+    '$CYT',
+    '$BEGINDATA',
+    '$P1B',
+    'LASER1DELAY',
+    'Condition',
+    'TUBE NAME',
+    'GUID',
+  ]
+  it('offers the samples\u2019 own keywords, then the well-known ones; system keywords only in the full list', () => {
+    const r = groupByKeywords(samples, keys)
+    expect(r.short).toEqual(['Condition', 'TUBE NAME', '$DATE', '$CYT'])
+    expect(r.more).toEqual(['$FIL', '$BEGINDATA', '$P1B', 'LASER1DELAY', 'GUID'])
   })
 })

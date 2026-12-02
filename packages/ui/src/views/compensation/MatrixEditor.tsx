@@ -1,6 +1,6 @@
 import type { CompSpec } from '@flowstate/schemas'
 import { useAtom } from 'jotai'
-import { type KeyboardEvent, useMemo, useState } from 'react'
+import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { type ChannelFilter, visibleDetectors } from './groups'
 import {
   diffMatrices,
@@ -8,6 +8,7 @@ import {
   fmtPercent,
   fullPercent,
   heatBackground,
+  isIdentity,
   isNoise,
   isUnusual,
   moveCell,
@@ -15,6 +16,31 @@ import {
   setCell,
   validateSpillover,
 } from './spillover'
+
+/** Which way a scroll box has more content than it shows, kept current as it scrolls or resizes. */
+function useOverflow(el: HTMLElement | null): { right: boolean; down: boolean } {
+  const [more, setMore] = useState({ right: false, down: false })
+  useEffect(() => {
+    if (!el) return
+    const measure = () => {
+      const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1
+      const down = el.scrollHeight - el.clientHeight - el.scrollTop > 1
+      setMore((m) => (m.right === right && m.down === down ? m : { right, down }))
+    }
+    measure()
+    el.addEventListener('scroll', measure, { passive: true })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    ro?.observe(el)
+    const table = el.firstElementChild
+    if (table) ro?.observe(table)
+    return () => {
+      el.removeEventListener('scroll', measure)
+      ro?.disconnect()
+    }
+  }, [el])
+  return more
+}
+
 import { compCellAtom } from './state'
 
 function Cell(props: {
@@ -113,9 +139,12 @@ export function MatrixEditor({
   const [focused, setFocused] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(true)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const more = useOverflow(scroller)
   const n = spec.detectors.length
   const shown = useMemo(() => visibleDetectors(spec.detectors, filter), [spec.detectors, filter])
   const validation = useMemo(() => validateSpillover(spec), [spec])
+  const ident = useMemo(() => isIdentity(spec), [spec])
   const diffs = useMemo(() => (reference ? diffMatrices(spec, reference) : []), [spec, reference])
   const diffSet = useMemo(() => new Set(diffs.map((d) => `${d.row}-${d.col}`)), [diffs])
   const unusual = useMemo(
@@ -170,6 +199,15 @@ export function MatrixEditor({
             {validation.error}
           </span>
         )}
+        {ident && (
+          <span
+            className="fsx-chip"
+            data-testid="identity-note"
+            title="Every value off the diagonal is 0, so applying this matrix leaves the data as they are"
+          >
+            identity: compensation changes nothing
+          </span>
+        )}
         {unusual > 0 && (
           <span
             className="fsx-chip fsx-chip-warn"
@@ -209,80 +247,89 @@ export function MatrixEditor({
           {message}
         </p>
       )}
-      <div className="fsx-scroll fsx-matrix-scroll">
-        <table className="fsx-matrix" aria-label="Spillover matrix" data-readonly={!!readOnly}>
-          <thead>
-            <tr>
-              <th className="fsx-matrix-corner" aria-label="Fluorochrome \ detector">
-                <span className="fs-sr">Fluorochrome \ detector</span>
-              </th>
-              {shown.map((c) => (
-                <DetectorHeader
-                  key={spec.detectors[c]}
-                  name={spec.detectors[c] as string}
-                  stain={labels[spec.detectors[c] as string]}
-                  scope="col"
-                />
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((r) => {
-              const rowName = spec.detectors[r] as string
-              return (
-                <tr key={rowName}>
-                  <DetectorHeader name={rowName} stain={labels[rowName]} scope="row" />
-                  {shown.map((c) => {
-                    const colName = spec.detectors[c] as string
-                    const value = spec.values[r * n + c] ?? 0
-                    const diag = r === c
-                    const key = `${r}-${c}`
-                    return (
-                      <td
-                        key={colName}
-                        style={{ background: heatBackground(value, diag) }}
-                        data-heat={!diag && value !== 0 && !isNoise(value)}
-                        data-noise={!diag && isNoise(value)}
-                        data-diff={showDiff && diffSet.has(key)}
-                        data-active={active?.row === r && active?.col === c}
-                        data-unusual={!diag && isUnusual(value)}
-                        data-tip={
-                          !diag && isUnusual(value) ? 'Unusual value: outside 0–100 %' : undefined
-                        }
-                        onClick={() => setActive({ row: r, col: c })}
-                        onKeyDown={(e) => {
-                          if (e.target === e.currentTarget && e.key === 'Enter')
-                            setActive({ row: r, col: c })
-                        }}
-                      >
-                        {focused === key && (
-                          <span className="fsx-cell-tip" aria-hidden="true">
-                            {rowName} → {colName}
-                            {!diag && isUnusual(value) && ' · unusual: outside 0–100 %'}
-                          </span>
-                        )}
-                        <Cell
-                          value={value}
-                          disabled={diag || !!readOnly}
-                          label={`${rowName} into ${colName}, percent`}
-                          cell={key}
-                          onFocus={() => {
-                            setActive({ row: r, col: c })
-                            setFocused(key)
+      <span className="fsx-muted fsx-matrix-size" data-testid="matrix-size">
+        {shown.length} × {shown.length}
+        {more.right && ' · more columns to the right, scroll →'}
+        {more.down && ' · more rows below, scroll ↓'}
+      </span>
+      <div className="fsx-matrix-box" data-more-right={more.right} data-more-down={more.down}>
+        <div className="fsx-scroll fsx-matrix-scroll" ref={setScroller}>
+          <table className="fsx-matrix" aria-label="Spillover matrix" data-readonly={!!readOnly}>
+            <thead>
+              <tr>
+                <th className="fsx-matrix-corner" aria-label="Fluorochrome \ detector">
+                  <span className="fs-sr">Fluorochrome \ detector</span>
+                </th>
+                {shown.map((c) => (
+                  <DetectorHeader
+                    key={spec.detectors[c]}
+                    name={spec.detectors[c] as string}
+                    stain={labels[spec.detectors[c] as string]}
+                    scope="col"
+                  />
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => {
+                const rowName = spec.detectors[r] as string
+                return (
+                  <tr key={rowName}>
+                    <DetectorHeader name={rowName} stain={labels[rowName]} scope="row" />
+                    {shown.map((c) => {
+                      const colName = spec.detectors[c] as string
+                      const value = spec.values[r * n + c] ?? 0
+                      const diag = r === c
+                      const key = `${r}-${c}`
+                      return (
+                        <td
+                          key={colName}
+                          style={{ background: heatBackground(value, diag) }}
+                          data-heat={!diag && value !== 0 && !isNoise(value)}
+                          data-noise={!diag && isNoise(value)}
+                          data-diff={showDiff && diffSet.has(key)}
+                          data-active={active?.row === r && active?.col === c}
+                          data-unusual={!diag && isUnusual(value)}
+                          data-tip={
+                            !diag && isUnusual(value) ? 'Unusual value: outside 0–100 %' : undefined
+                          }
+                          onClick={() => setActive({ row: r, col: c })}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && e.key === 'Enter')
+                              setActive({ row: r, col: c })
                           }}
-                          onBlur={() => setFocused((f) => (f === key ? null : f))}
-                          onKey={(e) => onKey(e, r, c)}
-                          onError={(e) => setMessage(e ? `${rowName} into ${colName}: ${e}` : null)}
-                          onCommit={(v) => commit(r, c, v)}
-                        />
-                      </td>
-                    )
-                  })}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                        >
+                          {focused === key && (
+                            <span className="fsx-cell-tip" aria-hidden="true">
+                              {rowName} → {colName}
+                              {!diag && isUnusual(value) && ' · unusual: outside 0–100 %'}
+                            </span>
+                          )}
+                          <Cell
+                            value={value}
+                            disabled={diag || !!readOnly}
+                            label={`${rowName} into ${colName}, percent`}
+                            cell={key}
+                            onFocus={() => {
+                              setActive({ row: r, col: c })
+                              setFocused(key)
+                            }}
+                            onBlur={() => setFocused((f) => (f === key ? null : f))}
+                            onKey={(e) => onKey(e, r, c)}
+                            onError={(e) =>
+                              setMessage(e ? `${rowName} into ${colName}: ${e}` : null)
+                            }
+                            onCommit={(v) => commit(r, c, v)}
+                          />
+                        </td>
+                      )
+                    })}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )

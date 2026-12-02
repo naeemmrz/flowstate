@@ -635,7 +635,9 @@ describe('gate labels', () => {
     expect(a && a.x - a.w / 2).toBeGreaterThanOrEqual(40)
     expect(a?.y).toBeGreaterThan(20)
     expect(a && b && Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(10)
-    expect(gatesSvg(m, edge, { ...style, gateLabelFont: 10 })).toContain('Edge gate 50%')
+    // shortened to the narrow gate, the percentage whole
+    expect(a?.text.endsWith(' 50%')).toBe(true)
+    expect(gatesSvg(m, edge, { ...style, gateLabelFont: 10 })).toContain(a?.text ?? 'Edge gate')
   })
 })
 

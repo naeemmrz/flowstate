@@ -1,10 +1,12 @@
-import { Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
 import {
+  type CSSProperties,
   type DragEvent,
   type MouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -78,8 +80,11 @@ export function initialTabs(
     return { tabs: [{ id, doc: open }], active: id }
   }
   if (session) {
-    const tabs = session.tabs.map((t) => ({ ...t }))
+    const tabs: HostTab[] = session.tabs.map((t) => ({ ...t }))
     const active = tabs.some((t) => t.id === session.active) ? session.active : tabs[0]?.id
+    // a reload is a start too: the tab in front asks "Welcome back" when Settings say "Ask me"
+    const front = tabs.find((t) => t.id === active)
+    if (front) front.start = true
     return { tabs, active: active ?? '' }
   }
   if (primary && saved?.tabs.some((t) => t.docId)) {
@@ -118,6 +123,44 @@ export function tabLabel(t: HostTab): string {
   if (untitled && t.firstSample)
     return t.samples && t.samples > 1 ? `${t.firstSample} +${t.samples - 1}` : t.firstSample
   return t.name
+}
+
+/** A tab's full width, and the least it shrinks to before the bar scrolls (px). */
+export const TAB_WIDTH = 200
+export const TAB_MIN_WIDTH = 120
+/** Space between tabs (px, tabs.css). */
+export const TAB_GAP = 2
+
+/**
+ * Tab width for `n` tabs in a bar `width` px wide: the full width while they fit, then narrower
+ * (down to the minimum) as in a browser, then just enough that a whole number of tabs (`fit`)
+ * fills the bar exactly, so a scrolled bar never shows part of a tab at either edge.
+ */
+export function tabWidths(width: number, n: number): { per: number; fit: number } {
+  if (n < 1 || width <= 0) return { per: TAB_WIDTH, fit: Math.max(n, 1) }
+  const span = (per: number, k: number) => k * (per + TAB_GAP) - TAB_GAP
+  if (span(TAB_WIDTH, n) <= width) return { per: TAB_WIDTH, fit: n }
+  const shrunk = (width + TAB_GAP) / n - TAB_GAP
+  if (shrunk >= TAB_MIN_WIDTH) return { per: shrunk, fit: n }
+  const fit = Math.max(1, Math.floor((width + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)))
+  return { per: (width + TAB_GAP) / fit - TAB_GAP, fit }
+}
+
+/**
+ * Where a menu opens for the tab it belongs to: directly under it and left-aligned with it; when
+ * that would run past the window's right edge, right-aligned with the tab instead.
+ */
+export function menuPlacement(
+  tab: { left: number; right: number; bottom: number },
+  menuWidth: number,
+  windowWidth: number,
+  margin = 8,
+): { left: number; top: number } {
+  const left =
+    tab.left + menuWidth <= windowWidth - margin
+      ? tab.left
+      : Math.max(margin, Math.min(tab.right, windowWidth - margin) - menuWidth)
+  return { left, top: tab.bottom }
 }
 
 /** Where focus and the front tab go when `id` closes: the tab to its right, else to its left. */
@@ -197,9 +240,21 @@ function Tabs({
   const [asking, setAsking] = useState<string | null>(null)
   const askingRef = useRef(asking)
   askingRef.current = asking
-  /** More tabs than fit: the bar scrolls and offers a list of all tabs. */
-  const [overflow, setOverflow] = useState(false)
+  /**
+   * Tab width for the bar's width, and whether more tabs lie beyond its left or right edge (the
+   * bar then scrolls, fades at that edge and offers a list of all tabs).
+   */
+  const [fit, setFit] = useState<{ per: number; fit: number; left: boolean; right: boolean }>({
+    per: TAB_WIDTH,
+    fit: 1,
+    left: false,
+    right: false,
+  })
+  const overflow = fit.fit < tabs.length
   const listRef = useRef<HTMLDivElement>(null)
+  /** The list of all tabs is open (from the button beside +). */
+  const [allOpen, setAllOpen] = useState(false)
+  const allRef = useRef<HTMLButtonElement>(null)
   /** Focus goes to this tab in the bar (keyboard closing) instead of into the app. */
   const barFocus = useRef<string | null>(null)
   const frames = useRef(new Map<string, HTMLIFrameElement>())
@@ -213,8 +268,8 @@ function Tabs({
   activeRef.current = active
   const base = window.location.pathname
   const dragFrom = useRef<string | null>(null)
-  /** Right-click (or the menu key) on a tab. */
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  /** Right-click (or the menu key) on a tab: the menu opens under that tab. */
+  const [menu, setMenu] = useState<{ id: string; anchor: TabAnchor } | null>(null)
 
   // ---------- persistence ----------
   useEffect(() => {
@@ -266,9 +321,7 @@ function Tabs({
       const id = newTabId()
       setTabs((ts) => {
         if (ts.length >= MAX_TABS)
-          setNote(
-            `${ts.length + 1} tabs open: each keeps its own data in memory. Close tabs you are not using if the computer slows down.`,
-          )
+          setNote(`${ts.length + 1} tabs open, each holding its data in memory: close unused ones.`)
         const i = ts.findIndex((t) => t.id === activeRef.current)
         const next = [...ts]
         next.splice(i < 0 ? ts.length : i + 1, 0, { id, fresh: true, ...extra })
@@ -365,23 +418,52 @@ function Tabs({
     document.getElementById(`fs-tab-${id}`)?.focus()
   })
 
-  // the tab in front is always in view in the bar (also after tabs are added or removed)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs when the number of tabs changes
-  useEffect(() => {
-    document
-      .getElementById(`fs-tab-${active}`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active, tabs.length])
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measures when the number of tabs changes
-  useEffect(() => {
+  /** Tab width for the bar as it is now, and which edges have tabs beyond them. */
+  const measure = useCallback(() => {
     const el = listRef.current
     if (!el) return
-    const measure = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
+    const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0
+    const w = tabWidths(el.clientWidth - 2 * pad, tabsRef.current.length)
+    const x = el.scrollLeft
+    const next = { ...w, left: x > 1, right: x + el.clientWidth < el.scrollWidth - 1 }
+    setFit((cur) =>
+      cur.per === next.per &&
+      cur.fit === next.fit &&
+      cur.left === next.left &&
+      cur.right === next.right
+        ? cur
+        : next,
+    )
+  }, [])
+
+  // the tab in front is always wholly in view in the bar (also after tabs are added, removed or
+  // resized): the bar scrolls by whole tabs, so it lands on a tab boundary
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs when the tabs or their width change
+  useLayoutEffect(() => {
+    const el = listRef.current
+    const tab = document.getElementById(`fs-tab-${active}`)
+    if (!el || !tab) return
+    const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0
+    const left = tab.offsetLeft - pad
+    const view = el.clientWidth - 2 * pad
+    if (left < el.scrollLeft) el.scrollLeft = left
+    else if (left + tab.offsetWidth > el.scrollLeft + view)
+      el.scrollLeft = left + tab.offsetWidth - view
+    measure()
+  }, [active, tabs.length, fit.per])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measures when the number of tabs changes
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el) return
     measure()
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     ro?.observe(el)
-    return () => ro?.disconnect()
+    el.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      ro?.disconnect()
+      el.removeEventListener('scroll', measure)
+    }
   }, [tabs.length])
 
   /** Open a window on a project: a Tauri window on the desktop, a browser window on the web. */
@@ -534,9 +616,22 @@ function Tabs({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const hit = tabShortcut(e, inTauri(), isMac)
-      if (!hit) return
-      e.preventDefault()
-      runCommand(hit.command, hit.index)
+      if (hit) {
+        e.preventDefault()
+        runCommand(hit.command, hit.index)
+        return
+      }
+      // Help keys pressed on the bar (? and F1) open Help in the tab in front
+      if ((e.key === '?' || e.key === 'F1') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const f = frames.current.get(activeRef.current)
+        const w = f?.contentWindow as (Window & typeof globalThis) | null | undefined
+        if (!f || !w) return
+        e.preventDefault()
+        focusFrame(f)
+        w.dispatchEvent(
+          new w.KeyboardEvent('keydown', { key: e.key, shiftKey: e.shiftKey, cancelable: true }),
+        )
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -620,10 +715,9 @@ function Tabs({
     else if (e.key === 'Home') go(0)
     else if (e.key === 'End') go(tabs.length - 1)
     else if (e.key === 'Delete') void closeTab(id, true)
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
-      const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-      setMenu({ id, x: r.left, y: r.bottom })
-    } else if (e.key === 'Enter' || e.key === ' ') focusTab(id)
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))
+      setMenu({ id, anchor: anchorOf(e.currentTarget as HTMLElement) })
+    else if (e.key === 'Enter' || e.key === ' ') focusTab(id)
     else return
     e.preventDefault()
   }
@@ -650,92 +744,100 @@ function Tabs({
     <div className="fs-tabs-host">
       <div className="fs-tabbar" data-testid="tabbar" inert={asking !== null}>
         <div
-          ref={listRef}
-          className="fs-tablist"
-          role="tablist"
-          aria-label="Open projects"
-          onDoubleClick={(e: MouseEvent) => {
-            if (e.target === e.currentTarget) newTab()
-          }}
+          className="fs-tablist-wrap"
+          data-testid="tablist-wrap"
+          data-left={fit.left || undefined}
+          data-right={fit.right || undefined}
+          style={{ '--fs-tab-w': `${fit.per}px`, '--fs-tab-n': tabs.length } as CSSProperties}
         >
-          {tabs.map((t) => {
-            const label = tabLabel(t)
-            const on = t.id === active
-            return (
-              <div
-                key={t.id}
-                id={`fs-tab-${t.id}`}
-                role="tab"
-                className={`fs-tab${on ? ' is-active' : ''}${t.dirty ? ' is-dirty' : ''}`}
-                aria-selected={on}
-                aria-controls={`fs-tabpanel-${t.id}`}
-                aria-labelledby={`fs-tablabel-${t.id}`}
-                aria-describedby={t.dirty ? `fs-tabdot-${t.id}` : undefined}
-                aria-keyshortcuts="Delete"
-                tabIndex={on ? 0 : -1}
-                data-testid="tab"
-                data-tab={t.id}
-                title={`${label}${t.path ? `\n${t.path}` : ''}${t.dirty ? '\nChanges not saved to a file' : ''}`}
-                draggable
-                onDragStart={(e) => {
-                  dragFrom.current = t.id
-                  e.dataTransfer.effectAllowed = 'move'
-                }}
-                onDragOver={(e) => {
-                  if (dragFrom.current) e.preventDefault()
-                }}
-                onDrop={(e) => onDrop(e, t.id)}
-                onDragEnd={(e) => {
-                  dragFrom.current = null
-                  // dropped away from the bar (outside it or the window): a window of its own
-                  if (
-                    e.dataTransfer.dropEffect === 'none' &&
-                    (e.clientY > 80 ||
-                      e.clientY < -8 ||
-                      e.clientX < -8 ||
-                      e.clientX > window.innerWidth + 8)
-                  )
-                    void detachTab(t.id)
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  setMenu({ id: t.id, x: e.clientX, y: e.clientY })
-                }}
-                onMouseDown={(e) => {
-                  // middle click closes, as in a browser
-                  if (e.button === 1) {
-                    e.preventDefault()
-                    void closeTab(t.id)
-                  }
-                }}
-                onClick={() => activate(t.id)}
-                onKeyDown={(e) => onTabKey(e, t.id)}
-              >
-                <span className="fs-tab-label" id={`fs-tablabel-${t.id}`}>
-                  {label}
-                </span>
-                {t.dirty && (
-                  <span className="fs-tab-dot" id={`fs-tabdot-${t.id}`}>
-                    <span className="fs-sr-only">Changes not saved to a file</span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="fs-tab-close"
-                  tabIndex={-1}
-                  aria-label={`Close tab ${label}`}
-                  title={`Close tab (${keyClose}, or Delete in the tab bar)`}
-                  data-testid="tab-close"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void closeTab(t.id)
+          <div
+            ref={listRef}
+            className="fs-tablist"
+            role="tablist"
+            aria-label="Open projects"
+            onDoubleClick={(e: MouseEvent) => {
+              if (e.target === e.currentTarget) newTab()
+            }}
+          >
+            {tabs.map((t) => {
+              const label = tabLabel(t)
+              const on = t.id === active
+              return (
+                <div
+                  key={t.id}
+                  id={`fs-tab-${t.id}`}
+                  role="tab"
+                  className={`fs-tab${on ? ' is-active' : ''}${t.dirty ? ' is-dirty' : ''}`}
+                  aria-selected={on}
+                  aria-controls={`fs-tabpanel-${t.id}`}
+                  aria-labelledby={`fs-tablabel-${t.id}`}
+                  aria-describedby={t.dirty ? `fs-tabdot-${t.id}` : undefined}
+                  aria-keyshortcuts="Delete"
+                  tabIndex={on ? 0 : -1}
+                  data-testid="tab"
+                  data-tab={t.id}
+                  title={`${label}${t.path ? `\n${t.path}` : ''}${t.dirty ? '\nChanges not saved to a file' : ''}`}
+                  draggable
+                  onDragStart={(e) => {
+                    dragFrom.current = t.id
+                    e.dataTransfer.effectAllowed = 'move'
                   }}
+                  onDragOver={(e) => {
+                    if (dragFrom.current) e.preventDefault()
+                  }}
+                  onDrop={(e) => onDrop(e, t.id)}
+                  onDragEnd={(e) => {
+                    dragFrom.current = null
+                    // dropped away from the bar (outside it or the window): a window of its own
+                    if (
+                      e.dataTransfer.dropEffect === 'none' &&
+                      (e.clientY > 80 ||
+                        e.clientY < -8 ||
+                        e.clientX < -8 ||
+                        e.clientX > window.innerWidth + 8)
+                    )
+                      void detachTab(t.id)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setMenu({ id: t.id, anchor: anchorOf(e.currentTarget) })
+                  }}
+                  onMouseDown={(e) => {
+                    // middle click closes, as in a browser
+                    if (e.button === 1) {
+                      e.preventDefault()
+                      void closeTab(t.id)
+                    }
+                  }}
+                  onClick={() => activate(t.id)}
+                  onKeyDown={(e) => onTabKey(e, t.id)}
                 >
-                  <X size={13} aria-hidden="true" />
-                </button>
-              </div>
-            )
-          })}
+                  <span className="fs-tab-label" id={`fs-tablabel-${t.id}`}>
+                    {label}
+                  </span>
+                  {t.dirty && (
+                    <span className="fs-tab-dot" id={`fs-tabdot-${t.id}`}>
+                      <span className="fs-sr-only">Changes not saved to a file</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="fs-tab-close"
+                    tabIndex={-1}
+                    aria-label={`Close tab ${label}`}
+                    title={`Close tab (${keyClose}, or Delete in the tab bar)`}
+                    data-testid="tab-close"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void closeTab(t.id)
+                    }}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
         </div>
         <button
           type="button"
@@ -748,20 +850,20 @@ function Tabs({
           <Plus size={15} aria-hidden="true" />
         </button>
         {overflow && (
-          <select
+          <button
+            ref={allRef}
+            type="button"
             className="fs-tab-all"
-            aria-label="All tabs"
+            aria-label={`All tabs (${tabs.length})`}
+            aria-haspopup="menu"
+            aria-expanded={allOpen}
             title="All tabs: pick one to bring it to the front"
             data-testid="tab-all"
-            value={active}
-            onChange={(e) => activate(e.target.value)}
+            onClick={() => setAllOpen((o) => !o)}
           >
-            {tabs.map((t, i) => (
-              <option key={t.id} value={t.id}>
-                {`${i + 1}. ${tabLabel(t)}${t.dirty ? ' •' : ''}`}
-              </option>
-            ))}
-          </select>
+            <span className="fs-num">{tabs.length}</span>
+            <ChevronDown size={13} aria-hidden="true" />
+          </button>
         )}
         {note && (
           <output className="fs-tab-note" data-testid="tab-note">
@@ -775,17 +877,44 @@ function Tabs({
         )}
       </div>
       {menu && (
-        <TabMenu
-          x={menu.x}
-          y={menu.y}
-          canMove={tabs.length > 1 && !!tabs.find((t) => t.id === menu.id)?.docId}
-          onMove={() => void detachTab(menu.id)}
-          onClose={() => void closeTab(menu.id)}
+        <BarMenu
+          anchor={menu.anchor}
+          label="Tab"
+          items={[
+            ...(tabs.length > 1 && tabs.find((t) => t.id === menu.id)?.docId
+              ? [
+                  {
+                    id: 'tab-move-window',
+                    label: 'Move to new window',
+                    run: () => void detachTab(menu.id),
+                  },
+                ]
+              : []),
+            { id: 'tab-menu-close', label: 'Close tab', run: () => void closeTab(menu.id) },
+          ]}
           onDismiss={() => {
             setMenu(null)
             document.getElementById(`fs-tab-${menu.id}`)?.focus()
           }}
           onDone={() => setMenu(null)}
+        />
+      )}
+      {allOpen && allRef.current && (
+        <BarMenu
+          anchor={anchorOf(allRef.current)}
+          label="All tabs"
+          testId="tab-all-menu"
+          items={tabs.map((t, i) => ({
+            id: `tab-all-${t.id}`,
+            label: `${i + 1}. ${tabLabel(t)}${t.dirty ? ' •' : ''}`,
+            current: t.id === active,
+            run: () => activate(t.id),
+          }))}
+          onDismiss={() => {
+            setAllOpen(false)
+            allRef.current?.focus()
+          }}
+          onDone={() => setAllOpen(false)}
         />
       )}
       <div className="fs-tabframes">
@@ -821,27 +950,58 @@ function Tabs({
   )
 }
 
-/** The tab's context menu: move it to its own window, or close it. */
-function TabMenu({
-  x,
-  y,
-  canMove,
-  onMove,
-  onClose,
+/** A tab's box on screen: where its menu opens. */
+type TabAnchor = { left: number; right: number; bottom: number }
+const anchorOf = (el: HTMLElement): TabAnchor => {
+  const r = el.getBoundingClientRect()
+  return { left: r.left, right: r.right, bottom: r.bottom }
+}
+
+interface BarMenuItem {
+  id: string
+  label: string
+  run: () => void
+  /** The item that is the case now (the tab in front in the list of all tabs). */
+  current?: boolean
+}
+
+/**
+ * A menu under a tab or button of the bar (the tab's context menu; the list of all tabs): left-
+ * aligned with it, or right-aligned when it would run out of the window.
+ */
+function BarMenu({
+  anchor,
+  label,
+  items,
+  testId,
   onDismiss,
   onDone,
 }: {
-  x: number
-  y: number
-  canMove: boolean
-  onMove: () => void
-  onClose: () => void
+  anchor: TabAnchor
+  label: string
+  items: BarMenuItem[]
+  testId?: string
+  /** Closed without choosing (Escape): focus goes back to where the menu came from. */
   onDismiss: () => void
   onDone: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    const w = ref.current?.offsetWidth ?? 0
+    setPos(menuPlacement(anchor, w, window.innerWidth))
+  }, [anchor])
+  // placed: the front tab's row is scrolled into view in a list taller than the window
+  useLayoutEffect(() => {
+    if (!pos) return
+    const at = ref.current?.querySelector<HTMLElement>('button[aria-checked="true"]')
+    at?.scrollIntoView({ block: 'nearest' })
+    at?.focus({ preventScroll: true })
+  }, [pos])
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+    const el = ref.current
+    const focusAt = el?.querySelector<HTMLElement>('button[aria-checked="true"]')
+    ;(focusAt ?? el?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus()
     const down = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onDone()
     }
@@ -855,22 +1015,27 @@ function TabMenu({
       document.removeEventListener('keydown', key)
     }
   }, [onDone, onDismiss])
-  const items = [
-    ...(canMove ? [{ label: 'Move to new window', run: onMove, id: 'tab-move-window' }] : []),
-    { label: 'Close tab', run: onClose, id: 'tab-menu-close' },
-  ]
+  const radio = items.some((it) => it.current !== undefined)
   return (
     <div
       ref={ref}
       className="fs-tab-menu"
       role="menu"
-      aria-label="Tab"
-      style={{ left: Math.min(x, window.innerWidth - 200), top: y }}
+      aria-label={label}
+      data-testid={testId}
+      style={
+        pos
+          ? // ends 8 px above the window's foot and scrolls inside (150 % zoom, many tabs)
+            { left: pos.left, top: pos.top, maxHeight: `calc(100vh - ${pos.top + 8}px)` }
+          : { left: 0, top: 0, visibility: 'hidden' }
+      }
       onKeyDown={(e) => {
         const bs = [...(ref.current?.querySelectorAll<HTMLElement>('button') ?? [])]
         const i = bs.indexOf(document.activeElement as HTMLElement)
         if (e.key === 'ArrowDown') bs[(i + 1) % bs.length]?.focus()
         else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length]?.focus()
+        else if (e.key === 'Home') bs[0]?.focus()
+        else if (e.key === 'End') bs.at(-1)?.focus()
         else return
         e.preventDefault()
       }}
@@ -879,8 +1044,11 @@ function TabMenu({
         <button
           key={it.id}
           type="button"
-          role="menuitem"
+          {...(radio
+            ? { role: 'menuitemradio' as const, 'aria-checked': !!it.current }
+            : { role: 'menuitem' as const })}
           data-testid={it.id}
+          title={it.label}
           onClick={() => {
             onDone()
             it.run()

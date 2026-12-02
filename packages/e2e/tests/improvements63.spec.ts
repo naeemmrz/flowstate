@@ -79,7 +79,7 @@ test('axis limits can be typed in data units', async ({ page }) => {
     .getByLabel(/^X axis scale/)
     .first()
     .click()
-  await expect(page.getByTestId('axis-range-max')).toHaveValue('100K')
+  await expect(page.getByTestId('axis-range-max')).toHaveValue('100,000')
   await expect(page.getByTestId('axis-range-min')).toHaveValue('0')
   // a window the wrong way round is refused with the reason
   await page.getByTestId('axis-range-min').fill('200K')
@@ -150,7 +150,7 @@ test('the lines of a quadrant can be tilted, and straightened again', async ({ p
   await page.mouse.click(c.x, c.y)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
-  const q = page.locator('[data-testid^="tree-"]:not([data-testid="tree-All events"])')
+  const q = page.locator('[role="treeitem"][aria-level="2"]')
   await expect(q).toHaveCount(4)
   await q.first().click()
   const total = async () => {

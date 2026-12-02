@@ -10,6 +10,7 @@ import { cropSheet } from '../../export/crop'
 import { freeSlot } from './geometry'
 import {
   fitTextItems,
+  focusAfterRemoval,
   itemsFromTemplate,
   pageForSample,
   pageInsertIndex,
@@ -437,5 +438,17 @@ describe('custom grid', () => {
     expect(at('d').x).toBe(at('a').x)
     expect(at('b').x).toBeGreaterThan(at('a').x)
     expect(gridUpItems(all, ['a', 'b', 'c', 'd', 'e'], page, 2, 2, 36)).toBe(all)
+  })
+})
+
+describe('focus after deleting items', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]
+  it('goes to the next item left, else the one before, else nowhere', () => {
+    expect(focusAfterRemoval(items, ['b'])).toBe('c')
+    expect(focusAfterRemoval(items, ['b', 'c'])).toBe('d')
+    expect(focusAfterRemoval(items, ['d'])).toBe('c')
+    expect(focusAfterRemoval(items, ['c', 'd', 'a'])).toBe('b')
+    expect(focusAfterRemoval(items, ['a', 'b', 'c', 'd'])).toBeNull()
+    expect(focusAfterRemoval(items, ['x'])).toBeNull()
   })
 })

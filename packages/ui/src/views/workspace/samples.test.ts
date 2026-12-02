@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  compLabel,
   findDuplicates,
   groupLabel,
   keywordLabel,
@@ -66,5 +67,14 @@ describe('labels', () => {
   it('shows the default group in sentence case', () => {
     expect(groupLabel('All Samples')).toBe('All samples')
     expect(groupLabel('Treated')).toBe('Treated')
+  })
+})
+
+describe('compLabel', () => {
+  it('names a file matrix as the Compensation view does', () => {
+    expect(compLabel({ name: 'fortessa_fcs30 (acquisition)', origin: 'acquisition' })).toBe(
+      'Spillover matrix from the file (fortessa_fcs30)',
+    )
+    expect(compLabel({ name: 'Edited 1', origin: 'manual' })).toBe('Edited 1')
   })
 })

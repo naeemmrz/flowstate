@@ -88,7 +88,7 @@ describe('names', () => {
 })
 
 describe('suggestProjectName', () => {
-  it('uses the project name, else the first named group, else the first sample, else the date', () => {
+  it('uses the project name, else its one named group, else the first sample, else the date', () => {
     const d = newWorkspace()
     const day = new Date('2026-03-04T10:00:00Z')
     expect(suggestProjectName(d, day)).toBe('FlowState 2026-03-04')
@@ -103,5 +103,17 @@ describe('suggestProjectName', () => {
         day,
       ),
     ).toBe('TBNK week 1')
+    // two conditions as groups: neither names the project, the first sample does
+    const g3 = { id: 'g3', name: 'Stim' } as unknown as WorkspaceDoc['groups'][string]
+    expect(
+      suggestProjectName(
+        {
+          ...withSample,
+          groups: { ...d.groups, g2: g, g3 },
+          groupOrder: [...d.groupOrder, 'g2', 'g3'],
+        },
+        day,
+      ),
+    ).toBe('panel_donor1')
   })
 })

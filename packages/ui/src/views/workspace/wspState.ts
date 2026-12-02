@@ -25,6 +25,8 @@ export type WspStage =
       fileName: string
       rows: VerifyRow[]
       notes: string[]
+      /** Notes on what was done differently from FlowJo without losing anything. */
+      info?: string[]
       warnings: string[]
       /** Gating-ML: a template was applied; there are no FlowJo counts to verify against */
       template?: boolean

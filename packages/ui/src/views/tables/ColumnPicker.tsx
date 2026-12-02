@@ -2,7 +2,13 @@ import type { GateDoc, TableColumn } from '@flowstate/state'
 import { useMemo, useRef, useState } from 'react'
 import { Modal } from '../../design-system/components'
 import { treeRows } from '../gating/lib'
-import { COLUMN_STATS, combinationColumns, type ParamLabels, shortName } from './compute'
+import {
+  COLUMN_STATS,
+  columnIdentity,
+  combinationColumns,
+  type ParamLabels,
+  shortName,
+} from './compute'
 
 const ALL = '__all__'
 /** Quick statistics of the picker: the ones nearly every table wants. */
@@ -284,10 +290,13 @@ export function findColumns(
         if (have.has(key)) continue
         const label = COLUMN_STATS.find((s) => s.id === stat)?.label ?? stat
         const pName = param ? (o.paramLabels[param] ?? param) : ''
-        const text = `${popName} · ${label}${pName ? ` · ${pName}` : ''}`
-        const hay = `${popName} ${full} ${STAT_WORDS[stat]} ${pName} ${param ?? ''}`.toLowerCase()
+        const col = { population: pop, stat, param, label: '' }
+        // listed as the column header will read
+        const text = columnIdentity({ ...col, id: '' }, o.gates, o.paramLabels)
+        const hay =
+          `${popName} ${full} ${label} ${STAT_WORDS[stat]} ${pName} ${param ?? ''}`.toLowerCase()
         if (!words.every((w) => hay.includes(w))) continue
-        out.push({ key, text, col: { population: pop, stat, param, label: '' } })
+        out.push({ key, text, col })
       }
     }
   }

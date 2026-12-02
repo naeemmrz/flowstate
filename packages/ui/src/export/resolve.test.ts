@@ -1,6 +1,14 @@
 import { newWorkspace, type WorkspaceDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
-import { MISSING_ATTR, MISSING_POP, mapItemParams, missingIn, resolveItem } from './resolve'
+import {
+  itemParams,
+  MISSING_ATTR,
+  MISSING_POP,
+  mapItemParams,
+  missingIn,
+  resolveItem,
+  stainMaps,
+} from './resolve'
 import { clipPolygon } from './tile'
 
 const g = (id: string, name: string, parent: string | null) =>
@@ -175,5 +183,54 @@ describe('layout items on a mapped sample', () => {
     const d = { samples: { p: sample({ CD3: 'BUV395-A' }) } }
     const t = { ...base, id: 't', kind: 'table' as const, sample: null, param: 'CD3' }
     expect(mapItemParams(d, t as never, 'p').item).toMatchObject({ param: 'BUV395-A' })
+  })
+})
+
+describe('channels read by stain name', () => {
+  const ref = { id: 'r', groupId: 'G', name: 'ref', params: [{ name: 'CD3', stain: 'CD3' }] }
+  const other = {
+    id: 'x',
+    groupId: 'G',
+    name: 'other',
+    params: [
+      { name: 'FSC-A', stain: 'FSC-A' },
+      { name: 'PE-Cy7-A', stain: 'CD3' },
+      { name: 'PacBlu-A', stain: 'CD4' },
+    ],
+  }
+  const gate = (id: string, params: string[]) =>
+    ({ id, name: id, parent: null, dims: params.map((param) => ({ param })) }) as never
+  const docOf = (x: object = other) =>
+    ({
+      samples: { r: ref, x },
+      sampleOrder: ['r', 'x'],
+      groups: { G: { gates: { t: gate('t', ['CD3', 'FSC-A']) } } },
+    }) as never as Pick<WorkspaceDoc, 'samples' | 'groups' | 'sampleOrder'>
+  it('maps a gate or axis parameter the sample lacks to its one channel stained with it', () => {
+    const d = docOf()
+    const r = stainMaps(d, ['x'], ['CD4'])
+    expect(r.matched).toEqual({ CD3: 'PE-Cy7-A', CD4: 'PacBlu-A' })
+    expect(r.doc.samples.x?.paramMap).toEqual({ CD3: 'PE-Cy7-A', CD4: 'PacBlu-A' })
+    // the stored doc is not touched
+    expect(d.samples.x?.paramMap).toBeUndefined()
+  })
+  it('keeps an existing channel map and leaves a doc with nothing to match unchanged', () => {
+    const mapped = { ...other, paramMap: { CD3: 'PacBlu-A' } }
+    const r = stainMaps(docOf(mapped), ['x'], [])
+    expect(r.matched).toEqual({})
+    expect(r.doc.samples.x?.paramMap).toEqual({ CD3: 'PacBlu-A' })
+    const d = docOf()
+    expect(stainMaps(d, ['r'], ['CD3']).doc).toBe(d)
+  })
+  it('does not guess when the stain is on several channels', () => {
+    const twice = {
+      ...other,
+      params: [...other.params, { name: 'BV421-A', stain: 'CD3' }],
+    }
+    expect(stainMaps(docOf(twice), ['x'], []).matched).toEqual({})
+  })
+  it('lists the parameters an item reads', () => {
+    const t = { ...base, id: 't', kind: 'table' as const, sample: null, param: 'CD3' }
+    expect(itemParams(t as never)).toEqual(['CD3'])
   })
 })

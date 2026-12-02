@@ -27,6 +27,7 @@ import {
   rankKeywords,
   type SampleStats,
   SCALE_SUFFIX,
+  samplesWith,
   serializeLong,
   serializeNotes,
   serializePrism,
@@ -37,6 +38,8 @@ import {
   tailoredOnPath,
   templateCountsAndParent,
   uniqueTableName,
+  withoutScaleColumns,
+  withScaleNames,
 } from './compute'
 
 const gates = {
@@ -417,6 +420,36 @@ describe('statistics space and geometric mean', () => {
     expect(serializeTable(t, [row], gates).split('\n')[0]).toContain('(scale)')
     expect(serializeLong(t, [row], gates).split('\n')[0]).toContain(',space')
     expect(serializePrism(t, [row], gates)[0]?.statistic).toContain('(scale)')
+  })
+  it('names the scale of "(scale)" columns, and LIMS leaves them out unless asked', () => {
+    const c = col({ population: 'a', stat: 'median', param: 'CD3', space: 'scale' })
+    const d = col({ population: 'a', stat: 'median', param: 'CD3' })
+    const logicle = { type: 'logicle', t: 262144, w: 0.5, m: 4.5, a: 0 } as const
+    const pl = withScaleNames({ CD3: 'CD3' }, [c], () => [logicle, logicle])
+    expect(columnIdentity(c, gates, pl)).toBe('Cells · Median (CD3) (logicle 0-1)')
+    // samples on different kinds of scale: just "scale"
+    const mixed = withScaleNames({ CD3: 'CD3' }, [c], () => [logicle, { type: 'linear' }])
+    expect(columnIdentity(c, gates, mixed)).toBe('Cells · Median (CD3) (scale)')
+    // a sample without the parameter does not count (it has no scale for it)
+    const has = { params: [{ name: 'CD3' }] } as never
+    const mapped = { params: [{ name: 'PE-Cy7-A' }], paramMap: { CD3: 'PE-Cy7-A' } } as never
+    const lacks = { params: [{ name: 'FSC-A' }] } as never
+    expect(samplesWith([has, lacks, mapped], 'CD3')).toEqual([has, mapped])
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [d, c] } as unknown as TableDoc
+    const row = { sample: { name: 'S' }, cells: [700, 0.5] } as unknown as TableRow
+    const lims = withoutScaleColumns(t, [row])
+    expect(lims.table.columns).toEqual([d])
+    expect(lims.rows[0]?.cells).toEqual([700])
+  })
+  it('CSV for Excel rounds as on screen with Decimals Auto; plain CSV keeps full precision', () => {
+    const p = col({ population: 'a', stat: 'percent_parent' })
+    const t = { id: 't', name: 'T', groupId: 'g', columns: [p] } as unknown as TableDoc
+    const row = { sample: { name: 'S' }, cells: [99.997932260866] } as unknown as TableRow
+    expect(serializeTable(t, [row], gates)).toContain('99.997932260866')
+    expect(serializeTable(t, [row], gates, ',', {}, { rounded: true })).toContain('S,100.00')
+    expect(serializeTable(t, [row], gates, ',', {}, { rounded: true, decimals: 3 })).toContain(
+      'S,99.998',
+    )
   })
   it('states what the geometric mean is taken over, and flags exclusions above 1 %', () => {
     // 700 of 800 events are > 0: 12.5 % excluded

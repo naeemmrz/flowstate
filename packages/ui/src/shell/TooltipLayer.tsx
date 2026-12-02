@@ -51,6 +51,13 @@ export function TooltipLayer() {
         // Rail buttons: to the right of the button.
         if (el.getAttribute('data-tip-side') === 'right')
           return setTip({ text, key, x: r.right + 8, y: r.top + r.height / 2 - 12 })
+        // Menu items: beside the menu, never over the next item (Rename's tip hid Duplicate).
+        const menu = el.closest<HTMLElement>('[role="menu"]')
+        if (menu) {
+          const m = menu.getBoundingClientRect()
+          const x = m.right + 288 <= window.innerWidth ? m.right + 8 : Math.max(8, m.left - 288)
+          return setTip({ text, key, x, y: r.top })
+        }
         const x = Math.min(window.innerWidth - 290, Math.max(8, r.left + r.width / 2 - 100))
         // the tip is about 36 characters wide per line, 16 px per line
         const h = Math.ceil(text.length / 36) * 16 + 16

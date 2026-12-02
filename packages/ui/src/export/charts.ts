@@ -87,7 +87,19 @@ export const FIGURE_PRESETS: { id: string; label: string; widthMm: number; heigh
 ]
 
 /** The figure's size and base font size from the chart's settings (clamped to usable values). */
-export function figureOf(spec: Pick<ChartDoc, 'widthMm' | 'heightMm' | 'fontPt'>): {
+/**
+ * Default figure width for a chart's panels: 90 mm for one, wider for side-by-side panels so their
+ * y labels do not wrap (two 140 mm, three or more the 180 mm double column).
+ */
+export function defaultWidthMm(spec: Partial<Pick<ChartDoc, 'columnIds' | 'layout'>>): number {
+  const n = spec.layout === 'grouped' ? 1 : (spec.columnIds?.length ?? 1)
+  return n <= 1 ? DEFAULT_FIGURE.widthMm : n === 2 ? 140 : 180
+}
+
+export function figureOf(
+  spec: Pick<ChartDoc, 'widthMm' | 'heightMm' | 'fontPt'> &
+    Partial<Pick<ChartDoc, 'columnIds' | 'layout'>>,
+): {
   widthMm: number
   heightMm: number
   fontPt: number
@@ -96,7 +108,7 @@ export function figureOf(spec: Pick<ChartDoc, 'widthMm' | 'heightMm' | 'fontPt'>
 } {
   const clamp = (v: number | undefined, d: number, lo: number, hi: number) =>
     v !== undefined && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d
-  const widthMm = clamp(spec.widthMm, DEFAULT_FIGURE.widthMm, 30, 500)
+  const widthMm = clamp(spec.widthMm, defaultWidthMm(spec), 30, 500)
   const heightMm = clamp(spec.heightMm, DEFAULT_FIGURE.heightMm, 20, 500)
   const fontPt = clamp(spec.fontPt, DEFAULT_FIGURE.fontPt, 4, 24)
   return {

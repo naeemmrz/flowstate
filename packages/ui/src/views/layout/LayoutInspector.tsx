@@ -29,9 +29,11 @@ import {
   colorMapLabel,
   layoutNameTrim,
   normalizeColorMap,
+  TEXT_TOKENS,
   tableHeightFor,
   tableRowHeight,
   trimSampleName,
+  unknownTokens,
 } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { shortName } from '../tables/compute'
@@ -234,6 +236,10 @@ function ParamSelect({
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Parameter">
       {allowNone && <option value="">None (histogram)</option>}
+      {/* the parameter really plotted, also when this sample's list lacks it */}
+      {value !== '' && !params.some((p) => p.name === value) && (
+        <option value={value}>{value}</option>
+      )}
       {params.map((p) => (
         <option key={p.name} value={p.name}>
           {paramLabel(p)}
@@ -624,12 +630,15 @@ function OverlayEditor({
   const patch = (p: Record<string, unknown>) => patchItem(layout, item.id, p)
   const setSeries = (i: number, s: Partial<LayoutOverlayItem['series'][number]>) =>
     patch({ series: item.series.map((x, k) => (k === i ? { ...x, ...s } : x)) })
+  // the axis is read on the first series' sample: offer its channels
+  const doc = useWorkspace((st) => st.doc)
+  const firstParams = doc.samples[item.series[0]?.sample ?? sampleId]?.params ?? params
   return (
     <>
       <DimEditor
         label="Parameter"
         dim={item.x_dim}
-        params={params}
+        params={firstParams}
         sampleId={sampleId}
         onChange={(d) => d && patch({ x_dim: d, xRange: null })}
       />
@@ -1344,8 +1353,13 @@ function ItemEditor({
               onChange={(e) => patch({ text: e.target.value })}
             />
             <span className="fs-hint">
-              Tokens: {'{sample}'} {'{group}'} {'{layout}'} {'{date}'}
+              Tokens: {TEXT_TOKENS.join(' ')} ({'{population}'}: the nearest plot&rsquo;s)
             </span>
+            {unknownTokens(item.text).length > 0 && (
+              <span className="fs-hint fs-lay-error" data-testid="layout-text-unknown">
+                Not a token, printed as typed: {unknownTokens(item.text).join(' ')}
+              </span>
+            )}
           </Field>
           <Num
             label="Font size"
@@ -1462,7 +1476,15 @@ function ScopeField({ layout }: { layout: LayoutSheet }) {
               }
             />{' '}
             {doc.groups[g]?.name ?? g}
-            {g === layout.groupId && <span className="fs-hint"> (populations)</span>}
+            {g === layout.groupId && (
+              <span
+                className="fsx-faint"
+                title="The plots of this layout name populations of this group; other groups draw the population with the same path."
+              >
+                {' '}
+                · plots' group
+              </span>
+            )}
           </label>
         ))}
       </fieldset>

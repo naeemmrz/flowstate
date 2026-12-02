@@ -18,6 +18,8 @@ import {
   identityMismatch,
   matchAll,
   planImport,
+  sortRows,
+  type VerifyRow,
   verificationCsv,
 } from './convert'
 import type { ImportedGate, ImportedSample, ImportedWorkspace } from './types'
@@ -132,8 +134,14 @@ describe('planImport', () => {
     // sample B differs only in Live -> exactly one tailored gate
     expect(Object.keys(g?.tailored.d2 ?? {})).toEqual([live?.id])
     expect(g?.tailored.d1).toBeUndefined()
-    expect(d.samples.d1?.transforms['FSC-A']).toEqual({ type: 'asinh', cofactor: 5 })
+    // both samples share FlowJo's scale: it becomes the default, not two overrides
+    expect(d.transformDefaults['FSC-A']).toEqual({ type: 'asinh', cofactor: 5 })
+    expect(d.samples.d1?.transforms['FSC-A']).toBeUndefined()
+    expect(plan.created.defaults.map((x) => x.param)).toEqual(['FSC-A'])
     expect(plan.verify).toHaveLength(2)
+    // a second FlowJo group is a note, not something that was left out
+    expect(plan.info.some((n) => /is in FlowJo groups/.test(n))).toBe(true)
+    expect(plan.notes.some((n) => /is in FlowJo groups/.test(n))).toBe(false)
     expect(plan.verify[0]?.populations.find((p) => p.path === 'Cells')?.expected).toBe(90)
   })
 
@@ -231,6 +239,38 @@ describe('planImport', () => {
     expect(rep.g?.gateOrder.some((id) => rep.before.includes(id))).toBe(false)
   })
 
+  it('writes FlowJo scales to the default; a differing sample or an unimported one keeps its own', () => {
+    const d = doc()
+    const a0 = sample('A', 2, ['Tumour'], 'a')
+    const a = { ...a0, transforms: { ...a0.transforms, 'SSC-A': lin } }
+    const b = {
+      ...sample('B', 2, ['Tumour'], 'b'),
+      transforms: { 'FSC-A': lin, 'SSC-A': { type: 'asinh', cofactor: 150 } as const },
+    }
+    const c = { ...sample('C', 2, ['Tumour'], 'c'), transforms: { 'SSC-A': lin } }
+    reduce(d, {
+      type: 'addSample',
+      sample: { ...(d.samples.d1 as SampleDoc), id: 'd3', name: 'C', fcsKey: 'd3' },
+    })
+    const plan = planImport(
+      imp([a, b, c]),
+      [
+        { imported: a, docSampleId: 'd1' },
+        { imported: b, docSampleId: 'd2' },
+        { imported: c, docSampleId: 'd3' },
+      ],
+      d,
+    )
+    for (const cmd of plan.commands) reduce(d, cmd)
+    // FSC-A: d3 is imported without a scale for it, so no default; overrides as before
+    expect(d.transformDefaults['FSC-A']).toBeUndefined()
+    expect(d.samples.d2?.transforms['FSC-A']).toEqual(lin)
+    // SSC-A: two of three use linear: that is the default, d2 keeps its asinh
+    expect(d.transformDefaults['SSC-A']).toEqual(lin)
+    expect(d.samples.d3?.transforms['SSC-A']).toBeUndefined()
+    expect(d.samples.d2?.transforms['SSC-A']).toEqual({ type: 'asinh', cofactor: 150 })
+  })
+
   it('applies a Gating-ML template in the current group with its transforms', () => {
     const d = doc()
     reduce(d, { type: 'addGroup', id: 'g1', name: 'Mine' })
@@ -252,6 +292,30 @@ describe('planImport', () => {
 })
 
 describe('matching and verification', () => {
+  it('lists verification rows by sample in hierarchy order, or differences first', () => {
+    const row = (sampleName: string, population: string, status: VerifyRow['status']) =>
+      ({ sampleName, population, status }) as VerifyRow
+    const rows = [
+      row('E10', 'Cells', 'exact'),
+      row('E10', 'Cells/Live', 'fail'),
+      row('E2', 'Cells', 'fail'),
+      row('E2', 'Cells/Live', 'exact'),
+    ]
+    const key = (r: VerifyRow) => `${r.sampleName} ${r.population}`
+    expect(sortRows(rows, false).map(key)).toEqual([
+      'E2 Cells',
+      'E2 Cells/Live',
+      'E10 Cells',
+      'E10 Cells/Live',
+    ])
+    expect(sortRows(rows, true).map(key)).toEqual([
+      'E2 Cells',
+      'E10 Cells/Live',
+      'E2 Cells/Live',
+      'E10 Cells',
+    ])
+  })
+
   it('matches by file name and event count', () => {
     const d = doc()
     const w = imp([sample('A', 2, []), sample('B', 2, [])])
@@ -313,7 +377,7 @@ describe('FlowJo groups', () => {
     const gid = d.samples.d1?.groupId as string
     expect(d.groups[gid]?.name).toBe('Day 1')
     expect(d.samples.d1?.tags[FLOWJO_GROUPS_TAG]).toBe('All Samples, Stim, Day 1')
-    expect(plan.notes.join(' ')).toContain('Stim')
+    expect(plan.info.join(' ')).toContain('Stim')
   })
 
   it('a sample only in All Samples stays where it is and loses nothing', () => {

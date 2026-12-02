@@ -603,3 +603,19 @@ export function fitTextItems(
   })
   return grew ? out : items
 }
+
+/**
+ * The item keyboard focus moves to after `ids` are deleted: the first one left after the last
+ * deleted item, else the one before it; null when nothing is left.
+ */
+export function focusAfterRemoval(items: { id: string }[], ids: string[]): string | null {
+  let last = -1
+  items.forEach((it, i) => {
+    if (ids.includes(it.id)) last = i
+  })
+  if (last < 0) return null
+  const after = items.slice(last + 1).find((it) => !ids.includes(it.id))
+  if (after) return after.id
+  const before = items.slice(0, last).filter((it) => !ids.includes(it.id))
+  return before.at(-1)?.id ?? null
+}

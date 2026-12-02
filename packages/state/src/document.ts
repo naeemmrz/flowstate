@@ -84,6 +84,8 @@ export interface SampleDoc {
   params: ParamInfo[]
   keywords: Record<string, string>
   spillover: CompSpec | null
+  /** The user removed the spillover matrix from the file (`spillover` is null, the keywords still hold it). */
+  spilloverRemoved?: boolean
   /** Key of the stored FCS bytes in the project store (never the bytes themselves). */
   fcsKey: string
   groupId: string

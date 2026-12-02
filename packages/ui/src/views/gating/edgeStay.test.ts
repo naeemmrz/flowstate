@@ -2,17 +2,20 @@ import { pointInPolygon } from '@flowstate/plot-engine'
 import { describe, expect, it } from 'vitest'
 import {
   alignOpenStretch,
+  axisTop,
   clampAtAxis,
   FAR,
   type FullExtent,
   isFar,
   openAtAxis,
   quadEnds,
+  quadFrameHandles,
   quadGeom,
   quadSetUpdates,
   quadShapes,
   sidesAtAxis,
   signParts,
+  snapToAxis,
   tiltAtPoint,
 } from './lib'
 
@@ -21,7 +24,7 @@ const full: FullExtent = { x: [0, 1000], y: [0, 1000] }
 describe('gates that stay at the axis', () => {
   it('a side dragged past the end of the scale stops at the axis limit', () => {
     const r = clampAtAxis({ kind: 'rect', x: [-300, 400], y: [100, 1600] }, full, ['w', 'n'])
-    expect(r).toEqual({ kind: 'rect', x: [0, 400], y: [100, 1000] })
+    expect(r).toEqual({ kind: 'rect', x: [0, 400], y: [100, axisTop(1000)] })
   })
   it('only the dragged sides are touched, and open sides stay open', () => {
     const r = clampAtAxis({ kind: 'rect', x: [-300, null], y: [100, 1600] }, full, ['e'])
@@ -49,6 +52,71 @@ describe('gates that stay at the axis', () => {
         [500, 500],
       ],
     })
+  })
+})
+
+// a 500 px frame over the full extent: 2 scale units per pixel
+const mapper = {
+  xr: [0, 1000] as [number, number],
+  yr: [0, 1000] as [number, number],
+  box: { x: 0, y: 0, w: 500, h: 500 },
+  px: (v: number) => v / 2,
+  py: (v: number) => 500 - v / 2,
+}
+/** Max-exclusive, as the engine compares events (32-bit floats). */
+const inRange = (v: number, lo: number, hi: number) => {
+  const f = Math.fround(v)
+  return f >= lo && f < hi
+}
+
+describe('a drag to the corner covers the whole plot', () => {
+  it('sides let go a few px inside the frame end at the axis limit', () => {
+    // the pointer let go 2 px inside the top-right corner
+    const r = snapToAxis({ kind: 'rect', x: [-3, 996], y: [200, 996] }, mapper, full, [
+      'w',
+      'e',
+      's',
+      'n',
+    ])
+    expect(r).toEqual({ kind: 'rect', x: [-3, axisTop(1000)], y: [200, axisTop(1000)] })
+  })
+  it('sides well inside the frame keep their value; sides not dragged are not touched', () => {
+    const r = snapToAxis({ kind: 'rect', x: [100, 980], y: [6, 996] }, mapper, full, [
+      'w',
+      'e',
+      's',
+    ])
+    expect(r).toEqual({ kind: 'rect', x: [100, 980], y: [0, 996] })
+  })
+  it('no snapping on a zoomed view whose frame is not the end of the scale', () => {
+    const zoomed = {
+      ...mapper,
+      xr: [200, 600] as [number, number],
+      yr: [200, 600] as [number, number],
+    }
+    const r = snapToAxis({ kind: 'rect', x: [201, 599], y: [201, 599] }, zoomed, full, [
+      'w',
+      'e',
+      's',
+      'n',
+    ])
+    expect(r).toEqual({ kind: 'rect', x: [201, 599], y: [201, 599] })
+  })
+  it('events stored exactly at the top of the scale are in a gate that reaches it', () => {
+    for (const hi of [1000, 262144, 4.5, 4.418539, 1e-3]) {
+      const top = axisTop(hi)
+      expect(top).toBeGreaterThan(hi)
+      expect(inRange(hi, 0, top)).toBe(true)
+      // beyond the axis stays out
+      expect(inRange(hi * 1.001, 0, top)).toBe(false)
+      expect(axisTop(top)).toBeGreaterThan(top)
+    }
+    expect(inRange(1000, 0, 1000)).toBe(false)
+  })
+  it('a side dragged past the top keeps the same bound, however often it is clamped', () => {
+    const once = clampAtAxis({ kind: 'range', x: [100, 1500] }, { x: [0, 1000], y: null }, ['e'])
+    expect(once).toEqual({ kind: 'range', x: [100, axisTop(1000)] })
+    expect(clampAtAxis(once, { x: [0, 1000], y: null }, ['e'])).toEqual(once)
   })
 })
 
@@ -205,5 +273,28 @@ describe('turning the lines of a quadrant', () => {
     expect(e.hl?.[0]).toBeCloseTo(0)
     expect(e.vt?.[1]).toBeCloseTo(0)
     expect(e.vb?.[1]).toBeCloseTo(100)
+  })
+  it('tilt handles sit wherever a line crosses the frame, also with the centre out of view', () => {
+    const m = {
+      px: (v: number) => v / 10,
+      py: (v: number) => 100 - v / 10,
+      box: { x: 0, y: 0, w: 100, h: 100 },
+    }
+    const inside = quadFrameHandles({ x: 500, y: 500, h: 0, v: 0, ux: 1000, uy: 1000 }, m)
+    expect(inside.map((q) => q.end).sort()).toEqual(['hl', 'hr', 'vb', 'vt'])
+    expect(inside.find((q) => q.end === 'hr')?.at).toEqual([100, 50])
+    // centre to the left of and below the view: the right half of the horizontal line and the
+    // top half of the vertical line cross the frame; the other halves never enter it
+    const out = quadFrameHandles({ x: -500, y: -500, h: 0, v: 0, ux: 1000, uy: 1000 }, m)
+    expect(out.map((q) => q.end)).toEqual([])
+    // a tilted line from a centre out of view enters at one edge and leaves at another
+    const tilted = quadFrameHandles({ x: -200, y: 500, h: 20, v: 0, ux: 1000, uy: 1000 }, m)
+    const hr = tilted.filter((q) => q.end === 'hr')
+    expect(hr).toHaveLength(2)
+    expect(hr[0]?.at[0]).toBeCloseTo(0)
+    expect(hr[0]?.at[1]).toBeCloseTo(50 - 20 * Math.tan((20 * Math.PI) / 180), 1)
+    expect(hr[1]?.at[0]).toBeCloseTo(100)
+    expect(tilted.filter((q) => q.end === 'hl')).toHaveLength(0)
+    expect(tilted.filter((q) => q.end === 'vt')).toHaveLength(0)
   })
 })

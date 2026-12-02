@@ -19,4 +19,8 @@ export const compSummaryAtom = atom<{
   origin: string
   detectors: number
   users: string[]
+  /** Every off-diagonal value is 0: applying it changes nothing. */
+  identity: boolean
 } | null>(null)
+/** Names of the current group's samples whose spillover matrix from the file was removed by the user. */
+export const compRemovedAtom = atom<string[]>([])

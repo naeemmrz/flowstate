@@ -25,7 +25,7 @@ test('a session from last time asks what to do; the project menu starts a new on
   await expect(ask).toContainText('not saved to a file yet')
   await expect(ask).toContainText('already open')
   // the dialog says it; no restore toast behind it
-  await expect(page.getByText('Restored your last session')).toHaveCount(0)
+  await expect(page.getByText('Last session restored')).toHaveCount(0)
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.locator('.fsx-ws-count')).toHaveText('3 samples')
 
@@ -56,4 +56,39 @@ test('a session from last time asks what to do; the project menu starts a new on
   await page.reload()
   await expect(page.locator('.fsx-ws-count')).toHaveText('3 samples', { timeout: 30_000 })
   await expect(page.getByTestId('start-dialog')).toHaveCount(0)
+})
+
+test('with tabs on, a reload asks too when Settings say "Ask me"; Tab reaches the tab bar', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.addInitScript((v) => {
+    localStorage.removeItem('flowstate.tabs.off')
+    if (sessionStorage.getItem('seeded')) return
+    sessionStorage.setItem('seeded', '1')
+    localStorage.setItem('flowstate.settings', v)
+  }, ASK)
+  await page.goto('/')
+  const app = page.frameLocator('.fs-tabpanel.is-active iframe')
+  await expect(app.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await expect(app.getByTestId('start-dialog')).toHaveCount(0)
+  await app.getByTestId('load-samples').click()
+  await expect(app.locator('.fsx-ws-count')).toHaveText('3 samples', { timeout: 30_000 })
+  await expect(app.getByTestId('autosave-status')).toBeVisible({ timeout: 15_000 })
+  await page.reload()
+  const ask = app.getByTestId('start-dialog')
+  await expect(ask).toContainText('3 samples', { timeout: 30_000 })
+  await app.getByRole('button', { name: 'Continue' }).click()
+  await expect(ask).toHaveCount(0)
+
+  // the frame's first Tab stop leads to the tab bar; the frame has a name
+  await expect(page.getByTestId('tab-frame')).toHaveAttribute('title', /^FlowState: /)
+  const skip = app.getByTestId('skip-tabbar')
+  await skip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tab')).toBeFocused()
+
+  // ? pressed on the tab bar opens the shortcut sheet in the tab in front
+  await page.keyboard.press('Shift+?')
+  await expect(app.getByTestId('shortcuts-sheet')).toBeVisible()
 })

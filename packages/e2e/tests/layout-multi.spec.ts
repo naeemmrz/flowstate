@@ -259,6 +259,21 @@ test('Custom opens a rows x columns dialog and arranges the plots in that grid',
   await page.getByTestId('layout-grid-cols').fill('1')
   await expect(page.getByTestId('layout-grid-problem')).toContainText('holds 2')
   await expect(page.getByTestId('layout-grid-apply')).toBeDisabled()
+  // at 1280 x 720 even a 20 x 20 preview leaves the reason and the buttons in view
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByTestId('layout-grid-rows').fill('20')
+  await page.getByTestId('layout-grid-cols').fill('20')
+  await page.getByTestId('layout-grid-rows').fill('2')
+  await page.getByTestId('layout-grid-cols').fill('1')
+  const dlg = await page.getByTestId('layout-grid-dialog').boundingBox()
+  const prev = await page.getByTestId('layout-grid-preview').boundingBox()
+  const why = await page.getByTestId('layout-grid-problem').boundingBox()
+  expect(dlg && prev && why).toBeTruthy()
+  if (dlg && prev && why) {
+    expect(prev.y + prev.height).toBeLessThanOrEqual(why.y + 1)
+    expect(why.y + why.height).toBeLessThanOrEqual(dlg.y + dlg.height)
+  }
+  await page.screenshot({ path: '../../demo/beta/fix15/export15/grid-dialog-1280.png' })
   await page.getByTestId('layout-grid-rows').fill('1')
   await page.getByTestId('layout-grid-cols').fill('4')
   await page.getByTestId('layout-grid-apply').click()
@@ -373,4 +388,158 @@ test('several plots selected: one Sample choice changes them all (#63.9)', async
   await expect(page.getByTestId('layout-page')).toContainText('s3 · Gate 1')
   await expect(page.getByTestId('layout-page')).not.toContainText('s2 · Gate 1')
   await expect(page.getByTestId('layout-page')).not.toContainText('s1 · Gate 1')
+})
+
+const SMALL = (n: string) =>
+  fileURLToPath(new URL(`../../../fixtures/fcs/small/${n}`, import.meta.url))
+
+test('an overlay across cytometers reads the stain name and says on the page who is left out', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles([DEMO, SMALL('test_comp_example.fcs'), SMALL('fortessa_fcs30.fcs')])
+  await expect(page.getByText('fortessa_fcs30').first()).toBeVisible({ timeout: 30_000 })
+  await openLayout(page)
+  // under load the last sample can reach the Layout list after the page opens: tick all three
+  const ticks = page.getByTestId('layout-across-samples').getByRole('checkbox')
+  await expect(ticks).toHaveCount(3, { timeout: 30_000 })
+  await page
+    .getByTestId('layout-across-samples')
+    .getByRole('button', { name: 'All', exact: true })
+    .click()
+  await expect(page.getByRole('checkbox', { name: 'fortessa_fcs30' })).toBeChecked()
+  await page.getByTestId('layout-pop-overlay').first().click()
+  const overlay = page.getByTestId('layout-item-overlay')
+  await expect(overlay).toHaveCount(1)
+  await overlay.click()
+  const param = page.locator('.fs-lay-field', { hasText: 'Parameter' }).getByLabel('Parameter')
+  await param.first().selectOption('CD3')
+  // the Inspector shows the parameter really plotted
+  await expect(param.first()).toHaveValue('CD3')
+  // test_comp_example's PE-Cy7-A is stained CD3: drawn; fortessa_fcs30 has no CD3: named
+  await expect
+    .poll(async () => (await pageSvg(page).innerHTML()).includes('Left out: fortessa_fcs30'), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+  expect(await pageSvg(page).innerHTML()).not.toContain('Left out: test_comp_example')
+  await page.screenshot({ path: '../../demo/beta/fix15/export15/overlay-note.png' })
+
+  // the exported SVG carries the note and is sized in points
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    (async () => {
+      await page.getByTestId('layout-export').click()
+      await page.getByTestId('export-svg').click()
+    })(),
+  ])
+  const svg = readFileSync(await dl.path()).toString('utf8')
+  expect(svg).toMatch(/<svg[^>]* width="[\d.]+pt" height="[\d.]+pt" viewBox="0 0 [\d.]+ [\d.]+"/)
+  expect(svg).toContain('Left out: fortessa_fcs30')
+  expect(dl.suggestedFilename()).not.toContain(' ')
+  await expect(page.getByTestId('layout-export-problems')).toContainText(
+    '1 page: samples without the plotted parameters',
+  )
+})
+
+test('with two groups the strategy dialog offers pages for every group and Apply to all samples shows', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await loadDemo(page, ['s1.fcs', 's2.fcs'])
+  await drawGate(page)
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+  await page.getByRole('button', { name: 'New group', exact: true }).click()
+  await page.getByLabel('New group name').fill('Stim')
+  await page.keyboard.press('Enter')
+  await page.getByRole('option', { name: /^All groups/ }).click()
+  await page.getByRole('row', { name: /^Select s2/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to Stim' }).click()
+  await page
+    .getByTestId('move-dialog')
+    .getByRole('button', { name: /^Copy 1 gate/ })
+    .click()
+  await expect(page.getByTestId('toast')).toContainText('Copied 1 gate to Stim')
+
+  await page.getByRole('row', { name: /^Select s1/ }).click()
+  await page.getByRole('button', { name: 'Layout', exact: true }).click()
+  await page.getByTestId('layout-strategy-side').click()
+  const dialog = page.getByTestId('strategy-dialog')
+  await expect(dialog.getByTestId('strategy-pages')).toContainText('One page per sample (1)')
+  const allGroups = dialog.getByTestId('strategy-all-groups').getByRole('checkbox')
+  await allGroups.check()
+  await expect(dialog.getByTestId('strategy-pages')).toContainText('One page per sample (2)')
+  await page.screenshot({ path: '../../demo/beta/fix15/export15/strategy-groups.png' })
+  // the default stays the plotted sample's group: one page here
+  await allGroups.uncheck()
+  await dialog.getByRole('checkbox', { name: /One page per sample/ }).uncheck()
+  await page.getByTestId('strategy-create').click()
+  const thumbs = page.getByTestId('layout-page-thumb')
+  await expect(thumbs).toHaveCount(1)
+  // a one-sample layout still offers Apply to all samples: it widens to every group
+  await page.getByTestId('layout-apply-all').click()
+  await expect(thumbs).toHaveCount(2)
+})
+
+test('a plot, its gate and a table on another cytometer read CD3 by stain name, as an overlay does', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles([DEMO, SMALL('test_comp_example.fcs')])
+  await expect(page.getByText('test_comp_example').first()).toBeVisible({ timeout: 30_000 })
+  // a wide gate on demo_pbmc's CD3 x CD4
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  for (const [key, name] of [
+    ['x', 'CD3'],
+    ['y', 'CD4'],
+  ] as const) {
+    await page.getByTestId('gate-hitarea').focus()
+    await page.keyboard.press(key)
+    await expect(page.getByRole('dialog', { name: 'Choose parameter' })).toBeVisible()
+    await page.keyboard.type(name)
+    await page.keyboard.press('Enter')
+  }
+  await page.getByTestId('tool-rect').click()
+  const box = await page.getByTestId('gate-hitarea').boundingBox()
+  if (!box) throw new Error('plot not rendered')
+  await page.mouse.move(box.x + 0.03 * box.width, box.y + 0.03 * box.height)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 0.97 * box.width, box.y + 0.97 * box.height, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+
+  await openLayout(page)
+  await page.getByRole('button', { name: 'Table', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'median' }).check()
+  await page.getByLabel('Parameter').last().selectOption('CD3')
+  await page.getByRole('button', { name: 'Next sample' }).click()
+  await expect
+    .poll(async () => (await pageSvg(page).innerHTML()).includes('test_comp_example'), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+  // the plot axis says which channel was read
+  await expect
+    .poll(async () => (await pageSvg(page).innerHTML()).includes('CD3 = PE-Cy7-A'), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+  const html = await pageSvg(page).innerHTML()
+  expect(html).not.toContain("no parameter 'CD3'")
+  // the gate is counted on the stained channel: drawn with its share; the table has every number
+  expect(html).toMatch(/Gate 1 {2}\d+(\.\d+)?%/)
+  expect(html).toContain('Median CD3')
+  expect(html).not.toContain('—')
+  await page.screenshot({ path: '../../demo/beta/fix17/layout17/stain-plot-table.png' })
 })

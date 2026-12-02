@@ -2,14 +2,14 @@ import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
 import { ChevronDown } from 'lucide-react'
-import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { TransformTag } from '../../design-system/transformTag'
 import { useRuntime } from '../../runtime'
 import { selectedSampleAtom } from '../../shell/atoms'
-import { formatLimit, parseLimit } from '../layout/limits'
+import { parseLimit } from '../layout/limits'
 import { axisPickerAtom } from './atoms'
 import { useClampedShare } from './clampFraction'
-import { defaultTransformFor, paramLabel, TRANSFORM_LABELS } from './lib'
+import { defaultTransformFor, fmtSpanValue, paramLabel, TRANSFORM_LABELS } from './lib'
 
 interface Props {
   axis: 'x' | 'y'
@@ -90,7 +90,8 @@ export function AxisControl({
         aria-haspopup="listbox"
         aria-expanded={open === 'param'}
         aria-label={`${axis.toUpperCase()} axis: ${label}`}
-        title={label}
+        // data-tip, not title: the tooltip layer keeps a title it has read, so it would go stale
+        data-tip={label}
         disabled={!!fixedLabel}
         onClick={() => setOpen(open === 'param' ? null : 'param')}
       >
@@ -269,18 +270,42 @@ function TransformEditor({
   const [local, setLocal] = useState<TransformSpec>(spec)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const first = useRef(true)
+  const change = useRef(onChange)
+  change.current = onChange
+  /** The edit not applied yet, and the scale already applied (a choice in the Scale list). */
+  const pending = useRef<{ t: TransformSpec; d: boolean } | null>(null)
+  const sent = useRef<TransformSpec | null>(null)
+  const flush = useCallback(() => {
+    clearTimeout(timer.current)
+    const p = pending.current
+    pending.current = null
+    if (p) change.current(p.t, p.d)
+  }, [])
 
-  // Live update: apply shortly after the last edit, never on mount.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: onChange identity changes every render
+  // Live update: typed fields apply shortly after the last edit, never on mount.
   useEffect(() => {
     if (first.current) {
       first.current = false
       return
     }
+    if (sent.current === local) {
+      sent.current = null
+      return
+    }
+    pending.current = { t: local, d: asDefault }
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => onChange(local, asDefault), 140)
-    return () => clearTimeout(timer.current)
-  }, [local, asDefault])
+    timer.current = setTimeout(flush, 140)
+  }, [local, asDefault, flush])
+  // Closing the pop-up (Esc, a click outside) applies what is still pending, never drops it.
+  useEffect(() => flush, [flush])
+  /** A scale chosen from the list applies at once. */
+  const choose = (t: TransformSpec) => {
+    clearTimeout(timer.current)
+    pending.current = null
+    sent.current = t
+    setLocal(t)
+    change.current(t, asDefault)
+  }
 
   const setField = (key: string, raw: string) => {
     const v = Number(raw)
@@ -301,7 +326,7 @@ function TransformEditor({
         <select
           value={local.type}
           onChange={(e) =>
-            setLocal(defaultTransformFor(e.target.value as TransformSpec['type'], param))
+            choose(defaultTransformFor(e.target.value as TransformSpec['type'], param))
           }
         >
           {(Object.keys(TRANSFORM_LABELS) as TransformSpec['type'][]).map((k) => (
@@ -342,7 +367,7 @@ function TransformEditor({
           <button
             type="button"
             className="fs-g-linkbtn"
-            onClick={() => setLocal(defaultTransformFor('logicle', param))}
+            onClick={() => choose(defaultTransformFor('logicle', param))}
           >
             Switch to Logicle
           </button>
@@ -387,8 +412,9 @@ function RangeEditor({
       .convert(spec, range, true)
       .then((v) => {
         if (!live) return
-        setLo(formatLimit(v[0]))
-        setHi(formatLimit(v[1]))
+        // both limits in one style (the Inspector's), with enough digits to read back exactly
+        setLo(fmtSpanValue(v[0], v[1], 6))
+        setHi(fmtSpanValue(v[1], v[0], 6))
       })
       .catch(() => undefined)
     return () => {

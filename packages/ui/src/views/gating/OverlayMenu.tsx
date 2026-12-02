@@ -1,16 +1,18 @@
 import type { Dim } from '@flowstate/schemas'
 import {
+  gatePath,
   type HistNorm,
   type LayoutOverlayItem,
   layoutSheet,
   newLayout,
   type OverlaySeries,
   type PlotOverlay,
+  resolveIn,
   type SampleDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
 import { ChevronDown, Layers } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useMenu } from '../../design-system/components'
 import { MAX_SERIES, SERIES_COLORS } from '../layout/palette'
 import { useItemSvg, useRenderEnv } from '../layout/useRender'
@@ -58,6 +60,17 @@ export function OverlayMenu({
   const samples = doc.sampleOrder.filter(
     (id) => id !== sample.id && doc.samples[id]?.groupId === group.id,
   )
+  // Samples of other groups, by group: the same population is found there by its name path.
+  const others = (doc.groupOrder ?? [])
+    .filter((gid) => gid !== group.id && doc.groups[gid])
+    .map((gid) => ({
+      gid,
+      ok: resolveIn(doc, group.id, pop, null, gid).ok,
+      ids: doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === gid),
+    }))
+    .filter((o) => o.ids.length > 0)
+  const path = gatePath(group.gates, pop)
+  const popName = pop ? (group.gates[pop]?.name ?? '') : 'All events'
   const pops: (string | null)[] = [null, ...group.gateOrder.filter((id) => group.gates[id])].filter(
     (id) => id !== pop,
   )
@@ -74,6 +87,7 @@ export function OverlayMenu({
         population,
         color: traceColor(series.length + 1),
         label: null,
+        ...(population ? { path: gatePath(group.gates, population) } : {}),
       },
     ])
   }
@@ -93,7 +107,11 @@ export function OverlayMenu({
       {menu.open && (
         // biome-ignore lint/a11y/useAriaPropsSupportedByRole: menuProps sets role="menu"
         <div className="fs-g-menu fs-g-ovmenu" {...menu.menuProps} aria-label="Overlay">
-          {samples.length > 0 && <div className="fs-g-menuhead">Samples (same population)</div>}
+          {samples.length > 0 && (
+            <div className="fs-g-menuhead">
+              {others.length > 0 ? `${group.name} (same population)` : 'Samples (same population)'}
+            </div>
+          )}
           {samples.map((id) => {
             const i = series.findIndex((s) => same(s, id, pop))
             return (
@@ -113,6 +131,36 @@ export function OverlayMenu({
               </button>
             )
           })}
+          {others.map((o) => (
+            <Fragment key={o.gid}>
+              <div className="fs-g-menuhead">{doc.groups[o.gid]?.name} (same population)</div>
+              {o.ids.map((id) => {
+                const i = series.findIndex((s) => same(s, id, pop))
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={i >= 0}
+                    disabled={!o.ok}
+                    title={
+                      o.ok
+                        ? undefined
+                        : `No population ${path.length ? `/${path.join('/')}` : popName} in group ${doc.groups[o.gid]?.name ?? ''}`
+                    }
+                    data-testid={`overlay-sample-${doc.samples[id]?.name}`}
+                    onClick={() => toggle(id, pop)}
+                  >
+                    <span
+                      className="fs-g-ovdot"
+                      style={{ background: i >= 0 ? (series[i]?.color ?? '') : 'transparent' }}
+                    />
+                    {doc.samples[id]?.name}
+                  </button>
+                )
+              })}
+            </Fragment>
+          ))}
           {pops.length > 0 && <div className="fs-g-menuhead">Populations of this sample</div>}
           {pops.map((id) => {
             const i = series.findIndex((s) => same(s, null, id))
@@ -133,7 +181,7 @@ export function OverlayMenu({
               </button>
             )
           })}
-          {samples.length === 0 && pops.length === 0 && (
+          {samples.length === 0 && others.length === 0 && pops.length === 0 && (
             <div className="fs-g-menuhead">No other samples or populations to overlay</div>
           )}
           <div className="fs-g-menuhead">Scale</div>

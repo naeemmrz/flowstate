@@ -54,6 +54,7 @@ import {
 } from './dialogs'
 import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
 import './presets'
+import { dataCutOff } from './dataEnd'
 import {
   baseName,
   hasLocation,
@@ -62,6 +63,7 @@ import {
   type ProjectFile,
   projectName,
   startProject,
+  stripExt,
   suggestProjectName,
   useProjectFile,
 } from './fileState'
@@ -101,8 +103,7 @@ async function damagedSamples(doc: WorkspaceDoc): Promise<{ missing: string[]; c
     try {
       // header: DATA segment begin/end offsets at bytes 26-41 (0 when they live in the text)
       const h = new TextDecoder().decode(await src.read(0, Math.min(58, src.size)))
-      const end = Number(h.slice(34, 42))
-      if (Number.isFinite(end) && end > 0 && src.size < end + 1) cut.push(s.name)
+      if (dataCutOff(h, src.size)) cut.push(s.name)
     } catch {
       cut.push(s.name)
     }
@@ -271,7 +272,11 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   if (!(await confirmReplace())) return false
   await flushAutosave()
   await unloadAll()
-  const doc = asCopy ? { ...src, id: newId(), name: `${src.name || 'Untitled'} (copy)` } : src
+  // named as Open recent lists it: its file, else its group or first sample
+  const meta0 = await getStored<ProjectFile>(autosaveFileKey(src.id)).catch(() => undefined)
+  const own = src.name && src.name !== 'Untitled' ? src.name : ''
+  const title = meta0?.name ? stripExt(meta0.name) : own || suggestProjectName(src)
+  const doc = asCopy ? { ...src, id: newId(), name: `${own || title} (copy)` } : src
   useWorkspace.getState().reset(doc)
   let file: ProjectFile | null = null
   if (!asCopy) {
@@ -285,9 +290,7 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   startProject(useWorkspace.getState().doc, file)
   clearProjectUi()
   store.set(heldProjectAtom, null)
-  const opened = asCopy
-    ? `Opened a copy of ${src.name || 'Untitled'}`
-    : `Opened ${src.name || 'Untitled'}`
+  const opened = asCopy ? `Opened a copy of ${title}` : `Opened ${title}`
   if (!(await warnMissing(doc, opened))) toast(opened)
   await afterReplace()
   return true

@@ -10,6 +10,15 @@ export const TRANSFORM_TAGS: Record<TransformSpec['type'], string> = {
   asinh: 'Asinh',
 }
 
+/** What each scale is for, in the tag's tooltip. */
+export const TRANSFORM_HINTS: Record<TransformSpec['type'], string> = {
+  linear: 'even steps; for scatter (FSC, SSC) and time',
+  log: 'decades; values at or below zero are off the scale',
+  logicle: 'linear near zero, log above; for compensated fluorescence',
+  biex: 'linear near zero, log above (FlowJo biexponential)',
+  asinh: 'linear near zero, log above; for mass cytometry',
+}
+
 export const transformTag = (t: TransformSpec | { type: string }): string =>
   TRANSFORM_TAGS[t.type as TransformSpec['type']] ?? t.type
 
@@ -66,7 +75,11 @@ export function TransformTag({
       aria-label={`${axis.toUpperCase()} axis scale: ${name}`}
       aria-haspopup="dialog"
       aria-expanded={open ?? false}
-      data-tip={`${axis.toUpperCase()} axis scale: ${name}. Press to change it.`}
+      data-tip={`${axis.toUpperCase()} axis scale: ${name}${
+        TRANSFORM_HINTS[spec.type as TransformSpec['type']]
+          ? ` (${TRANSFORM_HINTS[spec.type as TransformSpec['type']]})`
+          : ''
+      }. Press to change it.`}
       onClick={onClick}
     >
       {name}

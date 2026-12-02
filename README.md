@@ -34,11 +34,11 @@ The only network request the app can make is the version check you start yoursel
 | Files | FCS 2.0/3.0/3.1 (int, float, double, all byte orders, `$PnE`/`$PnG`), spillover keywords, drag-drop of files and folders (a folder becomes a group), sample tables (CSV) that tag samples by file name, FCS/CSV export of any population |
 | Projects | `.flowstate` project files that carry the data with them, save in place, autosave, recent projects |
 | Transforms | linear, log, logicle, biexponential, arcsinh; per parameter and per sample, with live histograms |
-| Compensation | acquisition matrices per group, editable copies with live pair plots, CSV import/export, compensation from single-stain controls |
+| Compensation | spillover matrices from the files, per group; editable copies with live pair plots, CSV import/export, compensation from single-stain controls |
 | Gating | rectangle, polygon, ellipse, quadrant, range, magnetic and boolean gates; population tree with live counts; group gates with per-sample adjustments; undo/redo; density, contour, dot and histogram plots; overlays |
-| Statistics | count, %parent, %total, mean, median, geometric mean, SD, CV, robust CV, percentiles; tables with CSV/Excel export |
-| Figures | multi-page layout editor with plots, overlays, text and tables; one page per sample in a click; SVG, PNG and PDF export |
-| Analysis | PCA, t-SNE (standard and opt-SNE), UMAP, k-means, FlowSOM with metaclustering, PhenoGraph; heat maps, MEM scores, MST view, clusters to gates |
+| Statistics | count, %parent, %total, mean, median, geometric mean, SD, CV, robust CV, percentiles, mode; tables exported as CSV, TSV, CSV for Excel or LIMS, and Prism; charts with paired and unpaired tests |
+| Figures | multi-page layout editor with plots, overlays, charts, text and tables; gating-strategy pages; one page per sample in a click; SVG, PNG and PDF export |
+| Analysis | PCA, t-SNE (standard and opt-SNE), UMAP, k-means, FlowSOM with metaclustering, PhenoGraph; heat maps, MEM scores, MST view, merging tables, clusters to gates; differential abundance and state between conditions |
 | QC | flow-rate, signal-stability, margin and doublet checks with one-click exclusion |
 | Mass cytometry | bead normalisation, single-cell debarcoding, Gaussian-parameter filtering |
 | Interoperability | import of FlowJo `.wsp` workspaces and Gating-ML 2.0, with a per-population count check |
@@ -47,8 +47,8 @@ The only network request the app can make is the version check you start yoursel
 
 Open the app and press **Try with sample data**. It loads two public data sets in two groups:
 `conventional_facs` (8-colour intracellular cytokine staining) and `cytof` (BCR-XL stimulation of
-PBMCs, mass cytometry). Or drop your own `.fcs` files. Press Ctrl/Cmd+K for the command palette;
-number keys 1 to 7 switch screens.
+PBMCs, mass cytometry). Or drop your own `.fcs` files. Press Ctrl/Cmd+K for the command palette,
+F1 for Help (what the words mean) and `?` for the keyboard shortcuts; number keys 1 to 7 switch screens.
 
 Two step-by-step tutorials use those data, from the FCS files to the results:
 
@@ -61,7 +61,7 @@ Two step-by-step tutorials use those data, from the FCS files to the results:
   your user only, with no administrator rights. The installer is not code-signed yet, so Windows may
   show "Windows protected your PC": choose "More info", then "Run anyway"
   ([details](docs/engineering/windows-signing.md)).
-- **Browser limit:** the browser build holds about 1.6 GB of event data (a WebAssembly limit) and says so before loading more; the desktop app has no such limit.
+- **Browser limit:** the browser build holds up to about 3.6 GB of event data per tab (less on computers with under 8 GB of memory; a WebAssembly limit) and asks before loading more; the desktop app has no such limit.
 - **Any system, in the browser:** download `flowstate-web-<version>.zip` from the Releases page and
   serve the folder with any static web server.
 - **macOS and Linux desktop app:** build it from source on that system: set up the toolchain as

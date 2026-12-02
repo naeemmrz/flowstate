@@ -22,6 +22,7 @@ import { formatShortcut } from '../../commands/registry'
 import { useMenu } from '../../design-system/components'
 import type { GateTool } from './atoms'
 import { parseNumber } from './lib'
+import { SignedName } from './SignedName'
 import type { PlotKindLite } from './usePlotData'
 
 const TOOLS: {
@@ -183,7 +184,11 @@ export function Toolbar(p: Props) {
           onClick={p.onBackgate}
         >
           <Crosshair size={13} /> Backgate
-          {p.backgateName !== null && <span className="fs-g-bgname">: {p.backgateName}</span>}
+          {p.backgateName !== null && (
+            <span className="fs-g-bgname">
+              : <SignedName name={p.backgateName} />
+            </span>
+          )}
         </button>
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot layout">

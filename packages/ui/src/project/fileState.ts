@@ -26,16 +26,18 @@ export const useProjectFile = create<ProjectFileState>(() => ({
 }))
 
 /**
- * Name to suggest on the first save: the project's own name, else its first named group (not the
- * default "All samples"), else the first sample's name without its extension, else the date.
+ * Name to suggest on the first save (and the name of its autosaved session): the project's own
+ * name; else its named group when there is just one (a group among several, such as one condition
+ * of two, would misname the project); else the first sample's name without its extension; else
+ * the date.
  */
 export function suggestProjectName(doc: WorkspaceDoc, today: Date = new Date()): string {
   const own = doc.name.trim()
   if (own && own !== 'Untitled') return own
-  const group = doc.groupOrder
+  const named = doc.groupOrder
     .map((g) => doc.groups[g])
-    .find((g) => g && g.id !== DEFAULT_GROUP_ID && g.name.trim() !== '')
-  if (group) return group.name.trim()
+    .filter((g) => g && g.id !== DEFAULT_GROUP_ID && g.name.trim() !== '')
+  if (named.length === 1 && named[0]) return named[0].name.trim()
   const first = doc.samples[doc.sampleOrder[0] ?? '']
   if (first) return first.name.replace(/\.(fcs|lmd|csv)$/i, '').trim() || 'Untitled'
   return `FlowState ${today.toISOString().slice(0, 10)}`

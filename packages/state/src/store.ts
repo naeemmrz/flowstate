@@ -32,12 +32,15 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   history: { past: [], future: [] },
   dispatch: (cmd, coalesce, opts) =>
     set((s) => {
-      const { doc, entry } = apply(s.doc, cmd, coalesce)
+      // Consecutive plot view changes (axes, plot type) are one undo step, so they do not bury
+      // the gate edits around them.
+      const key = coalesce ?? (cmd.type === 'setView' ? 'view' : undefined)
+      const { doc, entry } = apply(s.doc, cmd, key)
       if (opts?.label) entry.label = opts.label
-      const at = coalesce
+      const at = key
         ? opts?.amend
-          ? s.history.past.findLastIndex((e) => e.coalesce === coalesce)
-          : s.history.past.at(-1)?.coalesce === coalesce
+          ? s.history.past.findLastIndex((e) => e.coalesce === key)
+          : s.history.past.at(-1)?.coalesce === key
             ? s.history.past.length - 1
             : -1
         : -1

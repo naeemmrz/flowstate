@@ -1,5 +1,91 @@
 # Changelog
 
+## 1.0.0
+
+The first public release. Three rounds of testing by scientists' workflows (a first visit with no manual, both tutorials step by step, a FlowJo power user, publication figures, big files and long sessions, keyboard and screen-reader use) and the fixes they called for.
+
+Highlights
+- **Help explains the words.** Help (or F1) opens on a Concepts page: sample, group, gate and population, compensation and scales, preset, table, layout, run, and where the tutorials are. `?` opens the keyboard shortcuts. The Getting started card no longer leads to empty screens: its later steps open once there is data, and it stays, ticking steps off, until dismissed.
+- **The population tree works like a tree.** Arrow keys move focus and selection together, so F2, Delete and Enter always act on the row you see selected; Home, End, Left, Right and typing a name work. Gates can be reordered (drop on the upper or lower third of a row, Move up / Move down, Alt+Up / Alt+Down), cut and pasted (Ctrl+X, Ctrl+V) or moved with "Move to…", in one undo step each. A moved gate never makes two populations with one name: it becomes "CD107a+ (2)" and the message says so.
+- **A gate dragged to the corner covers the whole plot.** A side let go within a few pixels of the frame ends at the axis limit, and a side at the top of the scale includes the events stored exactly at the maximum (saturated values). Imported gates keep FlowJo's rule.
+- **Drawing and naming a gate is one undo step,** and several axis changes in a row are one step too.
+- **One honest memory figure in the browser.** The status-bar meter, the question before an import and the check before an analysis all measure the engine that holds the samples against the same, measured budget (about 3.6 GB of event data; less on computers with under 8 GB of memory). The meter no longer reads "over" when nothing is at risk, and an analysis that would run the engine out of memory is refused with a size that fits.
+- **A saved project reopens without a false alarm.** Files whose header puts the end of the data one byte past the end of the file (the public CyTOF data among them) were reported as "cut off" on reopening; the data were intact. A byte or two of slack is now accepted, as the reader already did.
+
+Gating
+- Polygon, quadrant and magnetic gates can be made from the keyboard: with the plot focused, Enter makes one (a quadrant centred on the median of the plotted events) with the name box open. "New gate from coordinates" also takes a polygon as a list of vertices.
+- Gate labels keep out of the way: never over a handle of the selected gate or a quadrant's centre and tilt handles, inside the top edge when a gate reaches the top of the plot, quadrant labels in their corners and off the lines, long names shortened in the middle (the whole name is the tooltip). Tree rows stay on one line; the Inspector's Name box shows the whole name.
+- One number style for both ends of a range, in the axis range pop-up and the Inspector (-111 and 262,144; 3 and 9; 0.5 and 9.0), with only as many decimals as either end needs. A side at the axis limit reads as the limit itself.
+- The axis-limit note says what it means: "4,008 events lie beyond the axis here and are not in the gate", or "this sample has no events beyond it". "Include events beyond the axis" stays offered either way, since the gate is shared by the group.
+- A typed value outside the accepted range is refused with the range; one that is accepted but lies beyond the axis is marked as such.
+- A scale picked in the axis pop-up applies at once; each scale tag's tooltip says what the scale is for.
+- Overlays in Gating can take samples from other groups (Unstim vs Stim), finding the same population by its path.
+- Mass-cytometry samples open on their first two marker channels, not Cell_length.
+- "Apply selected gates to all groups" carries the gate as you see it, also when it is tailored to the sample on screen.
+- A gate with no events shows "–" for its statistics; "% of parent" never rounds up to 100 % unless every event is in; boolean expressions wrap in the Inspector; raised + and − show in the stats strip, path, backgate chip and banner; names ending in a NOT sign ("IL2+-") raise only the marker's sign.
+- Resizing the window during a drag puts the gate back instead of throwing it into a corner. A zoomed quadrant keeps a tilt handle wherever a line crosses the view; typing a tilt beyond 75° says it was held at 75°.
+- The "Ranges differ" warning appears only when a gate on the plotted axis may come from a file with a very different range, never for mass-cytometry channels, so CyTOF plots no longer carry a false warning.
+- Tailored samples are marked in the Gating sample list.
+- Quadrant labels never lose the + and − that tell the four apart: a cramped label drops the words first, then shortens each marker ("…3⁺ …4⁻"), down to the signs. A gate's label fits its gate, and a label that would sit on another label or on the selected gate's edges moves to the nearest clear spot.
+- Enter with the quadrant tool puts the centre in the dip between populations; with the magnetic tool it wraps the densest population at a usable size.
+- Population tree names are shortened once, to the room the row really has, keeping every sign; deep rows indent less, so "CD4⁺ CD8⁻" never reads like "CD4⁻ CD8⁻".
+- Deleting a gate that a table, chart or layout uses says so first. Typing a quadrant tilt keeps every digit in the box.
+
+Compensation
+- **A deleted spillover matrix from the file can be restored, even in a later session** ("Restore from file"). The view says it was removed instead of claiming the files carry none.
+- Pasted and imported matrices are applied to the group at once (a tick turns this off) and are named "<date>_pasted" or after the file. The mode buttons show what the data really use.
+- The matrix says its size and shows fades where it scrolls, with sticky headers; below 1400 px the plot moves under the matrix. An identity matrix is flagged: compensation changes nothing. Several file matrices in a group are named after their samples.
+- A removed file matrix reads "Removed: spillover matrix from the file" with its samples on their own line. Below 1700 px the matrix takes the full width (all 14 columns at 1440). Transform boxes show values as stored (4.41854, not cut).
+
+Workspace and FlowJo import
+- A column you add is scrolled into view and never hidden under Compensation and Status; "N more columns →" says when the table is wider than the panel.
+- Moving gated samples to a group with no gates asks whether to copy the gates or start empty.
+- FlowJo's scales go to the group default when the samples share them, so files added later get the same scale.
+- The verification table lists populations by sample in hierarchy order (differences first on request) and folds away; "not imported or approximated" lists only real losses, with group notes apart.
+- Files skipped at your choice are listed apart from failures ("1 file skipped: already in the project"); a damaged FCS header reads "Not a readable FCS file (its header is damaged)".
+- The sample table opens at its left edge and scrolls by whole columns, so the pinned Name never half covers a count. Long sample names are shortened in the middle, keeping the end that tells files apart.
+- The Getting started card takes its own place instead of floating over the table; with the FlowJo check open the table keeps room for 8 rows; the move-to-group question handles long group names.
+
+Tables
+- TSV export; CSV for Excel rounds as on screen; statistics on the displayed scale name it ("(logicle 0-1)") and are left out of CSV for LIMS unless asked; Mode is taken on the displayed scale, as FlowJo does; the Find-a-column list closes after a pick.
+- Statistic headers name the scale whenever the samples that have the parameter share it.
+
+Analysis
+- Merge metaclusters takes a merging table (cluster,population, pasted or loaded, as in CATALYST) and exports the current one; merging shows its progress.
+- Embedding legends use the cluster names; a second run starts with the previous seed and consensus setting; frequency-bar labels drop the shared prefix; colour-bar ticks no longer collide; heatmap settings survive merges and reloads.
+- Progress and time left are right to the end of a large FlowSOM run; a run restarted after a reload records its time. The message that stops a run sits in the Run bar.
+- **"Markers only" leaves out barcode, DNA and other technical channels** and says which: with the barcodes in, a default UMAP of the CyTOF data separated the files rather than the cells.
+- Marker names stay readable in the run form at 125 % and 150 % display scaling; the merging-table box shows six rows.
+
+Layout, figures and exports
+- Layout SVGs are sized in points, so an A4 page opens at A4 and 8 pt text at 8 pt; chart PNGs record their dpi.
+- A chart on a layout page no longer breaks on a sample that lacks one of its parameters. Overlays across cytometers match channels by stain name and say on the page which samples were left out.
+- `{population}` is a text token; unknown tokens are flagged. Gate labels never cut the percentage.
+- With several groups, the strategy dialog and "Apply to all samples" cover the plotted sample's group or every group, saying how many samples.
+- Clearer export summaries, underscored file names, `<layout>_per_sample.zip`; a repeating page with nothing to draw for a sample is left out for it.
+- The toolbar is two rows with Export always in view; the page fits the canvas width; charts with more panels open wider; the grid dialog fits at 1280 × 720; the editor reopens on the page and sample you left.
+- A sample that lacks a parameter's name reads the one channel stained with it, in plots, gates, labels and tables, and the axis says so ("CD3 = PE-Cy7-A"); Gating and the Table editor keep the one-click channel mapping.
+- Layout items reached with Tab are selected, so Delete, Ctrl+D and the arrow keys act on them. Gate labels on pages are shortened to their gate and quadrant labels keep their corners and signs. The chart Group by list puts tags and common keywords first. The "export finished" line goes by itself.
+
+Help, start-up and projects
+- "Ask me" at start-up is honoured after a reload too; "Welcome back" and Open recent name sessions after their project, never "Untitled".
+- Ctrl+O always opens a file chooser, also in browsers without the File System Access picker.
+- "Try with sample data" shows its progress; first saves are named after the project's group or first sample.
+- The shortcut sheet lists the population tree keys and the keyboard gates; Help keeps one size between its pages and lists all five scales. Getting started ticks Export once a layout export has finished. Closing with unsaved changes says the autosave keeps them in Open recent.
+
+Tabs and windows
+- The tab bar scrolls by whole tabs with a shadow at the edge that hides more; "All tabs" is a button with the count. A tab's menu opens under the tab. Messages sit at the bottom right above the status bar and go by themselves.
+- The All tabs menu stays inside the window and opens on the tab in front; menu tooltips open beside the menu.
+
+Accessibility
+- Plots have a text alternative (sample, population, events, axes, each gate with its count); new gates are announced; tree rows read as name, count and %; "Combine populations…" takes focus; reduced motion stops the pulses; with tabs on, the tab bar is reachable from the keyboard. The shortcuts dialog has a close button and scrolls at 150 % zoom.
+
+Documentation
+- Both tutorials re-run against this release: every count in the FACS tutorial can be reproduced from the corners it gives, the CyTOF tutorial uses a merging table, and their figures show the current app. The user guide and README are up to date.
+
+Release
+- Dependency updates, including fixes for security advisories in zod and DOMPurify.
+
 ## 0.7.19
 
 Gating

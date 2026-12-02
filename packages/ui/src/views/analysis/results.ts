@@ -96,10 +96,20 @@ export function abundanceCsv(
 export function legendTicks<T extends { value: number }>(
   ticks: T[],
   range: [number, number],
+  minGap = 0,
 ): (T & { pos: number })[] {
   const [lo, hi] = range
   const span = hi - lo || 1
-  return ticks
+  const all = ticks
     .filter((t) => t.value >= lo - span * 1e-9 && t.value <= hi + span * 1e-9)
     .map((t) => ({ ...t, pos: (t.value - lo) / span }))
+    .sort((a, b) => a.pos - b.pos)
+  // labels closer than `minGap` (a fraction of the bar) would print over each other ("0 1" on
+  // an arcsinh bar): keep the first of them
+  const out: (T & { pos: number })[] = []
+  for (const t of all) {
+    const last = out[out.length - 1]
+    if (!last || t.pos - last.pos >= minGap) out.push(t)
+  }
+  return out
 }

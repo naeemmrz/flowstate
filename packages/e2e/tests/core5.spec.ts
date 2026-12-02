@@ -289,7 +289,7 @@ test.describe('statistics space, geometric mean, CSV', () => {
         timeout: 20_000,
       },
     )
-    await expect(grid.locator('th', { hasText: 'Median (CD3) (scale)' })).toBeVisible()
+    await expect(grid.locator('th', { hasText: 'Median (CD3) (logicle 0-1)' })).toBeVisible()
     await expect(page.getByTestId('table-footnote')).toContainText(
       /of events > 0 \(n = [\d,]+, \d+\.\d %\)/,
     )
@@ -303,7 +303,7 @@ test.describe('statistics space, geometric mean, CSV', () => {
       page.getByRole('button', { name: 'CSV', exact: true }).click(),
     ])
     const text = readFileSync(await csv.path(), 'utf8')
-    expect(text).toContain('Median (CD3) (scale)')
+    expect(text).toContain('Median (CD3) (logicle 0-1)')
     // footnotes stay out of data files
     expect(text).not.toContain('Geometric mean is of events > 0 only')
   })

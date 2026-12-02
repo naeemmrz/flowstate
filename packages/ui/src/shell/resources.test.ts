@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fmtGB, fromNative, pressure, systemPressure } from './resources'
+import { fmtGB, fromNative, pressure, systemPressure, tabsTotal } from './resources'
 
 describe('resources', () => {
   it('rates memory pressure by the share of the limit', () => {
@@ -19,6 +19,10 @@ describe('resources', () => {
     expect(systemPressure({ totalBytes: 16e9, availableBytes: 3e9 })).toBe('warn')
     expect(systemPressure({ totalBytes: 16e9, availableBytes: 1e9 })).toBe('high')
     expect(fmtGB(16 * 1024 ** 3, true)).toBe('16 GB')
+  })
+  it('adds up the tabs of a window', () => {
+    expect(tabsTotal([614e6, 1.0e9, 679e6])).toEqual({ n: 3, bytes: 2.293e9 })
+    expect(tabsTotal([])).toEqual({ n: 0, bytes: 0 })
   })
   it('reads the desktop numbers', () => {
     const r = fromNative({

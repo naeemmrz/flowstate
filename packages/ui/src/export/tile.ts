@@ -14,10 +14,12 @@ import {
   layoutTicks,
   type Mapper,
   makeMapper,
+  nameSigns,
   nudgeLabels,
   type PlotBox,
   quadSplit,
   resolveRect,
+  shortenSigned,
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
 import type { HistNorm, LayoutStyle } from '@flowstate/state'
@@ -217,6 +219,47 @@ function splitLabel(g: GateOverlay): { name: string; pct: string } {
   return m ? { name: m[1] as string, pct: m[2] as string } : { name: t, pct: '' }
 }
 
+/** `s` cut in the middle ("CD8 CD1…07a+") to fit `maxW` at `font`; at least one character each side. */
+export function middleEllipsis(s: string, font: number, maxW: number): string {
+  if (textWidth(s, font) <= maxW) return s
+  const chars = [...s]
+  for (let k = chars.length - 1; k >= 2; k--) {
+    const head = Math.ceil(k / 2)
+    const t = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
+    if (textWidth(t, font) <= maxW) return t
+  }
+  return `${chars[0] ?? ''}…`
+}
+
+/**
+ * A gate label line fitted to `maxW`: the percentage is never cut. The name is shortened in the
+ * middle first; when not even a few letters fit, the percentage stands alone.
+ */
+export function fitGateText(
+  t: string,
+  name: string,
+  font: number,
+  maxW: number,
+  /** Keep every + / − of the name (quadrant labels: the signs tell the four apart). */
+  keepSigns = false,
+): string {
+  if (textWidth(t, font) <= maxW) return t
+  const m =
+    name && t.startsWith(name) && t.length > name.length
+      ? { name, rest: t.slice(name.length) }
+      : (() => {
+          const r = /^(.*?)(\s+\S+%)$/.exec(t)
+          return r ? { name: r[1] as string, rest: r[2] as string } : null
+        })()
+  if (!m || !/%\s*$/.test(m.rest)) return middleEllipsis(t, font, maxW)
+  const pct = m.rest.trim()
+  const room = maxW - textWidth(m.rest, font)
+  const short = keepSigns
+    ? shortenSigned(m.name, (x) => textWidth(x, font) <= room, 3)
+    : middleEllipsis(m.name, font, room)
+  return textWidth(short, font) <= room && [...short].length >= 3 ? `${short}${m.rest}` : pct
+}
+
 type RowFit = { lines: (g: GateOverlay) => string[]; title: boolean }
 
 /**
@@ -235,7 +278,23 @@ function fitRow(row: GateOverlay[], font: number, avail: number): RowFit {
     return pct ? [name, pct] : [g.text]
   }
   if (total(two) <= avail) return { lines: two, title: false }
-  const pctOnly = (g: GateOverlay) => [splitLabel(g).pct || g.text]
+  // the names shortened (keeping their signs) to an equal share of the row, on one line or above
+  // the percentage, before the percentage alone
+  const share = avail / row.length
+  const short = (g: GateOverlay) => [fitGateText(g.text, g.name, font, share, true)]
+  if (total(short) <= avail && row.every((g) => short(g)[0] !== splitLabel(g).pct))
+    return { lines: short, title: true }
+  const shortTwo = (g: GateOverlay) => {
+    const { name, pct } = splitLabel(g)
+    return pct ? [shortenSigned(name, (x) => textWidth(x, font) <= share, 3), pct] : [g.text]
+  }
+  if (total(shortTwo) <= avail) return { lines: shortTwo, title: true }
+  // the percentage alone, under the marker signs when the name has any (they tell quadrants apart)
+  const pctOnly = (g: GateOverlay) => {
+    const { name, pct } = splitLabel(g)
+    if (!pct) return [g.text]
+    return nameSigns(name).length > 0 ? [shortenSigned(name, () => false), pct] : [pct]
+  }
   return { lines: pctOnly, title: true }
 }
 
@@ -271,10 +330,11 @@ function occupancyScorer(m: Mapper, occ: Occupancy | undefined) {
 
 /**
  * Gate label positions inside the plotting box, all at the set label size. Quadrant labels go in a
- * corner of their own quadrant: the plot's corner unless a corner by the split lines covers fewer
- * events (with `occ`), never over the dense core when another corner is free; each row (left and
- * right) is fitted so the two never overprint. Other labels sit above their gate, clamped inside
- * the frame and nudged apart so none overlap. Labels wider than the box are shortened.
+ * corner of their own quadrant: the plot's corner, as on the Gating plot, unless it covers the
+ * dense core (with `occ`) and a corner by the split lines (kept clear of them) covers less; each
+ * row (left and right) is fitted so the two never overprint, keeping the names' signs. Other
+ * labels sit above their gate, shortened to its width, clamped inside the frame and nudged apart
+ * so none overlap.
  */
 export function placeGateLabels(
   m: Mapper,
@@ -284,12 +344,6 @@ export function placeGateLabels(
 ): PlacedLabel[] {
   const { x: bx, y: by, w: bw, h: bh } = m.box
   const pad = Math.max(2.5, font * 0.45)
-  const shorten = (t: string) => {
-    if (textWidth(t, font) <= bw - 2 * pad) return t
-    let k = t.length
-    while (k > 1 && textWidth(`${t.slice(0, k)}…`, font) > bw - 2 * pad) k--
-    return `${t.slice(0, k)}…`
-  }
   const quad = (g: GateOverlay) => {
     if (!g.text || g.shape.kind !== 'rect') return null
     const qs = quadSplit(g.shape)
@@ -312,7 +366,7 @@ export function placeGateLabels(
     const q = quad(g)
     const fit = rowFit.get(g.id)
     if (q && fit) {
-      const lines = fit.lines(g).map(shorten)
+      const lines = fit.lines(g).map((l) => fitGateText(l, g.name, font, bw - 2 * pad, true))
       const w = Math.max(...lines.map((l) => textWidth(l, font)))
       const extra = (lines.length - 1) * font * LABEL_LEADING
       const h = font * 1.05 + extra
@@ -323,7 +377,7 @@ export function placeGateLabels(
       const qx1 = q.left ? sx : bx + bw
       const qy0 = q.top ? by : sy
       const qy1 = q.top ? sy : by + bh
-      const fits = w + 2 * pad <= qx1 - qx0 && h + 2 * pad <= qy1 - qy0
+      const fits = w + 2 * pad + font * 0.5 <= qx1 - qx0 && h + 2 * pad + font * 0.4 <= qy1 - qy0
       // Corners: the plot's own corner first, then the ones by the split lines.
       const corners: [boolean, boolean][] = [
         [q.left, q.top],
@@ -333,9 +387,13 @@ export function placeGateLabels(
       ]
       let b = { x: 0, y: 0, anchor: 'start' as 'start' | 'end', s: Number.POSITIVE_INFINITY }
       for (const [rank, [atLeft, atTop]] of corners.entries()) {
-        if (rank > 0 && !fits) break
-        const x = atLeft ? qx0 + pad : qx1 - pad
-        const y = atTop ? qy0 + pad + font * 0.8 : qy1 - pad - font * 0.22 - extra
+        // the plot's own corner unless the label would cover the dense core there
+        if (rank > 0 && (!fits || b.s < 1)) break
+        // by a split line, a wider gap so the line never cuts into the text
+        const gx = atLeft !== q.left ? font * 0.5 : 0
+        const gy = atTop !== q.top ? font * 0.4 : 0
+        const x = atLeft ? qx0 + pad + gx : qx1 - pad - gx
+        const y = atTop ? qy0 + pad + gy + font * 0.8 : qy1 - pad - gy - font * 0.22 - extra
         const lx = atLeft ? x : x - w
         const s = score(lx, y - font * 0.85, lx + w, y - font * 0.85 + h) + rank * 0.0005
         if (s < b.s) b = { x, y, anchor: atLeft ? 'start' : 'end', s }
@@ -353,7 +411,15 @@ export function placeGateLabels(
       })
       continue
     }
-    const text = shorten(g.text)
+    // no wider than its gate (a few letters and the percentage at least), as on the plot
+    const rest = splitLabel(g).pct
+    const least = textWidth(`Wwww  ${rest}`, font)
+    const text = fitGateText(
+      g.text,
+      g.name,
+      font,
+      Math.min(bw - 2 * pad, Math.max(least, gateWidthPx(g.shape, m))),
+    )
     const w = textWidth(text, font)
     const at = labelAnchor(g.shape, m)
     if (!at) continue
@@ -381,6 +447,26 @@ export function placeGateLabels(
   )
   const dy = nudgeLabels(order, by + pad + font * 0.25, by + bh - pad - font * 0.6)
   return out.map((l) => ({ ...l, y: l.y + (dy[l.id] ?? 0) }))
+}
+
+/** Width of a gate on the plot, in the mapper's units (what its label is fitted to). */
+function gateWidthPx(s: Shape, m: Mapper): number {
+  const span = (xs: number[]) => (xs.length > 0 ? Math.max(...xs) - Math.min(...xs) : 0)
+  const clip = (v: number) => Math.min(m.box.x + m.box.w, Math.max(m.box.x, v))
+  switch (s.kind) {
+    case 'rect': {
+      const r = resolveRect(s, m)
+      return Math.abs(clip(m.px(r.x1)) - clip(m.px(r.x0)))
+    }
+    case 'range':
+      return Math.abs(clip(m.px(s.x[1] ?? m.xr[1])) - clip(m.px(s.x[0] ?? m.xr[0])))
+    case 'polygon':
+      return span(s.points.map((p) => clip(m.px(p[0]))))
+    case 'ellipse':
+      return span(ellipsePolygon(s, 24).map((p) => clip(m.px(p[0]))))
+    default:
+      return Number.POSITIVE_INFINITY
+  }
 }
 
 /** Width allowance for screen fonts that run wider than the Helvetica metrics used here. */
@@ -740,7 +826,12 @@ export interface OverlayTileSpec {
   legend?: 'inside' | 'outside'
   /** Y scale (default: each series as % of its own max). */
   histNorm?: HistNorm
+  /** A short line under the plot (the samples left out), kept inside the box. */
+  note?: string
 }
+
+/** Height a note under an overlay takes (one line of tick-size text). */
+export const overlayNoteH = (style: LayoutStyle) => Math.max(5, style.tickFont * 0.9) * 1.5
 
 /** Legend geometry: rows per column (it wraps into more columns when the box is short), column width. */
 function legendGrid(
@@ -766,6 +857,16 @@ export function legendReserve(
 
 /** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
 export function overlayTileSvg(p: OverlayTileSpec): string {
+  if (p.note) {
+    const nh = overlayNoteH(p.style)
+    const fs = Math.max(5, p.style.tickFont * 0.9)
+    const { note: _, ...plain } = p
+    const body = overlayTileSvg({ ...plain, h: Math.max(30, p.h - nh) })
+    let t = p.note
+    for (let k = t.length - 1; k > 4 && textWidth(t, fs) > p.w - 4; k--)
+      t = `${p.note.slice(0, k)}…`
+    return `${body}<text x="2" y="${n2(p.h - fs * 0.35)}" font-size="${n2(fs)}" fill="#666666" font-family="${esc(p.style.fontFamily)}" data-testid="overlay-note">${esc(t)}<title>${esc(p.note)}</title></text>`
+  }
   const outside = p.legend === 'outside' && p.series.length >= 2
   const reserve = outside ? legendReserve(p) : 0
   const full = plotBoxOf(p.w, p.h, p.style, !!p.title)

@@ -5,7 +5,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { AlertTriangle, Play } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { loadedEventBytes, useRuntime } from '../../runtime'
-import { runMemoryProblem } from '../../runtime/runMemory'
+import { capForTotal, runMemoryProblem } from '../../runtime/runMemory'
 import { deleteRun, runAnalysis } from '../../runtime/steps'
 import { selectedGroupAtom, selectedSampleAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
@@ -22,7 +22,9 @@ import {
   type FormState,
   featureTransformType,
   formatRange,
+  isMarkerParam,
   kindMeta,
+  leftOutText,
   maxEventsError,
   middleEllipsis,
   type OptionField,
@@ -37,6 +39,8 @@ import {
   runHint,
   seedError,
   sharedPopulations,
+  specFromStep,
+  stepKind,
   transformLabel,
   transformOfType,
   uniqueName,
@@ -91,9 +95,22 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const [maxEvents, setMaxEvents] = useState(meta.defaultMax)
   // the box keeps what was typed ("20,000"); the number follows it on every keystroke
   const [capText, setCapText] = useState(String(meta.defaultMax))
-  const [seedText, setSeedText] = useState('')
+  // a second run of a kind starts with the last one's seed and consensus setting, so it is
+  // reproduced as run unless changed here
+  const [prev] = useState(() => {
+    const r = runs.find((x) => stepKind(x.step) === kind)
+    return r ? specFromStep(r.step) : null
+  })
+  const [seedText, setSeedText] = useState(() =>
+    prev && prev.seed !== DEFAULT_SEED ? String(prev.seed) : '',
+  )
   const seed = parseSeed(seedText)
-  const [options, setOptions] = useState<OptionValues>(() => defaultOptions(kind))
+  const [options, setOptions] = useState<OptionValues>(() => {
+    const o = defaultOptions(kind)
+    if (prev && 'consensus' in o && typeof prev.options.consensus === 'boolean')
+      o.consensus = prev.options.consensus
+    return o
+  })
   const [name, setName] = useState(() =>
     uniqueName(
       meta.title,
@@ -107,6 +124,18 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const [failedId, setFailedId] = useState<string | null>(null)
   const lastStep = useRef<string | null>(null)
   const started = useRef(0)
+  const formRef = useRef<HTMLFormElement>(null)
+  const noteRef = useRef<HTMLDivElement>(null)
+
+  // On a short window the form opens under the fold: bring it up so the settings sit above the Run bar.
+  useEffect(() => {
+    const el = formRef.current
+    const box = el?.closest('.fs-an')
+    if (!el || !box) return
+    const r = el.getBoundingClientRect()
+    const b = box.getBoundingClientRect()
+    if (r.bottom > b.bottom) el.scrollIntoView({ block: r.height > b.height ? 'start' : 'end' })
+  }, [])
 
   // Parameters every chosen sample can supply: by name, or through its channel map (a sample of
   // another panel measures "CD3 APC-H7 FLR-A" on BUV395-A). Listed under the first name they have.
@@ -153,12 +182,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [overrides, setOverrides] = useState<Record<string, TransformSpec>>({})
 
-  // Default selection: markers (fluor / mass) on, scatter off.
+  // Default selection: markers (fluor / mass) on; scatter, barcodes, DNA and technical channels off.
+  const leftOut = useMemo(() => leftOutText(common), [common])
   useEffect(() => {
     setChecked((cur) => {
       const next: Record<string, boolean> = {}
-      for (const p of common)
-        next[p.name] = cur[p.name] ?? (p.kind === 'fluor' || p.kind === 'mass')
+      for (const p of common) next[p.name] = cur[p.name] ?? isMarkerParam(p)
       return next
     })
   }, [common])
@@ -228,6 +257,13 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           loadedEventBytes(),
         )
       : null
+  // the suggestion counts fitted events in total; the field may count them per sample
+  const memCap =
+    memProblem?.suggest == null
+      ? null
+      : meta.capTotal
+        ? memProblem.suggest
+        : capForTotal(memProblem.suggest, sizes)
   const mixedScales =
     params.some((p) => p.transform.type === 'linear') &&
     params.some((p) => p.transform.type !== 'linear')
@@ -354,8 +390,15 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
     }
   }
 
+  // Progress and errors sit above the Run bar, which stays last so nothing hides under it.
+  const note = (running && stepId) || error
+  useEffect(() => {
+    if (note) noteRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [note])
+
   return (
     <form
+      ref={formRef}
       className="fs-an-form"
       noValidate
       aria-label={`${meta.title} settings`}
@@ -542,6 +585,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
             Markers are analysed on asinh (cofactor 150 for fluorescence, 5 for mass) and scatter on
             a linear scale, whatever the display scale in Gating. Change it per parameter here.
           </p>
+          {leftOut && (
+            <p className="fs-hint" data-testid="markers-left-out">
+              Left out of “Markers only”: {leftOut}. They tell files or cells apart by something
+              other than a marker; tick one to use it.
+            </p>
+          )}
           {mixedScales && (
             <p className="fs-hint" role="note">
               Linear and transformed parameters are mixed, so each parameter is scaled to 0–1 before
@@ -553,11 +602,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
               type="button"
               className="fs-an-btn fs-an-btn-quiet"
               onClick={() =>
-                setChecked(
-                  Object.fromEntries(
-                    common.map((p) => [p.name, p.kind === 'fluor' || p.kind === 'mass']),
-                  ),
-                )
+                setChecked(Object.fromEntries(common.map((p) => [p.name, isMarkerParam(p)])))
               }
             >
               Markers only
@@ -652,11 +697,12 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
                     data-testid="run-memory-use"
                     onClick={() => {
                       setAllEvents(false)
-                      setMaxEvents(memProblem.suggest ?? 0)
-                      setCapText(String(memProblem.suggest))
+                      setMaxEvents(memCap ?? 0)
+                      setCapText(String(memCap))
                     }}
                   >
-                    Use {memProblem.suggest.toLocaleString()} events
+                    Use {(memCap ?? 0).toLocaleString()} events
+                    {meta.capTotal ? '' : ' per sample'}
                   </button>
                 </>
               )}
@@ -699,6 +745,28 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
         </fieldset>
       </div>
 
+      {note && (
+        <div className="fs-an-formnote" ref={noteRef}>
+          {running && stepId && (
+            <div className="fs-an-progress" role="status">
+              <RunProgress stepId={stepId} name={name} />
+              <p className="fs-hint">
+                The run computes in the background: Gating and the other views stay usable, and you
+                can close this form; the run keeps going in the Runs list.
+              </p>
+            </div>
+          )}
+          {error &&
+            (error === 'Run cancelled.' ? (
+              <p className="fs-hint fs-an-cancelled" role="status">
+                {error}
+              </p>
+            ) : (
+              <RunError message={error} onRetry={() => void run()} busy={running} />
+            ))}
+        </div>
+      )}
+
       <div className="fs-an-formfoot">
         <button
           type="submit"
@@ -725,24 +793,6 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
           </p>
         )}
       </div>
-
-      {running && stepId && (
-        <div className="fs-an-progress" role="status">
-          <RunProgress stepId={stepId} name={name} />
-          <p className="fs-hint">
-            The run computes in the background: Gating and the other views stay usable, and you can
-            close this form; the run keeps going in the Runs list.
-          </p>
-        </div>
-      )}
-      {error &&
-        (error === 'Run cancelled.' ? (
-          <p className="fs-hint fs-an-cancelled" role="status">
-            {error}
-          </p>
-        ) : (
-          <RunError message={error} onRetry={() => void run()} busy={running} />
-        ))}
     </form>
   )
 }

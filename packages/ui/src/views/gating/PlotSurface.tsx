@@ -29,6 +29,7 @@ import { densityColorMap, densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { ChannelMapActions } from './ChannelMap'
 import { capEdgePiles, lackText } from './lib'
+import { SignedName } from './SignedName'
 import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
 
@@ -597,7 +598,9 @@ export function PlotSurface(p: PlotSurfaceProps) {
       {bg && fresh && (
         <div className="fs-g-bgnote" data-testid="backgate-note">
           <i style={{ background: bg.color }} />
-          <span>Backgating: {bg.name}</span>
+          <span>
+            Backgating: <SignedName name={bg.name} />
+          </span>
         </div>
       )}
       <canvas

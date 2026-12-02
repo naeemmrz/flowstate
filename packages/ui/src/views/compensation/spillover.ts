@@ -271,6 +271,46 @@ export function identity(detectors: string[]): CompSpec {
   return { detectors, values: Array.from({ length: n * n }, (_, k) => (k % (n + 1) === 0 ? 1 : 0)) }
 }
 
+/** Every off-diagonal value is 0: applying the matrix changes nothing. */
+export function isIdentity(spec: CompSpec): boolean {
+  const n = spec.detectors.length
+  return n > 0 && spec.values.every((v, k) => k % (n + 1) === 0 || v === 0)
+}
+
+const SPILL_KEYS = ['$SPILLOVER', '$SPILL', 'SPILL', 'SPILLOVER']
+
+/**
+ * The spillover matrix stored in a file's keywords, read the way the engine reads it at import:
+ * `$SPILLOVER` (or `$SPILL`, `SPILL`, `SPILLOVER`) as `n, detectors…, n×n values`, else FCS 3.0
+ * `$COMP` (`n, n×n values`) over the first n parameters. Null when there is none or it is malformed.
+ */
+export function spilloverFromKeywords(
+  keywords: Record<string, string>,
+  paramNames: string[],
+): CompSpec | null {
+  const nums = (parts: string[]): number[] | null => {
+    const out = parts.map((p) => (NUM.test(p) ? Number(p) : Number.NaN))
+    return out.every((v) => Number.isFinite(v)) ? out : null
+  }
+  for (const key of SPILL_KEYS) {
+    const raw = keywords[key]
+    if (raw === undefined) continue
+    const parts = raw.split(',').map((p) => p.trim())
+    const n = Number(parts[0])
+    if (!Number.isInteger(n) || n <= 0 || parts.length !== 1 + n + n * n) return null
+    const values = nums(parts.slice(n + 1))
+    return values ? { detectors: parts.slice(1, n + 1), values } : null
+  }
+  const comp = keywords.$COMP
+  if (comp === undefined) return null
+  const parts = comp.split(',').map((p) => p.trim())
+  const n = Number(parts[0])
+  if (!Number.isInteger(n) || n <= 0 || parts.length !== 1 + n * n || paramNames.length < n)
+    return null
+  const values = nums(parts.slice(1))
+  return values ? { detectors: paramNames.slice(0, n), values } : null
+}
+
 export const cellIndex = (n: number, row: number, col: number) => row * n + col
 
 export function setCell(spec: CompSpec, row: number, col: number, value: number): CompSpec {

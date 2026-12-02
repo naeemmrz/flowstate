@@ -313,7 +313,7 @@ test.describe('gating', () => {
     const g2 = await treeCount(page, 'Gate 2')
 
     await page.getByRole('button', { name: /Combine populations/ }).click()
-    const form = page.getByRole('form', { name: 'Boolean gate' })
+    const form = page.getByRole('form', { name: 'Combine populations' })
     await form.getByRole('button', { name: 'OR' }).click()
     await form.getByRole('checkbox', { name: 'Gate 1', exact: true }).check()
     await form.getByRole('checkbox', { name: 'Gate 2', exact: true }).check()
@@ -397,6 +397,149 @@ test.describe('gating', () => {
     expect(await level(page, 'Gate 1')).toBe('2')
     await page.keyboard.press('Control+z')
     await expect.poll(() => level(page, 'Gate 2')).toBe('2')
+  })
+
+  /** Test ids of the tree rows, top to bottom. */
+  const rowOrder = (page: Page) =>
+    page
+      .locator('.fs-g-tree [role=treeitem]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid') ?? 'root'))
+  const focusedRow = (page: Page) =>
+    page.evaluate(() => document.activeElement?.getAttribute('role') ?? null)
+
+  test('tree keyboard: focus and selection move together; F2, Delete and Alt+arrows act on that row', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.05, 0.05, 0.2, 0.2)
+    await rect(page, 0.3, 0.05, 0.45, 0.2)
+    await rect(page, 0.6, 0.05, 0.75, 0.2)
+    // a new gate is announced with its count (a11y-13)
+    await expect(page.getByTestId('gate-announce')).toContainText(/Gate 3 created: [\d,]+ events/)
+    await page.getByTestId('tree-Gate 3').click()
+    await page.keyboard.press('ArrowUp')
+    await expect(page.getByTestId('tree-Gate 2')).toBeFocused()
+    await expect(page.getByTestId('tree-Gate 2')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('tree-Gate 3')).toHaveAttribute('aria-selected', 'false')
+    // the row's name is the population with its numbers, not its Delete button
+    await expect(page.getByTestId('tree-Gate 2')).toHaveAttribute(
+      'aria-label',
+      /^Gate 2, [\d,]+ events, [\d.]+%$/,
+    )
+    await page.keyboard.press('F2')
+    await expect(page.getByTestId('tree-Gate 2').getByLabel('Population name')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('tree-Gate 2')).toBeFocused()
+    // Alt+Up moves it above its sibling; one undo step puts it back
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect
+      .poll(() => rowOrder(page))
+      .toEqual(['root', 'tree-Gate 2', 'tree-Gate 1', 'tree-Gate 3'])
+    await expect(page.getByTestId('toast')).toContainText('Moved Gate 2 above Gate 1')
+    await page.keyboard.press('Home')
+    await expect(page.getByRole('treeitem', { name: /All events/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await page.keyboard.press('End')
+    await expect(page.getByTestId('tree-Gate 3')).toBeFocused()
+    // type-ahead: "g" goes to the next row whose name starts with it
+    await page.keyboard.press('g')
+    await expect(page.getByTestId('tree-Gate 2')).toBeFocused()
+    // Delete removes the focused (= selected) row and keeps focus in the tree
+    await page.keyboard.press('Delete')
+    await expect(page.getByTestId('tree-Gate 2')).toHaveCount(0)
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+    await expect.poll(() => focusedRow(page)).toBe('treeitem')
+    // Right/Left: into a branch and back; Left closes an open branch
+    await page.getByTestId('tree-Gate 3').dragTo(page.getByTestId('tree-Gate 1'))
+    await expect.poll(() => level(page, 'Gate 3')).toBe('3')
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByTestId('tree-Gate 3')).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByTestId('tree-Gate 1')).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByTestId('tree-Gate 1')).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('tree-Gate 3')).toHaveCount(0)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByTestId('tree-Gate 3')).toBeVisible()
+  })
+
+  test('drop on the top third of a row reorders; Move to and cut/paste rename a clashing name', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.05, 0.05, 0.6, 0.5)
+    await rect(page, 0.4, 0.3, 0.9, 0.9)
+    // a child named "Inner" under each
+    for (const parent of ['Gate 1', 'Gate 2']) {
+      await page.getByTestId(`tree-${parent}`).dblclick()
+      await rect(page, 0.3, 0.3, 0.7, 0.7)
+    }
+    await expect(page.getByTestId('tree-Gate 4')).toBeVisible()
+    for (const name of ['Gate 3', 'Gate 4']) {
+      await page.getByTestId(`tree-${name}`).click()
+      await page.keyboard.press('F2')
+      await page.keyboard.type('Inner')
+      await page.keyboard.press('Enter')
+    }
+    await expect(page.getByTestId('tree-Inner')).toHaveCount(2)
+    // drag Gate 2 onto the top of Gate 1: it goes above, a sibling still
+    const top = page.getByTestId('tree-Gate 1')
+    const box = await top.boundingBox()
+    if (!box) throw new Error('no row')
+    await page.getByTestId('tree-Gate 2').dragTo(top, { targetPosition: { x: 40, y: 2 } })
+    await expect
+      .poll(() => rowOrder(page))
+      .toEqual(['root', 'tree-Gate 2', 'tree-Inner', 'tree-Gate 1', 'tree-Inner'])
+    expect(await level(page, 'Gate 2')).toBe('2')
+    // Cut (Ctrl+X) the Inner under Gate 2, paste into Gate 1: moved, renamed, one undo step
+    await page.getByTestId('tree-Inner').first().click()
+    await page.keyboard.press('Control+x')
+    await expect(page.getByTestId('toast')).toContainText('Cut Inner')
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('Control+v')
+    await expect(page.getByTestId('toast')).toContainText(
+      'Moved Inner into Gate 1 as “Inner (2)”: Gate 1 already has a population called Inner',
+    )
+    await expect(page.getByTestId('tree-Inner (2)')).toHaveAttribute('aria-level', '3')
+    await expect
+      .poll(() => rowOrder(page))
+      .toEqual(['root', 'tree-Gate 2', 'tree-Gate 1', 'tree-Inner', 'tree-Inner (2)'])
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Inner (2)')).toHaveCount(0)
+    await expect(page.getByTestId('tree-Inner')).toHaveCount(2)
+    // Move to… from the context menu
+    await page.getByTestId('tree-Gate 2').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Move to…' }).click()
+    const dlg = page.getByTestId('moveto-dialog')
+    await dlg.getByTestId('moveto-Gate 1').click()
+    await dlg.getByTestId('moveto-ok').click()
+    await expect(dlg).toHaveCount(0)
+    await expect.poll(() => level(page, 'Gate 2')).toBe('3')
+    await expect(page.getByTestId('toast')).toContainText('Moved Gate 2 into Gate 1')
+  })
+
+  test('Combine populations takes the focus and gives it back; axis changes are one undo step', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await rect(page, 0.27, 0.1, 0.52, 0.26)
+    await page.getByTestId('bool-open').focus()
+    await page.keyboard.press('Enter')
+    const form = page.getByRole('form', { name: 'Combine populations' })
+    await expect(form.getByRole('button', { name: 'AND', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(form).toHaveCount(0)
+    await expect(page.getByTestId('bool-open')).toBeFocused()
+    // two axis changes, then one Ctrl+Z puts both back and leaves the gate
+    await page.locator('body').click({ position: { x: 5, y: 5 } })
+    await setAxes(page, 'CD3', 'CD4')
+    await page.keyboard.press('Control+z')
+    await expect(plot(page).getByLabel(/^X axis: FSC-A/)).toBeVisible()
+    await expect(plot(page).getByLabel(/^Y axis: SSC-A/)).toBeVisible()
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
   })
 
   test('"Use as default" makes the scale the default for that parameter everywhere', async ({
@@ -1048,6 +1191,8 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     const badge = page.getByTestId('tree-Lymph').getByTestId('tailored-badge')
     await expect(badge).toBeVisible()
     await expect(badge).toHaveAttribute('data-tip', /Edited for this sample/)
+    // the sample list marks the sample too, as Workspace does
+    await expect(page.getByTestId('sample-tailored')).toHaveText('tailored 1')
   })
   test('after Enter in an Inspector number field, shortcuts act instead of typing into it', async ({
     page,
@@ -1063,5 +1208,251 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
     await page.keyboard.press('x')
     await expect(page.getByRole('dialog', { name: 'Choose parameter' })).toBeVisible()
     await expect(max).toHaveValue('130,000')
+  })
+
+  test('a long name is shortened in the middle on the plot, in the tree and in the strip; signs stay raised', async ({
+    page,
+  }) => {
+    await single(page)
+    const long = 'CD3+ CD4+ Very Long Population Name For Truncation Test'
+    await drawFrom(page, await at(page, 0.3, 0.3), await at(page, 0.55, 0.55), long)
+    const label = page.locator('[data-gate-label]')
+    await expect(label).toContainText('…')
+    await expect(label.locator('title')).toContainText(long)
+    const box = await label.boundingBox()
+    const gate = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!box || !gate) throw new Error('no label')
+    expect(box.width).toBeLessThan(gate.width * 0.4)
+    // the tree row stays on one line, shortened in the middle, with the whole name as tooltip
+    const row = page.getByTestId(`tree-${long}`).locator('.fs-g-rowname')
+    await expect(row).toContainText('…')
+    await expect(row).toHaveAttribute('data-tip', long)
+    const rowBox = await row.boundingBox()
+    expect(rowBox?.height ?? 99).toBeLessThan(24)
+    // the strip and the Inspector path carry the raised signs; the strip shortens the path
+    await expect(page.locator('.fs-g-statpath sup').first()).toHaveText('+')
+    await expect(page.locator('.fs-g-statpath')).toContainText('…')
+    await expect(page.locator('.fs-g-statpath')).toHaveAttribute('title', long)
+    await expect(page.locator('.fs-g-statsdl dd sup').first()).toHaveText('+')
+    // the Name box shows the whole name
+    await expect(page.getByLabel('Name', { exact: true })).toHaveAttribute('title', long)
+  })
+
+  test('quadrant labels sit in their corners clear of the lines and the handles', async ({
+    page,
+  }) => {
+    await single(page)
+    await page.getByTestId('tool-quadrant').click()
+    const c = await at(page, 0.5, 0.5)
+    await page.mouse.click(c.x, c.y)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    const rows = page.locator('[data-testid^="tree-"]:not([data-testid="tree-All events"])')
+    await expect(rows).toHaveCount(4)
+    await rows.first().click()
+    const read = async () => {
+      const labels = await page.locator('[data-gate-label]').evaluateAll((els) =>
+        els.map((e) => {
+          const r = e.getBoundingClientRect()
+          return { x: r.left, y: r.top, w: r.width, h: r.height, t: e.textContent ?? '' }
+        }),
+      )
+      const handles = await page.locator('circle.fs-g-handle').evaluateAll((els) =>
+        els.map((e) => {
+          const r = e.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 }
+        }),
+      )
+      return { labels, handles }
+    }
+    const clear = ({ labels, handles }: Awaited<ReturnType<typeof read>>) => {
+      for (const l of labels)
+        for (const h of handles)
+          expect(
+            h.x + h.r <= l.x + 1 ||
+              h.x - h.r >= l.x + l.w - 1 ||
+              h.y + h.r <= l.y + 1 ||
+              h.y - h.r >= l.y + l.h - 1,
+            `${l.t} covers a handle`,
+          ).toBe(true)
+      for (let i = 0; i < labels.length; i++)
+        for (let j = i + 1; j < labels.length; j++) {
+          const a = labels[i]
+          const b = labels[j]
+          if (!a || !b) continue
+          expect(
+            a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+            `${a.t} overlaps ${b.t}`,
+          ).toBe(true)
+        }
+    }
+    const gate = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!gate) throw new Error('no plot')
+    const straight = await read()
+    expect(straight.labels).toHaveLength(4)
+    expect(straight.handles.length).toBeGreaterThanOrEqual(5)
+    clear(straight)
+    // the straight cross: left labels start at the left edge, right ones end at the right edge
+    const left = straight.labels.filter((l) => l.x < gate.x + gate.width / 2)
+    expect(left).toHaveLength(2)
+    for (const l of left) expect(l.x + l.w).toBeLessThan(c.x - 4)
+    for (const l of straight.labels.filter((l) => !left.includes(l)))
+      expect(l.x).toBeGreaterThan(c.x + 4)
+    // tilted: the labels keep their corners and stay off the lines' handles
+    await page.getByTestId('quad-tilt-h').fill('30')
+    await page.getByTestId('quad-tilt-v').fill('-40')
+    await page.waitForTimeout(600)
+    const tilted = await read()
+    expect(tilted.labels).toHaveLength(4)
+    expect(tilted.handles.length).toBeGreaterThanOrEqual(5)
+    clear(tilted)
+    // a quadrant with the centre near a corner stacks or shortens its labels instead of piling them
+    const tl = await at(page, 0.12, 0.88)
+    await page.mouse.move(c.x, c.y)
+    await page.mouse.down()
+    await page.mouse.move(tl.x, tl.y, { steps: 10 })
+    await page.mouse.up()
+    await page.waitForTimeout(600)
+    clear(await read())
+    // typing past the limit holds the angle at it and says so
+    await page.getByTestId('quad-tilt-h').fill('80')
+    await expect(page.getByTestId('quad-tilt-h')).toHaveValue('75')
+    await expect(page.getByTestId('quad-tilt-held')).toContainText('held at 75')
+    // typed key by key, every digit stays in the box (the box once lost focus after the first
+    // digit, and "5" of "-25" opened the Layout editor through its shortcut)
+    const v = page.getByTestId('quad-tilt-v')
+    await v.click()
+    await v.press('ControlOrMeta+a')
+    await page.keyboard.type('-25', { delay: 80 })
+    await expect(v).toBeFocused()
+    await expect(v).toHaveValue('-25')
+    await page.keyboard.press('Enter')
+    await expect(v).toHaveValue('-25')
+    await expect(page.getByRole('main', { name: 'Layout editor' })).toHaveCount(0)
+  })
+
+  test('a gate at the top of the plot is labelled inside it, clear of its handles', async ({
+    page,
+  }) => {
+    await single(page)
+    await drawFrom(page, await at(page, 0.6, 1.0), await at(page, 0.9, 0.7), 'Top')
+    const label = await page.locator('[data-gate-label]').boundingBox()
+    const handle = await page.locator('rect.fs-g-handle').first().boundingBox()
+    const gate = await page.getByTestId('gate-hitarea').boundingBox()
+    if (!label || !handle || !gate) throw new Error('no label')
+    expect(label.y).toBeGreaterThan(gate.y + 4)
+    const hs = await page.locator('rect.fs-g-handle').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return { x: r.left, y: r.top, w: r.width, h: r.height }
+      }),
+    )
+    for (const h of hs)
+      expect(
+        h.x + h.w <= label.x ||
+          h.x >= label.x + label.width ||
+          h.y + h.h <= label.y ||
+          h.y >= label.y + label.height,
+      ).toBe(true)
+  })
+
+  test('both ends of an axis range read in one style', async ({ page }) => {
+    await single(page)
+    await setAxes(page, 'CD3', 'CD4')
+    await page
+      .getByLabel(/^X axis scale/)
+      .first()
+      .click()
+    // the boxes fill once the engine has the data range: wait for them, then compare styles
+    // (same number of decimals, thousands grouped, no K suffix on one side only)
+    await expect(page.getByTestId('axis-range-max')).toHaveValue(/^\d{1,3}(,\d{3})+$/)
+    await expect(page.getByTestId('axis-range-min')).toHaveValue(/^-?\d+$/)
+  })
+})
+
+test.describe('gate labels at 150 %', () => {
+  test.use({ viewport: { width: 853, height: 480 }, deviceScaleFactor: 1.5 })
+
+  test('quadrant labels keep their four signs, labels fit their gates, tree names cut once', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await page.getByTestId('layout-single').click()
+    await setAxes(page, 'CD3', 'CD4')
+    await page.getByTestId('tool-quadrant').click()
+    const c = await at(page, 0.55, 0.55)
+    await page.mouse.click(c.x, c.y)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    const long = 'CD3+ CD4+ helper T cells activated memory subset'
+    await page.getByTestId('tool-rect').click()
+    const a = await at(page, 0.4, 0.95)
+    const b = await at(page, 0.9, 0.7)
+    await page.mouse.move(a.x, a.y)
+    await page.mouse.down()
+    await page.mouse.move(b.x, b.y, { steps: 6 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill(long)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId(`tree-${long}`)).toBeAttached()
+    await page.waitForTimeout(600)
+    await page.screenshot({
+      path: '../../demo/beta/fix17/labels17/853x480_1.5x_quadrant.png',
+    })
+    const labels = await page.locator('[data-gate-label]').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        // the text as drawn (not the full name in its tooltip)
+        const t = [...e.childNodes]
+          .filter((n) => n.nodeName !== 'title')
+          .map((n) => n.textContent)
+          .join('')
+        return { x: r.left, y: r.top, w: r.width, h: r.height, t }
+      }),
+    )
+    expect(labels).toHaveLength(5)
+    // the four quadrant labels: each keeps both signs, and the four differ
+    const signs = labels
+      .map((l) => l.t.replace(/\s+[\d.<]+%$/, ''))
+      .filter((t) => !/helper|memory|subset/.test(t) && (t.match(/[+−-]/g) ?? []).length === 2)
+      .map((t) => (t.match(/[+−-]/g) ?? []).join(''))
+    expect(new Set(signs.map((s) => s.replaceAll('-', '−'))).size).toBe(4)
+    // no two labels overlap
+    for (let i = 0; i < labels.length; i++)
+      for (let j = i + 1; j < labels.length; j++) {
+        const p = labels[i]
+        const q = labels[j]
+        if (!p || !q) continue
+        expect(
+          p.x + p.w <= q.x + 1 ||
+            q.x + q.w <= p.x + 1 ||
+            p.y + p.h <= q.y + 1 ||
+            q.y + q.h <= p.y + 1,
+          `${p.t} overlaps ${q.t}`,
+        ).toBe(true)
+      }
+    // the long name's label is no wider than its gate
+    const gate = await page.locator('rect.fs-g-gate').last().boundingBox()
+    if (!gate) throw new Error('no gate')
+    const rl = labels.find(
+      (l) =>
+        l.x + l.w / 2 > gate.x &&
+        l.x + l.w / 2 < gate.x + gate.width &&
+        l.y > gate.y &&
+        l.y < gate.y + gate.height,
+    )
+    expect(rl, 'the gate is labelled inside its top edge').toBeTruthy()
+    expect(rl?.t).not.toContain('memory')
+    expect(rl?.w ?? 0).toBeLessThanOrEqual(gate.width + 2)
+    // the tree row shortens the name once and is not cut again by the row's own ellipsis
+    const row = page.getByTestId(`tree-${long}`)
+    if (!(await row.isVisible()))
+      await page.getByRole('button', { name: 'Samples and populations' }).click()
+    await expect(row).toBeVisible()
+    await page.screenshot({ path: '../../demo/beta/fix17/labels17/853x480_1.5x_tree.png' })
+    const name = page.getByTestId(`tree-${long}`).locator('.fs-g-rowname')
+    const t = await name.textContent()
+    expect((t ?? '').split('…').length - 1).toBeLessThanOrEqual(1)
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   })
 })

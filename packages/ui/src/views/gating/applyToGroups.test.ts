@@ -116,4 +116,17 @@ describe('planApplyToGroups', () => {
     const b = plan.find((p) => p.groupId === 'b')
     expect(b?.adds.map((g) => g.name)).toEqual(['B cells', 'Monocytes'])
   })
+
+  it('applies the shape tailored to the sample on screen', () => {
+    const d = doc() as { groups: Record<string, { gates: Record<string, GateDoc> }> }
+    // group c already has Cells with the group shape of a: without the tailored shape nothing changes
+    const c = d.groups.c?.gates.h1
+    if (c) c.shape = { kind: 'range', x: [1, 2] }
+    const none = planApplyToGroups(d as never, 'a', ['g1'], () => 'n')
+    expect(none.find((p) => p.groupId === 'c')?.updates).toEqual([])
+    const tailored = { g1: { kind: 'range' as const, x: [3, 4] as [number, number] } }
+    const plan = planApplyToGroups(d as never, 'a', ['g1'], () => 'n', tailored)
+    expect(plan.find((p) => p.groupId === 'c')?.updates).toEqual([{ id: 'h1', shape: tailored.g1 }])
+    expect(plan.find((p) => p.groupId === 'b')?.adds[0]?.shape).toEqual(tailored.g1)
+  })
 })

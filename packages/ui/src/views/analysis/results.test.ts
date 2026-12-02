@@ -85,4 +85,14 @@ describe('result helpers', () => {
       ['5', 0.5],
     ])
   })
+
+  it('drops a legend tick that would print over its neighbour ("0 1" on an arcsinh bar)', () => {
+    const asinh = (v: number) => Math.asinh(v / 5)
+    const t = legendTicks(
+      [0, 1, 10, 100, 1000].map((v) => ({ value: asinh(v), label: String(v) })),
+      [0, asinh(1000)],
+      0.145,
+    )
+    expect(t.map((x) => x.label)).toEqual(['0', '10', '100', '1000'])
+  })
 })

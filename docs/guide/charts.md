@@ -25,11 +25,11 @@ A sample whose table cell has no value (its statistics are not computed, failed,
 
 The chart has its own size, independent of the window:
 
-- **Figure size**: default 90 × 60 mm; presets Single column 85 mm and Double column 180 mm; or type **Width mm** and **Height mm**.
+- **Figure size**: default 90 × 60 mm for one panel, 140 mm wide for two panels and 180 mm for three or more (a size you set is kept); presets Single column 85 mm and Double column 180 mm; or type **Width mm** and **Height mm**.
 - **Font pt**: the base text size (default 8 pt). Tick labels, group names, n labels, axis titles, bracket text and line widths all derive from it.
 - Several panels share the figure (up to three per row, each at least 14 text heights wide); widen the figure when they look cramped.
 
-**Save SVG** writes the figure at exactly this size in millimetres (the SVG has `width="90mm"`, a point viewBox, real text elements and the font embedded). **Save PDF** is a one-page PDF of the same size. **Save PNG** and **Copy as PNG** render it at 300 or 600 dpi (choose under Figure). The same chart exported from a 1280 × 720 window and from a 1920 × 1080 window is byte-identical. On a layout page a chart item uses its own box and keeps the chart's font sizes.
+**Save SVG** writes the figure at exactly this size in millimetres (the SVG has `width="90mm"`, a point viewBox, real text elements and the font embedded). **Save PDF** is a one-page PDF of the same size. **Save PNG** and **Copy as PNG** render it at 300 or 600 dpi (choose under Figure); the PNG records its dpi, so it imports at its size in millimetres. The same chart exported from a 1280 × 720 window and from a 1920 × 1080 window is byte-identical. On a layout page a chart item uses its own box and keeps the chart's font sizes.
 
 **Embed font (SVG)** (default on) writes the Liberation font into the SVG as an `@font-face`; Illustrator and Inkscape ignore embedded web fonts and use their own, so untick it to get a plain `font-family` you can restyle there (the PDF always embeds its font, PNG is rendered with it). **Transparent background (SVG)** (default off) leaves out the white background rectangle; the preview, PNG and PDF keep their white paper.
 

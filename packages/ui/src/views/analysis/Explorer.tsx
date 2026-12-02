@@ -9,8 +9,9 @@ import {
   useWorkspace,
 } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Download } from 'lucide-react'
 import { type CSSProperties, useEffect, useMemo, useState } from 'react'
+import { downloadBlob } from '../../export/download'
 import { rerunAnalysis } from '../../runtime/steps'
 import {
   selectedGateAtom,
@@ -35,6 +36,9 @@ import {
   clusterSummary,
   engineMessage,
   kindMeta,
+  mergingTableCsv,
+  parseMergingTable,
+  planMergingTable,
   populationOptions,
   shortMarker,
   similarPairs,
@@ -43,6 +47,7 @@ import {
   tinyClusters,
   zscoreColumns,
 } from './lib'
+import { RunProgress } from './RunProgress'
 import { paramLabelMap, runCoverage } from './results'
 import type { Run } from './useRuns'
 import { useStoredSize } from './useStoredSize'
@@ -65,6 +70,10 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   const [sideW, setSideW] = useStoredSize('fs.an.sideW', 440)
   const [mergeSel, setMergeSel] = useState<number[]>([])
   const [mergeError, setMergeError] = useState<string | null>(null)
+  /** What a merge in progress is doing (the run is computed again), for the results panel. */
+  const [merging, setMerging] = useState<string | null>(null)
+  const [tableText, setTableText] = useState<string | null>(null)
+  const [tableNote, setTableNote] = useState<{ error: boolean; text: string } | null>(null)
   const setRunSelected = useSetAtom(runSelectedAtom)
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the run changes
   useEffect(() => {
@@ -126,28 +135,31 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   }, [cnames, summary, Unit])
   const similar = summary ? similarPairs(summary.medians, summary.n, summary.d, summary.counts) : []
 
-  /** Merge the chosen clusters: a re-run with the merge recorded, one undo step; gates are kept. */
-  const merge = async (ids: number[]) => {
-    if (ids.length < 2) return
+  /**
+   * Re-run with `next` merges recorded (one undo step; gates of the clusters folded away go, the
+   * others are kept). Returns the new run's id, or null when it stopped.
+   */
+  const runMerge = async (
+    next: number[][],
+    drop: number[],
+    label: string,
+    status: string,
+  ): Promise<string | null> => {
     setMergeError(null)
+    setMerging(status)
     const spec = specFromStep(run.step)
-    const sorted = [...ids].sort((a, b) => a - b)
-    const next = { ...spec, options: { ...spec.options, merge: addMerge(merges, sorted) } }
     const name = run.step.name
     try {
       const id = await rerunAnalysis(
         run.step.id,
-        next,
+        { ...spec, options: { ...spec.options, merge: next } },
         (sid) => setRunSelected(sid),
-        `Merge ${unitWord}s ${sorted.join(', ')} of ${name}`,
-        { dropClusters: sorted.slice(1), keepTime: true },
+        `${label} of ${name}`,
+        { dropClusters: drop, keepTime: true },
       )
       setRunSelected(id)
       setClusterSel(null)
-      setToast({
-        id: Date.now(),
-        text: `${Unit}s ${sorted.join(', ')} merged into ${Unit.toLowerCase()} ${sorted[0]}.`,
-      })
+      return id
     } catch (e) {
       const msg = engineMessage(e instanceof Error ? e.message : String(e))
       // this view may already show the stopped run: say it where it stays visible
@@ -158,7 +170,79 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           text: `Merge of ${name} stopped: ${msg} The previous run was kept.`,
         })
       } else setMergeError(msg)
+      return null
+    } finally {
+      setMerging(null)
     }
+  }
+  /** Merge the chosen clusters into the lowest id. */
+  const merge = async (ids: number[]) => {
+    if (ids.length < 2) return
+    const sorted = [...ids].sort((a, b) => a - b)
+    const id = await runMerge(
+      addMerge(merges, sorted),
+      sorted.slice(1),
+      `Merge ${unitWord}s ${sorted.join(', ')}`,
+      `Merging ${unitWord}s ${sorted.join(', ')}`,
+    )
+    if (id)
+      setToast({
+        id: Date.now(),
+        text: `${Unit}s ${sorted.join(', ')} merged into ${Unit.toLowerCase()} ${sorted[0]}.`,
+      })
+  }
+  /**
+   * Apply a merging table (`cluster,population`): one re-run with every merge it implies, then the
+   * cluster gates of the populations take their names (a second undo step).
+   */
+  const applyTable = async (text: string) => {
+    if (!summary || !clusterColumn) return
+    setTableNote(null)
+    const parsed = parseMergingTable(text)
+    if ('error' in parsed) return setTableNote({ error: true, text: parsed.error })
+    const plan = planMergingTable(parsed.rows, summary.n, merges)
+    if ('error' in plan) return setTableNote({ error: true, text: plan.error })
+    let stepId: string | null = run.step.id
+    if (plan.added.length > 0)
+      stepId = await runMerge(
+        plan.merges,
+        plan.added.flatMap((g) => g.slice(1)),
+        'Apply merging table',
+        `Merging ${plan.added.map((g) => g.join('+')).join(', ')}`,
+      )
+    if (!stepId) return
+    const doc = useWorkspace.getState().doc
+    const key = `merge-table-names-${newId()}`
+    let renamed = 0
+    const unnamed = new Set(plan.names.keys())
+    for (const g of Object.values(doc.groups))
+      for (const x of Object.values(g.gates)) {
+        if (x.stepId !== stepId || x.dims[0]?.param !== clusterColumn) continue
+        const c = clusterIdOf(x)
+        const name = c === null ? undefined : plan.names.get(c)
+        if (c === null || name === undefined) continue
+        unnamed.delete(c)
+        if (x.name === name) continue
+        dispatch({ type: 'updateGate', groupId: g.id, gateId: x.id, patch: { name } }, key, {
+          label: 'Name clusters from the merging table',
+        })
+        renamed++
+      }
+    const merged = plan.added.length
+    setTableNote({
+      error: false,
+      text:
+        `${merged ? `${merged} merge${merged === 1 ? '' : 's'} made` : 'No merge needed'}; ` +
+        `${renamed} cluster gate${renamed === 1 ? '' : 's'} renamed.` +
+        (unnamed.size > 0
+          ? ` ${unnamed.size} population${unnamed.size === 1 ? ' has' : 's have'} no cluster gate yet: Make gates from clusters, then apply the table again to name them.`
+          : ''),
+    })
+  }
+  const exportTable = () => {
+    if (!summary) return
+    const csv = mergingTableCsv(summary.n, merges, cnames, kind === 'flowsom' ? 'MC' : 'C')
+    downloadBlob(`${run.step.name}_merging_table.csv`, new Blob([csv], { type: 'text/csv' }))
   }
   const markers = (run.step.request as { params?: Dim[] }).params?.map((d) => d.param) ?? []
   const labels = useMemo(
@@ -172,6 +256,18 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
     for (const id of doc.stepOrder) for (const c of doc.steps[id]?.columns ?? []) s.add(c)
     return s
   }, [doc.stepOrder, doc.steps])
+  // names of every run's cluster gates, by cluster column: an embedding coloured by a FlowSOM run's
+  // metaclusters shows the population names, as the heatmap and bars do
+  const namesByColumn = useMemo(() => {
+    const m = new Map<string, ReadonlyMap<number, string>>()
+    for (const r of allRuns) {
+      const col = r.columns?.cluster
+      if (!col || r.step.id === run.step.id) continue
+      const n = clusterNames(doc.groups, r.step.id, col)
+      if (n.size > 0) m.set(col, n)
+    }
+    return m
+  }, [allRuns, doc.groups, run.step.id])
   const clusterColumns = useMemo(() => {
     const s = new Set<string>(['Barcode'])
     for (const r of allRuns) if (r.columns?.cluster) s.add(r.columns.cluster)
@@ -322,11 +418,19 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
   if (run.status !== 'ready' || !run.result || !kind) {
     return (
       <section className="fs-an-section" aria-label="Results">
-        <p className="fs-hint">
-          {run.status === 'error'
-            ? `This run failed: ${engineMessage(run.error ?? 'unknown error')}`
-            : 'Waiting for the run to finish…'}
-        </p>
+        {merging && run.status !== 'error' && (
+          <p className="fs-hint" role="status" data-testid="merge-progress">
+            {merging}: the run is computed again with the merge (on a large run this takes a few
+            seconds).
+          </p>
+        )}
+        {run.status === 'error' ? (
+          <p className="fs-hint">{`This run failed: ${engineMessage(run.error ?? 'unknown error')}`}</p>
+        ) : run.status === 'running' || run.status === 'pending' ? (
+          <RunProgress stepId={run.step.id} name={run.step.name} />
+        ) : (
+          <p className="fs-hint">Waiting for the run to finish…</p>
+        )}
       </section>
     )
   }
@@ -378,6 +482,7 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
           clusterColumns={clusterColumns}
           labels={labels}
           clusterNames={fullNames}
+          namesByColumn={namesByColumn}
         />
 
         {(summary || run.result.flowsom || ev) && (
@@ -524,6 +629,75 @@ export function Explorer({ run, allRuns }: { run: Run; allRuns: Run[] }) {
                 {mergeError && (
                   <p className="fs-an-error" role="alert">
                     {mergeError}
+                  </p>
+                )}
+                {merging && (
+                  <p className="fs-hint" role="status" data-testid="merge-progress">
+                    {merging}: the run is computed again with the merge…
+                  </p>
+                )}
+                <div className="fs-an-rowbtns">
+                  <button
+                    type="button"
+                    className="fs-an-btn"
+                    aria-expanded={tableText !== null}
+                    onClick={() => setTableText((t) => (t === null ? '' : null))}
+                    title="Merge and name clusters from a two-column table (cluster, population), as CATALYST's merging table"
+                  >
+                    Merging table…
+                  </button>
+                  <button
+                    type="button"
+                    className="fs-an-btn"
+                    onClick={exportTable}
+                    title="Save the current merges and names as cluster,population (CSV)"
+                  >
+                    <Download size={14} /> Export merging table
+                  </button>
+                </div>
+                {tableText !== null && (
+                  <div className="fs-an-mergetable" data-testid="merging-table">
+                    <textarea
+                      className="fs-an-input"
+                      aria-label="Merging table"
+                      rows={6}
+                      placeholder={'original_cluster,new_cluster\n1,B cells\n2,B cells\n3,NK cells'}
+                      value={tableText}
+                      onChange={(e) => setTableText(e.target.value)}
+                    />
+                    <div className="fs-an-rowbtns">
+                      <label className="fs-an-btn">
+                        Load file…
+                        <input
+                          type="file"
+                          accept=".csv,.tsv,.txt,text/csv,text/plain"
+                          className="fs-sr"
+                          aria-label="Load a merging table file"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0]
+                            e.target.value = ''
+                            if (f) void f.text().then(setTableText)
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="fs-an-btn fs-an-btn-primary"
+                        disabled={!tableText.trim() || merging !== null}
+                        onClick={() => void applyTable(tableText)}
+                      >
+                        Apply table
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {tableNote && (
+                  <p
+                    className={tableNote.error ? 'fs-an-error' : 'fs-an-ok'}
+                    role={tableNote.error ? 'alert' : 'status'}
+                    data-testid="merging-table-note"
+                  >
+                    {tableNote.text}
                   </p>
                 )}
                 <p className="fs-hint">

@@ -25,6 +25,8 @@ import {
 } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
+  ArrowDown,
+  ArrowUp,
   BookmarkPlus,
   BookOpen,
   ChevronDown,
@@ -32,10 +34,13 @@ import {
   ClipboardPaste,
   Combine,
   Copy,
+  FolderInput,
   Hexagon,
+  LayoutTemplate,
   Maximize,
   Minimize,
   Pencil,
+  Scissors,
   Shapes,
   Trash2,
   Undo2,
@@ -91,7 +96,9 @@ import {
   gatesMissingParams,
   gatesOnPlot,
   gridPops,
+  gridSplit,
   isFlatParam,
+  keyboardMagnetic,
   nextGateName,
   paramLabel,
   pasteInto,
@@ -104,6 +111,7 @@ import {
   unmapCommand,
   zoomKey,
 } from './lib'
+import { MoveToDialog } from './MoveToDialog'
 import { MultiPlots } from './MultiPlots'
 import { NewGateDialog } from './NewGateDialog'
 import { OverlayMenu, OverlayPlot } from './OverlayMenu'
@@ -134,6 +142,7 @@ import './gating.css'
 import { useSettings } from '../../shell/settings'
 import { modalOpen } from '../../shell/useShortcuts'
 import { confirmGateDelete, confirmGatesDelete, topGates } from './confirmGate'
+import { cutAtom, type Place, planMove, siblingStep } from './treeMove'
 
 /** Zoom factor of one zoom step (buttons and keyboard). */
 const ZOOM_STEP = 1.25
@@ -501,6 +510,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   }
 
   // ---------- gate creation / editing ----------
+  /** Gates whose first name box is still due: naming them joins the step that drew them. */
+  const fresh = useRef(new Map<string, string>())
   const ensureView = (): { popKey: string; view: PlotView } => ({
     popKey: popKey(pop),
     view: { ...view, y: view.y ?? yDim },
@@ -520,7 +531,9 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       shape,
       color: gateColor(Object.keys(group.gates).length),
     }
-    dispatch({ type: 'addGate', groupId: group.id, gate, view: ensureView() })
+    const key = `gate-new-${id}`
+    dispatch({ type: 'addGate', groupId: group.id, gate, view: ensureView() }, key)
+    fresh.current.set(id, key)
     finishCreate(id, sticky)
     setRenaming(id)
   }
@@ -542,6 +555,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     dispatch({ type: 'addGates', groupId: group.id, gates }, key)
     const v = ensureView()
     dispatch({ type: 'setView', groupId: group.id, popKey: v.popKey, view: v.view }, key)
+    for (const g of gates) fresh.current.set(g.id, key)
     finishCreate(gates[0]?.id ?? '', sticky)
     // Name the quadrants right away (Tab moves to the next one).
     setRenaming(gates[0]?.id ?? null)
@@ -581,22 +595,29 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const say = (text: string) => setToast({ id: Date.now(), text })
   /** Apply a typed name: empty reverts (with a message), duplicates are allowed but flagged. */
   const commitName = (id: string, raw: string) => {
+    const key = fresh.current.get(id)
+    fresh.current.delete(id)
     const g = S.current.group.gates[id]
     if (!g) return
     const r = checkName(S.current.group.gates, id, raw)
     if (r.message) say(r.message)
     if (r.name !== null && r.name !== g.name)
-      dispatch({
-        type: 'updateGate',
-        groupId: S.current.group.id,
-        gateId: id,
-        patch: { name: r.name },
-      })
+      dispatch(
+        {
+          type: 'updateGate',
+          groupId: S.current.group.id,
+          gateId: id,
+          patch: { name: r.name },
+        },
+        key,
+        key ? { amend: true } : undefined,
+      )
   }
   const renameGate = (id: string, name: string | null) => {
     if (store.get(renamingGateAtom) !== id) return
     setRenaming(null)
     if (name !== null) commitName(id, name)
+    else fresh.current.delete(id)
   }
   const deleteGate = async (id: string) => {
     const g = S.current.group.gates[id]
@@ -707,6 +728,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const copyGate = (id: string) => {
     const g = S.current.group.gates[id]
     if (!g) return
+    store.set(cutAtom, null)
     copyGates(S.current.group.gates, id)
     const n = descendants(S.current.group.gates, id).length
     say(`Copied ${g.name}${n ? ` and ${n} child gate${n === 1 ? '' : 's'}` : ''}`)
@@ -725,6 +747,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     if (first === undefined) return
     if (ids.length === 1) return copyGate(first)
     const gates = S.current.group.gates
+    store.set(cutAtom, null)
     copyGates(gates, ids)
     const n = copiedGateCount()
     say(`Copied ${ids.length} gates${n > ids.length ? ` and their child gates (${n} in all)` : ''}`)
@@ -734,6 +757,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     let target = s.selGate && s.group.gates[s.selGate] ? s.selGate : s.pop
     // Pasting onto a gate just copied puts the copy next to it, not inside it.
     if (target && copiedRoots().includes(target)) target = s.group.gates[target]?.parent ?? null
+    // A cut gate (Ctrl+X) moves into the target: one undo step.
+    const cut = store.get(cutAtom)
+    if (cut && cut.groupId === s.group.id && s.group.gates[cut.id]) {
+      if (target === cut.id) target = s.group.gates[cut.id]?.parent ?? null
+      if (moveGate(cut.id, { parent: target })) store.set(cutAtom, null)
+      return
+    }
     const gates = pasteInto(s.group.gates, target, newId)
     if (!gates?.[0]) return say('Nothing to paste: copy a gate first (Ctrl+C)')
     // one dispatch: pasting a set is one undo step
@@ -756,7 +786,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     const s = S.current
     const ids = gateSel.length > 0 ? gateSel : s.selGate ? [s.selGate] : []
     if (ids.length === 0) return say('Select a gate first')
-    const plan = planApplyToGroups(s.doc, s.group.id, ids, newId)
+    // a gate tailored to the sample on screen is applied as shown there
+    const plan = planApplyToGroups(s.doc, s.group.id, ids, newId, s.group.tailored[s.sample.id])
     const todo = plan.filter(
       (p) => !p.skipped && (p.adds.length > 0 || p.updates.length > 0 || p.renames.length > 0),
     )
@@ -822,14 +853,38 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     for (const [k, view] of Object.entries(r.views))
       dispatch({ type: 'setView', groupId: gid, popKey: k, view }, key)
   }
-  const reparent = (id: string, parent: string | null) => {
-    const g = group.gates[id]
-    if (!g) return
-    if (parent !== null && (parent === id || descendants(group.gates, id).includes(parent)))
-      return say(`Can't move ${g.name} inside its own subpopulation`)
-    dispatch({ type: 'reparentGate', groupId: group.id, gateId: id, parent })
-    say(`Moved ${g.name} into ${parent ? (group.gates[parent]?.name ?? '') : 'All events'}`)
+  /** Move a gate under another population or among its siblings (see treeMove.ts); true when moved. */
+  const moveGate = (id: string, place: Place): boolean => {
+    const grp = S.current.group
+    const plan = planMove(grp.gates, grp.gateOrder, id, place)
+    if (!plan) return false
+    if (!plan.ok) {
+      say(plan.text)
+      return false
+    }
+    const { parent, before, after } = place
+    dispatch({
+      type: 'reparentGate',
+      groupId: grp.id,
+      gateId: id,
+      parent,
+      ...(before !== undefined ? { before } : {}),
+      ...(after !== undefined ? { after } : {}),
+    })
+    setToast({
+      id: Date.now(),
+      text: plan.text,
+      action: { label: 'Undo', run: () => void commands.run('edit.undo') },
+    })
+    return true
   }
+  const cutGate = (id: string) => {
+    const g = S.current.group.gates[id]
+    if (!g) return
+    store.set(cutAtom, { groupId: S.current.group.id, id })
+    say(`Cut ${g.name}: select a population and press ${formatShortcut('mod+v')} to move it there`)
+  }
+  const [moveFor, setMoveFor] = useState<string | null>(null)
   const [boolFor, setBoolFor] = useState<string[] | null>(null)
   const createBoolean = (
     op: 'and' | 'or' | 'not',
@@ -902,6 +957,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     (at: [number, number]) => (magnetGrid ? magneticPolygon(magnetGrid, at) : null),
     [magnetGrid],
   )
+  // Enter with the quadrant tool: centred between the populations; with the magnetic tool: round
+  // the densest population
+  const median = useCallback(() => (magnetGrid ? gridSplit(magnetGrid) : null), [magnetGrid])
+  const keyMagnetic = useCallback(
+    () => (magnetGrid ? keyboardMagnetic(magnetGrid) : null),
+    [magnetGrid],
+  )
 
   const menuItems = (id: string): MenuEntry[] => {
     const g = group.gates[id]
@@ -960,6 +1022,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         onSelect: () => copyGate(id),
       },
       {
+        label: 'Cut',
+        hint: `Move this gate with the next paste (${formatShortcut('mod+x')})`,
+        icon: <Scissors size={13} />,
+        onSelect: () => cutGate(id),
+      },
+      {
         label: 'Paste into this population',
         hint: `Paste copied gates as children of this population (${formatShortcut('mod+v')})`,
         icon: <ClipboardPaste size={13} />,
@@ -969,6 +1037,38 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           pasteGates()
         },
       },
+      {
+        label: 'Move to…',
+        hint: 'Move this gate and its child gates under another population',
+        icon: <FolderInput size={13} />,
+        onSelect: () => setMoveFor(id),
+      },
+      ...(siblingStep(group.gates, group.gateOrder, id, -1)
+        ? [
+            {
+              label: 'Move up',
+              hint: 'Put this gate before the one above it (Alt+Up in the tree)',
+              icon: <ArrowUp size={13} />,
+              onSelect: () => {
+                const to = siblingStep(group.gates, group.gateOrder, id, -1)
+                if (to) moveGate(id, to)
+              },
+            },
+          ]
+        : []),
+      ...(siblingStep(group.gates, group.gateOrder, id, 1)
+        ? [
+            {
+              label: 'Move down',
+              hint: 'Put this gate after the one below it (Alt+Down in the tree)',
+              icon: <ArrowDown size={13} />,
+              onSelect: () => {
+                const to = siblingStep(group.gates, group.gateOrder, id, 1)
+                if (to) moveGate(id, to)
+              },
+            },
+          ]
+        : []),
       {
         label: 'Apply to all groups',
         hint: 'Copy this gate (with the gates above and below it) to every other group, replacing the same gate where it exists',
@@ -997,6 +1097,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       {
         label: 'Show gating strategy in layout',
         hint: 'Add a layout page plotting each gate on its parent, from all events down to here',
+        icon: <LayoutTemplate size={13} />,
         onSelect: () => {
           void import('../layout/actions').then((m) => m.showGatingStrategy(sample.id, id))
         },
@@ -1488,6 +1589,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         run: () => actions.current.copySelection(),
       },
       {
+        id: 'gating.cut',
+        title: 'Cut the selected gate (paste moves it)',
+        group: 'Gating',
+        shortcut: 'mod+x',
+        when: () => !typingOrSelecting() && !!S.current.selGate,
+        run: () => {
+          if (S.current.selGate) actions.current.cutGate(S.current.selGate)
+        },
+      },
+      {
         id: 'gating.paste',
         title: 'Paste gates into the selected population',
         group: 'Gating',
@@ -1548,6 +1659,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti, toggleBackgate])
   const actions = useRef({
+    cutGate,
     copyGate,
     copySelection,
     copyTargets,
@@ -1558,6 +1670,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     deleteGates,
   })
   actions.current = {
+    cutGate,
     copyGate,
     copySelection,
     copyTargets,
@@ -1657,6 +1770,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                 sec.ids.map((id) => {
                   const s = doc.samples[id]
                   if (!s) return null
+                  const sg = doc.groups[s.groupId]
+                  const own = Object.keys(sg?.tailored[id] ?? {}).filter((x) => sg?.gates[x])
                   return (
                     <li key={id} className={multiGroup ? 'fs-g-ingroup' : undefined}>
                       <button
@@ -1675,6 +1790,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                         <span className="fs-g-rowname" title={s.name}>
                           {s.name}
                         </span>
+                        {own.length > 0 && (
+                          <span
+                            className="fsx-chip fsx-chip-accent fs-g-sampletail"
+                            data-testid="sample-tailored"
+                            data-tip={`This sample has its own version of ${own.length} gate${own.length === 1 ? '' : 's'}`}
+                          >
+                            tailored {own.length}
+                          </span>
+                        )}
                         {sampleStatus[id] === 'missing' || sampleStatus[id] === 'error' ? (
                           <span
                             className="fs-g-dim fs-g-samplebad"
@@ -1724,7 +1848,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
           onRename={commitName}
           onDelete={(id) => (gateSel.includes(id) ? deleteGates(gateSel) : deleteGate(id))}
           onContextMenu={(id, x, y) => setMenu({ id, x, y })}
-          onReparent={reparent}
+          onMove={moveGate}
+          onCut={cutGate}
         />
         {boolFor ? (
           <BooleanForm
@@ -1740,6 +1865,8 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
               <button
                 type="button"
                 className="fs-g-textbtn fs-g-boolbtn"
+                aria-expanded={false}
+                data-testid="bool-open"
                 title="Make a boolean gate (AND / OR / NOT) from populations"
                 onClick={() => setBoolFor(selGate ? [selGate] : [])}
               >
@@ -1877,6 +2004,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                   onCancelTool: () => setTool('select'),
                   onContextMenu: (id, x, y) => id && setMenu({ id, x, y }),
                   magnetic,
+                  onSay: say,
                 },
                 onActivate: (p) => {
                   if (!multiOn) setAnchorSt({ pop: p, anchor })
@@ -2011,8 +2139,12 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                         onCancelTool={() => setTool('select')}
                         onContextMenu={(id, x, y) => id && setMenu({ id, x, y })}
                         magnetic={magnetic}
+                        median={median}
+                        keyMagnetic={keyMagnetic}
+                        onSay={say}
                         {...(full ? { full } : {})}
                         label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+                        summary={`${sample.name}, ${pop ? populationPath(group.gates, pop) : 'All events'}, ${fmtCount(countOf(pop))} events, ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
                         onShowRange={(xr, yr) =>
                           setZooms((z) => ({ ...z, [zk]: { xRange: xr, yRange: yr ?? yRange } }))
                         }
@@ -2036,6 +2168,17 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             dims={isHist ? [view.x] : [view.x, yDim]}
           />
         </section>
+      )}
+      {moveFor && group.gates[moveFor] && (
+        <MoveToDialog
+          gates={allGates}
+          id={moveFor}
+          onMove={(parent) => {
+            setMoveFor(null)
+            moveGate(moveFor, { parent })
+          }}
+          onClose={() => setMoveFor(null)}
+        />
       )}
       {menu && (
         <ContextMenu

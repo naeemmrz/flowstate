@@ -141,3 +141,7 @@ export function setField(spec: TransformSpec, key: string, value: number): Trans
 }
 
 export const describeSpec = (s: TransformSpec) => s.type
+
+/** A transform setting as its box shows it: up to 6 significant digits, rounded (FlowJo's M
+ *  4.418539 reads 4.41854, not a box-cut "4.41853"). */
+export const fieldText = (v: number): string => String(Number(v.toPrecision(6)))

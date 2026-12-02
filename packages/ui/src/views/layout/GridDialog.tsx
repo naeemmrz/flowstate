@@ -1,9 +1,25 @@
 import type { LayoutSheet } from '@flowstate/state'
-import { useState } from 'react'
+import { type CSSProperties, useState } from 'react'
 import { Modal } from '../../design-system/components'
 import { gridUpPlots, plotsToArrange } from './actions'
 
 const MAX = 20
+/** Tallest the preview gets (px); its cells shrink to fit, so the text below it stays in view. */
+const PREVIEW_H = 120
+
+/** The preview grid sized so every cell fits in `PREVIEW_H` at about the 1.2 aspect of a plot. */
+export function previewStyle(rows: number, cols: number): CSSProperties {
+  const gap = 3
+  const cellH = Math.min(28, (PREVIEW_H - (rows - 1) * gap) / rows)
+  const height = rows * cellH + (rows - 1) * gap
+  const width = cols * cellH * 1.2 + (cols - 1) * gap
+  return {
+    gridTemplateColumns: `repeat(${cols}, 1fr)`,
+    gridTemplateRows: `repeat(${rows}, 1fr)`,
+    height: `${Math.round(height)}px`,
+    width: `min(100%, ${Math.round(width)}px)`,
+  }
+}
 
 /**
  * "Custom" next to One row / One column: arrange the plots (the selected ones, or every plot on the
@@ -84,7 +100,8 @@ export function GridDialog({
           <div
             className="fs-lay-gridpreview"
             aria-hidden="true"
-            style={{ gridTemplateColumns: `repeat(${c}, 1fr)` }}
+            data-testid="layout-grid-preview"
+            style={previewStyle(r, c)}
           >
             {Array.from({ length: r * c }, (_, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed-length preview of cells

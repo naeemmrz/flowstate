@@ -34,6 +34,8 @@ export function planApplyToGroups(
   fromGroup: string,
   gateIds: string[],
   makeId: () => string = () => crypto.randomUUID(),
+  /** Shapes tailored for the sample on screen (gate id to shape): what the user sees is applied. */
+  tailored?: Record<string, GateDoc['shape']>,
 ): GroupApplication[] {
   const src = doc.groups[fromGroup]
   if (!src) return []
@@ -104,7 +106,9 @@ export function planApplyToGroups(
     const renames: GroupApplication['renames'] = []
     const axes = (x: GateDoc) => x.dims.map((d) => d.param).join('|')
     for (const id of chain) {
-      const sg = src.gates[id] as GateDoc
+      const base = src.gates[id] as GateDoc
+      const own = tailored?.[id]
+      const sg = own && base.shape.kind !== 'boolean' ? { ...base, shape: own } : base
       const parent = sg.parent ? (map.get(sg.parent) ?? null) : null
       const ck = clusterKey(sg)
       const same = Object.values(g.gates).find((x) =>

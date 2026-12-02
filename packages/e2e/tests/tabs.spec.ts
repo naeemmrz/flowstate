@@ -106,6 +106,10 @@ test('tabs: closing asks about unsaved changes; Cancel keeps the tab, the last t
   await tabs(page).nth(0).getByTestId('tab-close').click()
   const f = frameOf(page, 0)
   await expect(f.getByText(/Save changes to/)).toBeVisible()
+  // it says what is true: the autosave keeps the changes (Open recent), only a file is missing
+  await expect(f.getByTestId('unsaved-note')).toHaveText(
+    'These changes are not saved to a file. The autosave keeps them in Open recent.',
+  )
   // the default (focused) answer is Save, never "Don't save"; the bar waits meanwhile
   await expect(f.getByRole('button', { name: 'Save', exact: true })).toBeFocused()
   await expect(page.getByTestId('tabbar')).toHaveAttribute('inert', '')
@@ -187,4 +191,103 @@ test('tabs: the last tab of a window FlowState opened closes that window', async
   await closed
   // the first window is untouched: still one tab
   await expect(tabs(page)).toHaveCount(1)
+})
+
+test('tabs: many tabs scroll by whole tabs with a cue at the edge, the All tabs menu lists them, and the menu opens under its tab', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/')
+  await expect(tabs(page)).toHaveCount(1)
+  for (let i = 0; i < 14; i++) await page.getByTestId('tab-new').click()
+  await expect(tabs(page)).toHaveCount(15)
+  // beyond 12 tabs a note explains memory, with a reachable Dismiss, and goes by itself
+  const note = page.getByTestId('tab-note')
+  await expect(note).toContainText('15 tabs open')
+  await expect(note.getByRole('button', { name: 'Dismiss' })).toBeInViewport()
+  const wrap = page.getByTestId('tablist-wrap')
+  const list = page.locator('.fs-tablist')
+  // the front (last) tab is in view: tabs lie beyond the left edge, none beyond the right
+  await expect(wrap).toHaveAttribute('data-left', 'true')
+  await expect(wrap).not.toHaveAttribute('data-right', /./)
+  // every tab in the bar is wholly shown or wholly hidden
+  const partly = async () =>
+    list.evaluate((el) => {
+      const lr = el.getBoundingClientRect()
+      return [...el.querySelectorAll('[data-testid=tab]')].filter((t) => {
+        const q = t.getBoundingClientRect()
+        const vis = Math.min(q.right, lr.right) - Math.max(q.left, lr.left)
+        return vis > 1 && vis < q.width - 1
+      }).length
+    })
+  expect(await partly()).toBe(0)
+  await list.evaluate((el) => {
+    el.scrollLeft = 0
+  })
+  await expect(wrap).toHaveAttribute('data-right', 'true')
+  await expect(wrap).not.toHaveAttribute('data-left', /./)
+  expect(await partly()).toBe(0)
+  // the All tabs button says how many and lists them all; picking one brings it to the front
+  const all = page.getByTestId('tab-all')
+  await expect(all).toHaveText('15')
+  await all.click()
+  const menu = page.getByTestId('tab-all-menu')
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(15)
+  await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText(/^15\. New tab/)
+  await menu.getByRole('menuitemradio').nth(2).click()
+  await expect(tabs(page).nth(2)).toHaveAttribute('aria-selected', 'true')
+  // (the front tab's bottom pixel lies under the bar's line by design: not quite ratio 1)
+  await expect(tabs(page).nth(2)).toBeInViewport({ ratio: 0.95 })
+  // the context menu opens directly under the tab, left-aligned with it
+  await tabs(page).nth(2).click({ button: 'right' })
+  const ctx = page.getByRole('menu', { name: 'Tab' })
+  const [m, t] = await Promise.all([ctx.boundingBox(), tabs(page).nth(2).boundingBox()])
+  if (!m || !t) throw new Error('not rendered')
+  expect(Math.abs(m.x - t.x)).toBeLessThan(1)
+  expect(Math.abs(m.y - (t.y + t.height))).toBeLessThan(2)
+  await page.keyboard.press('Escape')
+  await expect(ctx).toBeHidden()
+  // a tab at the right edge: the menu right-aligns with it and stays inside the window
+  await page.keyboard.press('End')
+  const last = tabs(page).nth(14)
+  await expect(last).toHaveAttribute('aria-selected', 'true')
+  await expect(last).toBeInViewport({ ratio: 0.95 })
+  await last.click({ button: 'right' })
+  const [m2, t2] = await Promise.all([ctx.boundingBox(), last.boundingBox()])
+  if (!m2 || !t2) throw new Error('not rendered')
+  expect(m2.x + m2.width).toBeLessThanOrEqual(1280 - 8 + 0.5)
+  expect(m2.x + m2.width).toBeGreaterThan(t2.x)
+  expect(Math.abs(m2.y - (t2.y + t2.height))).toBeLessThan(2)
+  await page.keyboard.press('Escape')
+  await expect(note).toBeHidden({ timeout: 10_000 })
+})
+
+test.describe('tabs at 150 %', () => {
+  test.use({ deviceScaleFactor: 1.5 })
+  test('the memory note is whole at 1280; the All tabs menu stays inside the window, scrolls, and shows the front tab', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto('/')
+    await expect(tabs(page)).toHaveCount(1)
+    for (let i = 0; i < 14; i++) await page.getByTestId('tab-new').click()
+    await expect(tabs(page)).toHaveCount(15)
+    const text = page.locator('.fs-tab-note-text')
+    await expect(text).toContainText('15 tabs open')
+    expect(await text.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: '../../demo/beta/fix17/panels17/tabs-note-1280.png' })
+    await page.setViewportSize({ width: 853, height: 480 })
+    await page.getByTestId('tab-all').click()
+    const menu = page.getByTestId('tab-all-menu')
+    const front = menu.getByRole('menuitemradio', { checked: true })
+    await expect(front).toHaveText(/^15\. New tab/)
+    const box = await menu.boundingBox()
+    expect((box?.y ?? 0) + (box?.height ?? 999)).toBeLessThanOrEqual(480)
+    expect(await menu.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await expect(front).toBeInViewport()
+    await expect(front).toBeFocused()
+    await page.screenshot({ path: '../../demo/beta/fix17/panels17/tabs-all-menu-150.png' })
+  })
 })

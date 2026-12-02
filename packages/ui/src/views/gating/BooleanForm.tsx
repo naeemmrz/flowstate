@@ -1,5 +1,5 @@
 import { type GateDoc, populationPath } from '@flowstate/state'
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { cleanName, NAME_MAX, treeRows } from './lib'
 
 type Op = 'and' | 'or' | 'not'
@@ -26,6 +26,19 @@ export function BooleanForm({
   const [picked, setPicked] = useState<string[]>(initial)
   const [negated, setNegated] = useState<ReadonlySet<string>>(new Set())
   const [name, setName] = useState('')
+  const formRef = useRef<HTMLFormElement>(null)
+  const headId = useId()
+  // Opening moves focus into the form, so keyboard and screen-reader users land in it.
+  useEffect(() => {
+    formRef.current?.querySelector<HTMLElement>('button, input')?.focus()
+  }, [])
+  /** Close and give focus back to the "Combine populations…" button it replaced. */
+  const cancel = () => {
+    onCancel()
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[data-testid="bool-open"]')?.focus(),
+    )
+  }
   const byId = Object.fromEntries(gates.map((g) => [g.id, g]))
   const rows = treeRows(gates, new Set())
   // Names repeat across branches (a pasted "Treg" under CD4 and CD8): show the path for those.
@@ -60,8 +73,10 @@ export function BooleanForm({
     )
   return (
     <form
+      ref={formRef}
       className="fs-g-boolform"
-      aria-label="Boolean gate"
+      aria-labelledby={headId}
+      data-testid="bool-form"
       onSubmit={(e) => {
         e.preventDefault()
         if (need)
@@ -74,10 +89,15 @@ export function BooleanForm({
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.key === 'Escape') onCancel()
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          cancel()
+        }
       }}
     >
-      <div className="fs-panel-subheader">Combine populations</div>
+      <div className="fs-panel-subheader" id={headId}>
+        Combine populations
+      </div>
       <fieldset className="fs-g-seg" aria-label="Operation">
         {OPS.map((o) => (
           <button
@@ -148,7 +168,7 @@ export function BooleanForm({
         <button type="submit" className="fs-g-primary" disabled={!need}>
           Create gate
         </button>
-        <button type="button" className="fs-g-textbtn" onClick={onCancel}>
+        <button type="button" className="fs-g-textbtn" onClick={cancel}>
           Cancel
         </button>
       </div>

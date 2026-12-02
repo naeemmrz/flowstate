@@ -1,6 +1,6 @@
 import { type LayoutDoc, pageDims, scopeSamples, useWorkspace } from '@flowstate/state'
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { FilePlus2, LayoutTemplate } from 'lucide-react'
+import { FilePlus2, LayoutTemplate, Network } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
 import { EmptyState } from '../../design-system/components'
@@ -23,11 +23,15 @@ import {
   activePageAtom,
   exportStateAtom,
   iterSampleAtom,
+  LAYOUT_VIEW_KEY,
   layoutSelectionAtom,
+  type SavedLayoutView,
+  store,
+  stored,
   strategyOpenAtom,
   zoomAtom,
 } from './atoms'
-import { layoutFromPlot } from './items'
+import { focusAfterRemoval, layoutFromPlot } from './items'
 import './layout.css'
 import { modalOpen } from '../../shell/useShortcuts'
 import { copyItemsWithImage } from './copyImage'
@@ -62,6 +66,7 @@ export function LayoutView() {
   const [zoom, setZoom] = useAtom(zoomAtom)
   const scroller = useRef<HTMLElement>(null)
   const focusCanvas = useRef(false)
+  const [live, setLive] = useState('')
   const setExp = useSetAtom(exportStateAtom)
   const setStrategy = useSetAtom(strategyOpenAtom)
   const selSample = useAtomValue(selectedSampleAtom)
@@ -70,6 +75,31 @@ export function LayoutView() {
   const thumbEnv = useRenderEnv(0.5)
 
   const { layout, doc: full, sampleIds, pinned, repeat, iter, sample } = useActive()
+  // The page and sample shown come back after a reload or reopening the project.
+  const activeNow = useAtomValue(activeLayoutAtom)
+  const restored = useRef(false)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the editor first opens
+  useEffect(() => {
+    if (restored.current) return
+    restored.current = true
+    if (activeNow) return
+    const v = stored<SavedLayoutView>(LAYOUT_VIEW_KEY, {})
+    const l = v.layout ? doc.layouts[v.layout] : undefined
+    if (!l) return
+    const at = v.at?.[l.id]
+    setActiveId(l.id)
+    if (at?.page && l.pages.some((p) => p.id === at.page)) setPageId(at.page)
+    if (at?.sample && doc.samples[at.sample]) setIter(at.sample)
+  }, [])
+  const pageIdNow = layout?.pageId ?? null
+  useEffect(() => {
+    if (!full) return
+    const v = stored<SavedLayoutView>(LAYOUT_VIEW_KEY, {})
+    store(LAYOUT_VIEW_KEY, {
+      layout: full.id,
+      at: { ...v.at, [full.id]: { page: pageIdNow, sample: repeat } },
+    })
+  }, [full, pageIdNow, repeat])
   const [pagesW, setPagesW] = useState(() => readWidth())
   const changePagesW = (w: number) => {
     setPagesW(w)
@@ -82,10 +112,16 @@ export function LayoutView() {
 
   const pageW = layout ? pageDims(layout.page).width : 0
   const layoutId = layout?.id ?? null
+  /** The zoom the last Fit chose; while the zoom still equals it, resizing the canvas fits again. */
+  const fitted = useRef<number | null>(null)
   const fitToWidth = useCallback(() => {
     const el = scroller.current
     if (!el || pageW <= 0) return
-    setZoom(Math.min(1.5, Math.max(0.3, +((el.clientWidth - 56) / pageW).toFixed(2))))
+    const cs = getComputedStyle(el)
+    const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + 8
+    const z = Math.min(1.5, Math.max(0.3, +((el.clientWidth - pad) / pageW).toFixed(2)))
+    fitted.current = z
+    setZoom(z)
   }, [pageW, setZoom])
   // biome-ignore lint/correctness/useExhaustiveDependencies: fitToWidth once per layout, not on every page-size edit
   useEffect(() => {
@@ -95,6 +131,20 @@ export function LayoutView() {
   // Ctrl/Cmd + / - / 0 and Ctrl+wheel zoom the page instead of the browser.
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
+
+  // A page that was fitted keeps filling the canvas when the window or a side panel changes width.
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || !layoutId || typeof ResizeObserver === 'undefined') return
+    let width = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      if (fitted.current !== null && zoomRef.current === fitted.current) fitToWidth()
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [layoutId, fitToWidth])
   // biome-ignore lint/correctness/useExhaustiveDependencies: zoom handlers read the live value through a ref
   useEffect(() => {
     const clamp = (z: number) => Math.min(4, Math.max(0.2, +z.toFixed(2)))
@@ -278,7 +328,23 @@ export function LayoutView() {
         when: need,
         run: () => {
           const { layout: l, selection: sel } = S.current
-          if (l) removeItems(l, sel)
+          if (!l) return
+          // Deleting the focused item moves focus to the next one (or the page) and says so.
+          const fromItem = !!document.activeElement?.closest('.fs-lay-item')
+          const next = focusAfterRemoval(l.items, sel)
+          const gone = l.items.filter((i) => sel.includes(i.id))
+          removeItems(l, sel)
+          setLive(
+            `Deleted ${gone.length === 1 ? `${gone[0]?.kind} item` : `${gone.length} items`}${next ? '' : '; no items left on the page'}`,
+          )
+          if (!fromItem) return
+          if (next) setSelection([next])
+          requestAnimationFrame(() => {
+            const el = next
+              ? scroller.current?.querySelector<HTMLElement>(`[data-item="${next}"]`)
+              : null
+            ;(el ?? scroller.current)?.focus({ preventScroll: !el })
+          })
         },
       })),
       ...(
@@ -421,6 +487,7 @@ export function LayoutView() {
     )
   }
 
+  const hasGates = doc.groupOrder.some((g) => (doc.groups[g]?.gateOrder.length ?? 0) > 0)
   return (
     <div className="fs-lay">
       <Sidebar layout={layout} full={full} iter={iter} />
@@ -431,12 +498,34 @@ export function LayoutView() {
             icon={LayoutTemplate}
             title="Build a figure"
             hint="A layout is a page of plots, statistics and text, drawn for one sample and repeated for every sample in the group."
-            action={{
-              label: 'Create layout from current gating plot',
-              icon: FilePlus2,
-              onClick: createFromGating,
-              testId: 'layout-create',
-            }}
+            // with gates, the strategy page is the quickest figure: it leads
+            action={
+              hasGates
+                ? {
+                    label: 'Gating strategy page',
+                    icon: Network,
+                    onClick: () => setStrategy(true),
+                    testId: 'layout-empty-strategy',
+                  }
+                : {
+                    label: 'Create layout from current gating plot',
+                    icon: FilePlus2,
+                    onClick: createFromGating,
+                    testId: 'layout-create',
+                  }
+            }
+            secondary={
+              hasGates && (
+                <button
+                  type="button"
+                  className="fsx-btn fs-empty-action"
+                  data-testid="layout-create"
+                  onClick={createFromGating}
+                >
+                  <FilePlus2 size={14} aria-hidden /> Create layout from current gating plot
+                </button>
+              )
+            }
           />
         ) : (
           <>
@@ -485,6 +574,9 @@ export function LayoutView() {
                 }}
               >
                 <PageCanvas layout={layout} env={env} iter={iter} zoom={zoom} sample={sample} />
+                <span className="fs-lay-live" role="status" data-testid="layout-announce">
+                  {live}
+                </span>
               </section>
             </div>
           </>

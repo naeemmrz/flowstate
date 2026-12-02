@@ -7,6 +7,12 @@ import {
   type WorkspaceDoc,
 } from '@flowstate/state'
 
+/**
+ * How a move treats gates: `keep` the destination's own tree (an empty one gets a copy of the
+ * source's), `replace` it with a copy of the source's, or leave an empty destination `empty`.
+ */
+export type MoveMode = 'keep' | 'replace' | 'empty'
+
 /** What moving samples to a group means for gates: nothing, a copy of a tree, or a choice. */
 export interface TreePlan {
   /** Group whose tree the moved samples come from. */
@@ -71,11 +77,13 @@ function othersHaveChannels(
  */
 export function applyTreeMove(
   plan: TreePlan | null,
-  mode: 'keep' | 'replace',
+  mode: MoveMode,
   dispatch: (cmd: import('@flowstate/state').Command) => void,
   groupName: string,
 ): string {
   if (!plan) return ''
+  // the user chose to start the empty group without gates
+  if (plan.copy && mode === 'empty') return `${groupName} has no gates yet`
   const { source, dest, ids } = plan
   const from = { groupId: source.id, sampleIds: ids }
   if (plan.copy || mode === 'replace') {

@@ -351,11 +351,16 @@ export function hitTestQuad(
 
 // ---------- labels ----------
 
-/** Pixel anchor (top-centre, just above the shape's pixel bounding box) for a gate label. */
+/**
+ * Pixel anchor (top-centre, just above the shape's pixel bounding box) for a gate label. A gate
+ * that reaches the top of the frame is labelled just inside its top edge instead, clear of the
+ * handles there.
+ */
 export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
   const { x, y, w, h } = m.box
   const clampX = (v: number) => Math.min(x + w - 4, Math.max(x + 4, v))
   const clampY = (v: number) => Math.min(y + h - 4, Math.max(y + 12, v))
+  const above = (top: number) => (top - 6 < y + 12 ? top + 18 : top - 6)
   switch (shape.kind) {
     case 'rect': {
       const r = resolveRect(shape, m)
@@ -370,7 +375,7 @@ export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
         const top = shape.y[1] === null
         return [clampX(left ? x + 36 : x + w - 36), clampY(top ? y + 14 : y + h - 8)]
       }
-      return [clampX((L + R) / 2), clampY(Math.min(T, B) - 6)]
+      return [clampX((L + R) / 2), clampY(above(Math.min(T, B)))]
     }
     case 'range': {
       const a = m.px(shape.x[0] ?? m.xr[0])
@@ -381,12 +386,12 @@ export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
       const pts = shape.points.map((p) => m.toPx(p))
       const top = Math.min(...pts.map((p) => p[1]))
       const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length
-      return [clampX(cx), clampY(top - 6)]
+      return [clampX(cx), clampY(above(top))]
     }
     case 'ellipse': {
       const pts = ellipsePolygon(shape).map((p) => m.toPx(p))
       const top = Math.min(...pts.map((p) => p[1]))
-      return [clampX(m.px(shape.cx)), clampY(top - 6)]
+      return [clampX(m.px(shape.cx)), clampY(above(top))]
     }
     case 'boolean':
       return null

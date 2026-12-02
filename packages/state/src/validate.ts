@@ -400,6 +400,7 @@ export function checkDoc(raw: unknown): CheckedDoc {
       ),
       spillover: isComp(s.spillover) ? s.spillover : null,
     }
+    if (s.spilloverRemoved !== true || sample.spillover !== null) delete sample.spilloverRemoved
     if (!isStr(s.groupId) || !groupIds.has(s.groupId)) {
       sample.groupId = DEFAULT_GROUP_ID
       notes.add(

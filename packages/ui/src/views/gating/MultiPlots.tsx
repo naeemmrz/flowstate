@@ -51,6 +51,7 @@ export type ActiveHandlers = Pick<
   | 'onCancelTool'
   | 'onContextMenu'
   | 'magnetic'
+  | 'onSay'
 >
 
 interface Shared {
@@ -306,8 +307,10 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             onCancelTool={h.onCancelTool}
             onContextMenu={h.onContextMenu}
             magnetic={active ? h.magnetic : () => null}
+            {...(h.onSay ? { onSay: h.onSay } : {})}
             {...(full ? { full } : {})}
             label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+            summary={`${s.sample.name}, ${title}, ${fmtCount(pop ? s.counts?.[pop] : s.total)} events, ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
             onShowRange={(xr, yr) =>
               setZooms((z) => ({
                 ...z,

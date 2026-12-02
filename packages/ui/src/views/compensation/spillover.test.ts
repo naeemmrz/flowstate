@@ -2,13 +2,51 @@ import { describe, expect, it } from 'vitest'
 import {
   diffMatrices,
   identity,
+  isIdentity,
   isUnstainedName,
   matchControl,
   parseMatrixText,
   serializeMatrixCsv,
   setCell,
+  spilloverFromKeywords,
   validateSpillover,
 } from './spillover'
+
+describe('spillover from the file keywords', () => {
+  it('reads $SPILLOVER as the engine does: n, detectors, then n×n values', () => {
+    const kw = { $SPILLOVER: '2, FITC-A, PE-A, 1, 0.05, 0.02, 1', $TOT: '100' }
+    expect(spilloverFromKeywords(kw, ['FSC-A', 'FITC-A', 'PE-A'])).toEqual({
+      detectors: ['FITC-A', 'PE-A'],
+      values: [1, 0.05, 0.02, 1],
+    })
+    // the other spellings count too, in the engine's order of preference
+    expect(spilloverFromKeywords({ SPILL: '1,APC-A,1' }, [])).toEqual({
+      detectors: ['APC-A'],
+      values: [1],
+    })
+  })
+  it('reads FCS 3.0 $COMP over the first n parameters', () => {
+    expect(spilloverFromKeywords({ $COMP: '2,1,0.1,0,1' }, ['P1', 'P2', 'P3'])).toEqual({
+      detectors: ['P1', 'P2'],
+      values: [1, 0.1, 0, 1],
+    })
+    expect(spilloverFromKeywords({ $COMP: '2,1,0.1,0,1' }, ['P1'])).toBeNull()
+  })
+  it('returns null when there is no matrix or it is malformed', () => {
+    expect(spilloverFromKeywords({}, ['A'])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '2,A,B,1,0' }, [])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '1,A,x' }, [])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '0' }, [])).toBeNull()
+  })
+})
+
+describe('identity matrices', () => {
+  it('are those with every off-diagonal value 0', () => {
+    expect(isIdentity(identity(['A', 'B', 'C']))).toBe(true)
+    expect(isIdentity(setCell(identity(['A', 'B']), 0, 1, 0.001))).toBe(false)
+    expect(isIdentity({ detectors: [], values: [] })).toBe(false)
+  })
+})
 
 describe('spillover matrices', () => {
   it('round-trips through CSV in percent with a units comment', () => {

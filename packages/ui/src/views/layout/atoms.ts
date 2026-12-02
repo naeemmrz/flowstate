@@ -17,6 +17,8 @@ export interface ExportState {
   error: string | null
   /** Pages drawn with a note because the sample's group lacks a population (one line each). */
   problems?: string[]
+  /** What the problem pages have in common ("5 pages: samples without the plotted parameters"). */
+  problemsHeading?: string
 }
 export const exportStateAtom = atom<ExportState>({
   busy: false,
@@ -26,7 +28,7 @@ export const exportStateAtom = atom<ExportState>({
   error: null,
 })
 
-const stored = <T>(key: string, fallback: T): T => {
+export const stored = <T>(key: string, fallback: T): T => {
   try {
     const v = localStorage.getItem(key)
     return v === null ? fallback : (JSON.parse(v) as T)
@@ -42,6 +44,12 @@ export const store = (key: string, value: unknown) => {
   }
 }
 export const PNG_DPI_KEY = 'fs.layout.pngDpi'
+/** The layout last edited, and per layout the page and sample shown (back after a reload). */
+export const LAYOUT_VIEW_KEY = 'fs.layout.view'
+export interface SavedLayoutView {
+  layout?: string
+  at?: Record<string, { page: string | null; sample: string | null }>
+}
 export const PDF_AUTHOR_KEY = 'fs.layout.pdfAuthor'
 /** Resolution of PNG exports (pixels per inch, written into the file). */
 export const pngDpiAtom = atom<number>(stored(PNG_DPI_KEY, 300))

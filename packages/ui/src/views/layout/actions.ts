@@ -24,6 +24,7 @@ import {
   exportPngZip,
   exportSvg,
   type PageProblem,
+  problemsHeading,
   problemText,
   type RenderEnv,
   safeName,
@@ -733,6 +734,8 @@ export async function runExport(
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
   // Pages that draw a note instead of a population (the sample's group lacks it).
   const problems: PageProblem[] = []
+  // a one-page export numbers its problem with the page's place in the layout
+  const pageProblems: PageProblem[] = []
   let copied = true
   let clipboardNote = ''
   try {
@@ -740,9 +743,9 @@ export async function runExport(
     const onProgress = (p: { done: number; total: number; label: string }) =>
       set({ label: p.label, done: p.done, total: p.total })
     if (kind === 'svg')
-      downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
+      downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi, pageProblems))
     else if (kind === 'png')
-      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi, area))
+      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi, area, pageProblems))
     else if (kind === 'copy') {
       copied = await copyImageOrSave(await exportPng(env, layout, iter, dpi, area), {
         fileName: `${one(iter)}.png`,
@@ -778,7 +781,7 @@ export async function runExport(
       for (const [n, sid] of sampleIds.entries()) {
         if (controller.signal.aborted) throw new ExportCancelled()
         set({
-          label: `Patient ${n + 1} of ${sampleIds.length}: ${env.doc.samples[sid]?.name ?? sid}`,
+          label: `Sample ${n + 1} of ${sampleIds.length}: ${env.doc.samples[sid]?.name ?? sid}`,
           done: n,
           total: sampleIds.length,
         })
@@ -795,6 +798,7 @@ export async function runExport(
             meta: { ...meta([sid]), subject: headerSubject(head) },
             dpi: rasterDpi,
             problems,
+            skipEmpty: true,
             decorate: async (page) => withHeader(page, head),
           },
         )
@@ -804,7 +808,7 @@ export async function runExport(
         files[name] = new Uint8Array(await blob.arrayBuffer())
       }
       downloadBlob(
-        `${base}_patients.zip`,
+        `${base}_per_sample.zip`,
         new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {
           type: 'application/zip',
         }),
@@ -818,6 +822,7 @@ export async function runExport(
           meta: meta(sampleIds),
           dpi: rasterDpi,
           problems,
+          skipEmpty: true,
         }),
       )
     else
@@ -829,15 +834,19 @@ export async function runExport(
           dpi,
           area,
           problems,
+          skipEmpty: true,
         }),
       )
+    for (const p of pageProblems) problems.push({ ...p, page: Math.max(1, pageNo + 1) })
     setState({
       busy: false,
       label: kind === 'copy' ? (copied ? 'Copied to clipboard' : clipboardNote) : 'Export finished',
       done: 1,
       total: 1,
       error: null,
-      ...(problems.length ? { problems: problems.map(problemText) } : {}),
+      ...(problems.length
+        ? { problems: problems.map(problemText), problemsHeading: problemsHeading(problems) }
+        : {}),
     })
   } catch (e) {
     setState({

@@ -16,7 +16,7 @@ import {
 import type { ComponentType } from 'react'
 import { narrowAtom, railExpandedAtom, type View, viewAtom } from './atoms'
 import { Logo } from './Logo'
-import { shortcutsOpenAtom } from './ShortcutsDialog'
+import { openHelpAtom } from './ShortcutsDialog'
 
 const items: {
   view: View
@@ -51,7 +51,7 @@ export function Rail() {
   const [view, setView] = useAtom(viewAtom)
   const [expanded, setExpanded] = useAtom(railExpandedAtom)
   const labels = useRailLabels()
-  const setShortcuts = useSetAtom(shortcutsOpenAtom)
+  const openHelp = useSetAtom(openHelpAtom)
   return (
     <nav
       id="fs-nav"
@@ -98,10 +98,10 @@ export function Rail() {
           className="fs-rail-btn"
           aria-label="Help"
           data-testid="rail-help"
-          data-tip="Help: keyboard shortcuts and user guide"
-          data-tip-key="?"
+          data-tip="Help: concepts, keyboard shortcuts and user guide"
+          data-tip-key="F1"
           data-tip-side="right"
-          onClick={() => setShortcuts(true)}
+          onClick={() => openHelp('guide')}
         >
           <HelpCircle size={20} />
           {labels && (

@@ -1,3 +1,4 @@
+import { useRuntime } from '../../runtime'
 import type { DroppedGroup } from './dnd'
 
 /** What `samples/tutorials.json` lists: the tutorial data shipped with the app, one group per data set. */
@@ -31,8 +32,39 @@ export async function loadSampleSet(
   get: Fetch = (u) => fetch(u),
   basic = false,
 ): Promise<SampleSet> {
-  const read = async (path: string, name: string) =>
-    new File([await (await get(`${base}samples/${path}`)).arrayBuffer()], name)
+  // "Loading sample data (5 of 19)…" in the status bar while the files arrive
+  let total = 0
+  let got = 0
+  const progress = () => {
+    if (total > 1)
+      useRuntime.setState({ loading: { ...SHOWN, index: Math.min(got + 1, total), total } })
+  }
+  const read = async (path: string, name: string) => {
+    const f = new File([await (await get(`${base}samples/${path}`)).arrayBuffer()], name)
+    got++
+    progress()
+    return f
+  }
+  try {
+    return await fetchSet(base, get, basic, read, (n) => {
+      total = n
+      progress()
+    })
+  } finally {
+    // only our own note: a project reload may have its own going
+    useRuntime.setState((s) => (s.loading?.name === SHOWN.name ? { loading: null } : {}))
+  }
+}
+
+const SHOWN = { name: 'sample data', fraction: 0 }
+
+async function fetchSet(
+  base: string,
+  get: Fetch,
+  basic: boolean,
+  read: (path: string, name: string) => Promise<File>,
+  count: (n: number) => void,
+): Promise<SampleSet> {
   if (!basic) {
     try {
       const res = await get(`${base}samples/tutorials.json`)
@@ -40,6 +72,7 @@ export async function loadSampleSet(
       if (res.ok && !ct.includes('html')) {
         const m = (await res.json()) as TutorialManifest
         if (m.groups.length > 0) {
+          count(m.groups.reduce((n, g) => n + g.files.length, 0))
           const groups: DroppedGroup[] = []
           const tags: SampleSet['tags'] = {}
           const cols: string[] = []
@@ -60,6 +93,7 @@ export async function loadSampleSet(
     }
   }
   const names = ['demo_pbmc.fcs', 'fortessa_fcs30.fcs', 'test_comp_example.fcs']
+  count(names.length)
   const files = await Promise.all(names.map((n) => read(n, n)))
   return { groups: [], loose: files, tags: {}, tagColumns: [] }
 }

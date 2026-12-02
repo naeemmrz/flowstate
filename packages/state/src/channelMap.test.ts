@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { axisNotes, mapClash, mapNotes, sourceOfChannel } from './channelMap'
 import { reduce } from './commands'
-import { DEFAULT_GROUP_ID, newWorkspace, type SampleDoc } from './document'
+import { DEFAULT_GROUP_ID, newWorkspace, type SampleDoc, type WorkspaceDoc } from './document'
 
 const par = (index: number, name: string, stain: string | null, range: number, kind = 'fluor') => ({
   index,
@@ -45,7 +45,27 @@ function setup() {
     doc.samples[s.id] = s
     doc.sampleOrder.push(s.id)
   }
+  gate(doc, 'g1', ['FSC-A', 'CD3 APC-H7 FLR-A'])
   return doc
+}
+
+function group(doc: WorkspaceDoc) {
+  const g = doc.groups[DEFAULT_GROUP_ID]
+  if (!g) throw new Error('no group')
+  return g
+}
+
+/** A rectangle gate of the default group on the named parameters. */
+function gate(doc: WorkspaceDoc, id: string, params: string[]) {
+  const g = group(doc)
+  g.gates[id] = {
+    id,
+    name: id,
+    parent: null,
+    dims: params.map((param) => ({ param, transform: { type: 'linear' } })),
+    shape: { kind: 'rect', x: [0, 1], y: [0, 1] },
+  } as never
+  g.gateOrder.push(id)
 }
 
 describe('mapNotes', () => {
@@ -81,6 +101,51 @@ describe('mapNotes', () => {
     reduce(doc, { type: 'setParamMap', sampleIds: ['b'], map: { 'CD3 APC-H7 FLR-A': 'BUV395-A' } })
     const n = axisNotes(doc, doc.samples.b as SampleDoc, ['BUV395-A'])
     expect(n[0]?.param).toBe('CD3 APC-H7 FLR-A')
+  })
+})
+
+describe('range warnings need a gate drawn on another file', () => {
+  it('says nothing when no gate of the group uses the plotted parameter', () => {
+    const doc = setup()
+    const b = doc.samples.b as SampleDoc
+    expect(axisNotes(doc, b, ['FSC-A'])).toHaveLength(1)
+    group(doc).gates = {}
+    expect(axisNotes(doc, b, ['FSC-A'])).toEqual([])
+    expect(mapNotes(doc, b, 'CD3 APC-H7 FLR-A', 'BUV395-A')).toEqual([])
+  })
+  it('says nothing for a gate tailored to this sample (it is in its own units)', () => {
+    const doc = setup()
+    group(doc).tailored.b = { g1: { kind: 'rect', x: [0, 1], y: [0, 1] } }
+    expect(axisNotes(doc, doc.samples.b as SampleDoc, ['FSC-A'])).toEqual([])
+    expect(axisNotes(doc, doc.samples.a as SampleDoc, ['FSC-A'])).toHaveLength(1)
+  })
+  it('compares with the closest file, not the first one (CyTOF $PnR is a per-file maximum)', () => {
+    const doc = newWorkspace()
+    const ranges = [140, 876, 5430, 900]
+    ranges.forEach((r, i) => {
+      const s = smp(`s${i}`, [par(1, 'CD14(Gd160)Dd', 'CD14', r)])
+      doc.samples[s.id] = s
+      doc.sampleOrder.push(s.id)
+    })
+    gate(doc, 'g', ['CD14(Gd160)Dd'])
+    // 140 is 6x below 876, but 900 is as wide: the gate may well be in these units.
+    expect(axisNotes(doc, doc.samples.s1 as SampleDoc, ['CD14(Gd160)Dd'])).toEqual([])
+    expect(axisNotes(doc, doc.samples.s0 as SampleDoc, ['CD14(Gd160)Dd'])[0]?.text).toContain(
+      'in s1',
+    )
+  })
+  it('never warns about the range of mass channels', () => {
+    const doc = newWorkspace()
+    for (const [id, r] of [
+      ['m1', 140],
+      ['m2', 5430],
+    ] as const) {
+      const s = smp(id, [par(1, 'CD33(Nd148)Dd', 'CD33', r, 'mass')])
+      doc.samples[s.id] = s
+      doc.sampleOrder.push(s.id)
+    }
+    gate(doc, 'g', ['CD33(Nd148)Dd'])
+    expect(axisNotes(doc, doc.samples.m1 as SampleDoc, ['CD33(Nd148)Dd'])).toEqual([])
   })
 })
 

@@ -1,7 +1,7 @@
 import { gatesForSample, toEngineGates, useWorkspace } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
-import { AlertTriangle, CheckCircle2, Download, FileUp, XCircle } from 'lucide-react'
-import { Fragment, useRef } from 'react'
+import { AlertTriangle, CheckCircle2, Download, FileUp, Info, XCircle } from 'lucide-react'
+import { Fragment, useRef, useState } from 'react'
 import { downloadBlob } from '../../export/download'
 import { ensureLoaded, importFiles, syncCompensation, useRuntime } from '../../runtime'
 import { viewAtom } from '../../shell/atoms'
@@ -18,6 +18,7 @@ import {
   matchAll,
   type Pair,
   planImport,
+  sortRows,
   type VerifyRow,
   verificationCsv,
 } from '../../wsp/convert'
@@ -85,6 +86,9 @@ export function WspImportPanel() {
   const setView = useSetAtom(viewAtom)
   const [, setColumns] = useWsColumns()
   const drop = useRef<HTMLInputElement>(null)
+  const [byResult, setByResult] = useState(false)
+  // folded to its summary line, the sample table below gets the height back
+  const [folded, setFolded] = useState(false)
   if (!st) return null
   const close = () => setSt(null)
 
@@ -127,6 +131,15 @@ export function WspImportPanel() {
           <Issues
             title={`${st.notes.length} not imported or approximated`}
             items={st.notes}
+            summarise={(l) => l.map((n) => ({ summary: shorten(n), raw: [n] }))}
+          />
+        )}
+        {(st.info?.length ?? 0) > 0 && (
+          <Issues
+            title="Notes"
+            items={st.info ?? []}
+            open={false}
+            info
             summarise={(l) => l.map((n) => ({ summary: shorten(n), raw: [n] }))}
           />
         )}
@@ -211,11 +224,13 @@ export function WspImportPanel() {
         </section>
       )
     }
-    const sorted = [...st.rows].sort(
-      (a, b) => rank(a.status) - rank(b.status) || a.sampleName.localeCompare(b.sampleName),
-    )
+    const sorted = sortRows(st.rows, byResult)
     return (
-      <section className="fsx-wsp" aria-label="FlowJo import verification">
+      <section
+        className="fsx-wsp"
+        aria-label="FlowJo import verification"
+        data-folded={folded || undefined}
+      >
         <header className="fsx-wsp-head">
           <h3>Imported {st.fileName}: verification against FlowJo counts</h3>
           <span className="fsx-spacer" />
@@ -231,6 +246,28 @@ export function WspImportPanel() {
           >
             <Download size={14} /> Export verification CSV
           </button>
+          <button
+            type="button"
+            className="fsx-btn"
+            aria-expanded={!folded}
+            data-testid="wsp-fold"
+            onClick={() => setFolded((f) => !f)}
+          >
+            {folded ? 'Show details' : 'Hide details'}
+          </button>
+          {!folded && (
+            <select
+              className="fsx-select"
+              aria-label="Sort verification"
+              // its options say what it does; a tip would only cover the result chips below
+              data-no-tip
+              value={byResult ? 'result' : 'sample'}
+              onChange={(e) => setByResult(e.target.value === 'result')}
+            >
+              <option value="sample">By sample and hierarchy</option>
+              <option value="result">Differences first</option>
+            </select>
+          )}
           {actions}
         </header>
         <p className="fsx-wsp-summary" data-testid="wsp-summary">
@@ -256,8 +293,8 @@ export function WspImportPanel() {
             </>
           )}
         </p>
-        {issues}
-        <div className="fsx-wsp-table-wrap">
+        {!folded && issues}
+        <div className="fsx-wsp-table-wrap" hidden={folded}>
           <table className="fsx-ws-table fsx-wsp-verify" aria-label="Verification">
             <thead>
               <tr>
@@ -477,6 +514,7 @@ export function WspImportPanel() {
         fileName: st.fileName,
         rows,
         notes: plan.notes,
+        info: plan.info,
         warnings: imp.warnings,
         template: isTemplate,
         created: plan.created,
@@ -742,9 +780,6 @@ export function WspImportPanel() {
   )
 }
 
-const rank = (s: VerifyRow['status']) =>
-  ({ fail: 0, skipped: 1, within: 2, unknown: 3, exact: 4 })[s]
-
 /** "+1,234" / "-0.012": thousands separators, explicit sign. */
 export const signed = (v: number, digits = 0) =>
   `${v > 0 ? '+' : ''}${v.toLocaleString(undefined, {
@@ -816,17 +851,20 @@ function Issues({
   title,
   items,
   open = true,
+  info = false,
   summarise = summariseImporter,
 }: {
   title: string
   items: string[]
   open?: boolean
+  /** Plain notes, not problems: no warning sign. */
+  info?: boolean
   summarise?: (items: string[]) => WarningItem[]
 }) {
   return (
-    <details className="fsx-wsp-issues" open={open}>
+    <details className="fsx-wsp-issues" open={open} data-kind={info ? 'info' : undefined}>
       <summary>
-        <AlertTriangle size={14} /> {title}
+        {info ? <Info size={14} /> : <AlertTriangle size={14} />} {title}
       </summary>
       <WarningList items={summarise(items)} />
     </details>

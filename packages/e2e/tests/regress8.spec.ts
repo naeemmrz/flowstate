@@ -57,6 +57,9 @@ test('moving samples to a new group copies the gate tree; undo is one step', asy
   const dlg = page.getByTestId('move-dialog')
   await dlg.getByLabel('Name of a new group').fill('Stim')
   await page.keyboard.press('Enter')
+  // asked before the tree is copied; copying is the default answer
+  await expect(dlg.getByTestId('move-gates-ask')).toContainText('Stim has no gates')
+  await dlg.getByRole('button', { name: 'Copy 1 gate' }).click()
   await expect(page.getByTestId('toast')).toContainText('Copied 1 gate to Stim')
   await expect(groupOf(page, /^Select demo_pbmc_panel2/)).toHaveText('Stim')
 
@@ -91,6 +94,7 @@ test('moving to a group with different gates asks: keep or replace', async ({ pa
   await page.keyboard.press('m')
   await page.getByTestId('move-dialog').getByLabel('Name of a new group').fill('Stim')
   await page.keyboard.press('Enter')
+  await page.getByTestId('move-dialog').getByRole('button', { name: 'Copy 1 gate' }).click()
   await expect(groupOf(page, /^Select demo_pbmc_panel2/)).toHaveText('Stim')
   await rail(page, 'Gating').click()
   await expect(page.getByTestId('tree-Gate 1').first()).toBeVisible({ timeout: 30_000 })

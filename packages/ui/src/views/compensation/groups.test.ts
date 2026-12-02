@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest'
 import {
   acquisitionVariants,
   canDeleteComp,
+  datedName,
   deleteFallback,
   detectorLabels,
   editedName,
+  fileMatrixLabel,
   groupEntries,
   groupMode,
+  previewSampleFor,
+  removedSpillover,
   specKey,
   visibleDetectors,
 } from './groups'
@@ -52,6 +56,37 @@ describe('compensation groups', () => {
     expect(editedName([], now)).toBe('20261014_edited')
     expect(editedName(['20261014_edited'], now)).toBe('20261014_edited_2')
     expect(editedName(['20261014_edited', '20261014_edited_2'], now)).toBe('20261014_edited_3')
+  })
+  it('names pasted and imported matrices after how they arrived', () => {
+    const now = new Date(2026, 10, 25, 10)
+    expect(datedName('pasted', [], now)).toBe('20261125_pasted')
+    expect(datedName('pasted', ['20261125_pasted'], now)).toBe('20261125_pasted_2')
+    expect(datedName('imported', ['20261125_pasted'], now)).toBe('20261125_imported')
+  })
+  it('names a file matrix after its samples only when some samples of the group lack it', () => {
+    expect(fileMatrixLabel(['a', 'b'], false)).toBe('Spillover matrix from the file')
+    expect(fileMatrixLabel(['a'], true)).toBe('Spillover matrix from the file (a)')
+    expect(fileMatrixLabel(['a', 'b', 'c', 'd'], true)).toBe(
+      'Spillover matrix from the file (a, b +2)',
+    )
+    const doc = newWorkspace()
+    doc.groups.g = { ...doc.groups[doc.groupOrder[0] as string], id: 'g', name: 'G' } as never
+    doc.samples.a = sample('a', spec(0.1), null)
+    doc.samples.b = sample('b', spec(0.2), null)
+    doc.samples.c = sample('c', spec(0.2), null)
+    expect(groupEntries(doc, 'g').map((e) => e.label)).toEqual([
+      'Spillover matrix from the file (a)',
+      'Spillover matrix from the file (b, c)',
+    ])
+    // the matrix of b and c keeps its name when a loses its own
+    doc.samples.a = { ...sample('a', null, null), spilloverRemoved: true }
+    expect(groupEntries(doc, 'g').map((e) => e.label)).toEqual([
+      'Spillover matrix from the file (b, c)',
+    ])
+    expect(removedSpillover(Object.values(doc.samples)).map((s) => s.id)).toEqual(['a'])
+    // all samples carry the same one: the plain name
+    doc.samples.a = sample('a', spec(0.2), null)
+    expect(groupEntries(doc, 'g').map((e) => e.label)).toEqual(['Spillover matrix from the file'])
   })
   it('lists a group as acquisition matrix plus its own edited copies, flagging the one in use', () => {
     const doc = newWorkspace()
@@ -116,6 +151,29 @@ describe('compensation groups', () => {
       ['new1', 'acquisition', specKey(spec(0.2))],
     ])
     expect(deleteFallback(doc, 'x', () => 'z').fallback).toEqual({ f: 'z' })
+  })
+  it('previews a sample the matrix belongs to before any other', () => {
+    const a = sample('a', null, null)
+    const b = sample('b', spec(0.2), null)
+    const c = sample('c', spec(0.2), null)
+    const entry = {
+      key: 'acq:x',
+      label: 'x',
+      kind: 'acq' as const,
+      spec: spec(0.2),
+      docId: null,
+      sampleIds: ['b', 'c'],
+      inUse: true,
+    }
+    // a is first in the group but does not carry the matrix
+    expect(previewSampleFor(entry, [a, b, c], null, null)?.id).toBe('b')
+    // the selected sample wins among the carriers, the user's pick over everything
+    expect(previewSampleFor(entry, [a, b, c], null, 'c')?.id).toBe('c')
+    expect(previewSampleFor(entry, [a, b, c], null, 'a')?.id).toBe('b')
+    expect(previewSampleFor(entry, [a, b, c], 'a', 'c')?.id).toBe('a')
+    // a matrix nobody uses yet: any compatible sample
+    expect(previewSampleFor({ ...entry, sampleIds: [] }, [a, b], null, null)?.id).toBe('a')
+    expect(previewSampleFor(entry, [], null, null)).toBeUndefined()
   })
   it('keys specs stably', () => {
     expect(specKey(spec(0.1))).toBe(specKey(spec(0.1)))

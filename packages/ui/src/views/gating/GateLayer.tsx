@@ -1,15 +1,21 @@
 import {
+  clearOfHandles,
   distToSegment,
   dragShape,
   ellipseFromDrag,
   ellipseHandles,
   ellipsePolygon,
+  fitLabel,
+  freeSpot,
+  freeWidth,
   HIT_TOLERANCE,
   type Hit,
   hitTestQuad,
   hitTestShape,
   insertVertex,
+  type LabelBox,
   labelAnchor,
+  labelWidth,
   type Mapper,
   nudgeLabels,
   type Pt,
@@ -23,6 +29,7 @@ import type { Shape } from '@flowstate/schemas'
 import type { GateDoc } from '@flowstate/state'
 import { useAtom } from 'jotai'
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as RME,
   type PointerEvent as RP,
@@ -45,6 +52,7 @@ import {
   extendPolygon,
   type FullExtent,
   farEdge,
+  fmtCount,
   fmtPct,
   type GateSide,
   intoViewOffset,
@@ -61,10 +69,13 @@ import {
   type QuadEnd,
   type QuadGeom,
   quadEnds,
+  quadFrameHandles,
   quadGeom,
+  quadPartOfRect,
   quadSetUpdates,
   sidesOfHit,
   snapLine,
+  snapToAxis,
   tiltAtPoint,
   viewIncluding,
 } from './lib'
@@ -164,6 +175,12 @@ export interface GateLayerProps {
   onContextMenu: (id: string | null, clientX: number, clientY: number) => void
   /** Polygon that wraps the population around a scale-space point, or `null` when there is none. */
   magnetic: (at: Pt) => Extract<Shape, { kind: 'polygon' }> | null
+  /** A short message for the user (a toast). */
+  onSay?: (text: string) => void
+  /** Where Enter centres a quadrant (scale units): between the populations, else the median. */
+  median?: () => Pt | null
+  /** The gate Enter makes with the magnetic tool: round the densest population. */
+  keyMagnetic?: () => Extract<Shape, { kind: 'polygon' }> | null
   /** Change the plot's visible window (to reveal a gate outside it); y is null on histograms. */
   onShowRange?: (x: [number, number], y: [number, number] | null) => void
   /** Test id of the hit area (only the active plot of a grid uses the default). */
@@ -172,6 +189,8 @@ export interface GateLayerProps {
   full?: FullExtent
   /** Accessible name of the focusable plot surface, e.g. "Plot: FSC-A vs SSC-A". */
   label?: string
+  /** What the plot shows, for its text alternative: "Sample, population, N events, X vs Y". */
+  summary?: string
 }
 
 /** Busy checks of every mounted layer, and the Escape decision made once per key press. */
@@ -262,6 +281,7 @@ export function GateLayer(props: GateLayerProps) {
   const [snapping, setSnapping] = useState<GateSide[] | null>(null)
   const magnetRaf = useRef(0)
   const clipId = `fs-gclip-${useId().replace(/[^\w-]/g, '')}`
+  const descId = `${clipId}-desc`
 
   const { onEdit } = props
   const flush = () => {
@@ -281,6 +301,48 @@ export function GateLayer(props: GateLayerProps) {
     },
     [],
   )
+
+  /** The gates as they were when the pointer went down (a cancelled drag puts them back). */
+  const before = useRef<Map<string, GateDoc>>(new Map())
+  // Resizing the window mid-gesture moves the plot under a still pointer: the gesture would jump
+  // to wherever the pointer now is. Cancel it instead and put the gate back.
+  useEffect(() => {
+    const onResize = () => {
+      const g = gesture.current
+      if (!g) return
+      gesture.current = null
+      if (raf.current) cancelAnimationFrame(raf.current)
+      raf.current = 0
+      latest.current = null
+      setDraw(null)
+      setSnapping(null)
+      const ids =
+        g.kind === 'move' ? [g.gateId] : g.kind === 'quad' || g.kind === 'qtilt' ? g.ids : []
+      const now = new Map(P.current.gates.map((x) => [x.id, x]))
+      const back: EditUpdate[] = []
+      for (const id of ids) {
+        const was = before.current.get(id)
+        const cur = now.get(id)
+        if (
+          !was ||
+          !cur ||
+          JSON.stringify([was.shape, was.quadTilt]) === JSON.stringify([cur.shape, cur.quadTilt])
+        )
+          continue
+        back.push({
+          id,
+          shape: was.shape,
+          ...(was.quadId ? { quadTilt: was.quadTilt ?? null } : {}),
+        })
+      }
+      if (back.length > 0 && 'key' in g) P.current.onEdit(back, g.key)
+      if (g.kind === 'label') setOffsets((o) => ({ ...o, [g.gateId]: g.start }))
+      if (g.kind !== 'click')
+        P.current.onSay?.('The window was resized during the drag: the gesture was cancelled')
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [setOffsets])
 
   // Delete while a gate is being dragged is ignored: finish or cancel (Esc) the drag first.
   useEffect(() => {
@@ -404,14 +466,11 @@ export function GateLayer(props: GateLayerProps) {
       const pc = pin(c)
       if (isPinned(c, pc) && Math.hypot(px - pc[0], py - pc[1]) <= PIN_TOL)
         return { qid, list, part: 'center' as const, split: s, pinned: true }
-      // the end of a line on the frame turns it (the selected quadrant's handles)
+      // where a line crosses the frame, a handle turns it (the selected quadrant's handles)
       if (list.some(selected)) {
-        const ends = quadEnds(s, m)
-        for (const end of ['hl', 'hr', 'vt', 'vb'] as const) {
-          const q = ends[end]
-          if (q && Math.hypot(px - q[0], py - q[1]) <= TILT_TOL)
-            return { qid, list, part: end, split: s, pinned: false }
-        }
+        for (const q of quadFrameHandles(s, m))
+          if (Math.hypot(px - q.at[0], py - q.at[1]) <= TILT_TOL)
+            return { qid, list, part: q.end, split: s, pinned: false }
       }
       if (s.h !== 0 || s.v !== 0) {
         // a tilted cross is picked along its lines and moves as one
@@ -566,6 +625,7 @@ export function GateLayer(props: GateLayerProps) {
 
   const onPointerDown = (e: RP) => {
     if (e.button !== 0) return
+    before.current = new Map(gates.map((g) => [g.id, g]))
     const [px, py] = local(e)
     const val = m.toVal([px, py])
     const target = e.currentTarget
@@ -769,7 +829,7 @@ export function GateLayer(props: GateLayerProps) {
           }
       } else {
         const vertex = g.hit.part === 'vertex' && moved.kind === 'polygon' ? g.hit.index : undefined
-        shape = clampAtAxis(moved, full, sides, vertex)
+        shape = clampAtAxis(snapToAxis(moved, m, full, sides), full, sides, vertex)
         // a gate already run on beyond the axis keeps its open stretch straight
         if (shape.kind === 'polygon' && vertex !== undefined)
           shape = { kind: 'polygon', points: alignOpenStretch(shape.points, vertex) }
@@ -845,7 +905,9 @@ export function GateLayer(props: GateLayerProps) {
       // keeps the value under the pointer.
       const drawn = drawnShape(g.tool, g.p0, p1)
       props.onCreate(
-        autoOpen ? openAtEdges(drawn, m, full, ALL_SIDES) : clampAtAxis(drawn, full, ALL_SIDES),
+        autoOpen
+          ? openAtEdges(drawn, m, full, ALL_SIDES)
+          : clampAtAxis(snapToAxis(drawn, m, full, ALL_SIDES), full, ALL_SIDES),
         e.shiftKey,
       )
     }
@@ -853,11 +915,37 @@ export function GateLayer(props: GateLayerProps) {
 
   // Keyboard: Enter makes a default gate in the middle of the view; arrows move the selected gate.
   const onKeyDown = (e: ReactKeyboardEvent<SVGRectElement>) => {
-    if (e.key === 'Enter' && (tool === 'rect' || tool === 'ellipse' || tool === 'range')) {
-      if (props.histogram && tool !== 'range') return
+    // a half-drawn polygon closes on Enter (the window listener)
+    if (e.key === 'Enter' && tool !== 'select' && !(tool === 'polygon' && poly.pts.length > 0)) {
       e.preventDefault()
+      if (props.histogram && tool !== 'range') {
+        props.onSay?.('On a histogram only the Range tool makes a gate')
+        return
+      }
       const p0 = m.toVal([box.x + box.w / 3, box.y + (box.h * 2) / 3])
       const p1 = m.toVal([box.x + (box.w * 2) / 3, box.y + box.h / 3])
+      if (tool === 'quadrant') {
+        // centred between the populations (the middle of the view until known)
+        const c = props.median?.() ?? m.toVal([box.x + box.w / 2, box.y + box.h / 2])
+        props.onCreateQuad(c[0], c[1], false)
+        return
+      }
+      if (tool === 'polygon') {
+        // a square over the central half of the view
+        const q = (fx: number, fy: number) => m.toVal([box.x + box.w * fx, box.y + box.h * fy])
+        props.onCreate(
+          { kind: 'polygon', points: [q(0.25, 0.75), q(0.75, 0.75), q(0.75, 0.25), q(0.25, 0.25)] },
+          false,
+        )
+        return
+      }
+      if (tool === 'magnetic') {
+        // snapped round the densest population, else a rectangle as the Rectangle tool makes
+        const c = props.keyMagnetic ? null : props.median?.()
+        const shape = props.keyMagnetic?.() ?? (c ? props.magnetic(c) : null)
+        props.onCreate(shape ?? rectFromDrag(p0, p1), false)
+        return
+      }
       const shape =
         tool === 'rect'
           ? rectFromDrag(p0, p1)
@@ -952,30 +1040,228 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   // ---------- rendering ----------
-  const labelOf = (g: GateDoc) => `${g.name}  ${fmtPct(props.counts?.[g.id], props.parentCount)}`
-  // Labels that would overlap are pushed apart vertically (hand-placed labels stay where they are).
-  const nudge = nudgeLabels(
-    gates.flatMap((g) => {
-      const a = labelAnchor(g.shape, m)
-      if (!a || offsets[g.id]) return []
-      return [{ id: g.id, x: a[0], y: a[1] - 4, w: labelOf(g).length * 6.6 + 4, h: 14 }]
-    }),
-    m.box.y + 10,
-    m.box.y + m.box.h - 2,
-  )
-  const label = (g: GateDoc, anchor: Pt | null) => {
-    if (!anchor) return null
-    const off = offsets[g.id] ?? [0, nudge[g.id] ?? 0]
+  /** True while the multi-selection outline is drawn (shapes there are not gates themselves). */
+  let ringPass = false
+  const stroke = (g: GateDoc) => g.color ?? 'var(--fs-accent)'
+  const multiSel = (props.selectedIds?.size ?? 0) > 1 ? props.selectedIds : undefined
+  const selected = (g: GateDoc) => g.id === selectedId || !!multiSel?.has(g.id)
+
+  // Gates with nothing inside the window: listed in a chip that brings them back.
+  const offList: { id: string; name: string; ids: string[]; shape: Shape }[] = []
+  for (const g of plain)
+    if (outsideView(g.shape, m.xr, m.yr))
+      offList.push({ id: g.id, name: g.name, ids: [g.id], shape: g.shape })
+  for (const [qid, list] of quads) {
+    const s = list[0] ? geomOf(list[0]) : null
+    const [x0, x1] = [Math.min(...m.xr), Math.max(...m.xr)]
+    const [y0, y1] = [Math.min(...m.yr), Math.max(...m.yr)]
+    if (s && (s.x < x0 || s.x > x1) && (s.y < y0 || s.y > y1))
+      offList.push({
+        id: qid,
+        name: 'Quadrant gate',
+        ids: list.map((g) => g.id),
+        shape: { kind: 'polygon', points: [[s.x, s.y]] },
+      })
+  }
+  const offView = new Set(offList.map((o) => o.id))
+
+  /** Each quadrant cross in pixels: its lines (labels keep clear of them) and its handles. */
+  type QuadPx = {
+    geom: QuadGeom
+    c: Pt
+    tilted: boolean
+    sel: boolean
+    segs: [Pt, Pt][]
+    handles: { end: QuadEnd; at: Pt }[]
+  }
+  const quadPx = new Map<string, QuadPx>()
+  for (const [qid, list] of quads) {
+    const geom = list[0] ? geomOf(list[0]) : null
+    if (!geom) continue
+    const c: Pt = [m.px(geom.x), m.py(geom.y)]
+    const tilted = geom.h !== 0 || geom.v !== 0
+    const sel = list.some(selected)
+    const { x, y, w, h } = m.box
+    const ends = quadEnds(geom, m)
+    const segs: [Pt, Pt][] = tilted
+      ? (['hl', 'hr', 'vt', 'vb'] as const).flatMap((end) => {
+          const q = ends[end]
+          return q ? [[c, q] as [Pt, Pt]] : []
+        })
+      : [
+          [
+            [c[0], y],
+            [c[0], y + h],
+          ],
+          [
+            [x, c[1]],
+            [x + w, c[1]],
+          ],
+        ]
+    const handles = sel || tilted ? quadFrameHandles(geom, m) : []
+    quadPx.set(qid, { geom, c, tilted, sel, segs, handles })
+  }
+
+  /** The shape whose pixel bounds place a gate's label: far-out vertices and open sides left out. */
+  const anchorShapeOf = (g: GateDoc): Shape => {
+    const s = g.shape
+    // An open rect is labelled like a closed one (not in a corner, as quadrants are).
+    return s.kind === 'polygon'
+      ? { kind: 'polygon', points: s.points.filter((p) => !isFar(p[0]) && !isFar(p[1])) }
+      : s.kind === 'rect'
+        ? closeSides(s, m, ALL_SIDES)
+        : s
+  }
+  /** Pixel width of a gate: what its label should fit. */
+  const gateWidth = (s: Shape): number => {
+    const span = (xs: number[]) => (xs.length > 0 ? Math.max(...xs) - Math.min(...xs) : 0)
+    switch (s.kind) {
+      case 'rect': {
+        const r = resolveRect(s, m)
+        return Math.abs(m.px(r.x1) - m.px(r.x0))
+      }
+      case 'range':
+        return Math.abs(m.px(s.x[1] ?? m.xr[1]) - m.px(s.x[0] ?? m.xr[0]))
+      case 'polygon':
+        return span(s.points.map((p) => m.px(p[0])))
+      case 'ellipse':
+        return span(ellipsePolygon(s, 24).map((p) => m.px(p[0])))
+      case 'boolean':
+        return 0
+    }
+  }
+  const pctOf = (g: GateDoc) => fmtPct(props.counts?.[g.id], props.parentCount)
+  /** The plot's text alternative: what it shows and each gate on it with its count and %. */
+  const plotSummary = () => {
+    const shown = gates.filter((g) => g.shape.kind !== 'boolean')
+    const list = shown.map((g) => {
+      const n = props.counts?.[g.id]
+      return n === undefined ? g.name : `${g.name} ${fmtCount(n)} (${pctOf(g)})`
+    })
+    const head = props.summary ?? props.label ?? 'Plot'
+    return `${head}. ${list.length ? `Gates shown: ${list.join('; ')}.` : 'No gates shown.'}`
+  }
+  const { x: bx, y: by, w: bw, h: bh } = m.box
+  // Where each label goes: its text (a long name is shortened in the middle to the gate's width,
+  // a quadrant's to the room its lines leave in its corner), centre x and baseline y.
+  type Placed = { text: string; full: string; x: number; y: number; w: number }
+  const placed = new Map<string, Placed>()
+  const boxes: LabelBox[] = []
+  for (const g of gates) {
+    if (offView.has(g.id) || (g.quadId && offView.has(g.quadId))) continue
+    const shape = anchorShapeOf(g)
+    if (shape.kind === 'polygon' && shape.points.length === 0) continue
+    const q = g.quadId ? quadPx.get(g.quadId) : undefined
+    // which corner a quadrant gate's label takes (a tilted one is a polygon; its part says)
+    const part = q ? (g.quadTilt?.part ?? quadPartOfRect(g.shape)) : null
+    const a: Pt | null = part
+      ? [bx + bw / 2, part.startsWith('u') ? by + 14 : by + bh - 8]
+      : labelAnchor(shape, m)
+    if (!a) continue
+    const pct = pctOf(g)
+    const full = `${g.name}  ${pct}`
+    let text: string
+    let x: number
+    if (q && part) {
+      // in its corner, aligned to the frame's edge, clear of the lines of the cross
+      const left = part.endsWith('l')
+      const from = left ? bx + 6 : bx + bw - 6
+      // a wide gap from the lines, so the labels either side of one never run together
+      const band = { y0: a[1] - 11, y1: a[1] + 3 }
+      const room = freeWidth(band, from, left ? 1 : -1, q.segs, bw - 12, 10)
+      text = fitLabel(g.name, pct, room, 5)
+      const w = labelWidth(`${text}  ${pct}`)
+      x = left ? from + w / 2 : from - w / 2
+    } else {
+      // no wider than its gate (a few letters at least), so it does not cross other gates
+      text = fitLabel(g.name, pct, gateWidth(shape), 5)
+      x = a[0]
+    }
+    const shown = `${text}  ${pct}`
+    const w = labelWidth(shown)
+    const off = offsets[g.id]
     // The whole label stays inside the frame (clear of the edge markers along it).
-    const half = (labelOf(g).length * 6.6) / 2 + 6
-    const { x: bx, w: bw } = m.box
-    const x = Math.min(bx + bw - half, Math.max(bx + half, anchor[0] + off[0]))
-    const y = anchor[1] + off[1]
+    const half = w / 2 + 4
+    const xc = Math.min(bx + bw - half, Math.max(bx + half, x + (off?.[0] ?? 0)))
+    placed.set(g.id, { text: shown, full, x: xc, y: a[1], w })
+    if (!off) boxes.push({ id: g.id, x: xc, y: a[1] - 4, w, h: 14 })
+  }
+  // Labels that would overlap are pushed apart vertically (hand-placed labels stay where they
+  // are), then off the handles they would cover: those of the selected gate, and a quadrant's
+  // centre and tilt handles.
+  const nudge = nudgeLabels(boxes, by + 10, by + bh - 2)
+  // Handles every label keeps clear of: the selected gate's (whichever gate the label is of)
+  // and, for a quadrant's own labels, its centre and tilt handles.
+  const selGate = selectedId && !multiSel ? gates.find((g) => g.id === selectedId) : undefined
+  const selPts: Pt[] = selGate && !selGate.quadId ? handlesOf(selGate).map((h) => pin(h.at)) : []
+  const quadPts = (g: GateDoc): Pt[] => {
+    const q = g.quadId ? quadPx.get(g.quadId) : undefined
+    return q ? [pin(q.c), ...q.handles.map((h) => h.at)] : []
+  }
+  const shift = new Map<string, number>()
+  for (const g of gates) {
+    const p = placed.get(g.id)
+    if (!p || offsets[g.id]) continue
+    let dy = nudge[g.id] ?? 0
+    // the glyphs: about 12 px tall, from 11 above the baseline to 1 below
+    const box = { id: g.id, x: p.x, y: p.y - 5, w: p.w, h: 12 }
+    const lo = by + 10
+    const hi = by + bh - 2
+    dy += clearOfHandles({ ...box, y: box.y + dy }, quadPts(g), 8, lo, hi)
+    dy += clearOfHandles({ ...box, y: box.y + dy }, selPts, 4.5, lo, hi)
+    shift.set(g.id, dy)
+  }
+  // A label that still meets another label, or the selected gate's edges or handles, goes to the
+  // nearest clear spot above or below. Quadrant labels settle first; the rest move round them.
+  const selSegs = ((): [Pt, Pt][] => {
+    if (!selGate || selGate.quadId) return []
+    const s = anchorShapeOf(selGate)
+    let pts: Pt[] = []
+    if (s.kind === 'rect') {
+      const r = resolveRect(s, m)
+      const [L, R, T, B] = [m.px(r.x0), m.px(r.x1), m.py(r.y1), m.py(r.y0)]
+      pts = [
+        [L, T],
+        [R, T],
+        [R, B],
+        [L, B],
+      ]
+    } else if (s.kind === 'polygon') pts = s.points.map((p) => m.toPx(p))
+    else if (s.kind === 'ellipse') pts = ellipsePolygon(s, 48).map((p) => m.toPx(p))
+    return pts.map((p, i) => [p, pts[(i + 1) % pts.length] as Pt])
+  })()
+  const settled: LabelBox[] = []
+  for (const g of gates) {
+    const p = placed.get(g.id)
+    const off = offsets[g.id]
+    if (p && off) settled.push({ id: g.id, x: p.x, y: p.y + off[1] - 5, w: p.w, h: 12 })
+  }
+  const order = gates.filter((g) => placed.has(g.id) && !offsets[g.id])
+  order.sort((a, b) => Number(!!b.quadId) - Number(!!a.quadId))
+  for (const g of order) {
+    const p = placed.get(g.id) as Placed
+    const dy = shift.get(g.id) ?? 0
+    const box = { id: g.id, x: p.x, y: p.y + dy - 5, w: p.w, h: 12 }
+    const near = {
+      boxes: settled,
+      segments: g.id === selGate?.id ? [] : selSegs,
+      pts: [...selPts, ...quadPts(g)],
+      r: 5,
+    }
+    const more = freeSpot(box, near, by + 2, by + bh)
+    shift.set(g.id, dy + more)
+    settled.push({ ...box, y: box.y + more })
+  }
+  const label = (g: GateDoc) => {
+    const p = placed.get(g.id)
+    if (!p) return null
+    const off = offsets[g.id] ?? [0, shift.get(g.id) ?? 0]
+    const y = p.y + off[1]
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven label nudge on a canvas overlay; keyboard rename is F2
       <text
         key={`l-${g.id}`}
-        x={x}
+        x={p.x}
         y={y}
         textAnchor="middle"
         className="fs-g-gatelabel"
@@ -996,16 +1282,11 @@ export function GateLayer(props: GateLayerProps) {
           props.onStartRename(g.id)
         }}
       >
-        <SignedSvg text={labelOf(g)} />
+        {p.text !== p.full && <title>{p.full}</title>}
+        <SignedSvg text={p.text} />
       </text>
     )
   }
-
-  /** True while the multi-selection outline is drawn (shapes there are not gates themselves). */
-  let ringPass = false
-  const stroke = (g: GateDoc) => g.color ?? 'var(--fs-accent)'
-  const multiSel = (props.selectedIds?.size ?? 0) > 1 ? props.selectedIds : undefined
-  const selected = (g: GateDoc) => g.id === selectedId || !!multiSel?.has(g.id)
   const common = (g: GateDoc) => ({
     stroke: stroke(g),
     strokeWidth: selected(g) ? 3.2 : 2.4,
@@ -1103,18 +1384,7 @@ export function GateLayer(props: GateLayerProps) {
       sel && (!multiSel || g.id === selectedId)
         ? handlesOf(g).map((h) => handle(h.key, h.at, h.round))
         : null
-    // Far-out vertices (open stretches of a polygon) do not pull the label off the plot.
-    // An open rect is labelled like a closed one (not in a corner, as quadrants are).
-    const anchorShape: Shape =
-      s.kind === 'polygon'
-        ? { kind: 'polygon', points: s.points.filter((p) => !isFar(p[0]) && !isFar(p[1])) }
-        : s.kind === 'rect'
-          ? closeSides(s, m, ALL_SIDES)
-          : s
-    const lbl =
-      offView.has(g.id) || (anchorShape.kind === 'polygon' && anchorShape.points.length === 0)
-        ? null
-        : label(g, labelAnchor(anchorShape, m))
+    const lbl = label(g)
     switch (s.kind) {
       case 'rect': {
         const r = resolveRect(s, m)
@@ -1273,16 +1543,16 @@ export function GateLayer(props: GateLayerProps) {
   }
 
   const drawQuad = (qid: string, list: GateDoc[]) => {
-    const s = list[0] ? geomOf(list[0]) : null
-    if (!s) return null
-    const cx = m.px(s.x)
-    const cy = m.py(s.y)
+    const qp = quadPx.get(qid)
+    if (!qp) return null
+    const { geom: s, tilted, sel } = qp
+    const [cx, cy] = qp.c
     const { x, y, w, h } = m.box
-    const sel = list.some(selected)
     const col = list[0]?.color ?? 'var(--fs-accent)'
     const c = pin([cx, cy])
-    const tilted = s.h !== 0 || s.v !== 0
     const ends = quadEnds(s, m)
+    // the first handle of each half keeps the half's test id; a second crossing gets "-2"
+    const seen: Partial<Record<QuadEnd, number>> = {}
     return (
       <g key={qid}>
         <g clipPath={clip}>
@@ -1308,50 +1578,33 @@ export function GateLayer(props: GateLayerProps) {
             </>
           )}
         </g>
-        {(sel || tilted) &&
-          (['hl', 'hr', 'vt', 'vb'] as const).map((end) => {
-            const q = ends[end]
-            return q ? (
-              <g key={`tilt-${end}`} data-testid={`quad-tilt-handle-${end}`}>
-                <title>Drag to tilt this line (drag back to the middle to straighten it)</title>
-                <circle
-                  cx={q[0]}
-                  cy={q[1]}
-                  r={sel ? 5.5 : 3.5}
-                  className="fs-g-handle fs-g-tilt-handle"
-                  style={{ stroke: col }}
-                />
-              </g>
-            ) : null
-          })}
+        {qp.handles.map(({ end, at }) => {
+          const n = (seen[end] ?? 0) + 1
+          seen[end] = n
+          const key = n === 1 ? end : `${end}-${n}`
+          return (
+            <g key={`tilt-${key}`} data-testid={`quad-tilt-handle-${key}`}>
+              <title>Drag to tilt this line (drag back to the middle to straighten it)</title>
+              <circle
+                cx={at[0]}
+                cy={at[1]}
+                r={sel ? 5.5 : 3.5}
+                className="fs-g-handle fs-g-tilt-handle"
+                style={{ stroke: col }}
+              />
+            </g>
+          )
+        })}
         {isPinned([cx, cy], c) ? (
           handle('c', [cx, cy], true)
         ) : (
           <circle cx={cx} cy={cy} r={sel ? 5 : 3.5} className="fs-g-handle" />
         )}
-        {!offView.has(qid) && list.map((g) => label(g, labelAnchor(g.shape, m)))}
+        {list.map(label)}
       </g>
     )
   }
 
-  // Gates with nothing inside the window: listed in a corner chip that brings them back.
-  const offList: { id: string; name: string; ids: string[]; shape: Shape }[] = []
-  for (const g of plain)
-    if (outsideView(g.shape, m.xr, m.yr))
-      offList.push({ id: g.id, name: g.name, ids: [g.id], shape: g.shape })
-  for (const [qid, list] of quads) {
-    const s = list[0] ? geomOf(list[0]) : null
-    const [x0, x1] = [Math.min(...m.xr), Math.max(...m.xr)]
-    const [y0, y1] = [Math.min(...m.yr), Math.max(...m.yr)]
-    if (s && (s.x < x0 || s.x > x1) && (s.y < y0 || s.y > y1))
-      offList.push({
-        id: qid,
-        name: 'Quadrant gate',
-        ids: list.map((g) => g.id),
-        shape: { kind: 'polygon', points: [[s.x, s.y]] },
-      })
-  }
-  const offView = new Set(offList.map((o) => o.id))
   const bringIn = (o: (typeof offList)[number]) => {
     const [dx, dy] = intoViewOffset(o.shape, m.xr, m.yr)
     const key = `bring-${o.id}-${Date.now()}`
@@ -1389,7 +1642,7 @@ export function GateLayer(props: GateLayerProps) {
       const drawn = drawnShape(draw.tool, draw.p0, draw.p1)
       const d = autoOpen
         ? openAtEdges(drawn, m, full, ALL_SIDES)
-        : clampAtAxis(drawn, full, ALL_SIDES)
+        : clampAtAxis(snapToAxis(drawn, m, full, ALL_SIDES), full, ALL_SIDES)
       const [lo, hi] = d.kind === 'range' || d.kind === 'rect' ? d.x : [null, null]
       const L = lo === null ? m.box.x : m.px(lo)
       const R = hi === null ? m.box.x + m.box.w : m.px(hi)
@@ -1479,7 +1732,31 @@ export function GateLayer(props: GateLayerProps) {
     (drawTool && (!props.histogram || tool === 'range')) || (tool === 'polygon' && !props.histogram)
 
   const renamingGate = props.renamingId ? gates.find((g) => g.id === props.renamingId) : undefined
-  const renameAnchor = renamingGate ? labelAnchor(renamingGate.shape, m) : null
+  /** The rename box opens where the label is (hand offsets included). */
+  const renameAt = ((): Pt | null => {
+    if (!renamingGate) return null
+    const p = placed.get(renamingGate.id)
+    const off = offsets[renamingGate.id]
+    if (p) return [p.x, p.y + (off?.[1] ?? shift.get(renamingGate.id) ?? 0)]
+    const a = labelAnchor(renamingGate.shape, m)
+    return a ? [a[0] + (off?.[0] ?? 0), a[1] + (off?.[1] ?? 0)] : null
+  })()
+  /**
+   * A quadrant's name box sits inside its quadrant beside the label (below it in an upper corner,
+   * above it in a lower one), clear of the label, the frame and the axis ticks.
+   */
+  const renameStyle = ((): CSSProperties | null => {
+    if (!renameAt || !renamingGate) return null
+    const part = renamingGate.quadId
+      ? (renamingGate.quadTilt?.part ?? quadPartOfRect(renamingGate.shape))
+      : null
+    if (!part || offsets[renamingGate.id]) return { left: renameAt[0], top: renameAt[1] }
+    const W = 130
+    const H = 22
+    const left = part.endsWith('l') ? bx + 6 : Math.max(bx + 6, bx + bw - 6 - W)
+    const top = part.startsWith('u') ? renameAt[1] + 6 : renameAt[1] - 14 - H
+    return { left, top, transform: 'none' }
+  })()
 
   /** Dashed accent outline over every gate of a multi-selection (no labels or handles). */
   const ring = () => {
@@ -1504,6 +1781,9 @@ export function GateLayer(props: GateLayerProps) {
 
   return (
     <g>
+      <desc id={descId} data-testid="plot-description">
+        {plotSummary()}
+      </desc>
       <defs>
         <clipPath id={clipId}>
           <rect x={m.box.x} y={m.box.y} width={m.box.w} height={m.box.h} />
@@ -1534,6 +1814,7 @@ export function GateLayer(props: GateLayerProps) {
         tabIndex={0}
         role="application"
         aria-label={props.label ?? 'Plot'}
+        aria-describedby={descId}
         aria-roledescription="plot"
         onKeyDown={onKeyDown}
         // The plot is not text: copy / cut / paste here never reach the browser.
@@ -1573,7 +1854,13 @@ export function GateLayer(props: GateLayerProps) {
           <div
             className="fs-g-offview"
             data-testid="offview-chip"
-            style={{ left: m.box.x + 8, top: m.box.y + 8, maxWidth: m.box.w - 16 }}
+            // along the bottom of the plot, clear of the labels in the top corners
+            style={{
+              left: m.box.x + m.box.w / 2,
+              top: m.box.y + m.box.h - 8,
+              transform: 'translate(-50%, -100%)',
+              maxWidth: m.box.w - 16,
+            }}
           >
             {offList.slice(0, 3).map((o) => (
               <div key={o.id} className="fs-g-offrow">
@@ -1634,7 +1921,7 @@ export function GateLayer(props: GateLayerProps) {
         )}
       {host &&
         renamingGate &&
-        renameAnchor &&
+        renameAt &&
         createPortal(
           <input
             className="fs-g-rename"
@@ -1644,10 +1931,7 @@ export function GateLayer(props: GateLayerProps) {
             key={renamingGate.id}
             maxLength={NAME_MAX}
             defaultValue={renamingGate.name}
-            style={{
-              left: renameAnchor[0] + (offsets[renamingGate.id]?.[0] ?? 0),
-              top: renameAnchor[1] + (offsets[renamingGate.id]?.[1] ?? 0),
-            }}
+            style={renameStyle ?? undefined}
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
               e.stopPropagation()
@@ -1663,6 +1947,7 @@ export function GateLayer(props: GateLayerProps) {
               }
               if (e.key === 'Enter' || e.key === 'Escape') {
                 props.onRename(renamingGate.id, e.key === 'Enter' ? e.currentTarget.value : null)
+                if (e.key === 'Escape') props.onSay?.(`Kept the name ${renamingGate.name}`)
                 // Back to the plot, where the arrow keys move the gate just named.
                 rectRef.current?.focus({ preventScroll: true })
               }

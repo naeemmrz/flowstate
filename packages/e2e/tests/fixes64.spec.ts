@@ -162,7 +162,7 @@ test('a quadrant line turns by dragging the handle where it meets the plot edge'
   await page.mouse.click(c.x, c.y)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
-  const q = page.locator('[data-testid^="tree-"]:not([data-testid="tree-All events"])')
+  const q = page.locator('[role="treeitem"][aria-level="2"]')
   await expect(q).toHaveCount(4)
   await q.first().click()
   const total = async () => {
@@ -227,7 +227,7 @@ test('quadrant lines tilt by dragging when the two axes have very different scal
   await page.mouse.click(c.x, c.y)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
-  const q = page.locator('[data-testid^="tree-"]:not([data-testid="tree-All events"])')
+  const q = page.locator('[role="treeitem"][aria-level="2"]')
   await expect(q).toHaveCount(4)
   await q.first().click()
   const area = await page.getByTestId('gate-hitarea').first().boundingBox()
@@ -248,4 +248,245 @@ test('quadrant lines tilt by dragging when the two axes have very different scal
   const after = await page.getByTestId('quad-tilt-handle-hr').locator('circle').boundingBox()
   if (!after) throw new Error('no handle after')
   expect(Math.abs(after.y + after.height / 2 - (area.y + area.height * 0.25))).toBeLessThan(6)
+})
+
+// Round 15: drawn gates reaching the frame, keyboard gates, scale pop-up, overlays across groups.
+const SHOTS = '../../demo/beta/fix15/gate15'
+
+test.describe('round 15 gating', () => {
+  test('a rectangle let go just inside the top-right corner reaches the axis limit; naming it is one undo step', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    const b = await page.getByTestId('gate-hitarea').first().boundingBox()
+    if (!b) throw new Error('no plot')
+    await page.getByTestId('tool-rect').click()
+    const p = await frac(page, 0.3, 0.7)
+    await page.mouse.move(p.x, p.y)
+    await page.mouse.down()
+    // 2 px inside the top-right corner: the natural "cover the plot" drag
+    await page.mouse.move(b.x + b.width - 2, b.y + 2, { steps: 8 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill('Whole')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('tree-Whole')).toBeVisible()
+    await expect(page.getByLabel('FSC-A max')).toHaveValue('262,144')
+    await expect(page.getByLabel('SSC-A max')).toHaveValue('262,144')
+    const note = page.getByTestId('gate-at-axis-note')
+    await expect(note).toContainText(/this sample has no events beyond it|beyond the axis here and/)
+    // the gate is shared by the group: the choice stays even when this sample has nothing beyond
+    await expect(page.getByTestId('gate-open-at-axis')).toBeVisible()
+    // the plot's text alternative names the sample, the population and the gate with its count
+    const desc = page.getByTestId('plot-description').first()
+    await expect(desc).toContainText('demo_pbmc, All events')
+    await expect(desc).toContainText(/Gates shown: Whole [\d,]+ \(/)
+    await page.screenshot({ path: `${SHOTS}/01-corner-rect.png` })
+    // one gesture, one step: a single undo removes the named gate (no "Gate 1" left behind)
+    await page.getByTestId('gate-hitarea').first().focus()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(page.getByTestId('toast')).toContainText('Undid: New gate')
+    await expect(page.getByTestId('tree-Whole')).toHaveCount(0)
+    await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(page.getByTestId('tree-Whole')).toBeVisible()
+  })
+
+  test('Enter makes a polygon, a quadrant and a magnetic gate from the keyboard', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    const items = page.getByRole('treeitem')
+    const n0 = await items.count()
+    const plot = page.getByTestId('gate-hitarea').first()
+    for (const [key, added] of [
+      ['p', 1],
+      ['q', 4],
+      ['m', 1],
+    ] as const) {
+      await plot.focus()
+      await page.keyboard.press(key)
+      await plot.focus()
+      const before = await items.count()
+      await page.keyboard.press('Enter')
+      await expect(page.getByLabel('Gate name')).toBeVisible()
+      if (key === 'q') await page.screenshot({ path: `${SHOTS}/02-quad-namebox.png` })
+      // Esc keeps the default name, and says so
+      await page.keyboard.press(key === 'm' ? 'Escape' : 'Enter')
+      if (key === 'm') await expect(page.getByTestId('toast')).toContainText('Kept the name')
+      await expect(items).toHaveCount(before + added)
+    }
+    expect(await items.count()).toBe(n0 + 6)
+    // the polygon: a square over the central half of the view
+    await page.getByTestId('tree-Gate 1').click()
+    await expect(page.getByText('4 vertices')).toBeVisible()
+  })
+
+  test('Enter puts a quadrant between the populations and a magnetic gate round a population', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    await setAxes(page, 'CD3', 'CD4')
+    await page.waitForTimeout(1500)
+    const plot = page.getByTestId('gate-hitarea').first()
+    await plot.focus()
+    await page.keyboard.press('q')
+    await plot.focus()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await page.getByRole('treeitem').filter({ hasText: 'CD3' }).first().click()
+    // CD4: between the CD4− band near 0 and the CD4+ cloud near 10^3.5, not the median (about 19)
+    const cd4 = Number(
+      (await page.getByLabel(/^Quadrant centre CD4/).inputValue()).replace(/,/g, ''),
+    )
+    expect(cd4).toBeGreaterThan(40)
+    expect(cd4).toBeLessThan(1500)
+    await plot.focus()
+    await page.keyboard.press('m')
+    await plot.focus()
+    await page.keyboard.press('Enter')
+    const box = page.getByLabel('Gate name')
+    await expect(box).toBeVisible()
+    await page.screenshot({ path: '../../demo/beta/fix17/labels17/keyboard-magnetic.png' })
+    // a usable size, not a sliver, and the name box clear of it
+    const gate = await page.locator('polygon.fs-g-gate').last().boundingBox()
+    const frame = await plot.boundingBox()
+    const nb = await box.boundingBox()
+    if (!gate || !frame || !nb) throw new Error('no gate')
+    // (round the dense CD3− CD4− cluster: compact on this scale, but no thin band)
+    expect(gate.width).toBeGreaterThanOrEqual(frame.width / 20)
+    expect(gate.height).toBeGreaterThanOrEqual(frame.height / 20)
+    expect(Math.min(gate.width, gate.height) / Math.max(gate.width, gate.height)).toBeGreaterThan(
+      0.4,
+    )
+    expect(
+      nb.y + nb.height <= gate.y + 1 ||
+        nb.y >= gate.y + gate.height - 1 ||
+        nb.x + nb.width <= gate.x + 1 ||
+        nb.x >= gate.x + gate.width - 1,
+      'the name box is clear of the gate',
+    ).toBe(true)
+    await page.keyboard.press('Enter')
+  })
+
+  test('Polygon in New gate from coordinates takes a vertex list', async ({ page }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    await page.getByTestId('gate-hitarea').first().focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('New gate from coordinates')
+    await page.keyboard.press('Enter')
+    await page.getByTestId('newgate-kind').selectOption('polygon')
+    await page.getByTestId('newgate-vertices').fill('20000, 20000\n120000, 20000\n70000, 150000')
+    await page.getByTestId('newgate-create').click()
+    await expect(page.getByText('3 vertices')).toBeVisible()
+  })
+
+  test('a typed vertex out of range is refused; one beyond the axis says so', async ({ page }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    const plot = page.getByTestId('gate-hitarea').first()
+    await plot.focus()
+    await page.keyboard.press('p')
+    await plot.focus()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await page.getByText('4 vertices').click()
+    const v = page.getByLabel('Vertex 1 X')
+    await v.fill('-9e9')
+    await v.press('Enter')
+    await expect(v).toHaveAttribute('aria-invalid', 'true')
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Outside the accepted range' }),
+    ).toBeVisible()
+    await page.screenshot({ path: `${SHOTS}/03-vertex-refused.png` })
+    await v.fill('-200')
+    await v.press('Enter')
+    await expect(v).not.toHaveAttribute('aria-invalid', 'true')
+    await expect(page.getByTestId('field-beyond-axis').first()).toContainText('Beyond the axis')
+    await page.screenshot({ path: `${SHOTS}/04-vertex-beyond.png` })
+  })
+
+  test('a scale chosen in the axis pop-up applies even when Esc follows at once', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    const fig = page
+      .locator('figure')
+      .filter({ has: page.getByTestId('gate-hitarea') })
+      .first()
+    await expect(fig.getByLabel(/^X axis scale: Lin/)).toBeVisible()
+    await page.getByTestId('axis-x-transform').first().click()
+    await page
+      .getByRole('dialog', { name: 'Axis scale' })
+      .getByLabel('Scale')
+      .selectOption('logicle')
+    await page.keyboard.press('Escape')
+    await expect(fig.getByLabel(/^X axis scale: Logicle/)).toBeVisible()
+    // the axis button's tooltip follows the parameter
+    await setAxes(page, 'CD3', 'CD4')
+    await expect(page.getByTestId('axis-y').first()).toHaveAttribute('data-tip', /CD4/)
+  })
+
+  test('the overlay offers the same population in samples of other groups', async ({ page }) => {
+    test.setTimeout(150_000)
+    await open(page, ['s1.fcs', 's2.fcs'])
+    await rect(page, [0.25, 0.85], [0.6, 0.45], 'Cells')
+    await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+    await page.getByRole('button', { name: 'New group', exact: true }).click()
+    await page.getByLabel('New group name').fill('Stim')
+    await page.keyboard.press('Enter')
+    await page.getByRole('option', { name: /^All groups/ }).click()
+    await page.getByRole('row', { name: /^Select s2/ }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Move to Stim' }).click()
+    await page
+      .getByTestId('move-dialog')
+      .getByRole('button', { name: /^Copy 1 gate/ })
+      .click()
+    await page.getByRole('row', { name: /^Select s1/ }).click()
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
+    await page.getByTestId('tree-Cells').click()
+    await page.getByRole('button', { name: 'Histogram' }).click()
+    await page.getByTestId('overlay-open').click()
+    const item = page.getByTestId('overlay-sample-s2')
+    await expect(page.getByText('Stim (same population)')).toBeVisible()
+    await expect(item).toBeEnabled()
+    await page.screenshot({ path: `${SHOTS}/05-overlay-groups.png` })
+    await item.click()
+    await expect(page.getByTestId('overlay-plot')).toContainText('s2', { timeout: 30_000 })
+  })
+
+  test('a gate with no events shows no medians; resizing mid-drag cancels the drag', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await open(page)
+    await rect(page, [0.01, 0.01], [0.04, 0.04], 'Empty')
+    await page.getByTestId('tree-Empty').click()
+    await expect(page.getByTestId('tree-Empty')).not.toContainText('computing')
+    if ((await count(page, 'Empty')) === 0) {
+      await expect(page.getByTestId('stat-count')).toHaveText('0')
+      await expect(page.getByTestId('stat-param').first()).toContainText('–')
+      await expect(page.getByTestId('stat-param').nth(1)).toContainText('SSC-A: median –')
+      await expect(page.getByTestId('stat-param').first()).toContainText('FSC-A: median –')
+    }
+    await rect(page, [0.3, 0.7], [0.5, 0.4], 'Lymph')
+    // the tree's count, once computed
+    await expect.poll(() => count(page, 'Lymph')).toBeGreaterThan(0)
+    const n = await count(page, 'Lymph')
+    await page.getByTestId('tree-Lymph').click()
+    const c = await frac(page, 0.4, 0.55)
+    await page.mouse.move(c.x, c.y)
+    await page.mouse.down()
+    await page.mouse.move(c.x + 40, c.y + 30, { steps: 4 })
+    await page.setViewportSize({ width: 1024, height: 600 })
+    await page.mouse.move(c.x + 60, c.y + 50, { steps: 4 })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.mouse.up()
+    await expect(page.getByTestId('toast')).toContainText('gesture was cancelled')
+    await expect.poll(() => count(page, 'Lymph')).toBe(n)
+  })
 })

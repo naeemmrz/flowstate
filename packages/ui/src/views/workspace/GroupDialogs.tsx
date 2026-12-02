@@ -1,7 +1,14 @@
-import { type GroupRule, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
+import {
+  type GroupRule,
+  newGroup,
+  newId,
+  type SampleDoc,
+  useWorkspace,
+  type WorkspaceDoc,
+} from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import { type KeyboardEvent, useMemo, useState } from 'react'
-import { Modal } from '../../design-system/components'
+import { Modal, middleEllipsis } from '../../design-system/components'
 import '../../project/dialogs.css'
 import { formatShortcut } from '../../commands/registry'
 import { selectedGroupAtom, toastAtom } from '../../shell/atoms'
@@ -14,7 +21,7 @@ import {
   ruleFields,
   ruleMatcher,
 } from './groupRules'
-import { applyTreeMove, planTreeMove } from './groupTree'
+import { applyTreeMove, type MoveMode, planTreeMove } from './groupTree'
 import { groupLabel, uniqueName } from './samples'
 import { wsDialogAtom } from './state'
 
@@ -27,7 +34,7 @@ export function WorkspaceDialogs() {
   if (!dialog) return null
   const close = () => setDialog(null)
   return dialog.kind === 'move' ? (
-    <MoveDialog sampleIds={dialog.sampleIds} onClose={close} />
+    <MoveDialog sampleIds={dialog.sampleIds} to={dialog.to} onClose={close} />
   ) : (
     <RuleDialog groupId={dialog.groupId} onClose={close} />
   )
@@ -35,12 +42,13 @@ export function WorkspaceDialogs() {
 
 /**
  * Move samples to another group as one undo step; returns a message for the toast. A destination
- * without gates gets a copy of the source tree; with a different tree `mode` decides (default: keep).
+ * without gates gets a copy of the source tree (unless `mode` is 'empty'); with a different tree
+ * `mode` decides (default: keep).
  */
 export function moveSamplesTo(
   sampleIds: string[],
   groupId: string,
-  mode: 'keep' | 'replace' = 'keep',
+  mode: MoveMode = 'keep',
   key = `move:${Date.now()}`,
 ): string {
   const { doc, dispatch } = useWorkspace.getState()
@@ -53,13 +61,40 @@ export function moveSamplesTo(
   return `Moved ${plural(ids.length, 'sample')} to ${name}${gates ? ` · ${gates}` : ''} · ${formatShortcut('mod+z')} to undo`
 }
 
-/** "Move to group": number keys or arrows + Enter pick a group; a new group can be named inline. */
-function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () => void }) {
+/**
+ * Whether moving `ids` to `groupId` (or to a new group, when `groupId` is null) needs a question
+ * first: the destination has no gates and would get a copy, or has a different tree.
+ */
+export function moveNeedsAsk(doc: WorkspaceDoc, ids: string[], groupId: string | null): boolean {
+  return !!movePlan(doc, ids, groupId)
+}
+
+/** `planTreeMove`, also for a group not created yet (`groupId` null: an empty new group). */
+function movePlan(doc: WorkspaceDoc, ids: string[], groupId: string | null, name = '') {
+  if (groupId) return planTreeMove(doc, ids, groupId)
+  const tmp = '\u0000new'
+  return planTreeMove({ ...doc, groups: { ...doc.groups, [tmp]: newGroup(tmp, name) } }, ids, tmp)
+}
+
+/**
+ * "Move to group": number keys or arrows + Enter pick a group; a new group can be named inline.
+ * Before gates are copied or replaced the dialog asks (`to` opens it on that question).
+ */
+function MoveDialog({
+  sampleIds,
+  to,
+  onClose,
+}: {
+  sampleIds: string[]
+  to?: string | undefined
+  onClose: () => void
+}) {
   const doc = useWorkspace((s) => s.doc)
   const dispatch = useWorkspace((s) => s.dispatch)
   const setToast = useSetAtom(toastAtom)
   const [newName, setNewName] = useState('')
-  const [ask, setAsk] = useState<string | null>(null)
+  /** The destination whose gates the user is asked about ('' for the new group being named). */
+  const [ask, setAsk] = useState<string | null>(to ?? null)
   const ids = sampleIds.filter((id) => doc.samples[id])
   const from = new Set(ids.map((id) => doc.samples[id]?.groupId))
   const only = from.size === 1 ? [...from][0] : null
@@ -69,21 +104,23 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
     setToast({ id: Date.now(), text })
     onClose()
   }
-  const pick = (gid: string, mode: 'keep' | 'replace' = 'keep') => {
-    if (!ask && planTreeMove(doc, ids, gid)?.conflict) return setAsk(gid)
-    done(moveSamplesTo(ids, gid, mode))
+  const pick = (gid: string, mode?: MoveMode) => {
+    if (!mode && planTreeMove(doc, ids, gid)) return setAsk(gid)
+    done(moveSamplesTo(ids, gid, mode ?? 'keep'))
   }
-  const create = () => {
-    const raw = newName.trim()
-    if (!raw) return
-    const name = uniqueName(
-      raw,
+  const newGroupName = () =>
+    uniqueName(
+      newName.trim(),
       groups.map((g) => g.name),
     )
+  const create = (mode?: MoveMode) => {
+    if (!newName.trim()) return
+    if (!mode && movePlan(doc, ids, null)) return setAsk('')
+    const name = newGroupName()
     const id = newId()
     const key = `move-new:${id}`
     dispatch({ type: 'addGroup', id, name }, key, { label: `New group ${name}` })
-    const text = moveSamplesTo(ids, id, 'keep', key).replace(' to ', ' to new group ')
+    const text = moveSamplesTo(ids, id, mode ?? 'keep', key).replace(' to ', ' to new group ')
     done(text.replace(/ · \S+ to undo$/, ''))
   }
   const onKey = (e: KeyboardEvent<HTMLFieldSetElement>) => {
@@ -107,38 +144,80 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
     next?.focus()
   }
   const firstOther = groups.find((g) => g.id !== only)?.id
-  const askPlan = ask ? planTreeMove(doc, ids, ask) : null
-  if (ask && askPlan)
+  const askPlan = ask === null ? null : movePlan(doc, ids, ask || null, newGroupName())
+  const choose = (mode: MoveMode) => (ask ? pick(ask, mode) : create(mode))
+  if (ask !== null && askPlan) {
+    const src = groupLabel(askPlan.source.name)
+    const dest = ask ? groupLabel(askPlan.dest.name) : newGroupName()
+    // a long group name is shortened in the middle on a button (in full in the text above it)
+    const srcB = middleEllipsis(src, 24)
+    const destB = middleEllipsis(dest, 24)
+    const nSrc = plural(askPlan.source.gateOrder.length, 'gate')
+    const back = (
+      <button type="button" className="fsx-btn" onClick={() => (to ? onClose() : setAsk(null))}>
+        {to ? 'Cancel' : 'Back'}
+      </button>
+    )
+    if (askPlan.copy)
+      return (
+        <Modal title="Gates for the moved samples" onClose={onClose} testId="move-dialog">
+          <p data-testid="move-gates-ask">
+            {dest} has no gates. Copy the {nSrc} of {src} to it? The copy is separate: a later
+            change to a gate in {src} does not reach {dest} (select the gates and use Apply to all
+            groups to bring it over).
+          </p>
+          <div className="fs-modal-actions fsx-move-ask">
+            {back}
+            <span className="fsx-spacer" />
+            <button
+              type="button"
+              className="fsx-btn"
+              title={destB === dest ? undefined : `Start ${dest} with no gates`}
+              onClick={() => choose('empty')}
+            >
+              Start {destB} with no gates
+            </button>
+            <button
+              type="button"
+              className="fsx-btn fsx-btn-primary"
+              data-autofocus
+              onClick={() => choose('keep')}
+            >
+              Copy {nSrc}
+            </button>
+          </div>
+        </Modal>
+      )
     return (
       <Modal title="Gates in the destination group" onClose={onClose} testId="move-dialog">
         <p data-testid="move-gates-ask">
-          {groupLabel(doc.groups[ask]?.name ?? '')} already has its own gates (
-          {plural(askPlan.dest.gateOrder.length, 'gate')}), different from the{' '}
-          {plural(askPlan.source.gateOrder.length, 'gate')} of {groupLabel(askPlan.source.name)}.
+          {dest} already has its own gates ({plural(askPlan.dest.gateOrder.length, 'gate')}),
+          different from the {nSrc} of {src}.
         </p>
-        <div className="fs-modal-actions">
-          <button type="button" className="fsx-btn" onClick={() => setAsk(null)}>
-            Back
-          </button>
+        <div className="fs-modal-actions fsx-move-ask">
+          {back}
           <span className="fsx-spacer" />
           <button
             type="button"
             className="fsx-btn"
             data-autofocus
-            onClick={() => pick(ask, 'keep')}
+            title={destB === dest ? undefined : `Keep ${dest}'s gates`}
+            onClick={() => choose('keep')}
           >
-            Keep {groupLabel(askPlan.dest.name)}'s gates
+            Keep {destB}'s gates
           </button>
           <button
             type="button"
             className="fsx-btn fsx-btn-primary"
-            onClick={() => pick(ask, 'replace')}
+            title={srcB === src ? undefined : `Replace with ${src}'s gates`}
+            onClick={() => choose('replace')}
           >
-            Replace with {groupLabel(askPlan.source.name)}'s gates
+            Replace with {srcB}'s gates
           </button>
         </div>
       </Modal>
     )
+  }
   return (
     <Modal
       title={`Move ${ids.length === 1 ? `“${doc.samples[ids[0] as string]?.name}”` : plural(ids.length, 'sample')} to group`}
@@ -146,9 +225,8 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
       testId="move-dialog"
     >
       <p className="fsx-muted" data-testid="move-gates-note" style={{ margin: '0 0 8px' }}>
-        Each group has its own gate tree. The moved samples use the destination's gates: if it has
-        none, a copy of their current group's gates is added there (the originals stay); if it has
-        its own, you choose which to keep.
+        Each group has its own gate tree. The moved samples use the destination's gates; if it has
+        none or different ones, you are asked whether to copy their current group's gates.
       </p>
       <fieldset className="fsx-move-list" aria-label="Groups" onKeyDown={onKey}>
         {groups.map((g, i) => (
@@ -187,7 +265,12 @@ function MoveDialog({ sampleIds, onClose }: { sampleIds: string[]; onClose: () =
             }
           }}
         />
-        <button type="button" className="fsx-btn" disabled={!newName.trim()} onClick={create}>
+        <button
+          type="button"
+          className="fsx-btn"
+          disabled={!newName.trim()}
+          onClick={() => create()}
+        >
           Create and move
         </button>
         <button type="button" className="fsx-btn" onClick={onClose}>

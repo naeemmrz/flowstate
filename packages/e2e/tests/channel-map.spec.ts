@@ -221,3 +221,55 @@ test('a mapped sample is drawn in Layout, listed with the dialog from the plot, 
   })
   expect(errors).toEqual([])
 })
+
+test('no "Ranges differ" note on CyTOF biaxials: $PnR of mass channels is a per-file maximum', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const dir = path.resolve(import.meta.dirname, '../../../demo/datasets/cytof_bcrxl')
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles([
+      path.join(dir, 'PBMC8_30min_patient1_BCR-XL.fcs'),
+      path.join(dir, 'PBMC8_30min_patient2_BCR-XL.fcs'),
+    ])
+  for (const p of [1, 2])
+    await expect(
+      page.getByRole('row', { name: new RegExp(`^Select PBMC8_30min_patient${p}`) }),
+    ).toContainText('ready', { timeout: 120_000 })
+  // a gate on CD33 x CD14 drawn on patient 1 (CD14 spans 140 there, 876 in patient 2)
+  await selectSample(page, /^Select PBMC8_30min_patient1/)
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  await expect(page.getByTestId('gate-hitarea')).toBeVisible({ timeout: 30_000 })
+  for (const [key, name] of [
+    ['x', 'CD33(Nd148)Dd'],
+    ['y', 'CD14(Gd160)Dd'],
+  ] as const) {
+    await page.keyboard.press(key)
+    await page.getByRole('dialog', { name: 'Choose parameter' }).getByRole('combobox').fill(name)
+    await page.keyboard.press('Enter')
+  }
+  await expect(plot(page).getByLabel(/^Y axis: CD14\(Gd160\)Dd/)).toBeVisible()
+  await page.getByTestId('tool-rect').click()
+  const a = await at(page, 0.2, 0.2)
+  const b = await at(page, 0.6, 0.6)
+  await page.mouse.move(a.x, a.y)
+  await page.mouse.down()
+  await page.mouse.move(b.x, b.y, { steps: 6 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+  await expect(page.getByTestId('plot-map-note')).toHaveCount(0)
+  // patient 2, same axes: no banner
+  await selectSample(page, /^Select PBMC8_30min_patient2/)
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  await expect(plot(page).getByLabel(/^Y axis: CD14\(Gd160\)Dd/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('gate-hitarea')).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(page.getByTestId('plot-map-note')).toHaveCount(0)
+  expect(errors).toEqual([])
+})

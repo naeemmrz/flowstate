@@ -74,13 +74,13 @@ describe('multi-page export', () => {
     const zip = await exportPngZip(env, layoutSheets(layout), ['a', 'b'])
     const files = unzipSync(new Uint8Array(await zip.arrayBuffer()))
     expect(Object.keys(files)).toEqual([
-      'Donor A_p1.png',
-      'Donor A_p2.png',
-      'Donor B_p1.png',
-      'Donor B_p2.png',
+      'Donor_A_p1.png',
+      'Donor_A_p2.png',
+      'Donor_B_p1.png',
+      'Donor_B_p2.png',
     ])
     expect(rendered).toEqual(['p1', 'p2', 'p1', 'p2'])
-    expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('second page')
+    expect(strFromU8(files['Donor_B_p2.png'] as Uint8Array)).toContain('second page')
   })
 
   it('pages pinned to a sample are drawn once, for their own sample', async () => {
@@ -108,13 +108,13 @@ describe('multi-page export', () => {
     const zip = await exportPngZip(env, layoutSheets(layout), ['a', 'b'])
     const files = unzipSync(new Uint8Array(await zip.arrayBuffer()))
     expect(Object.keys(files)).toEqual([
-      'Donor A_p1.png',
-      'Donor A_p3.png',
-      'Donor B_p2.png',
-      'Donor B_p3.png',
+      'Donor_A_p1.png',
+      'Donor_A_p3.png',
+      'Donor_B_p2.png',
+      'Donor_B_p3.png',
     ])
-    expect(strFromU8(files['Donor B_p2.png'] as Uint8Array)).toContain('pinned Donor B')
-    expect(strFromU8(files['Donor B_p3.png'] as Uint8Array)).toContain('repeat Donor B')
+    expect(strFromU8(files['Donor_B_p2.png'] as Uint8Array)).toContain('pinned Donor B')
+    expect(strFromU8(files['Donor_B_p3.png'] as Uint8Array)).toContain('repeat Donor B')
   })
 
   it('orders exports by sample, then page; pinned pages go with their sample', () => {
@@ -158,6 +158,6 @@ describe('multi-page export', () => {
     const [sheet] = layoutSheets(layout)
     if (!sheet) throw new Error('no page')
     const zip = await exportPngZip(env, sheet, ['a'])
-    expect(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer())))).toEqual(['Donor A.png'])
+    expect(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer())))).toEqual(['Donor_A.png'])
   })
 })

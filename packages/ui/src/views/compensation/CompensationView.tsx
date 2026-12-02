@@ -8,6 +8,7 @@ import {
   Download,
   FilePlus2,
   FileUp,
+  RotateCcw,
   Share2,
   Sigma,
   Trash2,
@@ -34,6 +35,7 @@ import {
   type CompMode,
   canApply,
   canDeleteComp,
+  datedName,
   detectorLabels,
   editedName,
   findAcquisitionDoc,
@@ -43,6 +45,8 @@ import {
   groupSamples,
   groupUsage,
   matrixUse,
+  previewSampleFor,
+  removedSpillover,
   specKey,
   visibleDetectors,
 } from './groups'
@@ -53,8 +57,10 @@ import {
   applyBlockReason,
   detectorNames,
   identity,
+  isIdentity,
   parseMatrixText,
   serializeMatrixCsv,
+  spilloverFromKeywords,
   type Units,
   uncoveredDetectors,
 } from './spillover'
@@ -64,6 +70,7 @@ import {
   compEntryAtom,
   compGroupAtom,
   compPlotModeAtom,
+  compRemovedAtom,
   compSummaryAtom,
   compTabAtom,
   selectedCompAtom,
@@ -112,7 +119,7 @@ function useWidth(): [(el: HTMLElement | null) => void, number] {
 }
 
 /** The two-column layout (matrix left, plots right) of compensation.css is in effect. */
-const WIDE = '(min-width: 1280px)'
+const WIDE = '(min-width: 1700px)'
 function useWide(): boolean {
   const [wide, setWide] = useState(() =>
     typeof matchMedia === 'undefined' ? true : matchMedia(WIDE).matches,
@@ -154,6 +161,7 @@ export function CompensationView() {
   const [cell, setCell] = useAtom(compCellAtom)
   const setSelectedComp = useSetAtom(selectedCompAtom)
   const setSummary = useSetAtom(compSummaryAtom)
+  const setRemovedNames = useSetAtom(compRemovedAtom)
   const setToast = useSetAtom(toastAtom)
   const setView = useSetAtom(viewAtom)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -184,6 +192,8 @@ export function CompensationView() {
   const groupName = groupLabel(group?.name ?? '')
   const samples = useMemo(() => (gid ? groupSamples(doc, gid) : []), [doc, gid])
   const variants = useMemo(() => acquisitionVariants(samples), [samples])
+  /** Samples whose spillover matrix from the file the user removed (their keywords still hold it). */
+  const removed = useMemo(() => removedSpillover(samples), [samples])
   const entriesByGroup = useMemo(() => {
     const m: Record<string, GroupEntry[]> = {}
     for (const g of groups) m[g.id] = groupEntries(doc, g.id)
@@ -216,13 +226,10 @@ export function CompensationView() {
   const usage = useMemo(() => groupUsage(doc, samples, entries), [doc, samples, entries])
   const mixed = usage.length > 1
   const editingAcq = !!gid && !!editing[gid] && entry?.kind === 'acq'
-  /** Which button is lit: an edited matrix is open or applied, or the group is uncompensated / on acquisition. */
-  const mode: CompMode =
-    entry?.kind === 'doc' || applied === 'edit' || editingAcq
-      ? 'edit'
-      : applied === 'none'
-        ? 'none'
-        : 'acquisition'
+  /** Which mode button is lit: what the data really use (every sample on its own file matrix counts); none while the group is mixed. */
+  const pressed: CompMode | null = applied === 'acquisition' || !mixed ? applied : null
+  /** The editing tools (Blank, Duplicate) show when an edited matrix is open, applied or being made. */
+  const editTools = entry?.kind === 'doc' || applied === 'edit' || editingAcq
   const overriding = !!entry && entry.kind === 'doc' && entry.inUse
   /** Tri-state of the override: none, some or all of the group's samples use the open matrix. */
   const use = entryDoc ? matrixUse(samples, entryDoc) : null
@@ -232,10 +239,13 @@ export function CompensationView() {
     () => (entry ? samples.filter((s) => canApply(entry.spec, s.params)) : samples),
     [entry, samples],
   )
-  const previewSample: SampleDoc | undefined =
-    compatible.find((s) => s.id === previewPick) ??
-    compatible.find((s) => s.id === selectedSample) ??
-    compatible[0]
+  // Preview a sample the matrix belongs to (carries it, or uses it) before any other.
+  const previewSample: SampleDoc | undefined = previewSampleFor(
+    entry,
+    compatible,
+    previewPick,
+    selectedSample,
+  )
   // Edited copies are diffed against the spillover matrix from the file they were copied from (computed and
   // imported matrices are not copies, so every cell would differ).
   const reference =
@@ -274,10 +284,14 @@ export function CompensationView() {
                   })
                   .map((s) => s.name)
               : [],
+            identity: isIdentity(entry.spec),
           }
         : null,
     )
   }, [entry, entryDoc, samples, doc.compensations, setSelectedComp, setSummary])
+  useEffect(() => {
+    setRemovedNames(removed.map((s) => s.name))
+  }, [removed, setRemovedNames])
 
   const pickEntry = (groupId: string, key: string) => {
     setGroupPick(groupId)
@@ -497,8 +511,58 @@ export function CompensationView() {
       dispatch({ type: 'dropSpillover', sampleIds })
       setNotice({
         kind: 'ok',
-        text: `${label} removed from ${plural(sampleIds.length, 'sample')}; Undo brings it back`,
+        text: `${label} removed from ${plural(sampleIds.length, 'sample')}; Undo or “Restore from file” brings it back`,
       })
+    })
+  }
+
+  /**
+   * Put a removed spillover matrix from the file back: re-read from the FCS keywords (the engine
+   * read it the same way at import) and applied again, as one undo step.
+   */
+  const restoreFromFile = (ids: string[]) => {
+    const specs: Record<string, CompSpec> = {}
+    const unreadable: string[] = []
+    for (const id of ids) {
+      const s = doc.samples[id]
+      if (!s) continue
+      const names = s.params.map((p) => p.name)
+      const spec = spilloverFromKeywords(s.keywords, names)
+      if (spec && spec.detectors.every((d) => names.includes(d))) specs[id] = spec
+      else unreadable.push(s.name)
+    }
+    if (Object.keys(specs).length === 0)
+      return setNotice({
+        kind: 'bad',
+        text: `The keywords of ${unreadable.join(', ')} hold no readable spillover matrix`,
+      })
+    const key = `restore:${Date.now()}`
+    dispatch({ type: 'restoreSpillover', spillover: specs }, key, {
+      label: 'Restore spillover matrix',
+    })
+    // Samples with identical matrices share one; an acquisition matrix the project already has is reused.
+    const byKey = new Map<string, { spec: CompSpec; ids: string[] }>()
+    for (const [id, spec] of Object.entries(specs)) {
+      const k = specKey(spec)
+      const v = byKey.get(k)
+      if (v) v.ids.push(id)
+      else byKey.set(k, { spec, ids: [id] })
+    }
+    let n = 0
+    for (const [i, { spec, ids: sids }] of [...byKey.values()].entries()) {
+      const existing = findAcquisitionDoc(doc, spec)
+      if (existing) n += assign(sids, existing.id, undefined, key).length
+      else {
+        const id = newId()
+        const name = `Acquisition - ${groupName}${byKey.size > 1 ? ` (${i + 1})` : ''}`
+        n += assign(sids, id, { id, name, spec, origin: 'acquisition' }, key).length
+      }
+    }
+    const first = byKey.values().next().value
+    if (gid && first) pickEntry(gid, `acq:${specKey(first.spec)}`)
+    setNotice({
+      kind: unreadable.length ? 'bad' : 'ok',
+      text: `Spillover matrix from the file restored and applied to ${plural(n, 'sample')}${unreadable.length ? `; the keywords of ${unreadable.join(', ')} hold no readable matrix` : ''}`,
     })
   }
 
@@ -513,17 +577,42 @@ export function CompensationView() {
     [samples],
   )
 
-  const addParsed = (spec: CompSpec, name: string, units?: string) => {
+  /** Add a pasted or imported matrix to the group and, unless the user unticked it, apply it to the group's samples. */
+  const addParsed = async (spec: CompSpec, name: string, units?: string, apply = true) => {
+    if (!gid) return
     const taken = allNames()
     let free = name
     for (let i = 2; taken.includes(free); i++) free = `${name} (${i})`
-    addToGroup(free, spec, 'import')
+    const n = spec.detectors.length
     const missing = samples[0] ? uncoveredDetectors(spec, samples[0].params).length : 0
-    setNotice({
-      kind: missing ? 'bad' : 'ok',
-      text: `Added “${free}” (${spec.detectors.length}×${spec.detectors.length}${units ? `, read as ${units}` : ''})${missing ? `; ${plural(missing, 'detector')} of the samples are not in it and stay uncompensated` : ''}. Tick “Override” to use it for ${groupName}, or “Apply to groups…”.`,
-    })
+    const added = `Added “${free}” (${n}×${n}${units ? `, read as ${units}` : ''})`
+    const uncovered = missing
+      ? `; ${plural(missing, 'detector')} of the samples ${missing === 1 ? 'is' : 'are'} not in it and ${missing === 1 ? 'stays' : 'stay'} uncompensated`
+      : ''
     setInput(null)
+    const blocked = apply ? applyBlockReason(spec) : null
+    if (!apply || blocked) {
+      addToGroup(free, spec, 'import')
+      return setNotice({
+        kind: missing || blocked ? 'bad' : 'ok',
+        text: `${added}${uncovered}. ${blocked ? `Not applied: ${blocked}` : `Tick “Override” to use it for ${groupName}, or “Apply to groups…”`}.`,
+      })
+    }
+    const id = newId()
+    const pending = applyChecked(
+      samples.map((s) => s.id),
+      id,
+      { id, name: free, spec, origin: 'import', groupId: gid },
+    )
+    // the matrix exists as soon as the assignment is dispatched (before the engine answers)
+    pickEntry(gid, `doc:${id}`)
+    const used = await pending
+    if (used === null) return
+    const skipped = samples.length - used
+    setNotice({
+      kind: missing || skipped ? 'bad' : 'ok',
+      text: `${added} and applied to ${plural(used, 'sample')} of ${groupName}${skipped ? `; ${skipped} skipped (no matching detectors)` : ''}${uncovered}.`,
+    })
   }
 
   /** Import adds the matrix at once; only text that needs a decision (no detector names, unreadable) opens the review panel. */
@@ -531,9 +620,9 @@ export function CompensationView() {
     const f = (await pickFiles('.csv,.tsv,.txt,.mtx,.xml', false))[0]
     if (!f) return
     const text = await f.text()
-    const name = f.name.replace(/\.[^.]+$/, '')
+    const name = f.name.replace(/\.[^.]+$/, '').trim() || datedName('imported', allNames())
     const r = parseMatrixText(text, { detectors: fluorDetectors })
-    if (r.ok && !r.headerless) addParsed(r.spec, name, r.units)
+    if (r.ok && !r.headerless) await addParsed(r.spec, name, r.units)
     else setInput({ text, name })
   }
 
@@ -581,7 +670,7 @@ export function CompensationView() {
     <button
       type="button"
       className="fsx-btn fsx-mode"
-      aria-pressed={mode === m}
+      aria-pressed={pressed === m}
       title={tip}
       disabled={disabled}
       onClick={run}
@@ -623,6 +712,8 @@ export function CompensationView() {
             const open = !collapsed[g.id]
             const list = entriesByGroup[g.id] ?? []
             const gMixed = groupUsage(doc, ss, list).length > 1
+            const gone = removedSpillover(ss)
+            const goneNames = gone.map((s) => s.name).join(', ')
             return (
               <li key={g.id} className="fsx-ctree-group">
                 <div className="fsx-ctree-row" data-current={gid === g.id}>
@@ -655,7 +746,9 @@ export function CompensationView() {
                         : m === 'acquisition'
                           ? 'from file'
                           : m === 'none'
-                            ? 'none'
+                            ? gone.length
+                              ? 'removed'
+                              : 'none'
                             : 'override'}
                     </span>
                   </button>
@@ -694,7 +787,7 @@ export function CompensationView() {
                               } else treeArrows(ev)
                             }}
                           >
-                            <span className="fsx-comp-item-name">{e.label}</span>
+                            <LeafName entry={e} />
                             {e.inUse && <span className="fsx-chip fsx-chip-ok">in use</span>}
                           </button>
                           {e.kind === 'acq' && (
@@ -723,7 +816,32 @@ export function CompensationView() {
                         </li>
                       )
                     })}
-                    {list.length === 0 && (
+                    {gone.length > 0 && (
+                      <li className="fsx-ctree-item fsx-ctree-removed">
+                        <span
+                          className="fsx-faint fsx-ctree-empty"
+                          data-testid="ctree-removed"
+                          title={`Removed from ${goneNames}; the FCS keywords still hold it`}
+                        >
+                          {/* the state first, the samples on a line of their own (never cut off) */}
+                          <span>Removed: spillover matrix from the file</span>{' '}
+                          <span>({goneNames})</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="fsx-ctree-del"
+                          aria-label={`Restore the spillover matrix from the file of ${goneNames}`}
+                          title="Restore from file: re-read the matrix from the FCS keywords and use it again (undoable)"
+                          onClick={() => {
+                            setGroupPick(g.id)
+                            restoreFromFile(gone.map((s) => s.id))
+                          }}
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      </li>
+                    )}
+                    {list.length === 0 && gone.length === 0 && (
                       <li className="fsx-faint fsx-ctree-empty">No matrix in this project</li>
                     )}
                   </ul>
@@ -775,7 +893,11 @@ export function CompensationView() {
             onChange={setTab}
           />
           {notice && tab === 'compensation' && (
-            <span className={notice.kind === 'ok' ? 'fsx-muted' : 'fsx-error'} role="status">
+            <span
+              className={`fsx-comp-notice ${notice.kind === 'ok' ? 'fsx-muted' : 'fsx-error'}`}
+              role="status"
+              title={notice.text}
+            >
               {notice.text}
             </span>
           )}
@@ -823,12 +945,30 @@ export function CompensationView() {
                 </span>
               </div>
               <p className="fsx-muted fsx-comp-help">{help}</p>
-              {variants.length === 0 && mode !== 'edit' && (
-                <p className="fsx-faint fsx-comp-help">
-                  This project holds no spillover matrix from the file (the files have none, or it
-                  was deleted: Undo brings it back, or import the file again), so “Use spillover
-                  from the file” is unavailable. Choose “Edit matrix” to build or import one.
-                </p>
+              {removed.length > 0 ? (
+                <div className="fsx-comp-removed" data-testid="comp-removed">
+                  <p className="fsx-faint fsx-comp-help">
+                    The spillover matrix from the file was removed from{' '}
+                    {removed.map((s) => s.name).join(', ')}. The FCS keywords still hold it.
+                  </p>
+                  <button
+                    type="button"
+                    className="fsx-btn"
+                    data-testid="restore-file-matrix"
+                    title="Re-read the matrix from the FCS keywords and use it again (undoable)"
+                    onClick={() => restoreFromFile(removed.map((s) => s.id))}
+                  >
+                    <RotateCcw size={14} /> Restore from file
+                  </button>
+                </div>
+              ) : (
+                variants.length === 0 &&
+                !editTools && (
+                  <p className="fsx-faint fsx-comp-help">
+                    These files carry no spillover matrix, so “Use spillover from the file” is
+                    unavailable. Choose “Edit matrix” to build or import one.
+                  </p>
+                )
               )}
             </section>
 
@@ -936,7 +1076,7 @@ export function CompensationView() {
                   <Share2 size={14} /> Apply to groups…
                 </button>
               )}
-              {mode === 'edit' && (
+              {editTools && (
                 <>
                   {entryDoc && (
                     <button
@@ -1028,7 +1168,15 @@ export function CompensationView() {
                 key={input.name ?? 'paste'}
                 initial={input.text}
                 detectors={fluorDetectors}
-                onAdd={(spec) => addParsed(spec, input.name ?? editedName(allNames()))}
+                group={groupName}
+                onAdd={(spec, apply) =>
+                  void addParsed(
+                    spec,
+                    input.name ?? datedName('pasted', allNames()),
+                    undefined,
+                    apply,
+                  )
+                }
                 onCancel={() => setInput(null)}
               />
             )}
@@ -1084,7 +1232,7 @@ export function CompensationView() {
               <div className="fsx-comp-split">
                 <div className="fsx-comp-matrix">
                   {entry.kind === 'acq' && (
-                    <p className="fsx-faint fsx-comp-help" style={{ marginTop: 0 }}>
+                    <p className="fsx-faint fsx-comp-help fsx-comp-matrix-help">
                       {editingAcq
                         ? 'Editing: your first change makes an editable copy of the spillover matrix from the file; the data keep using the recorded matrix until you apply the copy.'
                         : 'The spillover matrix from the file is shown as recorded; click a cell to plot that pair. Choose “Edit matrix” to change values (the first change makes an editable copy).'}
@@ -1145,11 +1293,29 @@ export function CompensationView() {
                   )}
                 </div>
               </div>
+            ) : removed.length > 0 ? (
+              <EmptyState
+                icon={Sigma}
+                title="Spillover matrix from the file removed"
+                hint={`It was removed from ${removed.map((s) => s.name).join(', ')}; the FCS keywords still hold it. Restore it, or start a blank matrix, import one or compute one from single-stain controls.`}
+                action={{
+                  label: 'Restore from file',
+                  icon: RotateCcw,
+                  testId: 'restore-file-matrix-empty',
+                  onClick: () => restoreFromFile(removed.map((s) => s.id)),
+                }}
+                secondary={
+                  <button type="button" className="fsx-btn" onClick={startEdit}>
+                    New matrix
+                  </button>
+                }
+                style={{ flex: 1, minHeight: 200 }}
+              />
             ) : (
               <EmptyState
                 icon={Sigma}
                 title="No matrix yet"
-                hint="This project holds no spillover matrix from the file (none in the files, or it was deleted; Undo brings it back). Start a blank one, then import a file or compute one from single-stain controls."
+                hint="These files carry no spillover matrix. Start a blank one, then import a file or compute one from single-stain controls."
                 action={{ label: 'New matrix', onClick: startEdit }}
                 style={{ flex: 1, minHeight: 200 }}
               />
@@ -1158,6 +1324,21 @@ export function CompensationView() {
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * A matrix name in the tree. A file matrix named after its samples puts the names on a second
+ * line, so the part that tells the matrices apart is not what gets cut; other names wrap.
+ */
+function LeafName({ entry }: { entry: GroupEntry }) {
+  const m = entry.kind === 'acq' ? /^(.*?) (\(.*\))$/.exec(entry.label) : null
+  if (!m) return <span className="fsx-comp-item-name">{entry.label}</span>
+  return (
+    <span className="fsx-comp-item-name fsx-comp-item-lines">
+      <span>{m[1]}</span>
+      <span className="fsx-faint">{m[2]}</span>
+    </span>
   )
 }
 
@@ -1192,17 +1373,22 @@ function MatrixName({ name, onRename }: { name: string; onRename: (n: string) =>
 function MatrixInput({
   initial,
   detectors,
+  group,
   onAdd,
   onCancel,
 }: {
   initial: string
   /** The samples' fluorescence detectors, used for a block without detector names. */
   detectors: string[]
-  onAdd: (spec: CompSpec) => void
+  /** Name of the group the matrix is added to. */
+  group: string
+  /** `apply`: use the matrix for the group's samples at once. */
+  onAdd: (spec: CompSpec, apply: boolean) => void
   onCancel: () => void
 }) {
   const [text, setText] = useState(initial)
   const [units, setUnits] = useState<Units | null>(null)
+  const [apply, setApply] = useState(true)
   const r = text.trim() ? parseMatrixText(text, { units: units ?? undefined, detectors }) : null
   const shownUnits = r?.ok ? r.units : (units ?? 'percent')
   return (
@@ -1210,6 +1396,8 @@ function MatrixInput({
       <textarea
         className="fsx-paste"
         aria-label="Matrix text"
+        // the placeholder says what goes here; a tooltip would sit over the controls below
+        data-no-tip=""
         placeholder="Header row of detector names, then one row per detector (CSV, TSV, FlowJo .mtx or Gating-ML)"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -1252,13 +1440,17 @@ function MatrixInput({
           type="button"
           className="fsx-btn fsx-btn-primary"
           disabled={!r?.ok}
-          onClick={() => r?.ok && onAdd(r.spec)}
+          onClick={() => r?.ok && onAdd(r.spec, apply)}
         >
           {r?.ok && r.headerless ? 'Add with these detectors' : 'Add matrix'}
         </button>
         <button type="button" className="fsx-btn" onClick={onCancel}>
           Cancel
         </button>
+        <label className="fsx-muted fsx-apply-group">
+          <input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} />{' '}
+          Apply to {group}
+        </label>
       </div>
     </section>
   )

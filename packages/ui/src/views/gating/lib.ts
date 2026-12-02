@@ -1,4 +1,4 @@
-import { quadSplit } from '@flowstate/plot-engine'
+import { magneticPolygon, quadSplit } from '@flowstate/plot-engine'
 import type { Dim, Gate, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   type GateDoc,
@@ -55,6 +55,20 @@ export function quadNames(
 const isFluor = (p: ParamInfo) => p.kind === 'fluor' || p.kind === 'mass'
 
 /** Sensible first axes: scatter for the root population, the first two markers below it. */
+/**
+ * A technical channel of a mass cytometry file (not a marker): time, event length, DNA
+ * intercalators, beads, Gaussian parameters, cisplatin live/dead.
+ */
+export function isTechnical(p: { name: string; stain?: string | null | undefined }): boolean {
+  const TECH =
+    /^(time|event_?length|cell_?length|dna\d*|ir19[13]|ce140|beads?\d*|center|offset|width|residual|pt19[4-8]|cisplatin|live_?dead|viability|barcode)/i
+  return [p.name, p.stain ?? ''].some((t) => {
+    const w = t.trim()
+    // "191Ir_DNA1", "140Ce_Bead", "195Pt_cisplatin": the label part after the mass and metal too
+    return w !== '' && (TECH.test(w) || TECH.test(w.replace(/^\d+[A-Za-z]{1,2}_?/, '')))
+  })
+}
+
 export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | null): PlotView {
   // Time is never a default axis; a file with one other parameter opens on its histogram.
   const plottable = sample.params.filter((p) => p.kind !== 'time')
@@ -62,7 +76,13 @@ export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | 
   const byName = (n: string) => ps.find((p) => p.name.toUpperCase() === n)
   let x: ParamInfo | undefined
   let y: ParamInfo | undefined
-  if (pop === null) {
+  const hasScatter = ps.some((p) => /^(FSC|SSC)/i.test(p.name))
+  const masses = hasScatter ? [] : ps.filter((p) => !!p.stain?.trim() && !isTechnical(p))
+  if (pop === null && masses.length >= 2) {
+    // mass cytometry (no FSC / SSC): the first two marker channels, not Cell_length vs a marker
+    x = masses[0]
+    y = masses[1]
+  } else if (pop === null) {
     x = byName('FSC-A') ?? ps.find((p) => p.kind === 'scatter') ?? ps[0]
     y =
       byName('SSC-A') ?? ps.find((p) => p.kind === 'scatter' && p !== x) ?? ps.find((p) => p !== x)
@@ -238,6 +258,34 @@ export function sig4Grouped(v: number): string {
   const s = sig4(v)
   if (/e/i.test(s) || Math.abs(v) < 1000) return s
   return Number(s).toLocaleString(undefined, { maximumFractionDigits: 20 })
+}
+
+/**
+ * One end of a span (a gate's min or max, an axis limit) for display, in the same style as the
+ * other end: `sig` significant digits of the larger of the two set the decimals both show, with
+ * thousands separators. 959.1 beside 258,612 reads "959" and "258,600"; -110.87 beside 262,144
+ * reads "-111" and "262,100" (or "262,144" with sig 6). Alone, a value keeps `sig` digits of its
+ * own. `parseNumber` and `parseLimit` read the result back.
+ */
+export function fmtSpanValue(v: number | null | undefined, other?: number | null, sig = 4): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return ''
+  const big = Math.max(Math.abs(v), Math.abs(other ?? 0))
+  if (big === 0) return '0'
+  const most = Math.min(8, Math.max(0, sig - (Math.floor(Math.log10(big)) + 1)))
+  // only as many decimals as either end needs: 3 and 9 read "3" and "9", 0.5 and 9 "0.5" and "9.0"
+  const needs = (x: number | null | undefined) => {
+    if (x === null || x === undefined || !Number.isFinite(x)) return 0
+    const t = Number(x.toFixed(most))
+    let d = 0
+    while (d < most && Number(t.toFixed(d)) !== t) d++
+    return d
+  }
+  const decimals = Math.max(needs(v), needs(other))
+  const s = Number(v.toPrecision(sig)).toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })
+  return /^-0(\D|$)/.test(s) && !/[1-9]/.test(s) ? s.slice(1) : s
 }
 
 /**
@@ -476,7 +524,10 @@ export function fmtPct(n: number | undefined, d: number | undefined): string {
   // rare populations keep two significant digits (0.0047%), never a misleading 0.00%
   if (p > 0 && p < 0.0001) return '<0.0001%'
   if (p > 0 && p < 0.1) return `${Number(p.toPrecision(2))}%`
-  return `${p >= 99.95 || p === 0 ? p.toFixed(0) : p < 10 ? p.toFixed(2) : p.toFixed(1)}%`
+  if (n === d) return '100%'
+  // never rounded up to 100 unless it is all of them
+  if (p >= 99.95) return `${Math.min(99.99, Math.floor(p * 100) / 100).toFixed(2)}%`
+  return `${p === 0 ? p.toFixed(0) : p < 10 ? p.toFixed(2) : p.toFixed(1)}%`
 }
 export function fmtNum(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '–'
@@ -1001,6 +1052,61 @@ export function openAtEdges(
   }
 }
 
+/** Snap zone (px) inside the frame for gates staying at the axis: a side let go this close to the
+ * frame, where the frame is the end of the scale, ends at the axis limit. */
+export const STAY_SNAP_PX = 4
+
+/**
+ * The upper bound of a side at the top of the scale: the next 32-bit float above the limit. Rect
+ * and range gates are max-exclusive (the FlowJo parity rule) and events are compared as 32-bit
+ * floats, so a bound of exactly the limit would leave out the events stored at it (saturated
+ * values, plotted on the top edge). Events beyond the limit stay out.
+ */
+export function axisTop(hi: number): number {
+  const f = new Float32Array([hi])
+  const v = f[0] ?? hi
+  if (!Number.isFinite(v)) return hi
+  const bits = new Int32Array(f.buffer)
+  if (v === 0) bits[0] = 1
+  else bits[0] = (bits[0] ?? 0) + (v > 0 ? 1 : -1)
+  const up = f[0] ?? hi
+  return up > hi ? up : hi
+}
+
+/** Whether `v` is the axis limit `hi` as a gate's upper side holds it (exactly, or `axisTop`). */
+export const isAxisTop = (v: number, hi: number): boolean => v >= hi && v <= axisTop(hi)
+
+/**
+ * With gates staying at the axis: sides let go within `snapPx` of the frame, where the frame is the
+ * end of the scale, end at the axis limit (a drag to "the corner" covers the whole plot). The low
+ * side takes the limit itself (min-inclusive), the high side `axisTop`. Elsewhere sides are kept.
+ */
+export function snapToAxis(
+  shape: Shape,
+  m: EdgeMapper,
+  full: FullExtent,
+  sides: readonly GateSide[],
+  snapPx = STAY_SNAP_PX,
+): Shape {
+  const snap = (side: GateSide, v: number | null): number | null => {
+    if (v === null || !sides.includes(side)) return v
+    const line = snapLine(side, m, full, snapPx)
+    const ext = side === 'w' || side === 'e' ? full.x : full.y
+    if (line === null || !ext) return v
+    const [lo, hi] = ordered(ext)
+    if (side === 'w' || side === 's') return v <= line ? Math.min(v, lo) : v
+    return v >= line ? Math.max(v, axisTop(hi)) : v
+  }
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [snap('w', shape.x[0]), snap('e', shape.x[1])] }
+  if (shape.kind !== 'rect') return shape
+  return {
+    kind: 'rect',
+    x: [snap('w', shape.x[0]), snap('e', shape.x[1])],
+    y: [snap('s', shape.y[0]), snap('n', shape.y[1])],
+  }
+}
+
 /**
  * With gates staying at the axis: dragged sides (or the dragged polygon vertex) that went past the
  * end of the scale stop at it, so a gate pulled past the frame ends at the axis limit instead of
@@ -1017,6 +1123,8 @@ export function clampAtAxis(
     const ext = side === 'w' || side === 'e' ? full.x : full.y
     if (!ext) return v
     const [lo, hi] = ordered(ext)
+    // the high side ends just above the limit, so events stored at it stay in (see axisTop)
+    if (side === 'e' || side === 'n') return v >= hi ? axisTop(hi) : Math.max(lo, v)
     return Math.min(hi, Math.max(lo, v))
   }
   if (shape.kind === 'range')
@@ -1543,4 +1651,187 @@ export function quadEnds(
   }
   const neg = (d: [number, number]): [number, number] => [-d[0], -d[1]]
   return { hr: ray(dh), hl: ray(neg(dh)), vt: ray(dv), vb: ray(neg(dv)) }
+}
+
+/**
+ * Where to put the round tilt handles: wherever each half of the cross crosses the plot frame, in
+ * pixels. From a centre inside the plot that is one point per half; with the centre zoomed out of
+ * view a half can cross the frame twice (in and out again) or not at all.
+ */
+export function quadFrameHandles(
+  g: QuadGeom,
+  m: {
+    px: (v: number) => number
+    py: (v: number) => number
+    box: { x: number; y: number; w: number; h: number }
+  },
+): { end: QuadEnd; at: [number, number] }[] {
+  const c: [number, number] = [m.px(g.x), m.py(g.y)]
+  const kx = m.px(g.x + 1) - c[0]
+  const ky = m.py(g.y + 1) - c[1]
+  const rad = (d: number) => (d * Math.PI) / 180
+  const dh: [number, number] = [Math.cos(rad(g.h)) * g.ux * kx, Math.sin(rad(g.h)) * g.uy * ky]
+  const dv: [number, number] = [Math.sin(rad(g.v)) * g.ux * kx, Math.cos(rad(g.v)) * g.uy * ky]
+  const { x, y, w, h } = m.box
+  const out: { end: QuadEnd; at: [number, number] }[] = []
+  const along = (end: QuadEnd, d: [number, number]) => {
+    // the half-line c + t·d (t ≥ 0) clipped to the frame: t0 where it enters, t1 where it leaves
+    let t0 = 0
+    let t1 = Number.POSITIVE_INFINITY
+    const clip = (p: number, dd: number, lo: number, hi: number): boolean => {
+      if (Math.abs(dd) < 1e-9) return p >= lo && p <= hi
+      const ta = (lo - p) / dd
+      const tb = (hi - p) / dd
+      t0 = Math.max(t0, Math.min(ta, tb))
+      t1 = Math.min(t1, Math.max(ta, tb))
+      return true
+    }
+    if (!clip(c[0], d[0], x, x + w) || !clip(c[1], d[1], y, y + h) || t0 > t1) return
+    const ts = t0 > 1e-9 ? [t0] : []
+    if (Number.isFinite(t1) && t1 > t0 + 1e-9) ts.push(t1)
+    for (const t of ts) out.push({ end, at: [c[0] + t * d[0], c[1] + t * d[1]] })
+  }
+  along('hr', dh)
+  along('hl', [-dh[0], -dh[1]])
+  along('vt', dv)
+  along('vb', [-dv[0], -dv[1]])
+  return out
+}
+
+/**
+ * Median of the events on a density grid (row-major, bottom row = lowest y), per axis, in scale
+ * units: where a quadrant made from the keyboard is centred. Null when the grid is empty.
+ */
+export function gridMedian(g: {
+  data: ArrayLike<number>
+  nx: number
+  ny: number
+  xr: [number, number]
+  yr: [number, number]
+}): [number, number] | null {
+  const mx = new Float64Array(g.nx)
+  const my = new Float64Array(g.ny)
+  let total = 0
+  for (let iy = 0; iy < g.ny; iy++)
+    for (let ix = 0; ix < g.nx; ix++) {
+      const v = g.data[iy * g.nx + ix] ?? 0
+      if (!(v > 0)) continue
+      mx[ix] = (mx[ix] ?? 0) + v
+      my[iy] = (my[iy] ?? 0) + v
+      total += v
+    }
+  if (!(total > 0)) return null
+  const med = (arr: Float64Array, r: [number, number]) => {
+    let acc = 0
+    for (let i = 0; i < arr.length; i++) {
+      acc += arr[i] ?? 0
+      if (acc >= total / 2) return r[0] + ((i + 0.5) / arr.length) * (r[1] - r[0])
+    }
+    return (r[0] + r[1]) / 2
+  }
+  return [med(mx, g.xr), med(my, g.yr)]
+}
+
+type DensityGrid = Parameters<typeof gridMedian>[0]
+
+/**
+ * The deepest dip between two populations in a marginal histogram (lightly smoothed): the lowest
+ * bin between the tallest peak and another peak at least 1/8 of the bins away, chosen where the
+ * lower of the two peaks stands highest above the dip. Null when there is no clear dip (it must
+ * fall below half the lower peak). Returns a bin index.
+ */
+export function histValley(h: ArrayLike<number>): number | null {
+  const n = h.length
+  if (n < 8) return null
+  const w = Math.max(1, Math.round(n / 40))
+  const f = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    let s = 0
+    let c = 0
+    // the outermost bins hold the events piled at the axis limits: not a population
+    for (let j = Math.max(1, i - w); j <= Math.min(n - 2, i + w); j++) {
+      s += h[j] ?? 0
+      c++
+    }
+    f[i] = c > 0 ? s / c : 0
+  }
+  let top = 0
+  for (let i = 1; i < n; i++) if ((f[i] as number) > (f[top] as number)) top = i
+  let best: { at: number; depth: number } | null = null
+  for (let j = 0; j < n; j++) {
+    if (Math.abs(j - top) < n / 8) continue
+    const fj = f[j] as number
+    // only local peaks
+    if (fj <= 0 || fj < (f[j - 1] ?? 0) || fj < (f[j + 1] ?? 0)) continue
+    const [a, b] = j < top ? [j, top] : [top, j]
+    let at = a
+    for (let i = a; i <= b; i++) if ((f[i] as number) < (f[at] as number)) at = i
+    const low = Math.min(fj, f[top] as number)
+    const dip = f[at] as number
+    if (dip > low / 2) continue
+    const depth = low - dip
+    if (!best || depth > best.depth) best = { at, depth }
+  }
+  return best ? best.at : null
+}
+
+/**
+ * Where a quadrant made from the keyboard is centred: on each axis the dip between the two main
+ * populations (as FlowJo users set thresholds between modes), else the median there.
+ */
+export function gridSplit(g: DensityGrid): [number, number] | null {
+  const med = gridMedian(g)
+  if (!med) return null
+  const mx = new Float64Array(g.nx)
+  const my = new Float64Array(g.ny)
+  for (let iy = 0; iy < g.ny; iy++)
+    for (let ix = 0; ix < g.nx; ix++) {
+      const v = g.data[iy * g.nx + ix] ?? 0
+      if (!(v > 0)) continue
+      mx[ix] = (mx[ix] ?? 0) + v
+      my[iy] = (my[iy] ?? 0) + v
+    }
+  const at = (i: number | null, n: number, r: [number, number], fallback: number) =>
+    i === null ? fallback : r[0] + ((i + 0.5) / n) * (r[1] - r[0])
+  return [at(histValley(mx), g.nx, g.xr, med[0]), at(histValley(my), g.ny, g.yr, med[1])]
+}
+
+/**
+ * The magnetic gate Enter makes: around the densest population, as a magnetic click there, its
+ * edge let out step by step until the gate is a usable size (at least 1/12 of the view each way),
+ * never past half the view. Null when the grid is empty.
+ */
+export function keyboardMagnetic(g: DensityGrid): Extract<Shape, { kind: 'polygon' }> | null {
+  let peak = -1
+  let k = -1
+  for (let i = 0; i < g.nx * g.ny; i++) {
+    const v = g.data[i] ?? 0
+    const [cx, cy] = [i % g.nx, Math.floor(i / g.nx)]
+    // not the events piled at an axis limit
+    if (cx === 0 || cy === 0 || cx === g.nx - 1 || cy === g.ny - 1) continue
+    if (v > peak) {
+      peak = v
+      k = i
+    }
+  }
+  if (!(peak > 0)) return null
+  const ix = k % g.nx
+  const iy = (k - ix) / g.nx
+  const seed: [number, number] = [
+    g.xr[0] + ((ix + 0.5) / g.nx) * (g.xr[1] - g.xr[0]),
+    g.yr[0] + ((iy + 0.5) / g.ny) * (g.yr[1] - g.yr[0]),
+  ]
+  const span = (p: [number, number][], i: 0 | 1, r: [number, number]) =>
+    (Math.max(...p.map((q) => q[i])) - Math.min(...p.map((q) => q[i]))) / Math.abs(r[1] - r[0])
+  let shape: Extract<Shape, { kind: 'polygon' }> | null = null
+  for (const fraction of [0.15, 0.08, 0.04, 0.02]) {
+    const s = magneticPolygon(g, seed, { fraction })
+    if (!s) break
+    const pts = s.points as [number, number][]
+    const [w, h] = [span(pts, 0, g.xr), span(pts, 1, g.yr)]
+    if (shape && (w > 0.5 || h > 0.5)) break
+    shape = s
+    if (w >= 1 / 12 && h >= 1 / 12) break
+  }
+  return shape
 }

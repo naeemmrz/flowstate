@@ -84,4 +84,39 @@ describe('dispatch options', () => {
     expect(st.history.future).toHaveLength(1)
     expect(st.doc.samples.s1?.params).toHaveLength(1)
   })
+
+  it('merges consecutive plot view changes into one undo step', () => {
+    const ws = useWorkspace.getState()
+    const dim = (param: string) => ({ param, transform: { type: 'linear' } as const })
+    const view = (x: string, y: string) => ({
+      x: dim(x),
+      y: dim(y),
+      kind: 'density' as const,
+      xRange: null,
+      yRange: null,
+    })
+    const set = (x: string, y: string) =>
+      useWorkspace.getState().dispatch({
+        type: 'setView',
+        groupId: DEFAULT_GROUP_ID,
+        popKey: 'root',
+        view: view(x, y),
+      })
+    set('CD3', 'SSC-A')
+    set('CD3', 'CD4')
+    ws.dispatch({ type: 'renameSample', id: 's1', name: 'a' })
+    set('CD8', 'CD4')
+    const past = useWorkspace.getState().history.past
+    // addSample, both axis changes, the rename, the next axis change
+    expect(past.map((e) => e.command.type)).toEqual([
+      'addSample',
+      'setView',
+      'renameSample',
+      'setView',
+    ])
+    useWorkspace.getState().undo()
+    useWorkspace.getState().undo()
+    useWorkspace.getState().undo()
+    expect(useWorkspace.getState().doc.groups[DEFAULT_GROUP_ID]?.views.root).toBeUndefined()
+  })
 })

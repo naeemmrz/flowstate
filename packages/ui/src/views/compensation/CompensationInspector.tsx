@@ -5,10 +5,10 @@ import '../../project/ui.css'
 import { selectedSampleAtom } from '../../shell/atoms'
 import { deleteMatrix } from './actions'
 import { canDeleteComp } from './groups'
-import { compSummaryAtom, compTabAtom, selectedCompAtom } from './state'
+import { compRemovedAtom, compSummaryAtom, compTabAtom, selectedCompAtom } from './state'
 
 const ORIGIN: Record<string, string> = {
-  acquisition: 'From file',
+  acquisition: 'Read from the FCS file',
   manual: 'Edited',
   import: 'Imported',
   controls: 'Single-stain controls',
@@ -18,6 +18,7 @@ export function CompensationInspector() {
   const doc = useWorkspace((s) => s.doc)
   const tab = useAtomValue(compTabAtom)
   const summary = useAtomValue(compSummaryAtom)
+  const removed = useAtomValue(compRemovedAtom)
   const sampleId = useAtomValue(selectedSampleAtom)
   const sample = sampleId ? doc.samples[sampleId] : undefined
   const compId = useAtomValue(selectedCompAtom)
@@ -44,7 +45,14 @@ export function CompensationInspector() {
       </>
     )
   }
-  if (!summary) return <p className="fsx-faint">Select a group to see its compensation.</p>
+  const removedNote = removed.length > 0 && (
+    <p className="fsx-faint fsx-comp-insp-note" data-testid="inspector-removed">
+      The spillover matrix from the file was removed from {removed.join(', ')}. The FCS keywords
+      still hold it: “Restore from file” in the Compensation view reads it again.
+    </p>
+  )
+  if (!summary)
+    return removedNote || <p className="fsx-faint">Select a group to see its compensation.</p>
   return (
     <>
       <h3 className="fsx-h" style={{ marginTop: 0 }}>
@@ -52,17 +60,22 @@ export function CompensationInspector() {
       </h3>
       <dl className="fsx-kv">
         <dt>Name</dt>
-        <dd>{summary.name}</dd>
+        <dd className="fsx-comp-insp-name">{summary.name}</dd>
         <dt>Origin</dt>
         <dd>{ORIGIN[summary.origin] ?? summary.origin}</dd>
         <dt>Detectors</dt>
         <dd className="fs-num">{summary.detectors}</dd>
       </dl>
+      {summary.identity && (
+        <p className="fsx-faint fsx-comp-insp-note" data-testid="inspector-identity">
+          Identity matrix: compensation changes nothing (every value off the diagonal is 0).
+        </p>
+      )}
       <h3 className="fsx-h">Applied to</h3>
       {summary.users.length === 0 ? (
         <p className="fsx-faint">No samples use this matrix yet.</p>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: 16 }}>
+        <ul className="fsx-comp-insp-users">
           {summary.users.map((u) => (
             <li key={u}>{u}</li>
           ))}
@@ -80,12 +93,13 @@ export function CompensationInspector() {
         </button>
       ) : (
         summary.origin === 'acquisition' && (
-          <p className="fsx-faint">
+          <p className="fsx-faint fsx-comp-insp-note">
             This is the spillover matrix stored in the FCS file. Use the bin beside it in the list
-            to remove it from the samples (Undo brings it back).
+            to remove it from the samples (Undo or “Restore from file” brings it back).
           </p>
         )
       )}
+      {removedNote}
     </>
   )
 }

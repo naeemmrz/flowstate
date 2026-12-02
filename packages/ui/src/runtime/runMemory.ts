@@ -1,27 +1,32 @@
 import type { AnalysisKind } from '@flowstate/engine'
 
+import { budget, engineBytes } from './runtime'
+
 /**
- * Memory of an analysis run in the browser engine (wasm32). A run touches two engine instances, each
- * capped at 4 GB: the one holding the samples gathers the features of every event of the population
- * and copies them out, and the analysis worker holds them twice (the payload and its decoded
- * copy) plus what the method needs per fitted event. Measured on 2M x 30 and 5M x 40 files in the
- * engine itself: 5M x 40 FlowSOM peaks at 2.75 GB (samples) and 1.7 GB (worker); UMAP costs about
- * 1.9 KB per fitted event at 30 parameters and 15 neighbours (200k events: 0.86 GB).
+ * Memory of an analysis run in the browser engine (wasm32). A run touches two engine instances,
+ * each with its own memory of at most 4 GiB and the same budget (runtime `MEMORY_BUDGET`): the one
+ * holding the samples gathers the features of every event of the population, the fitted rows and
+ * their MEM copy, and packs them into one buffer for the analysis worker; the worker holds them
+ * twice (the payload and its decoded copy) plus what the method needs per fitted event.
+ * Measured (round 15, Chromium): FlowSOM, 18 markers, 8.2M events of 6 samples (1.36 GB of event
+ * data loaded), 3.2M fitted: the samples' engine went from 1.42 GB to 3.88 GB (3x the features
+ * and fitted rows on top of the samples) and the worker reached 2.62 GB. That run finished, 0.4 GB
+ * short of the 4 GiB trap, so the check now refuses it and offers a size that fits.
  */
 
-/** What an instance can safely use of its 4 GB heap: the status bar's budget (runtime `MEMORY_BUDGET`), one figure everywhere. */
-export const RUN_HEAP_LIMIT = 3.2e9
-/** `RUN_HEAP_LIMIT`, or a localStorage override (hidden, for tests that must reach a real trap). */
+/** Budget of an engine instance, or a localStorage override (hidden, for tests that must reach a real trap). */
 function heapLimit(): number {
   try {
     const v = Number(globalThis.localStorage?.getItem('flowstate.runHeapLimit'))
-    return v > 0 ? v : RUN_HEAP_LIMIT
+    return v > 0 ? v : budget()
   } catch {
-    return RUN_HEAP_LIMIT
+    return budget()
   }
 }
-/** Margin on the per-method estimate (the model is fitted on a few sizes). */
-const SAFETY = 1.1
+/** Margin on the worker's estimate (the model is fitted on a few sizes; measured 2.62 GB, estimated 2.65 GB). */
+const SAFETY = 1.25
+/** The samples' engine holds the gathered features and fitted rows about three times at the peak. */
+const GATHER = 3
 
 export interface RunShape {
   kind: AnalysisKind
@@ -62,21 +67,22 @@ export function bytesPerFitEvent(
 }
 
 export interface RunMemory {
-  /** The instance that holds the samples: feature gathering and the copy to the worker. */
+  /** The instance that holds the samples: the samples themselves plus feature gathering. */
   samples: number
-  /** The analysis worker. */
+  /** The analysis worker (an instance of its own). */
   worker: number
-  /** For the status bar: what the run adds to the loaded data while it goes (the worker, and the samples' instance growing by about one copy). */
+  /** For the status bar: what the run adds to the samples' instance while it goes. */
   total: number
 }
 
 /** Estimated peak bytes of a run; `loaded` is the event data held by the samples in the engine. */
 export function runMemory(shape: RunShape, loaded = 0): RunMemory {
   const feat = shape.total * shape.params * 4
+  const rows = shape.fit * shape.params * 4
   const algo = shape.fit * bytesPerFitEvent(shape.kind, shape.params, shape.options)
-  const samples = loaded * 1.2 + 2 * feat
+  const total = GATHER * (feat + rows)
   const worker = (2 * feat + algo) * SAFETY
-  return { samples, worker, total: 3 * feat + algo }
+  return { samples: engineBytes(loaded) + total, worker, total }
 }
 
 export interface RunMemoryProblem {
@@ -93,29 +99,26 @@ export function runMemoryProblem(shape: RunShape, loaded = 0): RunMemoryProblem 
   if (m.samples <= limit && m.worker <= limit) return null
   const gb = (b: number) => `${(b / 1e9).toFixed(1)} GB`
   const peak = Math.max(m.samples, m.worker)
-  const per = bytesPerFitEvent(shape.kind, shape.params, shape.options) * SAFETY
-  const featW = 2 * shape.total * shape.params * 4 * SAFETY
-  const room = limit - featW
-  const fixedOk = room > 0 && m.samples <= limit
-  const fits = fixedOk ? Math.floor(room / per) : 0
-  // largest round number (3 significant digits) that still passes
-  const round = (n: number) => {
-    const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2)
-    let r = Math.floor(n / p) * p
-    for (let i = 0; i < 50 && r >= 1000; i++, r -= p) {
-      const t = runMemory({ ...shape, fit: r }, loaded)
-      if (t.samples <= limit && t.worker <= limit) break
-    }
-    return r
+  const ok = (fit: number) => {
+    const t = runMemory({ ...shape, fit }, loaded)
+    return t.samples <= limit && t.worker <= limit
   }
+  // the most fitted events that fit (both instances grow with them), to 3 significant digits
+  let lo = 0
+  let hi = shape.fit
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (ok(mid)) lo = mid
+    else hi = mid
+  }
+  const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, lo))) - 2)
+  const fits = ok(lo) ? Math.floor(lo / p) * p : 0
   const head = `This run needs about ${gb(peak)} of memory; the browser engine can use about ${gb(limit)}.`
-  if (fits >= 1000 && fits < shape.fit) {
-    const n = round(fits)
+  if (fits >= 1000 && fits < shape.fit)
     return {
-      message: `${head} Use ${n.toLocaleString()} events or fewer, or fewer parameters.`,
-      suggest: n,
+      message: `${head} Use at most ${fits.toLocaleString()} events in total, or fewer parameters.`,
+      suggest: fits,
     }
-  }
   return {
     message: `${head} Use fewer parameters, a smaller population (a gate) or fewer samples, or run it in the desktop app.`,
     suggest: null,
@@ -141,4 +144,18 @@ export function shapeOfRequest(
     params: ((request.params as unknown[] | undefined) ?? []).length,
     options: request.options as Record<string, unknown> | undefined,
   }
+}
+
+/** The largest events-per-sample cap that fits `total` fitted events over samples of these sizes. */
+export function capForTotal(total: number, sizes: readonly number[]): number {
+  const used = (c: number) => sizes.reduce((a, z) => a + Math.min(c, z), 0)
+  let lo = 0
+  let hi = Math.max(0, ...sizes)
+  if (used(hi) <= total) return hi
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (used(mid) <= total) lo = mid
+    else hi = mid - 1
+  }
+  return lo
 }

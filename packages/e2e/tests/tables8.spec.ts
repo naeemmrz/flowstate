@@ -121,3 +121,32 @@ test.describe('tables8: row selection and column widths', () => {
     expect(Math.abs(reset - 110)).toBeLessThanOrEqual(3)
   })
 })
+
+test('a "(scale)" column names the scale when a sample of the table lacks the parameter', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  const small = path.resolve(
+    import.meta.dirname,
+    '../../../fixtures/fcs/small/test_comp_example.fcs',
+  )
+  await page.getByTestId('fcs-input').setInputFiles([DEMO, small])
+  await expect(page.getByRole('row', { name: /^Select test_comp_example/ })).toContainText(
+    'ready',
+    { timeout: 60_000 },
+  )
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
+  await page.getByRole('button', { name: /Create counts/ }).click()
+  const addBar = page.getByRole('toolbar', { name: 'Add column' })
+  await addBar.getByLabel('Statistic').selectOption({ label: 'Median' })
+  await addBar.getByLabel('Parameter').selectOption('CD3')
+  await addBar.getByLabel('Space').selectOption('scale')
+  await addBar.getByRole('button', { name: 'Add column' }).click()
+  const grid = page.getByRole('table', { name: /./ }).last()
+  // test_comp_example has no CD3 (no scale for it): demo_pbmc's logicle names the column
+  await expect(grid.locator('th', { hasText: 'Median (CD3) (logicle 0-1)' })).toBeVisible({
+    timeout: 20_000,
+  })
+})

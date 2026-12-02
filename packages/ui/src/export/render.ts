@@ -55,7 +55,16 @@ import {
   rememberFragment,
   sampleCtx,
 } from './data'
-import { MISSING_ATTR, MISSING_POP, mapDim, mapItemParams, missingIn, resolveItem } from './resolve'
+import {
+  itemParams,
+  MISSING_ATTR,
+  MISSING_POP,
+  mapItemParams,
+  missingIn,
+  resolveItem,
+  stainDim,
+  stainMaps,
+} from './resolve'
 import { layoutSampleName } from './sampleName'
 import { esc, n2 } from './svgText'
 import {
@@ -104,15 +113,71 @@ export function popName(env: RenderEnv, sampleId: string, pop: string | null): s
   return g?.gates[pop]?.name ?? 'Missing population'
 }
 
+/** Tokens a text item or plot title expands. */
+export const TEXT_TOKENS = ['{sample}', '{population}', '{group}', '{layout}', '{date}'] as const
+
+/** `{words}` in a text that are not tokens (left as typed; the Inspector flags them). */
+export function unknownTokens(s: string): string[] {
+  const known = new Set<string>(TEXT_TOKENS)
+  return [...new Set([...s.matchAll(/\{[^{}\s]+\}/g)].map((m) => m[0]))].filter(
+    (t) => !known.has(t),
+  )
+}
+
+/**
+ * The item whose population `{population}` in a text names: the nearest plot (centre to centre)
+ * that shows a population, else the page's first one.
+ */
+export function populationItemFor(
+  items: readonly LayoutItem[],
+  at: Pick<LayoutItem, 'x' | 'y' | 'w' | 'h'>,
+): LayoutPlotItem | LayoutLabelItem | LayoutOverlayItem | undefined {
+  const cx = at.x + at.w / 2
+  const cy = at.y + at.h / 2
+  let best: LayoutPlotItem | LayoutLabelItem | LayoutOverlayItem | undefined
+  let bestD = Number.POSITIVE_INFINITY
+  for (const it of items) {
+    if (it.kind !== 'plot' && it.kind !== 'label' && it.kind !== 'overlay') continue
+    const d = Math.hypot(it.x + it.w / 2 - cx, it.y + it.h / 2 - cy)
+    if (d < bestD) {
+      best = it
+      bestD = d
+    }
+  }
+  return best
+}
+
+/** Name of the population `{population}` stands for in a text item, drawn for `sampleId`. */
+function textPopulation(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  t: LayoutTextItem,
+  sampleId: string,
+): string {
+  const near = populationItemFor(layout.items, t)
+  if (!near) return ''
+  const r = resolveItem(env.doc, layout, near, sampleId).item
+  if (r.kind === 'overlay') {
+    const first = r.series[0]
+    return first ? popName(env, first.sample ?? sampleId, first.population) : ''
+  }
+  if (r.kind !== 'plot' && r.kind !== 'label') return ''
+  const sid = r.sample ?? sampleId
+  const pop = r.population
+  return popName(env, sid, pop)
+}
+
 export function expandTokens(
   env: RenderEnv,
   layout: LayoutSheet,
   sampleId: string,
   s: string,
+  population?: string,
 ): string {
   const sample = env.doc.samples[sampleId]
   // The drawn sample's group (a layout may cover several groups).
   const group = env.doc.groups[sample?.groupId ?? ''] ?? env.doc.groups[layout.groupId]
+  if (population !== undefined) s = s.replaceAll('{population}', population)
   return s
     .replaceAll('{sample}', sample ? layoutSampleName(env.doc, layout, sampleId) : '')
     .replaceAll('{group}', group?.name ?? '')
@@ -173,6 +238,7 @@ async function renderPlot(
   layout: LayoutSheet,
   it: LayoutPlotItem,
   iter: string,
+  byStain: Record<string, string> = {},
 ): Promise<string> {
   const style = plotStyle(layout.style, it)
   const sampleId = it.sample ?? iter
@@ -196,7 +262,7 @@ async function renderPlot(
   const rangeOf = (param: string) => sample.params.find((p) => p.name === param)?.range ?? 262144
   const labelOf = (param: string) => {
     const p = sample.params.find((q) => q.name === param)
-    return p ? paramLabel(p) : param
+    return stainLabel(byStain, param) ?? (p ? paramLabel(p) : param)
   }
   const chain = chainGates(c.gates, it.population)
   // A gated population opens fitted to its own events, as in Gating (limits and set ranges win).
@@ -512,12 +578,13 @@ async function renderOverlay(
   layout: LayoutSheet,
   it: LayoutOverlayItem,
   iter: string,
+  note?: string,
 ): Promise<string> {
   const style = plotStyle(layout.style, it)
   const first = sampleCtx(env, it.series[0]?.sample ?? iter)
   const firstSample = env.doc.samples[it.series[0]?.sample ?? iter]
   if (!first || !firstSample) return placeholderSvg(it.w, it.h, 'Sample not loaded', style)
-  const xDim = mapDim(firstSample, it.x_dim) ?? it.x_dim
+  const xDim = stainDim(env.doc, firstSample, it.x_dim) ?? it.x_dim
   const range = firstSample.params.find((p) => p.name === xDim.param)?.range ?? 262144
   const xInfo: AxisInfoLite = await limitedAxis(
     env,
@@ -548,7 +615,7 @@ async function renderOverlay(
     const h = await loadHist1d(
       env,
       c,
-      mapDim(env.doc.samples[sid], it.x_dim) ?? it.x_dim,
+      stainDim(env.doc, env.doc.samples[sid], it.x_dim) ?? it.x_dim,
       xInfo.range,
       bins,
       chainGates(c.gates, s.population),
@@ -572,6 +639,7 @@ async function renderOverlay(
     series,
     legend: it.legend ?? 'inside',
     histNorm: it.histNorm ?? 'max',
+    ...(note ? { note } : {}),
   })
 }
 
@@ -580,6 +648,7 @@ async function renderTable(
   layout: LayoutSheet,
   it: LayoutTableItem,
   iter: string,
+  byStain: Record<string, string> = {},
 ): Promise<string> {
   const style = layout.style
   const sampleId = it.sample ?? iter
@@ -633,9 +702,14 @@ async function renderTable(
     if (mine) marked = true
     return { name: `${popName(env, sampleId, pop)}${mine ? TAILORED_MARK : ''}`, cells }
   })
+  // a channel read by stain is named "CD3 = PE-Cy7-A" when that fits the column, else by its stain
+  const colW = it.stats.length > 0 ? (it.w * 0.62) / it.stats.length : 0
   const columns = it.stats.map((s) => {
     const base = STAT_LABELS[s] ?? s
-    return ['count', 'percent_parent', 'percent_total'].includes(s) ? base : `${base} ${paramName}`
+    if (['count', 'percent_parent', 'percent_total'].includes(s)) return base
+    const full = `${base} ${stainLabel(byStain, paramName) ?? paramName}`
+    const from = Object.keys(byStain).find((k) => byStain[k] === paramName)
+    return from && full.length * it.fontSize * 0.5 > colW - 6 ? `${base} ${from}` : full
   })
   return flagTailored(
     tableSvg({ w: it.w, h: it.h, style, fontSize: it.fontSize, columns, rows }),
@@ -684,7 +758,9 @@ async function renderChart(
   const chart = env.doc.charts?.[it.chartId]
   if (!chart) {
     const msg = missingChartText(env.doc, it.chartId)
-    return env.scale > 2 ? `<g ${MISSING_ATTR}="${msg}"></g>` : missingSvg(it.w, it.h, [msg], style)
+    return env.scale > 2
+      ? `<g ${MISSING_ATTR}="${msg}" ${EMPTY_ATTR}></g>`
+      : missingSvg(it.w, it.h, [msg], style)
   }
   const data = await loadChartData(env, chart)
   if (!data) return missingSvg(it.w, it.h, [missingChartText(env.doc, it.chartId)], style)
@@ -705,6 +781,9 @@ async function renderChart(
   return `<g font-family="${esc(style.fontFamily)}">${head}<g transform="translate(0 ${titleH})">${inner}</g></g>`
 }
 
+/** Set on an item drawn as a note only (nothing of its data could be drawn). */
+const EMPTY_ATTR = 'data-fs-empty="1"'
+
 /** A placeholder naming what the drawn sample's group lacks, marked for the export summary. */
 function missingSvg(w: number, h: number, msgs: string[], style: LayoutStyle): string {
   const msg = msgs[0] ?? ''
@@ -717,19 +796,67 @@ function missingSvg(w: number, h: number, msgs: string[], style: LayoutStyle): s
         `<text x="${n2(w / 2)}" y="${n2(h / 2 + (i - (lines.length - 1) / 2) * fs * 1.3)}" font-size="${fs}" text-anchor="middle" fill="#666">${esc(l)}</text>`,
     )
     .join('')
-  return `<g ${MISSING_ATTR}="${esc(msgs.join('; '))}" font-family="${esc(style.fontFamily)}"><rect x="0.5" y="0.5" width="${n2(w - 1)}" height="${n2(h - 1)}" fill="none" stroke="#999" stroke-dasharray="3 2"/>${body}</g>`
+  return `<g ${MISSING_ATTR}="${esc(msgs.join('; '))}" ${EMPTY_ATTR} font-family="${esc(style.fontFamily)}"><rect x="0.5" y="0.5" width="${n2(w - 1)}" height="${n2(h - 1)}" fill="none" stroke="#999" stroke-dasharray="3 2"/>${body}</g>`
+}
+
+/**
+ * The note under an overlay that draws fewer series than it has: "Left out: <samples> (no <param>)"
+ * (a sample without the parameter or without the population).
+ */
+function leftOutNote(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  raw: LayoutItem,
+  drawn: LayoutOverlayItem,
+  iter: string,
+): string {
+  if (raw.kind !== 'overlay') return ''
+  const kept = new Set(drawn.series.map((s) => s.sample ?? iter))
+  const gone = [...new Set(raw.series.map((s) => s.sample ?? iter))].filter((sid) => !kept.has(sid))
+  if (gone.length === 0)
+    return drawn.series.length < raw.series.length ? 'Some series left out' : ''
+  const names = gone.map((sid) =>
+    env.doc.samples[sid] ? layoutSampleName(env.doc, layout, sid) : sid,
+  )
+  const noParam = gone.every((sid) => {
+    const s = env.doc.samples[sid]
+    return s && !stainDim(env.doc, s, raw.x_dim)
+  })
+  return `Left out: ${names.join(', ')}${noParam ? ` (no ${raw.x_dim.param})` : ''}`
 }
 
 /** Mark a drawn fragment that leaves out populations the sample's group lacks. */
 const markMissing = (svg: string, msgs: string[]) =>
   msgs.length ? `<g ${MISSING_ATTR}="${esc(msgs.join('; '))}">${svg}</g>` : svg
 
+/** "CD3 = PE-Cy7-A" for a channel read by its stain name (see `stainMaps`), else undefined. */
+function stainLabel(byStain: Record<string, string>, channel: string): string | undefined {
+  const from = Object.keys(byStain).find((k) => byStain[k] === channel)
+  return from === undefined ? undefined : `${from} = ${channel}`
+}
+
 async function renderItemRaw(
-  env: RenderEnv,
+  env0: RenderEnv,
   layout: LayoutSheet,
   raw: LayoutItem,
   iter: string,
 ): Promise<string> {
+  // A sample without a parameter's name reads the one channel stained with it, for the item's axes
+  // and for its group's gates, as an overlay does; plots and tables say which channel that is.
+  const own = itemParams(raw)
+  const st = ['plot', 'label', 'table', 'overlay'].includes(raw.kind)
+    ? stainMaps(
+        env0.doc,
+        raw.kind === 'overlay'
+          ? raw.series.map((s) => s.sample ?? iter)
+          : [('sample' in raw && raw.sample) || iter],
+        own,
+      )
+    : null
+  const env = st && st.doc !== env0.doc ? { ...env0, doc: st.doc } : env0
+  const byStain = Object.fromEntries(
+    Object.entries(st?.matched ?? {}).filter(([p]) => own.includes(p)),
+  )
   // Population ids are the layout's home group's; other groups' samples resolve them by path.
   const resolved = resolveItem(env.doc, layout, raw, iter)
   const onChannels = mapItemParams(env.doc, resolved.item, iter)
@@ -741,19 +868,23 @@ async function renderItemRaw(
     if (it.kind === 'overlay' && it.series.length === 0)
       return missingSvg(it.w, it.h, missing, style)
     if (it.kind === 'overlay')
-      return markMissing(await renderOverlay(env, layout, it, iter), missing)
+      return markMissing(
+        await renderOverlay(env, layout, it, iter, leftOutNote(env, layout, raw, it, iter)),
+        missing,
+      )
     // a table whose statistic parameter the sample cannot read has nothing to show
     if (it.kind === 'table' && onChannels.missing.length > 0)
       return missingSvg(it.w, it.h, missing, style)
-    if (it.kind === 'table') return markMissing(await renderTable(env, layout, it, iter), missing)
+    if (it.kind === 'table')
+      return markMissing(await renderTable(env, layout, it, iter, byStain), missing)
   }
   switch (it.kind) {
     case 'plot':
-      return await renderPlot(env, layout, it, iter)
+      return await renderPlot(env, layout, it, iter, byStain)
     case 'overlay':
       return await renderOverlay(env, layout, it, iter)
     case 'table':
-      return await renderTable(env, layout, it, iter)
+      return await renderTable(env, layout, it, iter, byStain)
     case 'label':
       return await renderLabel(env, layout, it, iter)
     case 'chart':
@@ -770,7 +901,13 @@ async function renderItemRaw(
         bold: t.bold,
         color: t.color,
         align: t.align,
-        text: expandTokens(env, layout, iter, t.text),
+        text: expandTokens(
+          env,
+          layout,
+          iter,
+          t.text,
+          t.text.includes('{population}') ? textPopulation(env, layout, t, iter) : undefined,
+        ),
       })
     }
   }
@@ -836,8 +973,14 @@ export function itemRenderKey(
   const loaded = env.doc.sampleOrder
     .filter((sid) => env.doc.samples[sid]?.groupId === gid)
     .map((sid) => [env.engineIdOf(sid), env.compVersionOf(sid)])
+  // `{population}` in a text follows the nearest plot
+  const near =
+    it.kind === 'text' && it.text.includes('{population}')
+      ? populationItemFor(layout.items, it)
+      : null
   return JSON.stringify([
     rest,
+    near,
     loaded,
     layout.style,
     layout.name,
@@ -855,6 +998,8 @@ export interface RenderedPage {
   height: number
   /** Populations the drawn sample's group lacks (items drawn as a note instead). */
   missing?: string[]
+  /** Every plot, table and chart of the page is a note: nothing of the sample could be drawn. */
+  empty?: boolean
 }
 
 /** ` rotate(...)` for a turned item (about the centre of its box), or nothing. */
@@ -894,7 +1039,12 @@ export function pageSvgFromFragments(layout: LayoutSheet, fragments: string[]): 
     : ''
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${n2(width)}" height="${n2(height)}" viewBox="0 0 ${n2(width)} ${n2(height)}" font-family="${esc(layout.style.fontFamily)}"><rect width="${n2(width)}" height="${n2(height)}" fill="#ffffff"/>${body}${note}</svg>`
   const missing = [...new Set(fragments.flatMap(missingIn))]
-  return missing.length ? { svg, width, height, missing } : { svg, width, height }
+  const data = layout.items.flatMap((it, i) =>
+    it.kind === 'text' || it.kind === 'line' ? [] : [fragments[i] ?? ''],
+  )
+  const empty = data.length > 0 && data.every((f) => f.includes(EMPTY_ATTR))
+  if (!missing.length) return { svg, width, height }
+  return empty ? { svg, width, height, missing, empty } : { svg, width, height, missing }
 }
 
 /**

@@ -1,0 +1,132 @@
+import type { LayoutItem, SampleDoc } from '@flowstate/state'
+import { describe, expect, it } from 'vitest'
+import { problemsHeading, safeName, svgInPoints } from './batch'
+import { defaultWidthMm, figureOf } from './charts'
+import { populationItemFor, TEXT_TOKENS, unknownTokens } from './render'
+import { mapItemParams, stainParam } from './resolve'
+import { fitGateText, middleEllipsis, textWidth } from './tile'
+
+describe('layout SVG in physical units', () => {
+  it('sizes the page in points and keeps the viewBox', () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="842" height="595.28" viewBox="0 0 842 595.28"><rect width="842" height="595.28"/></svg>'
+    const out = svgInPoints(svg)
+    expect(out).toContain('width="842pt" height="595.28pt" viewBox="0 0 842 595.28"')
+    // only the root element changes
+    expect(out).toContain('<rect width="842" height="595.28"/>')
+  })
+})
+
+describe('gate labels keep their percentage', () => {
+  it('shortens the name in the middle, never the number', () => {
+    const t = 'CD8 CD107a+ granule release  2.02%'
+    const max = textWidth('CD8 CD1  2.02%', 8) + 6
+    const out = fitGateText(t, 'CD8 CD107a+ granule release', 8, max)
+    expect(out.endsWith('  2.02%')).toBe(true)
+    expect(out).toContain('…')
+    expect(out.startsWith('CD')).toBe(true)
+    expect(textWidth(out, 8)).toBeLessThanOrEqual(max)
+  })
+  it('falls back to the percentage alone when no name fits', () => {
+    expect(fitGateText('Lymphocytes  89.7%', 'Lymphocytes', 8, textWidth('89.7%', 8) + 2)).toBe(
+      '89.7%',
+    )
+  })
+  it('leaves a label that fits alone', () => {
+    expect(fitGateText('CD4 T  12.5%', 'CD4 T', 8, 500)).toBe('CD4 T  12.5%')
+  })
+  it('cuts in the middle', () => {
+    const s = middleEllipsis('PBMC8_30min_patient1_BCR-XL', 8, textWidth('PBMC8_…BCR-XL', 8))
+    expect(s.startsWith('PBMC8')).toBe(true)
+    expect(s.endsWith('XL')).toBe(true)
+    expect(s).toContain('…')
+  })
+})
+
+describe('text tokens', () => {
+  it('lists every token and flags unknown ones', () => {
+    expect(TEXT_TOKENS).toContain('{population}')
+    expect(unknownTokens('{sample} {population} {samp} {date} {Group}')).toEqual([
+      '{samp}',
+      '{Group}',
+    ])
+  })
+  it('{population} follows the nearest plot', () => {
+    const plot = (id: string, x: number, y: number) =>
+      ({ id, kind: 'plot', x, y, w: 100, h: 100, population: id }) as unknown as LayoutItem
+    const text = { id: 't', kind: 'text', x: 300, y: 0, w: 100, h: 20 } as unknown as LayoutItem
+    expect(populationItemFor([plot('a', 0, 0), plot('b', 300, 40), text], text)?.id).toBe('b')
+    expect(populationItemFor([text], text)).toBeUndefined()
+  })
+})
+
+describe('overlays match parameters by stain name', () => {
+  const smp = (id: string, params: { name: string; stain?: string }[]) =>
+    ({ id, name: id, params }) as unknown as SampleDoc
+  const pbmc = smp('a', [{ name: 'CD3' }, { name: 'FSC-A' }])
+  const comp = smp('b', [{ name: 'PE-Cy7-A', stain: 'CD3' }, { name: 'FSC-A' }])
+  const two = smp('c', [
+    { name: 'PE-A', stain: 'CD3' },
+    { name: 'APC-A', stain: 'CD3' },
+  ])
+  const doc = { samples: { a: pbmc, b: comp, c: two }, sampleOrder: ['a', 'b', 'c'] }
+  it('reads the one channel with that stain', () => {
+    expect(stainParam(doc, comp, 'CD3')).toBe('PE-Cy7-A')
+    expect(stainParam(doc, pbmc, 'CD3')).toBe('CD3')
+  })
+  it('does not guess when the stain is on several channels', () => {
+    expect(stainParam(doc, two, 'CD3')).toBeUndefined()
+  })
+  it('keeps matched series and names the left-out samples', () => {
+    const dim = { param: 'CD3', transform: { type: 'linear' } }
+    const ov = {
+      id: 'o',
+      kind: 'overlay',
+      x: 0,
+      y: 0,
+      w: 100,
+      h: 100,
+      x_dim: dim,
+      xRange: null,
+      title: null,
+      series: ['a', 'b', 'c'].map((s) => ({ sample: s, population: null, color: '#000' })),
+    } as unknown as LayoutItem
+    const r = mapItemParams(doc, ov, 'a')
+    expect(r.item.kind === 'overlay' && r.item.series.map((s) => s.sample)).toEqual(['a', 'b'])
+    expect(r.missing).toEqual(["c has no parameter 'CD3' (left out of the overlay)"])
+  })
+})
+
+describe('export names and summary', () => {
+  it('file-name parts use underscores', () => {
+    expect(safeName('All samples strategy')).toBe('All_samples_strategy')
+  })
+  it('the summary heading says what is wrong', () => {
+    const p = (missing: string, skipped?: boolean) => ({
+      sample: 's',
+      page: 1,
+      missing: [missing],
+      ...(skipped ? { skipped } : {}),
+    })
+    expect(
+      problemsHeading([p("x has no parameter 'CD3'; map it"), p("y has no parameter 'CD4'")]),
+    ).toBe('2 pages: samples without the plotted parameters')
+    expect(problemsHeading([p('No population /Cells in group B')])).toBe(
+      '1 page: samples without the plotted populations',
+    )
+    expect(problemsHeading([p("x has no parameter 'CD3'", true)])).toBe(
+      '1 page: samples without the plotted parameters; 1 left out',
+    )
+  })
+})
+
+describe('chart figure width', () => {
+  it('grows with side-by-side panels unless set', () => {
+    expect(defaultWidthMm({ columnIds: ['a'] })).toBe(90)
+    expect(defaultWidthMm({ columnIds: ['a', 'b'] })).toBe(140)
+    expect(defaultWidthMm({ columnIds: ['a', 'b', 'c', 'd'] })).toBe(180)
+    expect(defaultWidthMm({ columnIds: ['a', 'b'], layout: 'grouped' })).toBe(90)
+    expect(figureOf({ columnIds: ['a', 'b'], widthMm: 100 }).widthMm).toBe(100)
+    expect(figureOf({ columnIds: ['a', 'b'] }).widthMm).toBe(140)
+  })
+})

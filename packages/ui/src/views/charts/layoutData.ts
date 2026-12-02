@@ -1,6 +1,7 @@
 import {
   type ChartDoc,
   gatesForSample,
+  mappedParam,
   scopeSamples,
   toEngineGates,
   type WorkspaceDoc,
@@ -49,8 +50,13 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
     const gates = toEngineGates(gatesForSample(doc, s.id))
     const alias: Record<string, string> = {}
     const dims = (ps: string[]) => engineDims(doc, s.id, s, ps, alias)
-    const params = dims(n.params)
-    const scaleParams = dims(n.scaleParams)
+    // a parameter the sample lacks leaves its cells empty, as in the Tables tab, instead of
+    // failing the chart (whichever sample the page shows)
+    const have = new Set(s.params.map((p) => p.name))
+    const known = (ps: string[]) =>
+      ps.filter((p) => have.size === 0 || have.has(p) || mappedParam(s, p) !== undefined)
+    const params = dims(known(n.params))
+    const scaleParams = dims(known(n.scaleParams))
     const key = JSON.stringify([
       eid,
       env.compVersionOf(s.id),
@@ -62,40 +68,55 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
       n.scaleStats,
       alias,
     ])
-    let r = cache.get(key)
-    if (!r) {
-      r = await env.engine.stats({
-        sample: eid,
-        gates,
-        populations: n.populations,
-        params,
-        stats: n.stats,
-        space: 'raw',
-      })
-      if (scaleParams.length > 0) {
-        const sc = await env.engine.stats({
-          sample: eid,
-          gates,
-          populations: n.populations,
-          params: scaleParams,
-          stats: n.scaleStats,
-          space: 'scale',
-        })
-        for (const [pop, val] of Object.entries(sc.results)) {
-          const into = r.results[pop]
-          if (!into) continue
-          for (const [p, m] of Object.entries(val.params)) into.params[p + SCALE_SUFFIX] = m
-        }
-      }
-      if (Object.keys(alias).length > 0) applyAlias(r, alias)
-      cache.set(key, r)
-      if (cache.size > 500) cache.delete(cache.keys().next().value as string)
-    }
+    // a sample whose statistics fail is left out of the chart, not the whole chart
+    const r =
+      cache.get(key) ??
+      (await sampleStats(env, eid, gates, n, params, scaleParams, alias).catch(() => undefined))
+    if (!r) continue
+    cache.set(key, r)
+    if (cache.size > 500) cache.delete(cache.keys().next().value as string)
     data[s.id] = r
   }
   const rows = buildRows(table, samples, data, home?.gates ?? {}, home?.tailored, views)
   const groupName = (id: string) => groupLabel(doc.groups[id]?.name ?? id)
   return buildChartData(chart, table, rows, home?.gates ?? {}, paramLabelsOf(samples), groupName)
+}
+
+/** One sample's engine statistics for a chart (raw, plus the columns on the displayed scale). */
+async function sampleStats(
+  env: RenderEnv,
+  eid: string,
+  gates: ReturnType<typeof toEngineGates>,
+  n: ReturnType<typeof neededStats>,
+  params: ReturnType<typeof engineDims>,
+  scaleParams: ReturnType<typeof engineDims>,
+  alias: Record<string, string>,
+): Promise<SampleStats> {
+  const r = await env.engine.stats({
+    sample: eid,
+    gates,
+    populations: n.populations,
+    params,
+    stats: n.stats,
+    space: 'raw',
+  })
+  if (scaleParams.length > 0) {
+    const sc = await env.engine.stats({
+      sample: eid,
+      gates,
+      populations: n.populations,
+      params: scaleParams,
+      stats: n.scaleStats,
+      space: 'scale',
+    })
+    for (const [pop, val] of Object.entries(sc.results)) {
+      const into = r.results[pop]
+      if (!into) continue
+      for (const [p, m] of Object.entries(val.params)) into.params[p + SCALE_SUFFIX] = m
+    }
+  }
+  if (Object.keys(alias).length > 0) applyAlias(r, alias)
+  return r
 }
 
 /** What a chart item's drawing depends on beyond its own fields (for the render cache key). */

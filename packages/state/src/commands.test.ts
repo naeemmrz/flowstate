@@ -349,6 +349,24 @@ describe('dropSpillover', () => {
     expect(back.doc.samples.a?.compensationId).toBe('q')
     expect(back.doc.compensations.q?.origin).toBe('acquisition')
   })
+  it('records the removal as the user’s, and restoreSpillover puts the matrix back (undoable)', () => {
+    const spec = { detectors: ['A'], values: [1] }
+    const d0 = apply(newWorkspace(), {
+      type: 'addSample',
+      sample: { ...sample('a'), spillover: spec, compensationId: null },
+    })
+    expect(d0.doc.samples.a?.spilloverRemoved).toBeUndefined()
+    const d1 = apply(d0.doc, { type: 'dropSpillover', sampleIds: ['a'] })
+    expect(d1.doc.samples.a?.spillover).toBeNull()
+    expect(d1.doc.samples.a?.spilloverRemoved).toBe(true)
+    const d2 = apply(d1.doc, { type: 'restoreSpillover', spillover: { a: spec, missing: spec } })
+    expect(d2.doc.samples.a?.spillover).toEqual(spec)
+    expect(d2.doc.samples.a?.spilloverRemoved).toBeUndefined()
+    expect(d2.doc.samples.missing).toBeUndefined()
+    const back = undo(d2.doc, { past: [d0.entry, d1.entry, d2.entry], future: [] })
+    expect(back.doc.samples.a?.spillover).toBeNull()
+    expect(back.doc.samples.a?.spilloverRemoved).toBe(true)
+  })
 })
 
 describe('removeGate and tables', () => {

@@ -130,6 +130,15 @@ test.describe('charts7: figure quality and statistics traps', () => {
     const small = await saveSvg(page)
     expect(small).toBe(big)
 
+    // the PNG records its resolution (pHYs), so it imports at 90 mm, not at 72 dpi
+    const pngDl = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Save PNG' }).click()
+    const png = readFileSync(await (await pngDl).path())
+    expect(png.readUInt32BE(16)).toBe(Math.round((255.12 * 300) / 72))
+    const phys = png.indexOf('pHYs')
+    expect(phys).toBeGreaterThan(0)
+    expect(Math.round(png.readUInt32BE(phys + 4) * 0.0254)).toBe(300)
+
     // visiting the layout editor and coming back changes nothing either
     await page.getByRole('button', { name: 'Layout', exact: true }).click()
     await page.getByRole('button', { name: 'Tables', exact: true }).click()
@@ -397,4 +406,41 @@ test.describe('charts7: figure quality and statistics traps', () => {
     await expect(dun).toHaveCount(2)
     for (const r of await dun.all()) await expect(r.getByRole('cell').nth(10)).toContainText(' to ')
   })
+})
+
+test('Group by lists tags and the useful keywords; system keywords wait under All keywords…', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await boot(page)
+  const sample = (n: string) =>
+    new URL(`../../../apps/web/public/samples/${n}`, import.meta.url).pathname
+  await page
+    .getByTestId('fcs-input')
+    .setInputFiles(['demo_pbmc.fcs', 'test_comp_example.fcs', 'fortessa_fcs30.fcs'].map(sample))
+  await expect(page.getByRole('row', { name: /^Select fortessa_fcs30/ })).toContainText('ready', {
+    timeout: 60_000,
+  })
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
+  await page.getByRole('button', { name: 'New blank table' }).click()
+  await page.getByRole('button', { name: 'Add column', exact: true }).click()
+  await page.getByRole('tab', { name: 'Charts' }).click()
+  await page.getByRole('button', { name: 'New chart' }).first().click()
+  const groupBy = page.getByLabel('Group by')
+  const labels = (await groupBy.locator('option').allTextContents()).map((t) => t.trim())
+  expect(labels[0]).toBe('No grouping (all samples)')
+  expect(labels).toContain('Keyword $DATE')
+  expect(labels).toContain('Keyword TUBE NAME')
+  for (const sys of ['Keyword $FIL', 'Keyword $BEGINDATA', 'Keyword $P1B', 'Keyword GUID'])
+    expect(labels).not.toContain(sys)
+  expect(labels.length).toBeLessThan(25)
+  expect(labels.at(-1)).toBe('All keywords…')
+  // the last entry opens the searchable list of every keyword; picking one groups by it
+  await groupBy.selectOption({ label: 'All keywords…' })
+  const all = page.getByTestId('all-keywords')
+  await expect(all).toBeVisible()
+  await all.getByLabel('Search keywords').fill('$FIL')
+  await all.getByRole('button', { name: '$FIL', exact: true }).click()
+  await expect(groupBy.locator('option:checked')).toHaveText('Keyword $FIL')
+  await page.screenshot({ path: '../../demo/beta/fix17/layout17/group-by.png' })
 })

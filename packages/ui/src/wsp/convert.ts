@@ -35,6 +35,8 @@ export interface ImportPlan {
   verify: VerifyTarget[]
   /** Things that could not be represented; shown to the user, never dropped silently. */
   notes: string[]
+  /** Things done differently from FlowJo with nothing lost (a sample in several FlowJo groups). */
+  info: string[]
   /** Populations that already existed in their target group (by name and parent). */
   duplicates: { groupName: string; path: string }[]
   /** What the plan creates, for the summary screen. */
@@ -42,6 +44,8 @@ export interface ImportPlan {
     groups: string[]
     gates: { groupName: string; path: string; kind: string; params: string[] }[]
     transforms: { sampleId: string; param: string; spec: TransformSpec }[]
+    /** Scales written as the workspace default (every sample reading the parameter shares it). */
+    defaults: { param: string; spec: TransformSpec }[]
     compensations: string[]
   }
 }
@@ -232,12 +236,14 @@ export function planImport(
   const mode = opts.duplicates ?? 'keep'
   const commands: Command[] = []
   const notes: string[] = []
+  const info: string[] = []
   const verify: VerifyTarget[] = []
   const duplicates: ImportPlan['duplicates'] = []
   const created: ImportPlan['created'] = {
     groups: [],
     gates: [],
     transforms: [],
+    defaults: [],
     compensations: [],
   }
   const template = imp.format === 'gating-ml'
@@ -285,7 +291,7 @@ export function planImport(
       key: FLOWJO_GROUPS_TAG,
       value: p.imported.groups.join(', '),
     })
-    notes.push(
+    info.push(
       `Sample "${sampleName(p)}" is in FlowJo groups ${p.imported.groups.join(', ')}. A sample is in one group in FlowState: it is in "${kept}"; ${lost.join(', ')} ${lost.length === 1 ? 'is' : 'are'} kept as the tag "${FLOWJO_GROUPS_TAG}".`,
     )
   }
@@ -518,14 +524,64 @@ export function planImport(
         })
       }
     }
-    const have = new Set((doc.samples[p.docSampleId]?.params ?? []).map((q) => q.name))
+  }
+  const defaults = template ? new Map<string, TransformSpec>() : sharedScales(pairs, doc)
+  for (const [param, spec] of defaults) {
+    commands.push({ type: 'setTransformDefault', param, spec })
+    created.defaults.push({ param, spec })
+  }
+  for (const p of pairs) {
+    const own = doc.samples[p.docSampleId]
+    const have = new Set((own?.params ?? []).map((q) => q.name))
     for (const [param, spec] of Object.entries(p.imported.transforms)) {
       if (!have.has(param)) continue
+      const def = defaults.get(param)
+      if (def && stable(def) === stable(spec)) {
+        // the default now carries FlowJo's scale: an older override of this sample would hide it
+        if (own?.transforms[param])
+          commands.push({ type: 'setSampleTransform', sampleId: p.docSampleId, param, spec: null })
+        continue
+      }
       commands.push({ type: 'setSampleTransform', sampleId: p.docSampleId, param, spec })
       created.transforms.push({ sampleId: p.docSampleId, param, spec })
     }
   }
-  return { commands, verify, notes, duplicates, created }
+  return { commands, verify, notes, info, duplicates, created }
+}
+
+/**
+ * FlowJo scales that become the workspace default: the scale most imported samples use for a
+ * parameter, when every sample of the document reading that parameter is either imported with a
+ * scale for it or keeps its own (so files added later get FlowJo's scale, and no other sample's
+ * plots change). Samples whose scale differs keep a per-sample one.
+ */
+export function sharedScales(pairs: Pair[], doc: WorkspaceDoc): Map<string, TransformSpec> {
+  const specs = new Map<string, Map<string, TransformSpec>>()
+  for (const p of pairs) {
+    const have = new Set((doc.samples[p.docSampleId]?.params ?? []).map((q) => q.name))
+    for (const [param, spec] of Object.entries(p.imported.transforms)) {
+      if (!have.has(param)) continue
+      const m = specs.get(param) ?? new Map<string, TransformSpec>()
+      m.set(p.docSampleId, spec)
+      specs.set(param, m)
+    }
+  }
+  const out = new Map<string, TransformSpec>()
+  for (const [param, bySample] of specs) {
+    const covered = doc.sampleOrder.every((id) => {
+      const s = doc.samples[id]
+      return !s?.params.some((q) => q.name === param) || bySample.has(id) || !!s.transforms[param]
+    })
+    if (!covered) continue
+    const votes = new Map<string, { spec: TransformSpec; n: number }>()
+    for (const spec of bySample.values()) {
+      const k = stable(spec)
+      votes.set(k, { spec, n: (votes.get(k)?.n ?? 0) + 1 })
+    }
+    const best = [...votes.values()].sort((a, b) => b.n - a.n)[0]
+    if (best) out.set(param, best.spec)
+  }
+  return out
 }
 
 function pathOf(s: ImportedSample, gateId: string): string {
@@ -635,3 +691,19 @@ export function verificationCsv(rows: VerifyRow[]): string {
 }
 
 export type { Gate }
+
+const rank = (s: VerifyRow['status']) =>
+  ({ fail: 0, skipped: 1, within: 2, unknown: 3, exact: 4 })[s]
+
+/**
+ * Verification rows by sample, each sample's populations in hierarchy order as FlowJo lists them;
+ * or by result (differences first), then sample.
+ */
+export function sortRows(rows: VerifyRow[], byResult: boolean): VerifyRow[] {
+  const bySample = (a: VerifyRow, b: VerifyRow) =>
+    a.sampleName.localeCompare(b.sampleName, undefined, { numeric: true })
+  // Array.prototype.sort is stable: rows of one sample keep the order they were evaluated in
+  return [...rows].sort(
+    byResult ? (a, b) => rank(a.status) - rank(b.status) || bySample(a, b) : bySample,
+  )
+}

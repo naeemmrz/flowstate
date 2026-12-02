@@ -87,3 +87,52 @@ test.describe('cluster names and selection', () => {
     expect(errors).toEqual([])
   })
 })
+
+for (const [w, h, scale] of [
+  [1024, 576, 1.25],
+  [853, 480, 1.5],
+] as const) {
+  test.describe(`analysis form at ${w}x${h}@${scale}`, () => {
+    test.use({ viewport: { width: w, height: h }, deviceScaleFactor: scale })
+    test('marker names stay readable beside the transform picker; the merging table has its six rows', async ({
+      page,
+    }) => {
+      test.setTimeout(180_000)
+      await page.goto('/')
+      await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, {
+        timeout: 30_000,
+      })
+      await page.locator('input[type=file]').first().setInputFiles(DEMO)
+      await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 60_000 })
+      await page.getByRole('button', { name: 'Analysis', exact: true }).click()
+      await page.getByRole('button', { name: /^k-means Partitions/ }).click()
+      const form = page.getByRole('form', { name: /k-means settings/ })
+      for (const m of MARKERS)
+        await form.getByRole('checkbox', { name: new RegExp(`^${m}`) }).check()
+      // every marker name shows whole (no "C…"), and the cofactor shows its 150
+      for (const m of MARKERS) {
+        const name = form.locator('.fs-an-paramname', { hasText: new RegExp(`^${m}$`) })
+        expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+        const co = form.getByLabel(`asinh cofactor for ${m}`)
+        if (await co.count())
+          expect((await co.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(60)
+      }
+      await page.screenshot({ path: `../../demo/beta/fix17/panels17/an-form-${w}.png` })
+      for (const m of ['FSC-A', 'SSC-A', 'Live'])
+        await form.getByRole('checkbox', { name: new RegExp(`^${m}`) }).uncheck()
+      await form.getByLabel('Events per sample').fill('4000')
+      await form.getByLabel('Clusters (k)').fill('4')
+      await form.getByRole('button', { name: 'Run' }).click()
+      const res = page.getByRole('region', { name: 'Results of k-means 1' })
+      await expect(res).toBeVisible({ timeout: 120_000 })
+      await res.getByRole('button', { name: 'Merging table…' }).click()
+      const ta = res.getByLabel('Merging table', { exact: true })
+      await ta.scrollIntoViewIfNeeded()
+      const lh = await ta.evaluate((el) => Number.parseFloat(getComputedStyle(el).lineHeight))
+      const box = await ta.boundingBox()
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(lh * 6)
+      expect(await ta.evaluate((el) => getComputedStyle(el).resize)).toBe('vertical')
+      await page.screenshot({ path: `../../demo/beta/fix17/panels17/an-merge-${w}.png` })
+    })
+  })
+}

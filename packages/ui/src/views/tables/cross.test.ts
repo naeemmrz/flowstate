@@ -216,7 +216,7 @@ describe('tables across groups', () => {
     ])
     const byKw = prismGroupKey('kw:Condition', () => '')
     expect(byKw({ sample: sample('x', 'U', { Condition: 'Stim' }), cells: [] })).toBe('Stim')
-    expect(byKw({ sample: sample('x', 'U'), cells: [] })).toBe('(none)')
+    expect(byKw({ sample: sample('x', 'U'), cells: [] })).toBe('(no value)')
   })
 })
 

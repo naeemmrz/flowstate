@@ -1,11 +1,20 @@
 import { atom, useAtom, useSetAtom } from 'jotai'
+import { X } from 'lucide-react'
 import { useMemo } from 'react'
 import { type CommandDef, commands, formatShortcut } from '../commands/registry'
-import { Modal } from '../design-system/components'
+import { Modal, TabStrip } from '../design-system/components'
 import { guideDismissedAtom, guideReopenedAtom, viewAtom } from './atoms'
-import { openUserGuide } from './help'
+import { CONCEPTS, openUserGuide } from './help'
 
+/** The Help dialog is open. */
 export const shortcutsOpenAtom = atom(false)
+/** Which page of Help shows: the concepts guide or the keyboard shortcuts. */
+export const helpPageAtom = atom<'guide' | 'keys'>('keys')
+/** Open Help at a page (`?`: the shortcuts; F1 and the rail's Help: the guide). */
+export const openHelpAtom = atom(null, (_get, set, page: 'guide' | 'keys') => {
+  set(helpPageAtom, page)
+  set(shortcutsOpenAtom, true)
+})
 
 export interface ShortcutRow {
   group: string
@@ -14,7 +23,11 @@ export interface ShortcutRow {
 }
 
 const ARROWS = 'Arrow keys'
-const k = formatShortcut
+
+/** A chord as printed on the keyboard: "Delete", "F1", "Ctrl+K" (never "delete" or "f1"). */
+export const keyLabel = (chord: string): string =>
+  formatShortcut(chord).replace(/(^|\+)([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase())
+const k = keyLabel
 
 /**
  * Keys that are not (only) commands, or that only exist while their view is open: always listed.
@@ -33,8 +46,11 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
   { group: 'Gating', title: 'Zoom in / out / reset', keys: [k('mod+='), k('mod+-'), k('mod+0')] },
   { group: 'Gating', title: 'Zoom around the pointer', keys: [`${k('mod')}+wheel`] },
   { group: 'Gating', title: 'Focus the plot', keys: ['F6'], covers: ['gating.focusPlot'] },
-  { group: 'Gating', title: 'Make a gate with the current tool (plot focused)', keys: ['Enter'] },
-  { group: 'Gating', title: 'Plot the population of the focused tree row', keys: ['Enter'] },
+  {
+    group: 'Gating',
+    title: 'Make a gate without the mouse: pick a tool, focus the plot (F6), then Enter',
+    keys: ['Enter'],
+  },
   { group: 'Gating', title: 'Move the selected gate (Shift: larger steps)', keys: [ARROWS] },
   {
     group: 'Gating',
@@ -60,6 +76,32 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
     title: 'Change X / Y axis parameter',
     keys: ['X', 'Y'],
     covers: ['gating.axis.'],
+  },
+  { group: 'Population tree', title: 'Move focus and selection up / down', keys: ['↑', '↓'] },
+  { group: 'Population tree', title: 'First / last population', keys: ['Home', 'End'] },
+  {
+    group: 'Population tree',
+    title: 'Close a branch or go to its parent / open a branch or go to its first child',
+    keys: ['←', '→'],
+  },
+  { group: 'Population tree', title: 'Jump to a population: type its name', keys: ['A–Z'] },
+  { group: 'Population tree', title: 'Plot the focused population', keys: ['Enter'] },
+  { group: 'Population tree', title: 'Rename the focused population', keys: ['F2'] },
+  {
+    group: 'Population tree',
+    title: 'Delete the focused population (asks when it has child gates)',
+    keys: ['Delete'],
+  },
+  {
+    group: 'Population tree',
+    title: 'Cut a gate, then paste it into the selected population (moves it)',
+    keys: [k('mod+x'), k('mod+v')],
+    covers: ['gating.cut'],
+  },
+  {
+    group: 'Population tree',
+    title: 'Move up / down among its sibling gates',
+    keys: [`${k('alt')}+↑`, `${k('alt')}+↓`],
   },
   {
     group: 'Layout',
@@ -114,7 +156,17 @@ export const EXTRA_ROWS: (ShortcutRow & { covers?: string[] })[] = [
 ]
 
 /** Sections in the order the sheet shows them. */
-const ORDER = ['Navigate', 'Edit', 'Gating', 'Layout', 'Tables', 'Workspace', 'View', 'Help']
+const ORDER = [
+  'Navigate',
+  'Edit',
+  'Gating',
+  'Population tree',
+  'Layout',
+  'Tables',
+  'Workspace',
+  'View',
+  'Help',
+]
 
 /** A command's section in the sheet (undo/redo are edits, exporting a population is gating). */
 const sheetGroup = (c: CommandDef): string =>
@@ -140,7 +192,7 @@ export function shortcutRows(list: CommandDef[]): ShortcutRow[] {
     const id = c.id.replace(/^remote\./, '')
     if (covered.some((p) => id.startsWith(p))) continue
     const title = c.title.replace(/ \((Backspace|Ctrl\+Y)\)$/, '')
-    add({ group: sheetGroup(c), title, keys: [formatShortcut(chord)] })
+    add({ group: sheetGroup(c), title, keys: [keyLabel(chord)] })
   }
   const rank = (g: string) => (ORDER.includes(g) ? ORDER.indexOf(g) : ORDER.length)
   return [...rows.values()].sort((a, b) => rank(a.group) - rank(b.group))
@@ -148,6 +200,7 @@ export function shortcutRows(list: CommandDef[]): ShortcutRow[] {
 
 export function ShortcutsDialog() {
   const [open, setOpen] = useAtom(shortcutsOpenAtom)
+  const [page, setPage] = useAtom(helpPageAtom)
   const setDismissed = useSetAtom(guideDismissedAtom)
   const setReopened = useSetAtom(guideReopenedAtom)
   const setView = useSetAtom(viewAtom)
@@ -159,10 +212,31 @@ export function ShortcutsDialog() {
   }, [open])
   if (!open) return null
   return (
-    <Modal title="Keyboard shortcuts" onClose={() => setOpen(false)} wide>
+    <Modal
+      title="Help"
+      onClose={() => setOpen(false)}
+      wide
+      className="fs-keys-modal"
+      testId="shortcuts-dialog"
+    >
+      <button
+        type="button"
+        className="fs-keys-x"
+        aria-label="Close"
+        title="Close (Esc)"
+        data-testid="shortcuts-close"
+        onClick={() => setOpen(false)}
+      >
+        <X size={15} aria-hidden="true" />
+      </button>
       <p className="fs-set-hint fs-keys-note" data-testid="help-links">
-        <button type="button" className="fs-gs-link" onClick={openUserGuide}>
-          User guide
+        <button
+          type="button"
+          className="fs-gs-link"
+          title="The full user guide, on GitHub (needs a connection)"
+          onClick={openUserGuide}
+        >
+          User guide (online)
         </button>
         {' · '}
         <button
@@ -178,34 +252,68 @@ export function ShortcutsDialog() {
         >
           Show the getting started card
         </button>
-        {' · '}Command palette: Ctrl+K
+        {' · '}Command palette: {keyLabel('mod+k')}
       </p>
-      <div className="fs-keys" data-testid="shortcuts-sheet">
-        <div className="fs-keys-cols">
-          {groups.map(([group, rows]) => (
-            <section key={group} aria-label={group}>
-              <h3>{group}</h3>
-              <dl>
-                {rows.map((r) => (
-                  <div key={r.title}>
-                    <dt>{r.title}</dt>
-                    <dd>
-                      {r.keys.map((k) => (
-                        <kbd key={k} className="fs-kbd">
-                          {k}
-                        </kbd>
-                      ))}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
+      <TabStrip
+        tabs={[
+          ['guide', 'Concepts'],
+          ['keys', 'Keyboard shortcuts'],
+        ]}
+        value={page}
+        onChange={setPage}
+        label="Help pages"
+        idPrefix="fs-help"
+      />
+      {page === 'guide' ? (
+        <div
+          className="fs-keys fs-help-guide"
+          role="tabpanel"
+          aria-labelledby="fs-help-guide"
+          data-testid="help-concepts"
+        >
+          <dl>
+            {CONCEPTS.map((c) => (
+              <div key={c.term}>
+                <dt>{c.term}</dt>
+                <dd>{c.text}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-      </div>
+      ) : (
+        <div
+          className="fs-keys"
+          role="tabpanel"
+          aria-labelledby="fs-help-keys"
+          data-testid="shortcuts-sheet"
+        >
+          <div className="fs-keys-cols">
+            {groups.map(([group, rows]) => (
+              <section key={group} aria-label={group}>
+                <h3>{group}</h3>
+                <dl>
+                  {rows.map((r) => (
+                    <div key={r.title}>
+                      <dt>{r.title}</dt>
+                      <dd>
+                        {r.keys.map((k) => (
+                          <kbd key={k} className="fs-kbd">
+                            {k}
+                          </kbd>
+                        ))}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="fs-set-hint fs-keys-note">
-        Some shortcuts work only in their view (for example gate tools in Gating). Every action is
-        also in the command palette.
+        {page === 'guide'
+          ? 'The user guide has more: the first analysis step by step, the tutorials, saving and exports.'
+          : 'Some shortcuts work only in their view (for example gate tools in Gating). Every action is also in the command palette.'}
       </p>
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />

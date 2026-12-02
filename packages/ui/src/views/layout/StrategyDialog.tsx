@@ -1,10 +1,10 @@
-import { type GroupDoc, scopeGroups, useWorkspace } from '@flowstate/state'
+import { type GroupDoc, scopeGroups, scopeSamples, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useMemo, useState } from 'react'
 import { Modal, middleEllipsis } from '../../design-system/components'
 import { selectedSampleAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
-import { addStrategyPage } from './actions'
+import { addStrategyPage, applyPageToAllSamples } from './actions'
 import {
   activeLayoutAtom,
   activePageAtom,
@@ -45,7 +45,9 @@ export function StrategyDialog() {
   const setIter = useSetAtom(iterSampleAtom)
   const setSelection = useSetAtom(layoutSelectionAtom)
   const [opts, setOpts] = useState<StrategyOptions>(DEFAULT_STRATEGY)
-  const [every, setEvery] = useState(false)
+  const [perSample, setPerSample] = useState(false)
+  /** Per-sample pages for every group's samples, not only the plotted sample's group. */
+  const [allGroups, setAllGroups] = useState(false)
   const selSample = useAtomValue(selectedSampleAtom)
   const [picked, setPicked] = useState<string | null>(null)
   // The sample chosen here, else the one drawn in the layout, else the one selected in Gating,
@@ -61,6 +63,9 @@ export function StrategyDialog() {
   const inGroup = sample
     ? doc.sampleOrder.filter((id) => doc.samples[id]?.groupId === sample.groupId)
     : []
+  const inAll = sample ? scopeSamples(doc, sample.groupId, 'all') : []
+  const manyGroups = inAll.length > inGroup.length
+  const every = !perSample ? 'one' : allGroups && manyGroups ? 'all' : 'group'
   const rows = useMemo(() => (group ? treeRows(orderedGates(group), new Set()) : []), [group])
   const shown = useMemo(
     () => (group ? under(group, opts.start) : new Set<string>()),
@@ -88,11 +93,18 @@ export function StrategyDialog() {
       opts,
       covers ? full : null,
       layout?.pageId ?? null,
-      every ? inGroup : undefined,
+      every === 'group' ? inGroup : undefined,
     )
     setOpen(false)
     setPicked(null)
     if (!made) return
+    if (every === 'all') {
+      // the layout covers every group, then each sample gets its own copy of the page
+      const { dispatch } = useWorkspace.getState()
+      dispatch({ type: 'updateLayout', id: made.layoutId, patch: { scope: 'all' } })
+      const fresh = useWorkspace.getState().doc.layouts[made.layoutId]
+      if (fresh) applyPageToAllSamples(fresh, made.pageId, inAll, sample.id)
+    }
     setActive(made.layoutId)
     setPage(made.pageId)
     setIter(sample.id)
@@ -214,11 +226,34 @@ export function StrategyDialog() {
           <option value="dot">Dot</option>
         </select>
       </label>
-      {inGroup.length > 1 && (
-        <label className="fs-lay-check">
-          <input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} /> One
-          page per sample ({inGroup.length})
-        </label>
+      {inAll.length > 1 && (
+        <div className="fs-lay-strategy-pages" data-testid="strategy-pages">
+          <label className="fs-lay-check">
+            <input
+              type="checkbox"
+              checked={perSample}
+              onChange={(e) => setPerSample(e.target.checked)}
+            />{' '}
+            One page per sample ({allGroups && manyGroups ? inAll.length : inGroup.length})
+            <span className="fsx-faint">
+              {' '}
+              of {allGroups && manyGroups ? 'every group' : middleEllipsis(group.name, NAME_CHARS)}
+            </span>
+          </label>
+          {manyGroups && (
+            <label className="fs-lay-check" data-testid="strategy-all-groups">
+              <input
+                type="checkbox"
+                checked={allGroups}
+                onChange={(e) => {
+                  setAllGroups(e.target.checked)
+                  if (e.target.checked) setPerSample(true)
+                }}
+              />{' '}
+              Cover every group ({inAll.length} samples; the layout then shows them all)
+            </label>
+          )}
+        </div>
       )}
       <div className="fs-modal-actions">
         <span className="fsx-spacer" />

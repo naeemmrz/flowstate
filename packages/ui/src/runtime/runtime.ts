@@ -26,8 +26,11 @@ interface RuntimeState {
   errors: Record<string, string>
   /** Bumped whenever the compensation applied to a sample changes; data hooks key on it. */
   compVersion: Record<string, number>
-  /** Working memory (estimated bytes) of the analysis runs going now, by step id. */
-  runBytes: Record<string, number>
+  /**
+   * Working memory (estimated bytes) of the analysis runs going now, by step id: what each adds to
+   * the engine holding the samples, and what it takes in the analysis engine.
+   */
+  runBytes: Record<string, { samples: number; worker: number }>
   /** Times the engine was replaced after a crash (the sample sync keys on it). */
   restarts: number
   importing: number
@@ -117,13 +120,31 @@ const patch = (id: string, status: SampleStatus, error?: string) =>
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/**
- * Event data (events x parameters x 4 bytes) the in-browser engine can hold in total. Its wasm32
- * memory is capped at 4 GB and a sample needs about twice its data size (decoded columns plus
- * the compensated copy; the file bytes while loading). Measured: 9M x 47 (1.7 GB) loads,
- * compensates and plots at 3.5 GB; 11M x 47 only just loads.
+/*
+ * What limits the browser build (measured in Chromium, round 15: demo/beta/fix15/mem15.notes.md).
+ * The engine is wasm32 code in a worker; the build sets no maximum, so its memory can grow to the
+ * whole wasm32 address space, 4 GiB, and never shrinks. Each engine instance has a memory of its
+ * own: the one in the "flowstate-engine" worker holds the samples, analysis fits run in a second
+ * instance ("flowstate-analysis", same 4 GiB), and every FlowState tab has its own pair. The tab
+ * (renderer process) has no cap of its own: it reached 7.4 GB in a run that finished. So the budget
+ * is per engine instance, and the meter, the import question and the run check all use it.
+ * Measured: loaded samples take 1.05x their event data in the engine (4 x 300k x 25, 2M x 37 and
+ * 5M x 47: 1.42 GB for 1.36 GB; plotting adds the compensated columns it uses, +3 %).
  */
-export const WASM_DATA_LIMIT = 1600e6
+/** The wasm32 address space: what one engine instance can ever hold. */
+export const ENGINE_HEAP = 2 ** 32
+/** What an engine instance can use with room left for gating, plots and caches: the budget. */
+export const MEMORY_BUDGET = 3.6e9
+/** Above this an engine instance is about to trap (out of memory): refused outright. */
+export const ENGINE_HARD_LIMIT = 4.0e9
+/** The engine's own memory before any sample is loaded. */
+export const ENGINE_BASE = 20e6
+/** Engine memory per byte of event data of a loaded sample (columns, compensated copies in use). */
+export const RESIDENT_FACTOR = 1.1
+/** Engine memory of samples holding `data` bytes of event data. */
+export const engineBytes = (data: number) => ENGINE_BASE + data * RESIDENT_FACTOR
+/** Event data (events x parameters x 4 bytes) the engine can hold at all. */
+export const WASM_DATA_LIMIT = Math.floor((ENGINE_HARD_LIMIT - ENGINE_BASE) / RESIDENT_FACTOR)
 const MB = 1e6
 const fmtMB = (n: number) =>
   n < MB && n > 0
@@ -146,36 +167,52 @@ function tunable(key: string, dflt: number): number {
 }
 const dataLimit = () => tunable('flowstate.dataLimit', WASM_DATA_LIMIT)
 
-/** Event data held by the samples loaded in the engine now (other than `except`). */
-function loadedBytes(except?: string): { bytes: number; n: number } {
+/**
+ * Event data held by the samples in the engine now, and by those queued or being read into it
+ * (other than `except`): a project counts from its load, not from its first plot.
+ */
+function loadedBytes(except?: string): { bytes: number; n: number; loading: number } {
   const doc = useWorkspace.getState().doc
+  const { engineIds } = get()
   let bytes = 0
   let n = 0
-  for (const id of Object.keys(get().engineIds)) {
+  let loading = 0
+  for (const id of new Set([...Object.keys(engineIds), ...inflight.keys()])) {
     const s = doc.samples[id]
     if (!s || id === except) continue
     bytes += sampleBytes(s)
     n++
+    if (!engineIds[id]) loading++
   }
-  return { bytes, n }
+  return { bytes, n, loading }
 }
 
-/** Estimated memory the engine holds now (the browser build's heap is capped at `budget`). */
+/**
+ * Estimated memory of the engine that holds the samples (the browser build's engine can use
+ * `budget`), and of the analysis engine while a run goes (same budget, a memory of its own).
+ */
 export function memoryEstimate(): {
   bytes: number
   budget: number
   samples: number
+  /** Samples counted that are still queued or being read. */
+  loading: number
   /** Part of `bytes` that is the working memory of analysis runs going now. */
   runs: number
+  /** The analysis engine's memory while runs go. */
+  worker: number
 } {
   const l = loadedBytes()
-  const runs = Object.values(get().runBytes).reduce((a, b) => a + b, 0)
-  // files still being imported count at their peak: the tab grows while they decode
+  const rs = Object.values(get().runBytes)
+  const runs = rs.reduce((a, r) => a + r.samples, 0)
+  // files still being imported count already
   return {
     runs,
-    bytes: BASE_RESIDENT + (l.bytes + reserved) * RESIDENT_FACTOR + runs,
+    worker: rs.reduce((a, r) => Math.max(a, r.worker), 0),
+    bytes: engineBytes(l.bytes + reserved) + runs,
     budget: budget(),
     samples: l.n,
+    loading: l.loading,
   }
 }
 
@@ -191,26 +228,24 @@ function capacityProblem(engine: Engine, need: number, except?: string): string 
   return `together with the ${loaded.n} sample${loaded.n === 1 ? '' : 's'} already loaded (${fmtMB(loaded.bytes)}) this exceeds what the browser engine can hold (${limit}). Remove samples first, or use the desktop app.`
 }
 
-/*
- * Memory of the tab per byte of event data ($TOT × $PAR × 4), measured in Chromium (renderer RSS):
- * - a 5M × 47 file (940 MB) peaks at 2.8 GB while it loads and plots: PEAK_FACTOR for the file
- *   being loaded, on top of BASE_RESIDENT;
- * - loaded samples stay at about 2.2× their data in a working session (4 files, 1.4 GB of data:
- *   3.4 GB; 48 × 30 MB: 3.5 GB): RESIDENT_FACTOR.
- * The decision uses the peak: base + resident(loaded) + peak(file) for each file in turn.
- */
-export const BASE_RESIDENT = 0.35e9
-export const RESIDENT_FACTOR = 2.2
-export const PEAK_FACTOR = 2.6
-/** Peak memory a tab can reach safely (the wasm32 heap is 4 GB, Chromium kills a tab near 4 GB). */
-export const MEMORY_BUDGET = 3.2e9
 /** Coarsest subsample offered (every n-th event). */
 export const MAX_EVERY = 100
-const budget = () => tunable('flowstate.memoryBudget', MEMORY_BUDGET)
-
-/** Estimated steady resident bytes of a sample in the engine. */
-export const residentBytes = (events: number, params: number) =>
-  events * params * 4 * RESIDENT_FACTOR
+/** Share of the computer's memory one engine instance may plan to use (the analysis engine and
+ * the page need the rest). */
+export const DEVICE_SHARE = 0.45
+/**
+ * The budget on a computer with `deviceGB` of memory (Chromium's `navigator.deviceMemory`: rounded
+ * down, at most 8). Smaller machines get a smaller budget; 8 GB and up, or no figure (Firefox,
+ * Safari), get the measured `MEMORY_BUDGET`.
+ */
+export function deviceBudget(deviceGB?: number): number {
+  if (!deviceGB || !Number.isFinite(deviceGB) || deviceGB <= 0) return MEMORY_BUDGET
+  return Math.min(MEMORY_BUDGET, deviceGB * 1e9 * DEVICE_SHARE)
+}
+const deviceGB = (): number | undefined =>
+  (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory
+/** The budget of an engine instance (a hidden override for tests and small machines). */
+export const budget = () => tunable('flowstate.memoryBudget', deviceBudget(deviceGB()))
 
 export interface PlannedFile {
   name: string
@@ -222,7 +257,7 @@ export interface MemoryCheck {
   files: PlannedFile[]
   /** The files that make it not fit (the largest, fewest such). */
   culprits: string[]
-  /** Estimated peak bytes of the whole import, and resident bytes of what is loaded already. */
+  /** Estimated engine memory after the whole import, and of what is loaded already (both counted against `budget`). */
   estimate: number
   loaded: number
   budget: number
@@ -249,8 +284,10 @@ let reserved = 0
 const fileData = (f: PlannedFile, every: number) => Math.ceil(f.events / every) * f.params * 4
 
 /**
- * Peak bytes of loading `files` one after another (each subsampled to every `every`-th event) on
- * top of `loaded` bytes of event data, or null when the engine cannot hold them at all.
+ * Engine memory after loading `files` (each subsampled to every `every`-th event) on top of
+ * `loaded` bytes of event data, or null when the engine cannot hold them at all. Files are read
+ * piece by piece, so loading peaks no higher than what the samples then hold (measured: the
+ * engine's memory, which never shrinks, ends at 1.05x the data).
  */
 export function batchPeak(
   files: PlannedFile[],
@@ -259,14 +296,11 @@ export function batchPeak(
   limit = WASM_DATA_LIMIT,
 ): number | null {
   let acc = loaded
-  let peak = BASE_RESIDENT + acc * RESIDENT_FACTOR
   for (const f of files) {
-    const d = fileData(f, every)
-    if (acc + d > limit) return null
-    peak = Math.max(peak, BASE_RESIDENT + acc * RESIDENT_FACTOR + d * PEAK_FACTOR)
-    acc += d
+    acc += fileData(f, every)
+    if (acc > limit) return null
   }
-  return peak
+  return engineBytes(acc)
 }
 
 /** The memory question for an import, or null when it fits as it is. */
@@ -303,7 +337,7 @@ export function planMemory(
     files,
     culprits: files.filter((_, j) => out.has(j)).map((f) => f.name),
     estimate: all,
-    loaded: BASE_RESIDENT + loaded * RESIDENT_FACTOR,
+    loaded: loaded > 0 ? engineBytes(loaded) : 0,
     budget: cap,
     canLoadAll: batchPeak(files, loaded, 1, limit) !== null,
     every,
@@ -878,8 +912,27 @@ const shownReaderNote = (w: string) =>
 export function importMessage(name: string, msg: string): string {
   if (/QuotaExceeded|quota|AbortError|transaction was aborted|UnknownError/i.test(msg))
     return `The browser has no room left to store ${name}: free disk space or remove samples, then import it again. (Browser error: ${msg})`
+  const header = headerProblem(msg)
+  if (header) return header
   const m = friendly(msg, 'The spillover matrix')
   return m.charAt(0).toUpperCase() + m.slice(1)
+}
+
+/**
+ * The FCS reader's words for a header it cannot read ("invalid offset field text_begin: …") in
+ * plain words, with the reader's own text after it as the detail.
+ */
+export function headerProblem(msg: string): string | null {
+  const detail = msg.replace(/^Error:\s*/, '')
+  if (/^not an FCS file: version field/i.test(detail))
+    return `Not an FCS file (it does not start with “FCS”). Details: ${detail}`
+  if (
+    /^(invalid offset field|TEXT segment is empty|keyword .* has no value|required keyword \S+ missing|invalid \$BYTEORD)/i.test(
+      detail,
+    )
+  )
+    return `Not a readable FCS file (its header is damaged). Details: ${detail}`
+  return null
 }
 
 /** Make sure a document sample exists in the engine (after a reload its bytes come from the project store). */
@@ -985,14 +1038,22 @@ export async function removeSampleFromEngine(sampleId: string): Promise<void> {
   if (engine && eid) await engine.unloadSample(eid)
 }
 
-/** Event data of the samples loaded in the engine now (for a run's memory estimate). */
-export const loadedEventBytes = (): number => loadedBytes().bytes
+/**
+ * Event data of the samples in the engine now, queued ones included, plus what other runs going
+ * now add to it, in event-data bytes (for a run's memory estimate).
+ */
+export const loadedEventBytes = (): number =>
+  loadedBytes().bytes +
+  reserved +
+  Object.values(get().runBytes).reduce((a, r) => a + r.samples, 0) / RESIDENT_FACTOR
 
 /** Record (or with `null` clear) the working memory of a running analysis for the memory meter. */
-export function setRunBytes(stepId: string, bytes: number | null) {
+export function setRunBytes(stepId: string, m: { total: number; worker: number } | null) {
   set((s) => {
     const { [stepId]: _, ...rest } = s.runBytes
-    return { runBytes: bytes === null ? rest : { ...rest, [stepId]: bytes } }
+    return {
+      runBytes: m === null ? rest : { ...rest, [stepId]: { samples: m.total, worker: m.worker } },
+    }
   })
 }
 

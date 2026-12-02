@@ -29,12 +29,17 @@ import {
   fittedRange,
   fmtNum,
   fmtPct,
+  fmtSpanValue,
   gatesMissingParams,
   gatesOnPlot,
+  gridMedian,
   gridPops,
+  gridSplit,
+  histValley,
   intoViewOffset,
   isFar,
   isToolKeyOverAutoName,
+  keyboardMagnetic,
   mergeSpreads,
   nextGateName,
   numberChanges,
@@ -56,6 +61,7 @@ import {
   viewIncluding,
   withAxisValues,
 } from './lib'
+import { parseVertices } from './NewGateDialog'
 
 const P = (index: number, name: string, kind: ParamInfo['kind']): ParamInfo => ({
   index,
@@ -114,6 +120,46 @@ describe('views', () => {
     const child = defaultView(doc, sample, 'g1')
     expect([child.x.param, child.y?.param]).toEqual(['CD3', 'CD4'])
     expect(child.x.transform.type).toBe('logicle')
+  })
+})
+
+describe('mass cytometry default plot', () => {
+  it('opens on the first two marker channels, never Cell_length or DNA', () => {
+    const S = (index: number, name: string, stain: string | null, kind: ParamInfo['kind']) => ({
+      ...P(index, name, kind),
+      stain,
+    })
+    const cy: SampleDoc = {
+      ...sample,
+      id: 'cy',
+      params: [
+        S(1, 'Time', null, 'time'),
+        S(2, 'Event_length', 'Event_length', 'scatter'),
+        S(3, 'Ce140Di', '140Ce_Beads', 'fluor'),
+        S(4, 'Ir191Di', '191Ir_DNA1', 'fluor'),
+        S(5, 'Pt195Di', '195Pt_cisplatin', 'fluor'),
+        S(6, 'Nd142Di', null, 'fluor'),
+        S(7, 'Nd143Di', '143Nd_CD3', 'fluor'),
+        S(8, 'Nd144Di', '144Nd_CD4', 'fluor'),
+        S(9, 'Center', 'Center', 'fluor'),
+      ],
+    }
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample: cy })
+    const root = defaultView(doc, cy, null)
+    expect([root.x.param, root.y?.param]).toEqual(['Nd143Di', 'Nd144Di'])
+    // a file with FSC / SSC keeps scatter
+    expect(defaultView(doc, sample, null).x.param).toBe('FSC-A')
+  })
+  it('falls back to the usual choice with fewer than two markers', () => {
+    const cy: SampleDoc = {
+      ...sample,
+      id: 'cy2',
+      params: [P(1, 'Event_length', 'scatter'), { ...P(2, 'Nd143Di', 'fluor'), stain: 'CD3' }],
+    }
+    const doc = newWorkspace()
+    reduce(doc, { type: 'addSample', sample: cy })
+    expect(defaultView(doc, cy, null).x.param).toBe('Event_length')
   })
 })
 
@@ -195,6 +241,8 @@ describe('formatting', () => {
     expect(fmtPct(50, 100)).toBe('50.0%')
     expect(fmtPct(1, 1000)).toBe('0.10%')
     expect(fmtPct(100, 100)).toBe('100%')
+    expect(fmtPct(81_127, 81_135)).toBe('99.99%')
+    expect(fmtPct(5, 5)).toBe('100%')
     expect(fmtPct(0, 100)).toBe('0%')
     expect(fmtPct(2, 42_906)).toBe('0.0047%')
     expect(fmtPct(1, 1e8)).toBe('<0.0001%')
@@ -460,6 +508,28 @@ describe('cluster populations', () => {
 })
 
 describe('numbers', () => {
+  it('both ends of a span read in one style', () => {
+    expect(fmtSpanValue(959.1, 258_612)).toBe('959')
+    expect(fmtSpanValue(258_612, 959.1)).toBe('258,600')
+    expect(fmtSpanValue(-110.8746, 262_144)).toBe('-111')
+    expect(fmtSpanValue(262_144, -110.8746)).toBe('262,100')
+    expect(fmtSpanValue(262_144, -110.8746, 6)).toBe('262,144')
+    expect(fmtSpanValue(-110.8746, 262_144, 6)).toBe('-111')
+    expect(fmtSpanValue(0.46, 1.234)).toBe('0.460')
+    expect(fmtSpanValue(1.234, 0.46)).toBe('1.234')
+    // no trailing zeros neither end needs: a typed 3 reads 3, not 3.000
+    expect(fmtSpanValue(3, 9)).toBe('3')
+    expect(fmtSpanValue(9, 3)).toBe('9')
+    expect(fmtSpanValue(0.5, 9)).toBe('0.5')
+    expect(fmtSpanValue(9, 0.5)).toBe('9.0')
+    expect(fmtSpanValue(-0.0001, 5000)).toBe('0')
+    expect(fmtSpanValue(0, 0)).toBe('0')
+    expect(fmtSpanValue(null, 5)).toBe('')
+    // alone: four significant digits, as sig4Grouped
+    expect(fmtSpanValue(50480)).toBe(sig4Grouped(50480))
+    expect(fmtSpanValue(123.456)).toBe('123.5')
+    expect(parseNumber(fmtSpanValue(258_612, 959.1))).toBe(258_600)
+  })
   it('geometry values show thousands separators and read back with or without them', () => {
     expect(sig4Grouped(50480)).toBe((50480).toLocaleString())
     expect(sig4Grouped(123.456)).toBe('123.5')
@@ -848,5 +918,72 @@ describe('plotLacking', () => {
     } as never
     expect(plotLacking(sample, ['A'], ['CD4', 'CD8', 'FSC-A', null])).toEqual(['A', 'CD4', 'CD8'])
     expect(plotLacking(sample, undefined, ['FSC-A'])).toEqual([])
+  })
+})
+
+describe('keyboard gates', () => {
+  it('a quadrant made with Enter is centred on the median of the plotted events', () => {
+    // 4 x 2 grid over [0, 4] x [0, 2]: most events in the third column, top row
+    const data = [0, 0, 1, 0, 0, 1, 8, 1]
+    expect(gridMedian({ data, nx: 4, ny: 2, xr: [0, 4], yr: [0, 2] })).toEqual([2.5, 1.5])
+    expect(gridMedian({ data: [0, 0], nx: 2, ny: 1, xr: [0, 1], yr: [0, 1] })).toBeNull()
+  })
+  // two populations on a 64 x 64 grid over [0, 64]: a dense small blob low-left (CD3− CD4−) and a
+  // broad cloud up-right (CD3+ CD4+), plus a thin dense band along the bottom (CD3+ CD4−)
+  const twoPops = () => {
+    const n = 64
+    const data = new Float64Array(n * n)
+    const add = (cx: number, cy: number, sx: number, sy: number, k: number) => {
+      for (let iy = 0; iy < n; iy++)
+        for (let ix = 0; ix < n; ix++)
+          data[iy * n + ix] =
+            (data[iy * n + ix] ?? 0) +
+            k * Math.exp(-(((ix - cx) / sx) ** 2 + ((iy - cy) / sy) ** 2) / 2)
+    }
+    add(10, 8, 2, 2, 400)
+    add(44, 44, 7, 7, 60)
+    add(40, 8, 10, 1.2, 80)
+    return { data, nx: n, ny: n, xr: [0, 64] as [number, number], yr: [0, 64] as [number, number] }
+  }
+  it('a quadrant made with Enter sits in the dips between the populations', () => {
+    const g = twoPops()
+    const c = gridSplit(g)
+    const med = gridMedian(g)
+    // between the blob/band (8 high) and the cloud (44 high); between the blob (10) and the rest
+    expect(c?.[1]).toBeGreaterThan(14)
+    expect(c?.[1]).toBeLessThan(38)
+    expect(c?.[0]).toBeGreaterThan(13)
+    expect(c?.[0]).toBeLessThan(30)
+    expect(c).not.toEqual(med)
+    // one population: no dip, the median
+    expect(histValley([0, 1, 3, 8, 12, 8, 3, 1, 0, 0, 0, 0])).toBeNull()
+    const one = { data: [0, 0, 0, 0, 5, 0, 0, 0, 0], nx: 3, ny: 3, xr: [0, 3], yr: [0, 3] }
+    expect(gridSplit(one as never)).toEqual(gridMedian(one as never))
+  })
+  it('a magnetic gate made with Enter wraps the densest population at a usable size', () => {
+    const g = twoPops()
+    const s = keyboardMagnetic(g)
+    expect(s?.kind).toBe('polygon')
+    const pts = s?.points ?? []
+    const xs = pts.map((p) => p[0])
+    const ys = pts.map((p) => p[1])
+    // round the blob at (10.5, 8.5), not the band or the cloud
+    expect(Math.min(...xs)).toBeLessThan(10)
+    expect(Math.max(...xs)).toBeGreaterThan(11)
+    expect(Math.max(...xs)).toBeLessThan(32)
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThanOrEqual(64 / 12)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThanOrEqual(64 / 12)
+    expect(
+      keyboardMagnetic({ data: [0, 0, 0, 0], nx: 2, ny: 2, xr: [0, 1], yr: [0, 1] }),
+    ).toBeNull()
+  })
+  it('reads typed polygon vertices one per line', () => {
+    expect(parseVertices('50000, 20000\n150,000\t2e4\n\n1 2')).toBeNull()
+    expect(parseVertices('50000, 20000\n150000\t2e4\n1 2\n')).toEqual([
+      [50000, 20000],
+      [150000, 20000],
+      [1, 2],
+    ])
+    expect(parseVertices('1, 2, 3')).toBeNull()
   })
 })
