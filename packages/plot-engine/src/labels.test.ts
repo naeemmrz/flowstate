@@ -8,8 +8,10 @@ import {
   labelWidth,
   makeMapper,
   nameSigns,
+  shortenDistinct,
   shortenMiddle,
   shortenSigned,
+  textUnits,
 } from './index'
 
 describe('gate labels', () => {
@@ -23,7 +25,7 @@ describe('gate labels', () => {
     expect(labelWidth(`${fitted}  23.8%`)).toBeLessThanOrEqual(140 + 2 * 6.6)
     // never below the minimum, however narrow the gate; a signed name keeps its signs
     expect(fitLabel('Lymphocytes of the blood sample', '23.8%', 10)).toHaveLength(12)
-    expect(fitLabel(long, '23.8%', 10)).toBe('3+ 4+')
+    expect(fitLabel(long, '23.8%', 10)).toBe('3+ 4+ …')
     // a name that fits is left alone
     expect(fitLabel('Lymphocytes', '45.0%', 200)).toBe('Lymphocytes')
   })
@@ -84,7 +86,8 @@ describe('gate labels', () => {
       for (const [i, o] of out.entries()) expect(signs(o)).toEqual(signs(names[i] as string))
       expect(new Set(out).size).toBe(4)
     }
-    expect(shortenSigned('CD3+ CD4-', (t) => t.length <= 7)).toBe('…3+ …4-')
+    // "…3+" is no narrower than "CD3+": straight to the signs
+    expect(shortenSigned('CD3+ CD4-', (t) => t.length <= 7)).toBe('3+ 4-')
     expect(shortenSigned('CD3+ CD4-', (t) => t.length <= 5)).toBe('3+ 4-')
     // the end of a long marker tells it apart
     expect(shortenSigned('CD45RA+ CD45RO-', (t) => t.length <= 12)).toBe('…5RA+ …5RO-')
@@ -102,15 +105,70 @@ describe('gate labels', () => {
 
   it('fits a label to its gate', () => {
     const name = 'CD3+ CD4+ helper T cells activated memory subset'
-    for (const w of [90, 120, 200, 300]) {
+    for (const w of [120, 200, 300]) {
       const t = fitLabel(name, '16.1%', w, 5)
       expect(labelWidth(`${t}  16.1%`)).toBeLessThanOrEqual(w)
       expect(signs2(t)).toBe(2)
     }
     // narrower still: the signs stay even though the label is then a little wider
-    expect(fitLabel(name, '16.1%', 40, 5)).toBe('3+ 4+')
+    expect(fitLabel(name, '16.1%', 40, 5)).toBe('3+ 4+ …')
     // a few letters at least, however narrow
     expect(fitLabel('Lymphocytes', '45.0%', 10, 5)).toBe('Ly…es')
+  })
+
+  it("never shortens a name into another population's name", () => {
+    const rect = 'CD3+ CD4+ helper T cells activated memory subset'
+    // dropped words always leave an ellipsis, so it never reads as the quadrant "CD3+ CD4+"
+    for (const max of [30, 20, 14, 12, 10, 8, 6, 4]) {
+      const t = shortenSigned(rect, (s) => s.length <= max)
+      expect(t).toContain('…')
+      expect(['CD3+ CD4+', '3+ 4+', 'CD3+ CD4-']).not.toContain(t)
+    }
+    // two names that shorten alike: the second keeps more of itself
+    const fits = (s: string) => s.length <= 16
+    const a = shortenSigned('CD3+ CD4+ naive cells', fits)
+    const taken = (s: string) => s === a
+    const b = shortenDistinct('CD3+ CD4+ memory cells', fits, taken)
+    expect(b).not.toBe(a)
+    expect(b).toContain('…')
+    // nothing free fits the room: a little more of the name, never the whole long name
+    const narrow = (s: string) => s.length <= 4
+    const first = shortenSigned('CD3+ CD4+ helper T cells activated memory subset', narrow)
+    const second = shortenDistinct(
+      'CD3+ CD4+ helper T cells resting naive subset',
+      narrow,
+      (s) => s === first,
+    )
+    expect(second).not.toBe(first)
+    expect(second).toContain('…')
+    expect(second.length).toBeLessThan(first.length + 6)
+    // nothing shorter is free: the name stays whole
+    expect(
+      shortenDistinct(
+        'CD3+ CD4+ x',
+        (s) => s.length <= 3,
+        () => true,
+      ),
+    ).toBe('CD3+ CD4+ x')
+    // on the plot, the label of a long name is never the text of a quadrant beside it
+    const quad = 'CD3+ CD4+'
+    const t = fitLabel(rect, '4.76%', 110, 5, (s) => s === quad)
+    expect(t).not.toBe(quad)
+    expect(t).toContain('…')
+  })
+
+  it('makes no shortening that saves no room', () => {
+    expect(shortenSigned('Gate 1', () => false)).toBe('Gate 1')
+    expect(shortenSigned('CD3-', (s) => s.length <= 3)).toBe('3-')
+    expect(shortenSigned('CD3-', () => false)).toBe('3-')
+    // a cut hides three characters or more
+    for (const n of ['Lymphocytes', 'Gate 12', 'Singlets']) {
+      for (let max = 2; max < n.length; max++) {
+        const t = shortenSigned(n, (s) => s.length <= max)
+        expect(textUnits(t) < textUnits(n) || t === n).toBe(true)
+      }
+    }
+    expect(labelWidth('…3+')).toBe(labelWidth('CD3+'))
   })
 
   it('moves a label to the nearest clear spot', () => {
@@ -144,6 +202,22 @@ describe('gate labels', () => {
         300,
       ),
     ).toBe(0)
+    // a soft line (another gate's edge) is avoided when a spot is near, crossed when none is
+    const across: [[number, number], [number, number]] = [
+      [0, 20],
+      [300, 20],
+    ]
+    const d3 = freeSpot(box, { soft: [across] }, 0, 300)
+    expect(d3).not.toBe(0)
+    expect(Math.abs(d3)).toBeLessThanOrEqual(16)
+    const wall: [[number, number], [number, number]] = [
+      [110, 0],
+      [110, 300],
+    ]
+    expect(freeSpot(box, { soft: [wall] }, 0, 300)).toBe(0)
+    // but it still leaves another label it would sit on
+    const d4 = freeSpot(box, { soft: [wall], boxes: [other] }, 0, 300)
+    expect(Math.abs(box.y + d4 - other.y)).toBeGreaterThanOrEqual(12)
   })
 })
 

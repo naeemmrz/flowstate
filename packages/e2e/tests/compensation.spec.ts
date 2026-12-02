@@ -229,6 +229,33 @@ test('different file matrices in one group are named after their samples, and ke
   expect(errors).toEqual([])
 })
 
+test('a double-click on a file matrix bin deletes that one only, not the next one moved under the pointer', async ({
+  page,
+}) => {
+  page.on('dialog', (d) => d.accept())
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('fcs-input').setInputFiles([compFile, fortessa])
+  await expect(page.getByRole('row', { name: /^Select fortessa_fcs30/ })).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.keyboard.press('3')
+  const tree = page.getByRole('list', { name: 'Compensation by group' })
+  const bins = tree.getByTestId('delete-file-matrix')
+  await expect(bins).toHaveCount(2)
+  const first = await bins.first().boundingBox()
+  if (!first) throw new Error('no bin')
+  await page.mouse.dblclick(first.x + first.width / 2, first.y + first.height / 2)
+  await expect(bins).toHaveCount(1)
+  await page.waitForTimeout(800)
+  // the other matrix is still there
+  await expect(bins).toHaveCount(1)
+  await expect(tree).toContainText('Removed: spillover matrix from the file')
+  // a later, separate click still deletes
+  await bins.first().click()
+  await expect(bins).toHaveCount(0)
+})
+
 test('edited matrices and the spillover matrix from the file can be deleted and restored', async ({
   page,
 }) => {

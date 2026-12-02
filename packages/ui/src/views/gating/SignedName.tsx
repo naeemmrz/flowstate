@@ -1,4 +1,4 @@
-import { nameSigns, shortenSigned } from '@flowstate/plot-engine'
+import { nameSigns, shortenDistinct } from '@flowstate/plot-engine'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useSettings } from '../../shell/settings'
 import { signParts } from './lib'
@@ -30,6 +30,69 @@ function nameWidth(font: string, name: string, raised: boolean): number {
 }
 
 /**
+ * Room a tree name gives up so that its count and % read as columns as wide as the widest in the
+ * tree: every row's name then has the same room whatever its own count, so siblings are shortened
+ * alike. 0 outside a tree.
+ */
+function columnSlack(el: Element): number {
+  const tree = el.closest('.fs-g-tree')
+  const row = el.closest('.fs-g-row')
+  if (!tree || !row) return 0
+  let slack = 0
+  for (const cls of ['.fs-g-rowcount', '.fs-g-rowpct']) {
+    let widest = 0
+    for (const c of tree.querySelectorAll<HTMLElement>(cls))
+      if (!c.dataset.testid?.includes('waiting')) widest = Math.max(widest, c.offsetWidth)
+    const own = row.querySelector<HTMLElement>(cls)?.offsetWidth ?? 0
+    slack += Math.max(0, widest - own)
+  }
+  return slack
+}
+
+/** Names of the rows that share this tree row's parent, in tree order (the row's own included). */
+function siblingNames(el: Element): { names: string[]; own: number } {
+  const row = el.closest('.fs-g-row')
+  const tree = el.closest('.fs-g-tree')
+  if (!row || !tree) return { names: [], own: -1 }
+  const rows = [...tree.querySelectorAll<HTMLElement>('.fs-g-row[aria-level]')]
+  const at = rows.indexOf(row as HTMLElement)
+  const level = Number(row.getAttribute('aria-level'))
+  const lvl = (r: Element) => Number(r.getAttribute('aria-level'))
+  let a = at
+  while (a > 0 && lvl(rows[a - 1] as Element) >= level) a--
+  let b = at
+  while (b < rows.length - 1 && lvl(rows[b + 1] as Element) >= level) b++
+  const sibs = rows.slice(a, b + 1).filter((r) => lvl(r) === level)
+  return {
+    names: sibs.map((r) => r.dataset.testid?.replace(/^tree-/, '') ?? ''),
+    own: sibs.indexOf(row as HTMLElement),
+  }
+}
+
+/** Mutation observers per tree, shared by its names: a count that changes anywhere re-fits them. */
+const watched = new WeakMap<Element, Set<() => void>>()
+function watchTree(tree: Element, fn: () => void): () => void {
+  let subs = watched.get(tree)
+  if (!subs) {
+    const set = new Set<() => void>()
+    subs = set
+    watched.set(tree, set)
+    let queued = false
+    new MutationObserver(() => {
+      if (queued) return
+      queued = true
+      requestAnimationFrame(() => {
+        queued = false
+        for (const f of set) f()
+      })
+    }).observe(tree, { childList: true, characterData: true, subtree: true })
+  }
+  subs.add(fn)
+  const set = subs
+  return () => set.delete(fn)
+}
+
+/**
  * A population name on one line in a box of fixed width (a flex item that fills its row): when
  * the name is wider than the box it is shortened in the middle to fit (measured, so the row's own
  * ellipsis never cuts it a second time), keeping its + and − signs, with the signs raised.
@@ -54,22 +117,35 @@ export function FitName({
     let live = true
     const measure = () => {
       if (!live) return
-      const avail = el.clientWidth
-      if (avail <= 0) return
+      const avail = el.clientWidth - columnSlack(el)
+      if (el.clientWidth <= 0) return
       const font = getComputedStyle(el).font
-      setShown(shortenSigned(name, (s) => nameWidth(font, s, raised) <= avail, 6))
+      const fits = (s: string) => nameWidth(font, s, raised) <= avail
+      // never the text of a sibling: earlier siblings keep theirs, later ones keep more letters
+      const { names, own } = siblingNames(el)
+      const shownOf: string[] = []
+      for (const [i, n] of (own >= 0 ? names.slice(0, own) : []).entries()) {
+        const t = (s: string) => s !== n && (names.includes(s) || shownOf.slice(0, i).includes(s))
+        shownOf.push(shortenDistinct(n, fits, t, 6))
+      }
+      const taken = (s: string) => s !== name && (names.includes(s) || shownOf.includes(s))
+      setShown(shortenDistinct(name, fits, taken, 6))
     }
     measure()
+    const tree = el.closest('.fs-g-tree')
+    const unwatch = tree ? watchTree(tree, measure) : () => undefined
     // a web font that loads later measures wider than the fallback
     document.fonts?.ready.then(measure)
     if (typeof ResizeObserver === 'undefined')
       return () => {
         live = false
+        unwatch()
       }
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => {
       live = false
+      unwatch()
       ro.disconnect()
     }
   }, [name, raised])

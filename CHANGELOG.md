@@ -30,12 +30,14 @@ Gating
 - Enter with the quadrant tool puts the centre in the dip between populations; with the magnetic tool it wraps the densest population at a usable size.
 - Population tree names are shortened once, to the room the row really has, keeping every sign; deep rows indent less, so "CD4⁺ CD8⁻" never reads like "CD4⁻ CD8⁻".
 - Deleting a gate that a table, chart or layout uses says so first. Typing a quadrant tilt keeps every digit in the box.
+- A shortened label never reads as another population: where words are dropped an ellipsis stays ("CD3⁺ CD4⁺ …"), and a shortening that saves no room is not made. Zoomed far in on a logicle or log axis, each axis keeps at least two labelled ticks (2×10⁴, 5×10⁴).
 
 Compensation
 - **A deleted spillover matrix from the file can be restored, even in a later session** ("Restore from file"). The view says it was removed instead of claiming the files carry none.
 - Pasted and imported matrices are applied to the group at once (a tick turns this off) and are named "<date>_pasted" or after the file. The mode buttons show what the data really use.
 - The matrix says its size and shows fades where it scrolls, with sticky headers; below 1400 px the plot moves under the matrix. An identity matrix is flagged: compensation changes nothing. Several file matrices in a group are named after their samples.
 - A removed file matrix reads "Removed: spillover matrix from the file" with its samples on their own line. Below 1700 px the matrix takes the full width (all 14 columns at 1440). Transform boxes show values as stored (4.41854, not cut).
+- A double-click on a delete button removes one matrix, not the next one sliding under the pointer.
 
 Workspace and FlowJo import
 - A column you add is scrolled into view and never hidden under Compensation and Status; "N more columns →" says when the table is wider than the panel.
@@ -66,6 +68,7 @@ Layout, figures and exports
 - The toolbar is two rows with Export always in view; the page fits the canvas width; charts with more panels open wider; the grid dialog fits at 1280 × 720; the editor reopens on the page and sample you left.
 - A sample that lacks a parameter's name reads the one channel stained with it, in plots, gates, labels and tables, and the axis says so ("CD3 = PE-Cy7-A"); Gating and the Table editor keep the one-click channel mapping.
 - Layout items reached with Tab are selected, so Delete, Ctrl+D and the arrow keys act on them. Gate labels on pages are shortened to their gate and quadrant labels keep their corners and signs. The chart Group by list puts tags and common keywords first. The "export finished" line goes by itself.
+- **A population a sample cannot have reads "—" with the reason on Layout pages, never 0.** A table on a sample that lacks the gate's channel printed "0 0.00%" (a figure would have said no cells were alive) where the Tables view printed "—"; the two now agree.
 
 Help, start-up and projects
 - "Ask me" at start-up is honoured after a reload too; "Welcome back" and Open recent name sessions after their project, never "Untitled".

@@ -8,6 +8,7 @@ import {
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
+  gatesForSample,
   type LayoutChartItem,
   type LayoutItem,
   type LayoutLabelItem,
@@ -23,6 +24,7 @@ import {
   pageDims,
   populationPath,
   resolveContour,
+  type SampleDoc,
   sheetSample,
 } from '@flowstate/state'
 import { chartDeps, loadChartData } from '../views/charts/layoutData'
@@ -33,7 +35,9 @@ import {
   fittedRange,
   fmtCount,
   fmtPct,
+  gatesMissingParams,
   gatesOnPlot,
+  lackText,
   paramLabel,
 } from '../views/gating/lib'
 import { fitSamplesOf, popFittedRange } from '../views/gating/popFit'
@@ -248,6 +252,8 @@ async function renderPlot(
   if (it.population !== null && !c.gates.some((g) => g.id === it.population)) {
     return placeholderSvg(it.w, it.h, 'Population not found', style)
   }
+  const lacking = it.population ? lackingOf(env, sampleId, sample).get(it.population) : undefined
+  if (lacking) return placeholderSvg(it.w, it.h, lackText(lacking), style)
   const isHist = it.plotKind === 'histogram' || it.y_dim === null
   const name = popName(env, sampleId, it.population)
   const { counts, total } = await loadCounts(env, c)
@@ -545,6 +551,14 @@ async function renderPlot(
 }
 
 /**
+ * Populations this sample cannot have: a gate, or one above it, needs a parameter the sample lacks
+ * (after channel and stain mapping). They print "—" and the reason, never 0, as in the Tables view.
+ */
+function lackingOf(env: RenderEnv, sampleId: string, sample: SampleDoc): Map<string, string[]> {
+  return sample.params ? gatesMissingParams(gatesForSample(env.doc, sampleId), sample) : new Map()
+}
+
+/**
  * Edges of a 2-D histogram holding a pile: an edge row or column with more than 4 times the
  * events of its neighbour and at least 0.2% of all events.
  */
@@ -667,11 +681,12 @@ async function renderTable(
   const paramName = it.param ?? fluor?.name ?? ''
   let stats: Awaited<ReturnType<typeof loadStats>> = {}
   const absent = (p: string | null) => !!p?.startsWith(MISSING_POP)
+  const lack = lackingOf(env, sampleId, sample)
   if (needStats.length > 0 && paramName) {
     stats = await loadStats(
       env,
       c,
-      it.populations.filter((p) => !absent(p)),
+      it.populations.filter((p) => !absent(p) && !(p && lack.has(p))),
       { param: paramName, transform: { type: 'linear' } },
       needStats,
     )
@@ -681,6 +696,9 @@ async function renderTable(
     if (absent(pop))
       return { name: (pop as string).slice(MISSING_POP.length), cells: it.stats.map(() => '—') }
     const id = pop
+    // a population needing a parameter this sample lacks has no numbers ("—"), never 0
+    if (id && lack.has(id))
+      return { name: popName(env, sampleId, pop), cells: it.stats.map(() => '—') }
     const n = id ? (counts[id] ?? 0) : total
     const parent = id ? (gateById.get(id)?.parent ?? null) : null
     const parentN = parent ? (counts[parent] ?? 0) : total

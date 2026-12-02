@@ -543,3 +543,60 @@ test('a plot, its gate and a table on another cytometer read CD3 by stain name, 
   expect(html).not.toContain('—')
   await page.screenshot({ path: '../../demo/beta/fix17/layout17/stain-plot-table.png' })
 })
+
+test('a population on a channel another file lacks reads "—" with the reason on its page, never 0', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles([DEMO, SMALL('test_comp_example.fcs')])
+  await expect(page.getByText('test_comp_example').first()).toBeVisible({ timeout: 30_000 })
+  // a gate on CD8 x Live: test_comp_example has neither, under any name or stain
+  await page.getByRole('button', { name: 'Gating', exact: true }).click()
+  for (const [key, name] of [
+    ['x', 'CD8'],
+    ['y', 'Live'],
+  ] as const) {
+    await page.getByTestId('gate-hitarea').focus()
+    await page.keyboard.press(key)
+    await expect(page.getByRole('dialog', { name: 'Choose parameter' })).toBeVisible()
+    await page.keyboard.type(name)
+    await page.keyboard.press('Enter')
+  }
+  await page.getByTestId('tool-rect').click()
+  const box = await page.getByTestId('gate-hitarea').boundingBox()
+  if (!box) throw new Error('plot not rendered')
+  await page.mouse.move(box.x + 0.03 * box.width, box.y + 0.03 * box.height)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 0.97 * box.width, box.y + 0.97 * box.height, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
+
+  await openLayout(page)
+  await page.getByRole('button', { name: 'Table', exact: true }).click()
+  // on demo_pbmc the gate has numbers
+  await expect
+    .poll(async () => /Gate 1[^—]*\d/.test(await pageSvg(page).innerHTML()), { timeout: 30_000 })
+    .toBe(true)
+  await page.getByRole('button', { name: 'Next sample' }).click()
+  await expect
+    .poll(async () => (await pageSvg(page).innerHTML()).includes('test_comp_example'), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+  // on test_comp_example: no count, no percentage, the reason on the plot
+  await expect
+    .poll(async () => /no parameters? 'CD8'/.test(await pageSvg(page).innerHTML()), {
+      timeout: 30_000,
+    })
+    .toBe(true)
+  const html = await pageSvg(page).innerHTML()
+  expect(html).toContain('—')
+  expect(html).not.toMatch(/Gate 1\s*(<[^>]*>\s*)*0(\.0+)?%/)
+  expect(html).not.toContain('n=0')
+})

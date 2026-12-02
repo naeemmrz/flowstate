@@ -1456,3 +1456,148 @@ test.describe('gate labels at 150 %', () => {
     expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   })
 })
+
+test.describe('label ambiguity at 150 %', () => {
+  test.use({ viewport: { width: 853, height: 480 }, deviceScaleFactor: 1.5 })
+
+  test('no two labels read alike, every shortened label shows its "…", tree siblings shorten alike', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await page.getByTestId('layout-single').click()
+    await setAxes(page, 'CD3', 'CD4')
+    await page.getByTestId('tool-quadrant').click()
+    const c = await at(page, 0.55, 0.55)
+    await page.mouse.click(c.x, c.y)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    const draw = async (a: [number, number], b: [number, number], name: string) => {
+      await page.getByTestId('tool-rect').click()
+      const p = await at(page, ...a)
+      const q = await at(page, ...b)
+      await page.mouse.move(p.x, p.y)
+      await page.mouse.down()
+      await page.mouse.move(q.x, q.y, { steps: 6 })
+      await page.mouse.up()
+      await page.getByLabel('Gate name').fill(name)
+      await page.keyboard.press('Enter')
+      await expect(page.getByTestId(`tree-${name}`)).toBeAttached()
+    }
+    const long = 'CD3+ CD4+ helper T cells activated memory subset'
+    const long2 = 'CD3+ CD4+ helper T cells resting naive subset'
+    await draw([0.4, 0.95], [0.9, 0.7], long)
+    await draw([0.6, 0.6], [0.95, 0.4], long2)
+    // a gate on the top edge, selected, as in the report
+    await draw([0.02, 1], [0.3, 0.85], 'CD3 negative CD4 high cells')
+    await page.waitForTimeout(800)
+    await page.screenshot({ path: '../../demo/beta/fix17/labels18/853x480_1.5x_labels.png' })
+    const labels = await page.locator('[data-gate-label]').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        const t = [...e.childNodes]
+          .filter((n) => n.nodeName !== 'title')
+          .map((n) => n.textContent)
+          .join('')
+        return { x: r.left, y: r.top, w: r.width, h: r.height, t }
+      }),
+    )
+    expect(labels).toHaveLength(7)
+    const names = labels.map((l) => l.t.replace(/\s+[\d.<]+%$/, '').trim())
+    // no two labels with the same text
+    expect(new Set(names).size).toBe(names.length)
+    const full = [
+      long,
+      long2,
+      'CD3 negative CD4 high cells',
+      'CD3+ CD4+',
+      'CD3- CD4+',
+      'CD3+ CD4-',
+      'CD3- CD4-',
+    ]
+    const plain = (s: string) => s.replaceAll('−', '-').replaceAll('⁺', '+').replaceAll('⁻', '-')
+    for (const n of names.map(plain)) {
+      // a label is a full name, or a shortened one; one that drops words shows "…" for them
+      if (full.includes(n)) continue
+      if (/helper|memory|naive|subset|negative|cells|…/.test(n) || n.split(' ').length > 2)
+        expect(n, `${n} drops words without "…"`).toContain('…')
+      // a shortened label is never another population's whole name
+      expect(full).not.toContain(n)
+    }
+    // no "…" that saves nothing: never "…3" for "CD3"
+    for (const n of names) expect(n).not.toMatch(/…\d[+−-]/)
+    // no two labels overlap
+    for (let i = 0; i < labels.length; i++)
+      for (let j = i + 1; j < labels.length; j++) {
+        const p = labels[i]
+        const q = labels[j]
+        if (!p || !q) continue
+        expect(
+          p.x + p.w <= q.x + 1 ||
+            q.x + q.w <= p.x + 1 ||
+            p.y + p.h <= q.y + 1 ||
+            q.y + q.h <= p.y + 1,
+          `${p.t} overlaps ${q.t}`,
+        ).toBe(true)
+      }
+
+    // tree: the four quadrant rows are siblings and are shortened alike, whatever their counts
+    const row = page.getByTestId('tree-CD3+ CD4+')
+    if (!(await row.isVisible()))
+      await page.getByRole('button', { name: 'Samples and populations' }).click()
+    await expect(row).toBeVisible()
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: '../../demo/beta/fix17/labels18/853x480_1.5x_tree.png' })
+    const shown = await page
+      .locator('.fs-g-tree .fs-g-row[aria-level="2"] .fs-g-rowname')
+      .allTextContents()
+    const quads = shown.filter((t) => (t.match(/[+−-]/g) ?? []).length === 2 && !t.includes('…'))
+    // all four the same form: either all "CD3+ CD4+" or all "3+ 4+"
+    expect(new Set(quads.map((t) => t.replace(/[+−-]/g, '±'))).size).toBeLessThanOrEqual(1)
+    // the long siblings never read as each other or as a quadrant
+    expect(new Set(shown).size).toBe(shown.length)
+    for (const t of shown.filter((x) => /helper|subset|…/.test(x))) expect(t).toContain('…')
+    // a name's room does not grow with a narrow count ("0"): every sibling's text fits the room
+    // the row with the widest count has
+    const room = await page.evaluate(() =>
+      [...document.querySelectorAll('.fs-g-tree .fs-g-row[aria-level="2"] .fs-g-rowname')].map(
+        (e) => {
+          const r = document.createRange()
+          r.selectNodeContents(e)
+          return { text: r.getBoundingClientRect().width, box: (e as HTMLElement).clientWidth }
+        },
+      ),
+    )
+    const least = Math.min(...room.map((r) => r.box))
+    for (const r of room) expect(r.text).toBeLessThanOrEqual(least + 1)
+  })
+})
+
+test.describe('zoomed axes', () => {
+  test('after five zoom steps on logicle axes each axis keeps two labelled ticks', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await loadDemo(page)
+    await page.getByTestId('layout-single').click()
+    await setAxes(page, 'CD3', 'CD4')
+    const p = await at(page, 0.85, 0.85)
+    await page.mouse.move(p.x, p.y)
+    await page.keyboard.down('Control')
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.wheel(0, -100)
+      await page.waitForTimeout(150)
+    }
+    await page.keyboard.up('Control')
+    await page.waitForTimeout(800)
+    await page.screenshot({ path: '../../demo/beta/fix17/labels18/1440_zoomed.png' })
+    const ticks = await plot(page)
+      .locator('text.fs-g-ticklabel')
+      .evaluateAll((els) =>
+        els.map((e) => ({ t: e.textContent ?? '', anchor: e.getAttribute('text-anchor') })),
+      )
+    const x = ticks.filter((t) => t.anchor === 'middle' && t.t)
+    const y = ticks.filter((t) => t.anchor === 'end' && t.t)
+    expect(x.length, x.map((t) => t.t).join(' ')).toBeGreaterThanOrEqual(2)
+    expect(y.length, y.map((t) => t.t).join(' ')).toBeGreaterThanOrEqual(2)
+  })
+})

@@ -6,8 +6,18 @@ import type { LabelBox } from './offscale'
 /** Pixels per character of the plot label font (11.5px medium), as the UI estimates widths. */
 export const LABEL_CHAR_PX = 6.6
 
+/**
+ * Width of a text in characters, an ellipsis counting as two: it is about as wide as two letters,
+ * so a cut that hides only two characters saves no room ("…3⁻" is as wide as "CD3⁻").
+ */
+export const textUnits = (text: string): number => {
+  let n = 0
+  for (const c of text) n += c === '…' ? 2 : 1
+  return n
+}
+
 /** Estimated pixel width of a plot label. */
-export const labelWidth = (text: string): number => text.length * LABEL_CHAR_PX + 4
+export const labelWidth = (text: string): number => textUnits(text) * LABEL_CHAR_PX + 4
 
 /** Text shortened in the middle to at most `max` characters ("CD3+ CD4+ Very…tion Test"). */
 export function shortenMiddle(text: string, max: number): string {
@@ -43,8 +53,9 @@ const signKey = (s: string) =>
 
 /**
  * Shorter forms of a name that keep every marker sign, longest first: the signed markers with the
- * rest as "…" ("CD3+ CD4+ …"), the markers alone, each marker cut to its last characters
- * ("…45RA+"), and last the final character of each ("3+ 4−"), which is always returned.
+ * rest as "…" ("CD3+ CD4+ …"), then each marker cut to its last characters ("…45RA+ …"), and
+ * last the final character of each ("3+ 4− …"), which is always returned. Dropped words always
+ * leave a "…", so a shortened name never reads as the plain markers (another population's name).
  */
 function signedForms(name: string): string[] {
   const signs = nameSigns(name)
@@ -60,27 +71,31 @@ function signedForms(name: string): string[] {
   }
   if (name.slice(last).trim()) units.push(null)
   const marks = units.filter((u) => u !== null)
-  const join = (us: typeof units, stem: (s: string) => string) =>
-    us
-      .filter((u, i) => u !== null || us[i - 1] !== null)
+  const join = (stem: (s: string) => string) =>
+    units
+      .filter((u, i) => u !== null || units[i - 1] !== null)
       .map((u) => (u ? `${stem(u.stem)}${u.sign}` : '…'))
       .join(' ')
-  const forms = [join(units, (s) => s), join(marks, (s) => s)]
+  const forms = [join((s) => s)]
   const longest = Math.max(...marks.map((u) => u.stem.length))
-  for (let k = longest - 2; k >= 1; k--)
-    forms.push(join(marks, (s) => (s.length > k + 1 ? `…${s.slice(s.length - k)}` : s)))
-  forms.push(join(marks, (s) => s.slice(-1)))
+  // a marker is cut only when that hides three characters or more (an "…" is as wide as two)
+  for (let k = longest - 3; k >= 1; k--)
+    forms.push(join((s) => (s.length >= k + 3 ? `…${s.slice(s.length - k)}` : s)))
+  forms.push(join((s) => s.slice(-1)))
   return forms
 }
 
 /**
  * `name` shortened in the middle until `fits` says it fits, never losing a + / − sign: when a
  * middle cut would drop or break a marker's sign the name falls back to its signed markers
- * ("CD3+ CD4+ …", then "CD3+ CD4+", "…3+ …4+", "3+ 4+"), the last of which is used even when it
- * does not fit. Without signs, at least `minChars` characters stay.
+ * ("CD3+ CD4+ …", then "…3+ …4+ …", "3+ 4+ …"), the last of which is used even when it does not
+ * fit. Without signs, at least `minChars` characters stay. A shortening that saves no room
+ * ("Ga… 1" for "Gate 1") is never made: the name stays whole.
  */
 export function shortenSigned(name: string, fits: (s: string) => boolean, minChars = 5): string {
   if (fits(name)) return name
+  const whole = textUnits(name)
+  const gains = (s: string) => textUnits(s) < whole
   const chars = [...name]
   const cut = (k: number) => {
     const tail = Math.ceil(k / 2)
@@ -90,17 +105,58 @@ export function shortenSigned(name: string, fits: (s: string) => boolean, minCha
   if (!key) {
     const least = Math.max(2, minChars - 1)
     if (chars.length <= least + 1) return name
-    for (let k = chars.length - 1; k > least; k--) if (fits(cut(k))) return cut(k)
-    return cut(least)
+    for (let k = chars.length - 1; k > least; k--) if (gains(cut(k)) && fits(cut(k))) return cut(k)
+    return gains(cut(least)) ? cut(least) : name
   }
   const forms = signedForms(name)
-  const form = forms.find(fits) ?? (forms[forms.length - 1] as string)
+  let form = forms.find((f) => gains(f) && fits(f)) ?? (forms[forms.length - 1] as string)
+  // words after the markers: their end shows after the "…" ("CD3+ CD4+ …memory subset")
+  const first = forms[0] as string
+  if (form === first && first.endsWith('…')) {
+    const signs = nameSigns(name)
+    const last = signs[signs.length - 1]
+    const rest = last ? [...name.slice(last.at + last.sign.length).trim()] : []
+    for (let t = rest.length - 3; t >= 3; t--) {
+      const c = `${first}${rest
+        .slice(rest.length - t)
+        .join('')
+        .trimStart()}`
+      if (gains(c) && fits(c)) {
+        form = c
+        break
+      }
+    }
+  }
   // a middle cut that keeps every sign and more of the name than the marker form wins
   for (let k = chars.length - 1; k > [...form].length; k--) {
     const c = cut(k)
-    if (fits(c) && signKey(c) === key) return c
+    if (gains(c) && fits(c) && signKey(c) === key) return c
   }
-  return form
+  return gains(form) ? form : name
+}
+
+/**
+ * `name` shortened as {@link shortenSigned} does, but never to a text that `taken` reports (the
+ * name or label of another population shown beside it): it then keeps more of the name, and
+ * stays whole when no shorter text is free.
+ */
+export function shortenDistinct(
+  name: string,
+  fits: (s: string) => boolean,
+  taken: (s: string) => boolean,
+  minChars = 5,
+): string {
+  const short = shortenSigned(name, fits, minChars)
+  if (short === name || !taken(short)) return short
+  const other = shortenSigned(name, (s) => fits(s) && !taken(s), minChars)
+  if (!taken(other)) return other
+  // nothing free in the room: the shortest free text that keeps more of the name
+  const whole = textUnits(name)
+  for (let n = textUnits(short) + 1; n < whole; n++) {
+    const t = shortenSigned(name, (s) => textUnits(s) <= n && !taken(s), minChars)
+    if (t !== name && !taken(t) && textUnits(t) <= n) return t
+  }
+  return name
 }
 
 /**
@@ -109,9 +165,16 @@ export function shortenSigned(name: string, fits: (s: string) => boolean, minCha
  * tell quadrants apart), so a signed name can stay a little wider; a name without signs keeps
  * `minChars` characters at least.
  */
-export function fitLabel(name: string, suffix: string, width: number, minChars = 12): string {
+export function fitLabel(
+  name: string,
+  suffix: string,
+  width: number,
+  minChars = 12,
+  taken?: (s: string) => boolean,
+): string {
   const chars = Math.floor((width - 4) / LABEL_CHAR_PX) - suffix.length - 2
-  return shortenSigned(name, (s) => s.length <= chars, minChars)
+  const fits = (s: string) => textUnits(s) <= chars
+  return taken ? shortenDistinct(name, fits, taken, minChars) : shortenSigned(name, fits, minChars)
 }
 
 /** The x range of segment a-b inside the horizontal band y0..y1, or null when it misses it. */
@@ -198,18 +261,17 @@ export function segmentHitsBox(a: Pt, b: Pt, box: LabelBox): boolean {
   return !!xs && xs[1] > box.x - box.w / 2 && xs[0] < box.x + box.w / 2
 }
 
-/**
- * Vertical shift to the nearest spot (downward first) where a label box meets none of `boxes`
- * (other labels), `segments` (a selected gate's edges) or round `pts` of radius `r` (its handles),
- * inside [top, bottom]. 0 when the box is clear already or no clear spot exists.
- */
-export function freeSpot(
+type Near = { boxes?: LabelBox[]; segments?: [Pt, Pt][]; pts?: Pt[]; r?: number }
+
+/** Shift to the nearest clear spot within `reach`, or null when there is none. */
+function spotFor(
   box: LabelBox,
-  near: { boxes?: LabelBox[]; segments?: [Pt, Pt][]; pts?: Pt[]; r?: number },
+  near: Near,
   top: number,
   bottom: number,
-  step = 2,
-): number {
+  step: number,
+  reach: number,
+): number | null {
   const r = near.r ?? 0
   const clear = (dy: number) => {
     const b = { ...box, y: box.y + dy }
@@ -223,9 +285,36 @@ export function freeSpot(
     return true
   }
   if (clear(0)) return 0
-  for (let d = step; d <= bottom - top; d += step) {
+  for (let d = step; d <= reach; d += step) {
     if (clear(d)) return d
     if (clear(-d)) return -d
   }
+  return null
+}
+
+/**
+ * Vertical shift to the nearest spot (downward first) where a label box meets none of `boxes`
+ * (other labels), `segments` (a selected gate's edges) or round `pts` of radius `r` (its handles),
+ * inside [top, bottom]. `soft` lines (other gates' edges, quadrant lines) are kept clear too when
+ * a spot within `softReach` allows it; otherwise the label may cross them, never another label.
+ * 0 when the box is clear already or no clear spot exists.
+ */
+export function freeSpot(
+  box: LabelBox,
+  near: Near & { soft?: [Pt, Pt][]; softReach?: number },
+  top: number,
+  bottom: number,
+  step = 2,
+): number {
+  if (near.soft?.length) {
+    const segments = [...(near.segments ?? []), ...near.soft]
+    const d = spotFor(box, { ...near, segments }, top, bottom, step, near.softReach ?? 48)
+    if (d !== null) return d
+  }
+  const d = spotFor(box, near, top, bottom, step, bottom - top)
+  if (d !== null) return d
+  // nowhere clear of everything: at least clear of the other labels
+  if (near.segments?.length || near.pts?.length)
+    return spotFor(box, { boxes: near.boxes ?? [] }, top, bottom, step, bottom - top) ?? 0
   return 0
 }

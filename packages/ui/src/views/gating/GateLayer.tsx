@@ -1147,6 +1147,10 @@ export function GateLayer(props: GateLayerProps) {
   type Placed = { text: string; full: string; x: number; y: number; w: number }
   const placed = new Map<string, Placed>()
   const boxes: LabelBox[] = []
+  // A shortened label never reads as another one on the plot: not another gate's name, nor a
+  // label already placed.
+  const names = new Set(gates.map((g) => g.name))
+  const texts = new Set<string>()
   for (const g of gates) {
     if (offView.has(g.id) || (g.quadId && offView.has(g.quadId))) continue
     const shape = anchorShapeOf(g)
@@ -1160,6 +1164,7 @@ export function GateLayer(props: GateLayerProps) {
     if (!a) continue
     const pct = pctOf(g)
     const full = `${g.name}  ${pct}`
+    const taken = (s: string) => s !== g.name && (names.has(s) || texts.has(s))
     let text: string
     let x: number
     if (q && part) {
@@ -1169,14 +1174,15 @@ export function GateLayer(props: GateLayerProps) {
       // a wide gap from the lines, so the labels either side of one never run together
       const band = { y0: a[1] - 11, y1: a[1] + 3 }
       const room = freeWidth(band, from, left ? 1 : -1, q.segs, bw - 12, 10)
-      text = fitLabel(g.name, pct, room, 5)
+      text = fitLabel(g.name, pct, room, 5, taken)
       const w = labelWidth(`${text}  ${pct}`)
       x = left ? from + w / 2 : from - w / 2
     } else {
       // no wider than its gate (a few letters at least), so it does not cross other gates
-      text = fitLabel(g.name, pct, gateWidth(shape), 5)
+      text = fitLabel(g.name, pct, gateWidth(shape), 5, taken)
       x = a[0]
     }
+    texts.add(text)
     const shown = `${text}  ${pct}`
     const w = labelWidth(shown)
     const off = offsets[g.id]
@@ -1184,7 +1190,7 @@ export function GateLayer(props: GateLayerProps) {
     const half = w / 2 + 4
     const xc = Math.min(bx + bw - half, Math.max(bx + half, x + (off?.[0] ?? 0)))
     placed.set(g.id, { text: shown, full, x: xc, y: a[1], w })
-    if (!off) boxes.push({ id: g.id, x: xc, y: a[1] - 4, w, h: 14 })
+    if (!off) boxes.push({ id: g.id, x: xc, y: a[1] - 5.75, w, h: 13.5 })
   }
   // Labels that would overlap are pushed apart vertically (hand-placed labels stay where they
   // are), then off the handles they would cover: those of the selected gate, and a quadrant's
@@ -1203,8 +1209,8 @@ export function GateLayer(props: GateLayerProps) {
     const p = placed.get(g.id)
     if (!p || offsets[g.id]) continue
     let dy = nudge[g.id] ?? 0
-    // the glyphs: about 12 px tall, from 11 above the baseline to 1 below
-    const box = { id: g.id, x: p.x, y: p.y - 5, w: p.w, h: 12 }
+    // the text: from 12.5 above the baseline (raised signs) to 1 below
+    const box = { id: g.id, x: p.x, y: p.y - 5.75, w: p.w, h: 13.5 }
     const lo = by + 10
     const hi = by + bh - 2
     dy += clearOfHandles({ ...box, y: box.y + dy }, quadPts(g), 8, lo, hi)
@@ -1213,9 +1219,9 @@ export function GateLayer(props: GateLayerProps) {
   }
   // A label that still meets another label, or the selected gate's edges or handles, goes to the
   // nearest clear spot above or below. Quadrant labels settle first; the rest move round them.
-  const selSegs = ((): [Pt, Pt][] => {
-    if (!selGate || selGate.quadId) return []
-    const s = anchorShapeOf(selGate)
+  const edgesOf = (gate: GateDoc | undefined): [Pt, Pt][] => {
+    if (!gate || gate.quadId) return []
+    const s = anchorShapeOf(gate)
     let pts: Pt[] = []
     if (s.kind === 'rect') {
       const r = resolveRect(s, m)
@@ -1229,24 +1235,35 @@ export function GateLayer(props: GateLayerProps) {
     } else if (s.kind === 'polygon') pts = s.points.map((p) => m.toPx(p))
     else if (s.kind === 'ellipse') pts = ellipsePolygon(s, 48).map((p) => m.toPx(p))
     return pts.map((p, i) => [p, pts[(i + 1) % pts.length] as Pt])
-  })()
+  }
+  const selSegs = edgesOf(selGate)
+  // Lines a label keeps off when a spot near by allows: other gates' edges and quadrant lines.
+  const edges = new Map(gates.map((g) => [g.id, edgesOf(g)]))
+  const quadSegs = [...quadPx.values()].flatMap((q) => q.segs)
   const settled: LabelBox[] = []
   for (const g of gates) {
     const p = placed.get(g.id)
     const off = offsets[g.id]
-    if (p && off) settled.push({ id: g.id, x: p.x, y: p.y + off[1] - 5, w: p.w, h: 12 })
+    if (p && off) settled.push({ id: g.id, x: p.x, y: p.y + off[1] - 5.75, w: p.w, h: 13.5 })
   }
   const order = gates.filter((g) => placed.has(g.id) && !offsets[g.id])
   order.sort((a, b) => Number(!!b.quadId) - Number(!!a.quadId))
   for (const g of order) {
     const p = placed.get(g.id) as Placed
     const dy = shift.get(g.id) ?? 0
-    const box = { id: g.id, x: p.x, y: p.y + dy - 5, w: p.w, h: 12 }
+    const box = { id: g.id, x: p.x, y: p.y + dy - 5.75, w: p.w, h: 13.5 }
     const near = {
       boxes: settled,
       segments: g.id === selGate?.id ? [] : selSegs,
       pts: [...selPts, ...quadPts(g)],
       r: 5,
+      soft: [
+        ...quadSegs,
+        // its own gate's too, so a label above its gate is not moved into it
+        ...gates.flatMap((o) =>
+          o.id === selGate?.id && o.id !== g.id ? [] : (edges.get(o.id) ?? []),
+        ),
+      ],
     }
     const more = freeSpot(box, near, by + 2, by + bh)
     shift.set(g.id, dy + more)

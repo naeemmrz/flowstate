@@ -499,6 +499,16 @@ export function CompensationView() {
     setToast({ id: Date.now(), text: `${text} · ${formatShortcut('mod+z')} to undo` })
   }
 
+  // A delete moves the next row's bin under the pointer: the second click of a double-click
+  // within this time is ignored, so it does not delete that one too.
+  const lastBin = useRef(0)
+  const binClick = (run: () => void) => {
+    const now = performance.now()
+    if (now - lastBin.current < 400) return
+    lastBin.current = now
+    run()
+  }
+
   const removeMatrix = (id: string) => {
     const name = doc.compensations[id]?.name
     void deleteMatrix(id).then((ok) => ok && setNotice({ kind: 'ok', text: `Deleted ${name}` }))
@@ -797,7 +807,7 @@ export function CompensationView() {
                               aria-label={`Delete ${e.label}`}
                               title={`Delete ${e.label}: remove it from ${plural(e.sampleIds.length, 'sample')} (undoable)`}
                               data-testid="delete-file-matrix"
-                              onClick={() => removeFileMatrix(e.sampleIds, e.label)}
+                              onClick={() => binClick(() => removeFileMatrix(e.sampleIds, e.label))}
                             >
                               <Trash2 size={13} />
                             </button>
@@ -808,7 +818,7 @@ export function CompensationView() {
                               className="fsx-ctree-del"
                               aria-label={`Delete ${e.label}`}
                               title={`Delete ${e.label}`}
-                              onClick={() => e.docId && removeMatrix(e.docId)}
+                              onClick={() => binClick(() => e.docId && removeMatrix(e.docId))}
                             >
                               <Trash2 size={13} />
                             </button>
