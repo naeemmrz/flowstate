@@ -87,6 +87,7 @@ Documentation
 - Both tutorials re-run against this release: every count in the FACS tutorial can be reproduced from the corners it gives, the CyTOF tutorial uses a merging table, and their figures show the current app. The user guide and README are up to date.
 
 Release
+- **FlowState is free software under the GNU General Public License, version 3** (LICENSE); the About page and the Windows installer show it.
 - Dependency updates, including fixes for security advisories in zod and DOMPurify.
 
 ## 0.7.19

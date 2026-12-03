@@ -54,6 +54,8 @@
         "role": "Editor"
       }
     ],
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../../LICENSE",
     "publisher": "Naeem Abdul Ghafoor (TRIG lab, University of Oxford)",
     "copyright": "Copyright (c) 2026 Naeem Abdul Ghafoor",
     "category": "Productivity",

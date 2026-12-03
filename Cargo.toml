@@ -7,7 +7,7 @@ default-members = ["crates/*"]
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-license = "UNLICENSED"
+license = "GPL-3.0-only"
 publish = false
 rust-version = "1.98"
 repository = "https://github.com/naeemmrz/flowstate"

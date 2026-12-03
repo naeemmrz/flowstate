@@ -85,6 +85,11 @@ The compute engine is written in Rust and runs natively in the desktop app and a
 the browser, from one codebase. Architecture notes are in `docs/engineering/` (engine API,
 correctness notes, algorithm notes, workspace import coverage).
 
+## Licence
+
+FlowState is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License, version 3 ([LICENSE](LICENSE)). It comes with no warranty.
+
 ## Credits
 
 Created by Naeem Abdul Ghafoor (TRIG lab, University of Oxford).

@@ -57,6 +57,9 @@ test('About is reachable from every view at a small window size; settings persis
   await nav.getByRole('button', { name: 'About', exact: true }).click()
   await expect(page.getByText('Naeem Abdul Ghafoor')).toBeVisible()
   await expect(page.locator('main')).not.toContainText(/\bAI\b/)
+  await expect(page.getByTestId('about-licence')).toContainText(
+    'GNU General Public License, version 3',
+  )
 
   await nav.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: /^Slate/ }).click()
