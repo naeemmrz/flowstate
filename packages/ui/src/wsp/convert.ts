@@ -205,6 +205,66 @@ export function describeCheck(c: PairCheck): string | null {
   return `${what} (${parts.filter(Boolean).join('; ')})`
 }
 
+/** `shape` with its x and y coordinates multiplied by `sx` and `sy` (scale space of linear axes). */
+function scaleShape(shape: Shape, sx: number, sy: number): Shape {
+  const m = (v: number | null, f: number) => (v === null ? null : v * f)
+  switch (shape.kind) {
+    case 'rect':
+      return {
+        ...shape,
+        x: [m(shape.x[0], sx), m(shape.x[1], sx)],
+        y: [m(shape.y[0], sy), m(shape.y[1], sy)],
+      }
+    case 'range':
+      return { ...shape, x: [m(shape.x[0], sx), m(shape.x[1], sx)] }
+    case 'polygon':
+      return { ...shape, points: shape.points.map(([x, y]) => [x * sx, y * sy]) }
+    case 'ellipse': {
+      // S·R·diag(a², b²)·Rᵀ·S, then its eigen-decomposition: still an ellipse
+      const c = Math.cos(shape.angle)
+      const s = Math.sin(shape.angle)
+      const [a2, b2] = [shape.a ** 2, shape.b ** 2]
+      const p = (a2 * c * c + b2 * s * s) * sx * sx
+      const r = (a2 * s * s + b2 * c * c) * sy * sy
+      const q = (a2 - b2) * c * s * sx * sy
+      const mid = (p + r) / 2
+      const d = Math.hypot((p - r) / 2, q)
+      return {
+        ...shape,
+        cx: shape.cx * sx,
+        cy: shape.cy * sy,
+        a: Math.sqrt(mid + d),
+        b: Math.sqrt(Math.max(mid - d, 0)),
+        angle: 0.5 * Math.atan2(2 * q, p - r),
+      }
+    }
+    default:
+      return shape
+  }
+}
+
+/**
+ * Gating-ML from other programs (FlowKit, FlowJo) gives linear Time in seconds; the engine keeps
+ * raw ticks. Returns the pair with its Time coordinates divided by the sample's `$TIMESTEP`, and
+ * that time step (null when nothing changed: no `$TIMESTEP`, or no gate on linear Time).
+ */
+export function timeToTicks(p: Pair, sample: SampleDoc | undefined): [Pair, number | null] {
+  const step = Number(kw(sample?.keywords ?? {}, '$TIMESTEP'))
+  if (!sample || !Number.isFinite(step) || step <= 0) return [p, null]
+  const isTime = (param: string) =>
+    /^time$/i.test(param) || sample.params.some((q) => q.name === param && q.kind === 'time')
+  const factor = (d: Gate['dims'][number] | undefined) =>
+    d && d.transform.type === 'linear' && isTime(d.param) ? 1 / step : 1
+  let changed = false
+  const gates = p.imported.gates.map((g) => {
+    const [sx, sy] = [factor(g.gate.dims[0]), factor(g.gate.dims[1])]
+    if (sx === 1 && sy === 1) return g
+    changed = true
+    return { ...g, gate: { ...g.gate, shape: scaleShape(g.gate.shape, sx, sy) } }
+  })
+  return changed ? [{ ...p, imported: { ...p.imported, gates } }, step] : [p, null]
+}
+
 function remapShape(shape: Shape, map: (oldId: string) => string | undefined): Shape | null {
   if (shape.kind !== 'boolean') return shape
   const operands: string[] = []
@@ -228,7 +288,7 @@ function remapShape(shape: Shape, map: (oldId: string) => string | undefined): S
  */
 export function planImport(
   imp: ImportedWorkspace,
-  pairs: Pair[],
+  given: Pair[],
   doc: WorkspaceDoc,
   makeId: () => string = newId,
   opts: PlanOptions = {},
@@ -247,6 +307,18 @@ export function planImport(
     compensations: [],
   }
   const template = imp.format === 'gating-ml'
+  // Time in seconds (other writers' Gating-ML) becomes each sample's raw ticks
+  const steps = new Set<number>()
+  const pairs =
+    template && !imp.time_in_ticks
+      ? given.map((p) => {
+          const [q, step] = timeToTicks(p, doc.samples[p.docSampleId])
+          if (step !== null) steps.add(step)
+          return q
+        })
+      : given
+  for (const step of steps)
+    info.push(`Gates on Time were converted from seconds to raw ticks using $TIMESTEP (${step}).`)
   const checks = new Map(pairs.map((p) => [p, checkPair(p, doc.samples[p.docSampleId])]))
   const sampleName = (p: Pair) => doc.samples[p.docSampleId]?.name ?? p.imported.name
 

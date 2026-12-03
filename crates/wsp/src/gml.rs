@@ -722,5 +722,9 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         samples: vec![sample],
         groups: Vec::new(),
         warnings: w.list,
+        // FlowState's export (it names every gate in fs:name, and marks seconds with fs:timestep)
+        time_in_ticks: root
+            .descendants()
+            .any(|n| n.tag_name().namespace() == Some(FS_NS)),
     })
 }

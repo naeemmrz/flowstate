@@ -476,7 +476,17 @@ test.describe('round 15 gating', () => {
     await rect(page, [0.3, 0.7], [0.5, 0.4], 'Lymph')
     // the tree's count, once computed
     await expect.poll(() => count(page, 'Lymph')).toBeGreaterThan(0)
-    const n = await count(page, 'Lymph')
+    // under load the first count shown can still be refined: take it once it holds steady
+    let n = await count(page, 'Lymph')
+    await expect
+      .poll(async () => {
+        await page.waitForTimeout(400)
+        const now = await count(page, 'Lymph')
+        const same = now === n
+        n = now
+        return same
+      })
+      .toBe(true)
     await page.getByTestId('tree-Lymph').click()
     const c = await frac(page, 0.4, 0.55)
     await page.mouse.move(c.x, c.y)

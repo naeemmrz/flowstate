@@ -453,4 +453,8 @@ fn flowstate_timestep_puts_seconds_back_into_ticks_for_flin_time_gates() {
     let ts =
         r#"<data-type:custom_info><fs:timestep param="Time" value="0.5"/></data-type:custom_info>"#;
     assert_eq!(bounds(&doc(ts)), (Some(65536.0), Some(32768.0)));
+    // the app converts Time in seconds only for other writers' files
+    assert!(import_gatingml(&doc(ts)).unwrap().time_in_ticks);
+    assert!(!import_gatingml(&doc("")).unwrap().time_in_ticks);
+    assert!(!gml("8_color_ICS.xml").time_in_ticks);
 }

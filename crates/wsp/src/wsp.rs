@@ -1042,5 +1042,6 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
         samples,
         groups,
         warnings: w.list,
+        time_in_ticks: true,
     })
 }

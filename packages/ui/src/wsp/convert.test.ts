@@ -1,3 +1,4 @@
+import type { Shape } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
   type GateDoc,
@@ -478,5 +479,129 @@ describe('FlowJo quadrants', () => {
     const ids = new Set(g?.gateOrder.map((id) => g.gates[id]?.quadId))
     expect(ids.size).toBe(1)
     expect([...ids][0]).toBeTruthy()
+  })
+})
+
+describe('Gating-ML gates on Time in seconds', () => {
+  const T = { param: 'Time', transform: lin }
+  const F = { param: 'FSC-A', transform: lin }
+  const g = (id: string, d: ImportedGate['gate']['dims'], shape: Shape): ImportedGate => ({
+    gate: { id, name: id, parent: null, dims: d, shape },
+    path: id,
+    owning_group: null,
+    expected_count: null,
+  })
+  const template: ImportedSample = {
+    ...sample('(Gating-ML)', 0, []),
+    transforms: {},
+    counts: {},
+    expected_total: null,
+    gates: [
+      g('rect', [T, F], { kind: 'rect', x: [1.5, 180], y: [null, 100] }),
+      g('range', [T], { kind: 'range', x: [null, 2] }),
+      g('poly', [F, T], {
+        kind: 'polygon',
+        points: [
+          [1, 1],
+          [2, 3],
+          [4, 0.5],
+        ],
+      }),
+      g('quad', [T, F], { kind: 'rect', x: [null, 10], y: [50, null] }),
+      g('ell', [T, F], { kind: 'ellipse', cx: 10, cy: 20, a: 4, b: 1, angle: 0.5 }),
+      g('logtime', [{ param: 'Time', transform: { type: 'asinh', cofactor: 5 } }], {
+        kind: 'range',
+        x: [1, 2],
+      }),
+      g('other', [F, { param: 'SSC-A', transform: lin }], {
+        kind: 'rect',
+        x: [1, 2],
+        y: [3, 4],
+      }),
+    ],
+  }
+  const gml = (extra: Partial<ImportedWorkspace> = {}): ImportedWorkspace => ({
+    ...imp([template]),
+    format: 'gating-ml',
+    ...extra,
+  })
+  const timeDoc = (step: string | null) => {
+    const d = doc(['FSC-A', 'SSC-A', 'Time'])
+    for (const s of Object.values(d.samples)) if (step) s.keywords = { $TIMESTEP: step }
+    return d
+  }
+  const shapes = (plan: ReturnType<typeof planImport>) => {
+    const add = plan.commands.find((c) => c.type === 'addGates')
+    if (add?.type !== 'addGates') throw new Error('no gates')
+    return Object.fromEntries(add.gates.map((x) => [x.name, x.shape]))
+  }
+  const pairs = [{ imported: template, docSampleId: 'd1' }]
+
+  it('divides every linear Time coordinate by $TIMESTEP, other axes untouched', () => {
+    const plan = planImport(gml(), pairs, timeDoc('0.01'))
+    const s = shapes(plan)
+    const near = (v: number | null | undefined, want: number) => expect(v).toBeCloseTo(want, 6)
+    if (s.rect?.kind !== 'rect' || s.quad?.kind !== 'rect') throw new Error('rect')
+    near(s.rect.x[0], 150)
+    near(s.rect.x[1], 18000)
+    expect(s.rect.y).toEqual([null, 100])
+    expect(s.range).toMatchObject({ kind: 'range', x: [null, 200] })
+    expect(s.quad.x[0]).toBeNull()
+    near(s.quad.x[1], 1000)
+    expect(s.quad.y).toEqual([50, null])
+    if (s.poly?.kind !== 'polygon') throw new Error('polygon')
+    expect(s.poly.points.map(([x]) => x)).toEqual([1, 2, 4])
+    for (const [i, [, y]] of s.poly.points.entries()) near(y, [100, 300, 50][i] as number)
+    // a Time scale other than linear is not seconds-linear: left as it is
+    expect(s.logtime).toEqual({ kind: 'range', x: [1, 2] })
+    expect(s.other).toEqual({ kind: 'rect', x: [1, 2], y: [3, 4] })
+    expect(plan.info).toContain(
+      'Gates on Time were converted from seconds to raw ticks using $TIMESTEP (0.01).',
+    )
+  })
+
+  it('scales an ellipse into the ellipse through the scaled boundary', () => {
+    const s = shapes(planImport(gml(), pairs, timeDoc('0.5')))
+    if (s.ell?.kind !== 'ellipse') throw new Error('ellipse')
+    const e = s.ell
+    expect([e.cx, e.cy]).toEqual([20, 20])
+    // boundary points of the original, with x doubled, lie on the new ellipse
+    for (let t = 0; t < 6; t += 0.7) {
+      const [c, sn] = [Math.cos(0.5), Math.sin(0.5)]
+      const [u, v] = [4 * Math.cos(t), Math.sin(t)]
+      const x = (10 + u * c - v * sn) * 2 - e.cx
+      const y = 20 + u * sn + v * c - e.cy
+      const [ce, se] = [Math.cos(e.angle), Math.sin(e.angle)]
+      const p = (x * ce + y * se) / e.a
+      const q = (-x * se + y * ce) / e.b
+      expect(p * p + q * q).toBeCloseTo(1, 9)
+    }
+  })
+
+  it('leaves Time alone without $TIMESTEP, in FlowState’s own files and in FlowJo workspaces', () => {
+    const unchanged = (plan: ReturnType<typeof planImport>) => {
+      expect(shapes(plan).rect).toEqual({ kind: 'rect', x: [1.5, 180], y: [null, 100] })
+      expect(plan.info.some((n) => n.includes('$TIMESTEP'))).toBe(false)
+    }
+    unchanged(planImport(gml(), pairs, timeDoc(null)))
+    unchanged(planImport(gml({ time_in_ticks: true }), pairs, timeDoc('0.01')))
+    unchanged(planImport({ ...gml(), format: 'flowjo-wsp' }, pairs, timeDoc('0.01')))
+  })
+
+  it('tailors the Time gate of a sample with another $TIMESTEP', () => {
+    const d = timeDoc('0.01')
+    const d2 = d.samples.d2
+    if (d2) d2.keywords = { $TIMESTEP: '0.1' }
+    const plan = planImport(
+      gml(),
+      [
+        { imported: template, docSampleId: 'd1' },
+        { imported: template, docSampleId: 'd2' },
+      ],
+      d,
+    )
+    const tailored = plan.commands.filter((c) => c.type === 'tailorGate')
+    expect(tailored).toHaveLength(5)
+    expect(plan.info.filter((n) => n.includes('$TIMESTEP'))).toHaveLength(2)
   })
 })

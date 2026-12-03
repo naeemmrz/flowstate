@@ -27,4 +27,9 @@ export interface ImportedWorkspace {
   samples: ImportedSample[]
   groups: { name: string; samples: string[] }[]
   warnings: string[]
+  /**
+   * Gates on Time are already in raw ticks (a FlowJo workspace, or FlowState's own Gating-ML).
+   * Absent or false for other Gating-ML writers, which give Time in seconds.
+   */
+  time_in_ticks?: boolean
 }
