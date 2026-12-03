@@ -41,7 +41,7 @@ The only network request the app can make is the version check you start yoursel
 | Analysis | PCA, t-SNE (standard and opt-SNE), UMAP, k-means, FlowSOM with metaclustering, PhenoGraph; heat maps, MEM scores, MST view, merging tables, clusters to gates; differential abundance and state between conditions |
 | QC | flow-rate, signal-stability, margin and doublet checks with one-click exclusion |
 | Mass cytometry | bead normalisation, single-cell debarcoding, Gaussian-parameter filtering |
-| Interoperability | import of FlowJo `.wsp` workspaces and Gating-ML 2.0, with a per-population count check |
+| Interoperability | import of FlowJo `.wsp` workspaces and Gating-ML 2.0, with a per-population count check; export of gates as Gating-ML 2.0 (counts identical in FlowKit) and tables as Excel workbooks |
 
 ## Start in two minutes
 

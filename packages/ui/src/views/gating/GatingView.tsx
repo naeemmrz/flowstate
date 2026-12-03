@@ -82,6 +82,7 @@ import { useBackgate } from './backgate'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { axisIndexOf, reexpressShape } from './convert'
 import { type EditUpdate, GateLayer } from './GateLayer'
+import { GatingMlDialog } from './GatingMlDialog'
 import {
   booleanParent,
   chainGates,
@@ -263,6 +264,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const [coordsOpen, setCoordsOpen] = useState(false)
   const [presetDialog, setPresetDialog] = useState<'save' | 'apply' | null>(null)
+  const [gmlOpen, setGmlOpen] = useState(false)
   /** Population the apply dialog starts under: a gate when opened from its menu, else All events. */
   const [presetUnder, setPresetUnder] = useState<string | null>(null)
 
@@ -1656,6 +1658,13 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
         group: 'Gating',
         run: () => setCoordsOpen(true),
       },
+      {
+        id: 'gating.exportGatingMl',
+        title: 'Export gates as Gating-ML…',
+        group: 'Gating',
+        when: () => Object.keys(S.current.group.gates).length > 0,
+        run: () => setGmlOpen(true),
+      },
     ])
   }, [setTool, setAxisPicker, fitAxes, flip, setRenaming, setView, setMulti, toggleBackgate])
   const actions = useRef({
@@ -1943,6 +1952,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             oneDim={oneDim}
             layout={layout}
             onLayout={setLayout}
+            onExportGatingMl={() => setGmlOpen(true)}
           />
           {isHist && !loadingNow && sample.nEvents > 0 && (
             <div className="fs-g-plotbar">
@@ -2218,6 +2228,20 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
             setPresetDialog(null)
             setPresetUnder(null)
           }}
+        />
+      )}
+      {gmlOpen && (
+        <GatingMlDialog
+          engine={engine}
+          doc={doc}
+          sample={sample}
+          group={group}
+          selGate={selGate && group.gates[selGate] ? selGate : null}
+          onDone={(text) => {
+            setGmlOpen(false)
+            say(text)
+          }}
+          onClose={() => setGmlOpen(false)}
         />
       )}
       {coordsOpen && (

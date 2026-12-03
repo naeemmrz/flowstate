@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Circle,
   Crosshair,
+  FileDown,
   Link2Off,
   Magnet,
   Maximize2,
@@ -87,6 +88,8 @@ interface Props {
   /** Whether it can be switched on now (a population is selected). */
   canBackgate: boolean
   onBackgate: () => void
+  /** "Export gates as Gating-ML…" (absent: no menu item). */
+  onExportGatingMl?: () => void
 }
 
 export function Toolbar(p: Props) {
@@ -320,6 +323,20 @@ function MoreMenu(p: Props) {
           >
             <Plus size={13} /> Grow selected gate
           </button>
+          {p.onExportGatingMl && (
+            <button
+              type="button"
+              role="menuitem"
+              title="Save the gates as an ISAC Gating-ML 2.0 file for FlowJo, FlowKit and other programs"
+              data-testid="gating-export-gml"
+              onClick={() => {
+                menu.close()
+                p.onExportGatingMl?.()
+              }}
+            >
+              <FileDown size={13} /> Export gates as Gating-ML…
+            </button>
+          )}
         </div>
       )}
     </div>

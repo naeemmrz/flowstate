@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { expect, type Page, test } from '@playwright/test'
 
 const DEMO = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc.fcs')
@@ -149,4 +150,53 @@ test('a "(scale)" column names the scale when a sample of the table lacks the pa
   await expect(grid.locator('th', { hasText: 'Median (CD3) (logicle 0-1)' })).toBeVisible({
     timeout: 20_000,
   })
+})
+
+/** Entries of a zip written with sizes in its local headers (stored or deflated). */
+function unzip(buf: Buffer): Record<string, string> {
+  const out: Record<string, string> = {}
+  let o = 0
+  while (buf.readUInt32LE(o) === 0x04034b50) {
+    const method = buf.readUInt16LE(o + 8)
+    const size = buf.readUInt32LE(o + 18)
+    const nameLen = buf.readUInt16LE(o + 26)
+    const extra = buf.readUInt16LE(o + 28)
+    const name = buf.toString('utf8', o + 30, o + 30 + nameLen)
+    const data = buf.subarray(o + 30 + nameLen + extra, o + 30 + nameLen + extra + size)
+    out[name] = (method === 8 ? zlib.inflateRawSync(data) : Buffer.from(data)).toString('utf8')
+    o += 30 + nameLen + extra + size
+  }
+  return out
+}
+
+test('Tables › More formats saves an Excel workbook with numbers as numbers', async ({ page }) => {
+  test.setTimeout(120_000)
+  await countsTable(page)
+  const more = page.getByLabel('Export in another format')
+  // the CSV for Excel stays
+  await expect(more.locator('option[value="excel"]')).toHaveCount(1)
+  const dl = page.waitForEvent('download')
+  await more.selectOption('xlsx')
+  const file = await dl
+  expect(file.suggestedFilename()).toBe('Counts and pct parent.xlsx')
+  const parts = unzip(readFileSync(await file.path()))
+  expect(Object.keys(parts)).toEqual(
+    expect.arrayContaining([
+      '[Content_Types].xml',
+      'xl/workbook.xml',
+      'xl/styles.xml',
+      'xl/worksheets/sheet1.xml',
+    ]),
+  )
+  expect(parts['xl/workbook.xml']).toContain('<sheet name="Counts and % parent"')
+  const sheet = parts['xl/worksheets/sheet1.xml'] ?? ''
+  expect(sheet).toContain('state="frozen"')
+  // every sample's All events count is a numeric cell (no t="inlineStr"), 50000 events
+  const counts = [...sheet.matchAll(/<c r="B(\d)" s="\d+"><v>([^<]+)<\/v><\/c>/g)]
+  expect(counts.map((m) => [m[1], m[2]])).toEqual([
+    ['2', '50000'],
+    ['3', '50000'],
+    ['4', '50000'],
+  ])
+  expect(sheet).toContain('<t xml:space="preserve">a_pbmc</t>')
 })

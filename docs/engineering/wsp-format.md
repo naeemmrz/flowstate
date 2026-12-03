@@ -51,6 +51,7 @@ reports `owning_group` rather than reconstructing group templates (FlowKit takes
 | Gating-ML quadrants | dividers (one or more values each) + `Quadrant` position lists | one rect/range gate per quadrant, intervals between consecutive divider values; quadrants over three dividers are skipped individually |
 | Gating-ML complements | `use-as-complement` on a `gateReference` | `not` helper gate (`<id>.not<k>`) |
 | Spectrum matrix refs | dimension named by *fluorochrome* | mapped to the same-index detector; matrix becomes the sample compensation |
+| FlowState's own export (`packages/ui/src/export/gatingml.ts`) | ids are XML names; `<fs:name ref>` (namespace `urn:flowstate:gating-ml`) in a gate's custom_info, and `<fs:timestep param value>` in top-level custom_info for time in seconds | the gate is named after `fs:name`; a flin time dimension is divided by its time step back to ticks. Files without these are read as before |
 
 ## Coverage matrix
 

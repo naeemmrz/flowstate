@@ -896,7 +896,7 @@ export function buildRows(
 }
 
 /** Rows of several groups: a Group column goes into every export. */
-const multiGroup = (rows: TableRow[]) => rows.some((r) => r.group !== undefined)
+export const multiGroup = (rows: TableRow[]) => rows.some((r) => r.group !== undefined)
 
 /**
  * Footnote lines naming each sample's tailored gates used by the given columns (none when no
@@ -998,7 +998,7 @@ const lines = (rows: (string | number | null)[][], sep: string, eol: string = '\
   `${rows.map((r) => r.map(csvCell).join(sep)).join(eol)}${eol}`
 
 /** File headers; columns that would read the same get their full population path. */
-function fileHeaders(
+export function fileHeaders(
   cols: TableColumn[],
   gates: Record<string, GateDoc>,
   pl: ParamLabels,

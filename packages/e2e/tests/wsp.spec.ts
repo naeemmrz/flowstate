@@ -415,3 +415,60 @@ test('a FlowJo import with multi-group samples shows their groups and undoes as 
   await page.keyboard.press('Control+Shift+z')
   await expect(page.getByTestId('toast')).toContainText('Redid: Import FlowJo workspace')
 })
+
+test('gates exported as Gating-ML read back with the same counts', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await start(page, ['test_data_diamond_01.fcs'])
+  await page
+    .getByTestId('wsp-input')
+    .setInputFiles(path.join(root, 'wsp/simple_diamond_example_quad_gate.wsp'))
+  const review = page.getByRole('region', { name: 'FlowJo import review' })
+  await review.getByRole('button', { name: /^Import into 1 sample/ }).click()
+  await expect(page.getByTestId('wsp-summary')).toContainText('0 differ', { timeout: 60_000 })
+  await page.getByRole('button', { name: 'Open Gating' }).click()
+  await expect(page.locator('[data-testid^="tree-"]')).toHaveCount(4, { timeout: 30_000 })
+
+  // Gating › More › Export gates as Gating-ML…
+  await page.getByTestId('gating-more').click()
+  await page.getByTestId('gating-export-gml').click()
+  const dialog = page.getByTestId('gatingml-export')
+  await expect(dialog).toContainText('4 gates as an ISAC Gating-ML 2.0 file')
+  const dl = page.waitForEvent('download')
+  await dialog.getByTestId('gatingml-ok').click()
+  const file = await dl
+  expect(file.suggestedFilename()).toMatch(/_gates\.xml$/)
+  const saved = await file.path()
+  const xml = readFileSync(saved, 'utf8')
+  expect(xml.match(/<gating:QuadrantGate /g)).toHaveLength(1)
+  expect(xml.match(/<gating:Quadrant /g)).toHaveLength(4)
+  expect(xml).toContain(
+    '<fs:name ref="Q1_channel_A-_channel_B_pos">Q1: channel_A- , channel_B+</fs:name>',
+  )
+  await expect(page.getByText(/Saved .*_gates\.xml \(4 gates, Gating-ML 2\.0\)/)).toBeVisible()
+
+  // the palette has it too
+  await page.keyboard.press('Control+k')
+  await page.getByRole('combobox').fill('Gating-ML')
+  await expect(page.getByRole('option', { name: /Export gates as Gating-ML/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // import the file again: every population has FlowJo's count
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+  await page.getByTestId('wsp-input').setInputFiles({
+    name: file.suggestedFilename(),
+    mimeType: 'application/xml',
+    buffer: readFileSync(saved),
+  })
+  await expect(review).toBeVisible({ timeout: 30_000 })
+  const dup = review.getByTestId('wsp-duplicates')
+  if (await dup.isVisible()) await dup.getByRole('radio', { name: /^Keep both/ }).check()
+  await review.getByRole('button', { name: /^Import into 1 sample/ }).click()
+  const created = page
+    .getByRole('region', { name: 'Gating-ML import summary' })
+    .getByRole('table', { name: 'Created populations' })
+  await expect(created).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('wsp-summary')).toContainText('4 gates created')
+  for (const n of ['49,671', '50,596', '50,330', '49,403']) await expect(created).toContainText(n)
+  expect(errors).toEqual([])
+})

@@ -24,6 +24,7 @@ import {
 import { commands } from '../../commands/registry'
 import { copyTextOrSave } from '../../design-system/clipboard'
 import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
+import { tableSheet, xlsxWorkbook } from '../../export/xlsx'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
 import { useSteps } from '../../runtime'
@@ -87,7 +88,16 @@ import './tables.css'
 import { groupLabel, rangeBetween } from '../workspace/samples'
 import { type TableStatsState, useTableStats } from './useTableStats'
 
-type ExportFormat = 'csv' | 'tsv' | 'excel' | 'lims' | 'lims-scale' | 'long' | 'prism' | 'notes'
+type ExportFormat =
+  | 'csv'
+  | 'tsv'
+  | 'excel'
+  | 'xlsx'
+  | 'lims'
+  | 'lims-scale'
+  | 'long'
+  | 'prism'
+  | 'notes'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
 const LEFT_PREV_KEY = 'fs.tables.leftPrev'
 const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
@@ -532,6 +542,15 @@ export function TablesView() {
       downloadBytes(`${plainFileName(base)}_notes.txt`, text, 'text/plain;charset=utf-8')
       return
     }
+    if (format === 'xlsx') {
+      // the CSV's data as numbers, with the on-screen decimals as each cell's number format
+      downloadBytes(
+        `${safeFileName(base.replace(/%/g, 'pct'))}.xlsx`,
+        xlsxWorkbook([tableSheet(table, rows, gates, pl, exportOptions(table))]),
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      return
+    }
     if (format === 'tsv') {
       // the CSV's data, tab-separated (UTF-8, LF, no BOM)
       downloadBytes(
@@ -853,6 +872,9 @@ export function TablesView() {
                     )}
                     <option value="excel">
                       CSV for Excel (rounded as on screen or to Decimals; UTF-8 with BOM)
+                    </option>
+                    <option value="xlsx">
+                      Excel workbook (.xlsx; numbers as numbers, shown to the table's decimals)
                     </option>
                     <option value="long">Long CSV (one row per sample and statistic)</option>
                     <option value="notes">Footnotes (text file; data files carry none)</option>
