@@ -40,7 +40,7 @@ import { shortName } from '../tables/compute'
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { bounds } from './geometry'
-import { growTable } from './items'
+import { growTable, oneSampleOf, sampleSwitch } from './items'
 import { formatLimit, limitError, parseLimit } from './limits'
 import { MAX_SERIES, SERIES_COLORS } from './palette'
 import { useActive } from './useActive'
@@ -447,6 +447,9 @@ function PlotEditor({
   const patch = (p: Record<string, unknown>) => patchItem(layout, item.id, p)
   return (
     <>
+      <Field label="Sample">
+        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+      </Field>
       <Field label="Population">
         <PopSelect
           layout={layout}
@@ -545,9 +548,6 @@ function PlotEditor({
       <AxisTextEditor layout={layout} items={[item]} />
       <LimitsEditor layout={layout} items={[item]} />
       <PlotDisplayEditor layout={layout} items={[item]} />
-      <Field label="Sample">
-        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
-      </Field>
     </>
   )
 }
@@ -778,6 +778,9 @@ function TableEditor({
   )
   return (
     <>
+      <Field label="Sample">
+        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+      </Field>
       <Field label="Statistics">
         <div className="fs-lay-checks">
           {STAT_OPTIONS.map((s) => (
@@ -883,9 +886,6 @@ function TableEditor({
             </option>
           ))}
         </select>
-      </Field>
-      <Field label="Sample">
-        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
       </Field>
     </>
   )
@@ -1200,9 +1200,10 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
   const twoD = plots.filter((p) => p.y_dim !== null)
   const kind = common(twoD.map((p) => p.plotKind))
   const dot = common(twoD.map((p) => p.dotSize ?? layout.style.dotSize))
-  // plots, tables and labels each show one sample: change them all at once
-  const sampled = items.filter((i) => i.kind === 'plot' || i.kind === 'table' || i.kind === 'label')
-  const sample = common(sampled.map((i) => ('sample' in i ? (i.sample ?? null) : null)))
+  // plots, tables, labels and one-sample overlays each show one sample: change them all at once
+  const sampled = items.filter((i) => oneSampleOf(i) !== undefined)
+  const sample = common(sampled.map((i) => oneSampleOf(i) ?? null))
+  const comparing = items.filter((i) => i.kind === 'overlay' && oneSampleOf(i) === undefined)
   return (
     <>
       <header className="fs-lay-ih">
@@ -1239,10 +1240,17 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
               patchItems(
                 layout,
                 sampled.map((i) => i.id),
-                { sample: v },
+                (it) => sampleSwitch(it, v),
               )
             }
           />
+          {comparing.length > 0 && (
+            <span className="fs-hint" data-testid="layout-multi-sample-hint">
+              {comparing.length === 1
+                ? 'The overlay comparing samples keeps its own.'
+                : `The ${comparing.length} overlays comparing samples keep their own.`}
+            </span>
+          )}
         </Field>
       )}
       {twoD.length > 0 && (
@@ -1396,6 +1404,9 @@ function ItemEditor({
       )}
       {item.kind === 'label' && (
         <>
+          <Field label="Sample">
+            <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+          </Field>
           <Field label="Population">
             <PopSelect
               layout={layout}
@@ -1409,9 +1420,6 @@ function ItemEditor({
             min={5}
             onChange={(v) => patch({ fontSize: v })}
           />
-          <Field label="Sample">
-            <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
-          </Field>
         </>
       )}
     </>

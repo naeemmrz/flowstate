@@ -452,3 +452,29 @@ describe('focus after deleting items', () => {
     expect(focusAfterRemoval(items, ['x'])).toBeNull()
   })
 })
+
+describe('one sample for several items (#65)', () => {
+  const [plot, label, overlay, text] = items as [LayoutItem, LayoutItem, LayoutItem, LayoutItem]
+  const ov = (...samples: (string | null)[]) =>
+    ({
+      ...overlay,
+      series: samples.map((sample) => ({ sample, population: null, color: '#000', label: null })),
+    }) as LayoutItem
+  it('reads the sample of plots, labels and overlays of one sample; not of comparing overlays', async () => {
+    const { oneSampleOf } = await import('./items')
+    expect(oneSampleOf(plot)).toBeNull()
+    expect(oneSampleOf(label)).toBe('a')
+    expect(oneSampleOf(ov('b', 'b', 'b'))).toBe('b')
+    expect(oneSampleOf(ov(null, null))).toBeNull()
+    expect(oneSampleOf(overlay)).toBeUndefined()
+    expect(oneSampleOf(text)).toBeUndefined()
+  })
+  it('switches every series of a one-sample overlay and leaves comparisons alone', async () => {
+    const { sampleSwitch } = await import('./items')
+    expect(sampleSwitch(plot, 's2')).toEqual({ sample: 's2' })
+    const one = sampleSwitch(ov(null, null), 's2') as { series: { sample: string }[] }
+    expect(one.series.map((s) => s.sample)).toEqual(['s2', 's2'])
+    expect(sampleSwitch(overlay, 's2')).toBeNull()
+    expect(sampleSwitch(text, 's2')).toBeNull()
+  })
+})

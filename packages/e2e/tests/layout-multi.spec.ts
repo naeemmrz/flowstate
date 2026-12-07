@@ -390,6 +390,53 @@ test('several plots selected: one Sample choice changes them all (#63.9)', async
   await expect(page.getByTestId('layout-page')).not.toContainText('s1 · Gate 1')
 })
 
+test('plots and overlays of one sample change sample together; comparing overlays keep theirs (#65)', async ({
+  page,
+}) => {
+  await loadDemo(page, ['s1.fcs', 's2.fcs', 's3.fcs'])
+  await openLayout(page)
+  // an overlay of one sample (Add to page) and one comparing the three samples (ticked samples)
+  await page.getByRole('button', { name: 'Overlay', exact: true }).first().click()
+  const side = page.getByTestId('layout-across-samples')
+  await side.getByRole('button', { name: 'All', exact: true }).click()
+  await page.getByTestId('layout-pop-overlay').first().click()
+  const overlays = page.getByTestId('layout-item-overlay')
+  await expect(overlays).toHaveCount(2)
+  await page.getByTestId('layout-page').click({ position: { x: 3, y: 3 } })
+  await page.keyboard.press('Control+a')
+  const inspector = page.getByTestId('layout-multi-inspector')
+  // the plot and the one-sample overlay (the page heading is text)
+  await expect(inspector.getByText('Sample (2 items)')).toBeVisible()
+  await expect(inspector.getByTestId('layout-multi-sample-hint')).toHaveText(
+    'The overlay comparing samples keeps its own.',
+  )
+  await inspector.getByLabel('Sample', { exact: true }).selectOption({ label: 's3' })
+  const series = page.locator('.fs-lay-series').getByLabel('Sample', { exact: true })
+  const picked = () =>
+    series.evaluateAll((els) =>
+      els.map((e) => (e as HTMLSelectElement).selectedOptions[0]?.textContent),
+    )
+  // every series of the one-sample overlay now reads s3
+  const blank = page.getByTestId('layout-page')
+  await blank.click({ position: { x: 3, y: 3 } })
+  await overlays.nth(0).click()
+  await expect.poll(picked).toEqual(['s3'])
+  // the comparison still shows s1, s2 and s3
+  await overlays.nth(1).click()
+  await expect.poll(picked).toEqual(['s1', 's2', 's3'])
+  // the plot shows s3, with its Sample first, where the multi-selection shows it
+  await blank.click({ position: { x: 3, y: 3 } })
+  await page.getByTestId('layout-item-plot').first().click()
+  const fields = page.locator('.fs-lay-insp .fs-lay-field > label')
+  await expect(fields.first()).toHaveText('Sample')
+  const plotSample = page.locator('.fs-lay-insp').getByLabel('Sample', { exact: true })
+  await expect
+    .poll(() =>
+      plotSample.evaluate((e) => (e as HTMLSelectElement).selectedOptions[0]?.textContent),
+    )
+    .toBe('s3')
+})
+
 const SMALL = (n: string) =>
   fileURLToPath(new URL(`../../../fixtures/fcs/small/${n}`, import.meta.url))
 

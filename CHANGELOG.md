@@ -62,6 +62,7 @@ Analysis
 - Marker names stay readable in the run form at 125 % and 150 % display scaling; the merging-table box shows six rows.
 
 Layout, figures and exports
+- **Change the sample of several plots at once, overlays included.** With several items selected, one Sample choice changes every plot, table, label and overlay that shows one sample; overlays that compare samples keep theirs, and the Inspector says so. A single plot, table or label shows its Sample at the top too, where the multi-selection has it.
 - Layout SVGs are sized in points, so an A4 page opens at A4 and 8 pt text at 8 pt; chart PNGs record their dpi.
 - A chart on a layout page no longer breaks on a sample that lacks one of its parameters. Overlays across cytometers match channels by stain name and say on the page which samples were left out.
 - `{population}` is a text token; unknown tokens are flagged. Gate labels never cut the percentage.

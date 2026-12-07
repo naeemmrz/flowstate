@@ -619,3 +619,25 @@ export function focusAfterRemoval(items: { id: string }[], ids: string[]): strin
   const before = items.slice(0, last).filter((it) => !ids.includes(it.id))
   return before.at(-1)?.id ?? null
 }
+
+/**
+ * The one sample an item shows, for changing several items' sample at once: a plot's, table's or
+ * label's own (null: the page's sample), and an overlay's when every series shows the same sample.
+ * Undefined for items without one and for overlays that compare samples.
+ */
+export function oneSampleOf(it: LayoutItem): string | null | undefined {
+  if (it.kind === 'plot' || it.kind === 'table' || it.kind === 'label') return it.sample ?? null
+  if (it.kind !== 'overlay') return undefined
+  const ids = new Set(it.series.map((s) => s.sample ?? null))
+  return ids.size === 1 ? [...ids][0] : undefined
+}
+
+/** The patch that makes an item show `sample` (null: the page's sample); null if it has none. */
+export function sampleSwitch(
+  it: LayoutItem,
+  sample: string | null,
+): Record<string, unknown> | null {
+  if (oneSampleOf(it) === undefined) return null
+  if (it.kind === 'overlay') return { series: it.series.map((s) => ({ ...s, sample })) }
+  return { sample }
+}
