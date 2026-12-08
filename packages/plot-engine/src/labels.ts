@@ -78,11 +78,23 @@ function signedForms(name: string): string[] {
       .join(' ')
   const forms = [join((s) => s)]
   const longest = Math.max(...marks.map((u) => u.stem.length))
-  // a marker is cut only when that hides three characters or more (an "…" is as wide as two)
+  // a marker is cut only when that hides three characters or more (an "…" is as wide as two), and
+  // never inside its number: "CD127" cut to "…27" would read as another marker (CD27)
+  const tail = (s: string, k: number) => {
+    let i = s.length - k
+    while (i > 0 && /\d/.test(s[i] as string) && /\d/.test(s[i - 1] as string)) i--
+    return s.slice(i)
+  }
   for (let k = longest - 3; k >= 1; k--)
-    forms.push(join((s) => (s.length >= k + 3 ? `…${s.slice(s.length - k)}` : s)))
-  forms.push(join((s) => s.slice(-1)))
-  return forms
+    forms.push(
+      join((s) => {
+        const t = tail(s, k)
+        return s.length >= t.length + 3 ? `…${t}` : s
+      }),
+    )
+  // last resort: each marker's number ("25+ 127−"), or its last character
+  forms.push(join((s) => /\d+$/.exec(s)?.[0] ?? s.slice(-1)))
+  return [...new Set(forms)]
 }
 
 /**

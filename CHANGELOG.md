@@ -17,6 +17,9 @@ Highlights
 
 Gating
 - **Quadrant arms turn one at a time.** A quadrant's cross has four arms from the centre, not two lines: dragging an arm's handle turns that arm alone, from the centre to the edge (Shift+drag turns the whole line). The Inspector has Left, Right, Top and Bottom arm angles. Arms keep 5° apart, so every event stays in exactly one quadrant. Projects with tilted quadrants open as before.
+- **Events beyond the axis are counted on the plot.** A biex or logicle axis does not pile events past its limit on the edge, so a population there simply vanished (in a real CD4 single-stain control, a fifth of the cells sat left of the CD8 axis and the plot showed none). 2-D plots now mark them at that edge ("20% below axis"), as log-scale piles already were; the tooltip says they are not drawn and that a gate ending at the axis leaves them out unless opened from the Inspector.
+- **Quadrant names from Attune-style stains.** Stain labels that also name the fluorochrome ("Helios-PE-A", "FoxP3-Alexa Fluor™ 647-A") give quadrants named after the marker ("Helios− FoxP3+"), not the whole label.
+- **Deep gating trees stay readable.** A shortened name never splits a marker's number ("CD25+ CD127−" falls back to "25+ 127−", not "5+ 7−", and "CD127" never reads as "…27", another marker); the Gating side panel starts wider on wide windows (up to 340 px).
 - **Pan tool** (H, the hand next to Select): drag the plot to move the view, scroll to zoom. Gates are locked while it is on, so adjusting the view never moves one.
 - **Fit and Reset hold up against outliers.** Fit leaves off the few far events at either end (at most 0.1% each side) instead of squashing the plot to reach them, says so, and shows every event when pressed again. Reset always returns to the window the plot opened with; Fit used to overwrite that, so Reset changed nothing.
 - Polygon, quadrant and magnetic gates can be made from the keyboard: with the plot focused, Enter makes one (a quadrant centred on the median of the plotted events) with the name box open. "New gate from coordinates" also takes a polygon as a list of vertices.
@@ -53,6 +56,7 @@ Workspace and FlowJo import
 - Files skipped at your choice are listed apart from failures ("1 file skipped: already in the project"); a damaged FCS header reads "Not a readable FCS file (its header is damaged)".
 - The sample table opens at its left edge and scrolls by whole columns, so the pinned Name never half covers a count. Long sample names are shortened in the middle, keeping the end that tells files apart.
 - The Getting started card takes its own place instead of floating over the table; with the FlowJo check open the table keeps room for 8 rows; the move-to-group question handles long group names.
+- The QC sample list shows whole sample names, wrapped, as Gating does: names that share a long prefix ("240611_…_Compensation_BL1-A") no longer all read the same.
 
 Tables
 - TSV export; CSV for Excel rounds as on screen; statistics on the displayed scale name it ("(logicle 0-1)") and are left out of CSV for LIMS unless asked; Mode is taken on the displayed scale, as FlowJo does; the Find-a-column list closes after a pick.

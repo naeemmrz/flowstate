@@ -234,6 +234,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
       <PlotSurface
         x={view.x}
         y={isHist ? null : yDim}
+        full={full}
         kind={kind}
         xAxis={xAxis}
         yAxis={yAxis}

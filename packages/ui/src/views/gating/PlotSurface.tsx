@@ -28,7 +28,7 @@ import { contourColors, contourFillAlpha } from '../../export/colormaps'
 import { densityColorMap, densityLut, useSettings } from '../../shell/settings'
 import { DOT_SIZE_DEFAULT, pointShapeAtom } from './atoms'
 import { ChannelMapActions } from './ChannelMap'
-import { capEdgePiles, lackText } from './lib'
+import { beyondAxis, capEdgePiles, type FullExtent, lackText } from './lib'
 import { SignedName } from './SignedName'
 import { Slicer, splatDensityPointsSliced, splatPointsSliced } from './sliced'
 import { type AxisState, axesKeyOf, type PlotData, type PlotKindLite } from './usePlotData'
@@ -103,6 +103,8 @@ export interface PlotSurfaceProps {
   flat?: { x: boolean; y: boolean }
   /** Events of a descendant population drawn over the plot (backgating). */
   backgate?: { points: Float32Array; color: string; name: string } | null
+  /** The scales' full extent: events beyond it are never drawn, so the edges count them. */
+  full?: FullExtent | undefined
 }
 
 /** Events a plot result actually draws: histogram mass or subsampled points. */
@@ -151,7 +153,7 @@ function clampMarks(
   const hint = (t: { transform: { type: string } } | null) =>
     t?.transform.type === 'log'
       ? ' Negative and zero values cannot sit on a log axis: try Logicle.'
-      : ''
+      : ' They are not drawn, and a gate that ends at the axis leaves them out (select it to include them).'
   const add = (
     key: string,
     n: number,
@@ -241,6 +243,7 @@ export function PlotSurface(p: PlotSurfaceProps) {
       : ''
   const fresh = p.data && p.data.axesKey === axesKey ? p.data : null
   // Events a clamping scale (log) piles at the axis edge: kept out of the scaling, drawn as a marker.
+  const full = p.full
   const edges = useMemo((): {
     x: EdgeClamp
     y: EdgeClamp
@@ -257,11 +260,21 @@ export function PlotSurface(p: PlotSurfaceProps) {
       const s = histogramScale(h.data, x)
       return { x, y: {}, low: s.low, high: s.high }
     }
+    const piles2d = { left: 0, right: 0, bottom: 0, top: 0 }
+    // events beyond the axis limits (not drawn): counted from the plotted points, scaled up when
+    // the points are a subsample of the population
+    if (fresh.points && full) {
+      const b = beyondAxis(fresh.points, full, { x: mapper.xr, y: mapper.yr })
+      const k = b.finite > 0 && fresh.total > b.finite ? fresh.total / b.finite : 1
+      piles2d.left += Math.round(b.left * k)
+      piles2d.right += Math.round(b.right * k)
+      piles2d.bottom += Math.round(b.bottom * k)
+      piles2d.top += Math.round(b.top * k)
+    }
     if (fresh.hist2d) {
       const h = fresh.hist2d
       const x = edgeClampOf(fresh.clampX[0], fresh.clampX[1], mapper.xr, h.nx)
       const y = edgeClampOf(fresh.clampY[0], fresh.clampY[1], mapper.yr, h.ny)
-      const piles2d = { left: 0, right: 0, bottom: 0, top: 0 }
       for (let iy = 0; iy < h.ny; iy++) {
         if (x.clampedLow) piles2d.left += h.data[iy * h.nx] ?? 0
         if (x.clampedHigh) piles2d.right += h.data[iy * h.nx + h.nx - 1] ?? 0
@@ -272,8 +285,9 @@ export function PlotSurface(p: PlotSurfaceProps) {
       }
       return { x, y, low: 0, high: 0, piles2d }
     }
+    if (fresh.points) return { ...none, piles2d }
     return none
-  }, [fresh, mapper])
+  }, [fresh, mapper, full])
 
   // Backgating: events of a descendant population over this plot, in that population's colour.
   const bg = p.backgate

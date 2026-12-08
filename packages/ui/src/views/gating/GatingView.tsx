@@ -2072,6 +2072,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
                     yAxis={yAxis}
                     data={data}
                     backgate={backgate}
+                    full={full}
                     busy={busy || counts.pending}
                     error={error}
                     lacking={plotLacking(sample, pop ? missing.get(pop) : undefined, [

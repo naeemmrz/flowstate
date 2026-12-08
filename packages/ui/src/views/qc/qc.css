@@ -38,11 +38,12 @@
 .fsq-sample[aria-current="true"] {
   background: var(--fs-selection);
 }
+/* Whole names, wrapped: real runs share long prefixes ("240611_EXP07_..._Compensation_BL1-A"), so a
+   cut name hides the part that tells samples apart. */
 .fsq-sample-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 .fsq-main {
   display: flex;

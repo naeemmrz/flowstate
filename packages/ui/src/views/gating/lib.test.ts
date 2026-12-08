@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
   axisValues,
+  beyondAxis,
   booleanParent,
   capEdgePiles,
   chainGates,
@@ -56,6 +57,7 @@ import {
   sidesOfHit,
   sig4,
   sig4Grouped,
+  stainMarker,
   treeRows,
   unmapCommand,
   viewIncluding,
@@ -837,6 +839,31 @@ describe('open-ended gates', () => {
   })
 })
 
+describe('beyondAxis', () => {
+  it('counts events past the scale limits that the view does not show, side by side', () => {
+    const pts = [
+      -0.3,
+      0.5, // left of the axis
+      -0.05,
+      0.5, // left of the axis but inside a view that runs past it
+      0.5,
+      0.5,
+      0.5,
+      1.2, // above
+      1.1,
+      -0.2, // right and below
+      Number.NaN,
+      0.5,
+    ]
+    const b = beyondAxis(pts, { x: [0, 1], y: [0, 1] }, { x: [-0.1, 1], y: [0, 1] })
+    expect(b).toEqual({ left: 1, right: 1, bottom: 1, top: 1, finite: 5 })
+    // a zoomed view inside the axis: only what lies beyond the axis itself counts
+    expect(beyondAxis(pts, { x: [0, 1], y: [0, 1] }, { x: [0.4, 0.6], y: [0.4, 0.6] }).left).toBe(2)
+    // no extent known on an axis: nothing is beyond it
+    expect(beyondAxis(pts, { x: [0, 1], y: null }, { x: [0, 1], y: [0, 1] }).top).toBe(0)
+  })
+})
+
 describe('quadNames', () => {
   it('names quadrants by phenotype, stain first, "-A" stripped', () => {
     expect(quadNames({ name: 'CD4-A', stain: null }, { name: 'B710-A', stain: 'CD8' })).toEqual([
@@ -849,6 +876,32 @@ describe('quadNames', () => {
     expect(
       quadNames('CD8 PerCP-Cy55 FLR-A', 'CD4 PE-Cy7 FLR-A').map((n) => n.replace(/−/g, '-')),
     ).toEqual(['CD8- CD4+', 'CD8+ CD4+', 'CD8+ CD4-', 'CD8- CD4-'])
+  })
+
+  it('takes the marker out of stains that also name the fluorochrome (Attune and others)', () => {
+    expect(
+      quadNames(
+        { name: 'YL1-A', stain: 'Helios-PE-A' },
+        { name: 'RL1-A', stain: 'FoxP3-Alexa Fluor™ 647-A' },
+      )[1],
+    ).toBe('Helios+ FoxP3+')
+    const cases: [string, string][] = [
+      ['CD4-PerCP-Cy5.5-A', 'CD4'],
+      ['CD25-PE-Cy7-A', 'CD25'],
+      ['CD127-Brilliant Violet 421-A', 'CD127'],
+      ['CD8-Brilliant Violet 711-A', 'CD8'],
+      ['LD-Fixable Near IR-A', 'LD'],
+      ['LINE-EGFP-A', 'LINE'],
+      ['HLA-DR-PE', 'HLA-DR'],
+      ['IL-17A APC', 'IL-17A'],
+      ['CD45RA BUV395', 'CD45RA'],
+      ['PD-1-BV421', 'PD-1'],
+      ['PE-A', 'PE'],
+      ['HLA-DR', 'HLA-DR'],
+      ['CD3', 'CD3'],
+      ['Ki-67', 'Ki-67'],
+    ]
+    for (const [stain, marker] of cases) expect(stainMarker(stain)).toBe(marker)
   })
 })
 

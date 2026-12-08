@@ -17,13 +17,69 @@ export const popKey = (pop: string | null): string => pop ?? ROOT_KEY
 export const paramLabel = (p: Pick<ParamInfo, 'name' | 'stain'>): string =>
   p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name
 
+/** A fluorochrome, dye or reporter as cytometers write it after the marker in $PnS. */
+const FLUOR = new RegExp(
+  `^(?:${[
+    'PE(?:[- ]?(?:Cy\\d(?:\\.\\d)?|Cy\\d\\.?\\d|Dazzle\\s*594|CF\\d{3}|Fire\\s*\\d{3}|Texas\\s*Red|eFluor\\s*\\d{3}|Vio\\s*\\d{3}|Alexa\\s*Fluor\\S*\\s*\\d{3}))*',
+    'APC(?:[- ]?(?:Cy\\d(?:\\.\\d)?|H7|R700|Fire\\s*\\d{3}|eFluor\\s*\\d{3}|Vio\\s*\\d{3}|Alexa\\s*Fluor\\S*\\s*\\d{3}))*',
+    'PerCP(?:[- ]?(?:Cy\\d(?:\\.\\d)?|eFluor\\s*\\d{3}|Vio\\s*\\d{3}))*',
+    'FITC',
+    'BUV\\s*\\d{3}',
+    'BV\\s*\\d{3}',
+    'BB\\s*\\d{3}',
+    'Brilliant\\s+(?:Violet|Ultraviolet|UltraViolet|Blue)\\S*\\s*\\d{3}',
+    'Alexa\\s*Fluor\\S*\\s*\\d{3}',
+    'AF\\s*\\d{3}',
+    'eFluor\\s*\\d{3}',
+    'Pacific\\s*(?:Blue|Orange)',
+    'Super\\s*Bright\\s*\\d{3}',
+    'SB\\s*\\d{3}',
+    'Spark\\s*\\w*\\s*\\d{3}',
+    'NovaFluor\\s*\\w+(?:\\s*\\d{3})?',
+    'Qdot\\s*\\d{3}',
+    'DyLight\\s*\\d{3}',
+    'iFluor\\s*\\d{3}',
+    'Cy\\d(?:\\.\\d)?',
+    'Zombie\\s*\\w+',
+    'LIVE\\s*/\\s*DEAD.*',
+    'Fixable\\s.*',
+    'Viability\\s.*',
+    'DAPI',
+    '7-?AAD',
+    'Hoechst.*',
+    'E?[GYCB]FP',
+    'mCherry',
+    'tdTomato',
+    'mNeonGreen',
+    'Venus',
+  ].join('|')})(?:[-_ ][AHW])?$`,
+  'i',
+)
+
 /**
- * Marker name for phenotype labels: the stain ($PnS) when present, else a short channel name
+ * The marker of a stain label ($PnS) that also names its fluorochrome and channel feature, as the
+ * Attune and other cytometers write them: "Helios-PE-A" → "Helios", "CD127-Brilliant Violet 421-A"
+ * → "CD127", "LD-Fixable Near IR-A" → "LD". The first cut after which the rest is a fluorochrome
+ * (with an optional "-A" / "-H" / "-W") wins, so "HLA-DR-PE" keeps "HLA-DR". A label that is not
+ * marker plus fluorochrome is kept as it is; a lone fluorochrome loses only its "-A".
+ */
+export function stainMarker(stain: string): string {
+  const s = stain.trim()
+  for (let i = 1; i < s.length; i++) {
+    if (!/[-_ ]/.test(s[i] as string)) continue
+    const head = s.slice(0, i).trim()
+    if (head && FLUOR.test(s.slice(i + 1).trim())) return head
+  }
+  return FLUOR.test(s) ? s.replace(/[-_ ][AHW]$/i, '') : s
+}
+
+/**
+ * Marker name for phenotype labels: the stain ($PnS, without its fluorochrome) when present, else a short channel name
  * (no "-A"/"-H", no "FLR" detector tail, only the first word of "CD8 PerCP-Cy55 FLR-A").
  */
 export const markerName = (name: string, stain?: string | null): string => {
   const s = stain?.trim()
-  if (s) return s
+  if (s) return stainMarker(s)
   const short = name
     .replace(/-[AHW]$/i, '')
     .replace(/\s+FLR?\d*$/i, '')
@@ -1036,6 +1092,40 @@ export function capEdgePiles(
   for (let ix = 0; ix < nx; ix++) {
     if (y.clampedLow) cap(ix, nx + ix)
     if (y.clampedHigh) cap((ny - 1) * nx + ix, (ny - 2) * nx + ix)
+  }
+  return out
+}
+
+/**
+ * Events of a 2-D plot that lie beyond the scale's full extent, side by side (left, right, bottom,
+ * top), counted in `points` (x, y pairs in scale units). Such events are never drawn: a biex or
+ * logicle axis does not pile them on the edge, so without a count a population there (a single
+ * stain's spread past the axis) would simply vanish. An edge of the view past the axis moves the
+ * line out with it (what the view shows is not beyond it).
+ */
+export function beyondAxis(
+  points: ArrayLike<number>,
+  full: { x: Span | null; y: Span | null },
+  view: { x: Span; y: Span },
+): { left: number; right: number; bottom: number; top: number; finite: number } {
+  const out = { left: 0, right: 0, bottom: 0, top: 0, finite: 0 }
+  const lim = (f: Span | null, v: Span): [number, number] => {
+    const [vl, vh] = ordered(v)
+    if (!f) return [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
+    const [fl, fh] = ordered(f)
+    return [Math.min(fl, vl), Math.max(fh, vh)]
+  }
+  const [xl, xh] = lim(full.x, view.x)
+  const [yl, yh] = lim(full.y, view.y)
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const x = points[i] as number
+    const y = points[i + 1] as number
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    out.finite++
+    if (x < xl) out.left++
+    else if (x > xh) out.right++
+    if (y < yl) out.bottom++
+    else if (y > yh) out.top++
   }
   return out
 }

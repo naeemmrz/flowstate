@@ -89,8 +89,11 @@ describe('gate labels', () => {
     // "…3+" is no narrower than "CD3+": straight to the signs
     expect(shortenSigned('CD3+ CD4-', (t) => t.length <= 7)).toBe('3+ 4-')
     expect(shortenSigned('CD3+ CD4-', (t) => t.length <= 5)).toBe('3+ 4-')
-    // the end of a long marker tells it apart
-    expect(shortenSigned('CD45RA+ CD45RO-', (t) => t.length <= 12)).toBe('…5RA+ …5RO-')
+    // the end of a long marker tells it apart, never with its number split ("…5RA" hides the 4)
+    expect(shortenSigned('CD45RA+ CD45RO-', (t) => t.length <= 12)).toBe('…RA+ …RO-')
+    // "CD127" never becomes "…27" (CD27 is another marker); the last resort keeps the numbers
+    expect(shortenSigned('CD25+ CD127-', (t) => t.length <= 10)).toBe('25+ 127-')
+    expect(shortenSigned('CD25+ CD127-', (t) => t.length <= 11)).not.toContain('…27')
     // a long name keeps its markers and drops the words
     const rect = 'CD3+ CD4+ helper T cells activated memory subset'
     expect(shortenSigned(rect, (t) => t.length <= 22)).toBe('CD3+ CD4+ …mory subset')
