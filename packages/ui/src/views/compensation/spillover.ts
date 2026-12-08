@@ -681,3 +681,51 @@ export function inParamOrder(spec: CompSpec, order: string[]): CompSpec {
     values: perm.flatMap((r) => perm.map((c) => spec.values[r * n + c] ?? 0)),
   }
 }
+
+/**
+ * The spillover matrix the instrument wrote into most of the samples (identity matrices, as bead
+ * controls often carry, do not count). Null when no sample has one.
+ */
+export function instrumentMatrix(samples: { spillover: CompSpec | null }[]): CompSpec | null {
+  const n = new Map<string, { spec: CompSpec; k: number }>()
+  for (const s of samples) {
+    if (!s.spillover || isIdentity(s.spillover)) continue
+    const key = JSON.stringify(s.spillover)
+    const e = n.get(key)
+    if (e) e.k++
+    else n.set(key, { spec: s.spillover, k: 1 })
+  }
+  let best: { spec: CompSpec; k: number } | null = null
+  for (const e of n.values()) if (!best || e.k > best.k) best = e
+  return best?.spec ?? null
+}
+
+/**
+ * Where row `detector` of a computed matrix differs most from the instrument's matrix (fractions),
+ * when that is more than `limit` (0.03 = 3 percentage points). Off-diagonal cells only.
+ */
+export function rowDeparture(
+  spec: CompSpec,
+  ref: CompSpec,
+  detector: string,
+  limit = 0.03,
+): { to: string; got: number; ref: number } | null {
+  const r = spec.detectors.indexOf(detector)
+  const rr = ref.detectors.indexOf(detector)
+  if (r < 0 || rr < 0) return null
+  const n = spec.detectors.length
+  const m = ref.detectors.length
+  let worst: { to: string; got: number; ref: number } | null = null
+  for (const [c, to] of spec.detectors.entries()) {
+    const rc = ref.detectors.indexOf(to)
+    if (c === r || rc < 0 || rc === rr) continue
+    const got = spec.values[r * n + c] ?? 0
+    const want = ref.values[rr * m + rc] ?? 0
+    if (
+      Math.abs(got - want) > limit &&
+      (!worst || Math.abs(got - want) > Math.abs(worst.got - worst.ref))
+    )
+      worst = { to, got, ref: want }
+  }
+  return worst
+}

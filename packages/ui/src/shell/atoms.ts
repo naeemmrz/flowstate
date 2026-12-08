@@ -100,12 +100,12 @@ export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
 /**
  * Default left panel width of a view in a window `vw` px wide. Gating's population tree nests deep
  * on real gating strategies (seven levels with quadrants), and its names need the room: a wide
- * window gives it a fifth of the width, up to 340 px.
+ * window gives it about a quarter of the width, up to 380 px.
  */
 export function leftDefault(view: View, vw: number): number | undefined {
   const d = LEFT_DEFAULTS[view]
   if (d === undefined || view !== 'gating') return d
-  return Math.max(d, Math.min(360, Math.round(vw * 0.22)))
+  return Math.max(d, Math.min(380, Math.round(vw * 0.24)))
 }
 const LEFT_KEY = 'fs.panel.left'
 const readLeft = (): Partial<Record<View, number>> => {

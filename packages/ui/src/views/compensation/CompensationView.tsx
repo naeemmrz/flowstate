@@ -37,6 +37,7 @@ import {
   canDeleteComp,
   datedName,
   detectorLabels,
+  distinctPart,
   editedName,
   findAcquisitionDoc,
   type GroupEntry,
@@ -287,21 +288,38 @@ export function CompensationView() {
             name: entry.label,
             origin: entry.kind === 'acq' ? 'acquisition' : (entryDoc?.origin ?? 'manual'),
             detectors: entry.spec.detectors.length,
-            users: entry.inUse
-              ? samples
-                  .filter((s) => {
-                    const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
-                    return entry.kind === 'doc'
-                      ? s.compensationId === entry.docId
-                      : c?.origin === 'acquisition' && specKey(c.spec) === specKey(entry.spec)
-                  })
-                  .map((s) => s.name)
-              : [],
+            // a shared matrix lists every sample that uses it, in any group (one computed from
+            // the bead controls' group is applied to the samples' group)
+            users:
+              entry.kind === 'doc'
+                ? doc.sampleOrder
+                    .map((id) => doc.samples[id])
+                    .filter((s): s is SampleDoc => !!s && s.compensationId === entry.docId)
+                    .map((s) => s.name)
+                : entry.inUse
+                  ? samples
+                      .filter((s) => {
+                        const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
+                        return (
+                          c?.origin === 'acquisition' && specKey(c.spec) === specKey(entry.spec)
+                        )
+                      })
+                      .map((s) => s.name)
+                  : [],
             identity: isIdentity(entry.spec),
           }
         : null,
     )
-  }, [entry, entryDoc, samples, doc.compensations, setSelectedComp, setSummary])
+  }, [
+    entry,
+    entryDoc,
+    samples,
+    doc.compensations,
+    doc.sampleOrder,
+    doc.samples,
+    setSelectedComp,
+    setSummary,
+  ])
   useEffect(() => {
     setRemovedNames(removed.map((s) => s.name))
   }, [removed, setRemovedNames])
@@ -815,6 +833,14 @@ export function CompensationView() {
                             }}
                           >
                             <LeafName entry={e} />
+                            {e.kind === 'acq' && isIdentity(e.spec) && (
+                              <span
+                                className="fsx-chip"
+                                title="An identity matrix: compensation with it changes nothing"
+                              >
+                                identity
+                              </span>
+                            )}
                             {e.inUse && <span className="fsx-chip fsx-chip-ok">in use</span>}
                           </button>
                           {e.kind === 'acq' && (
@@ -1562,8 +1588,12 @@ function PreviewPicker({
       onChange={(e) => onChange(e.target.value)}
     >
       {samples.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.name}
+        // the part of the name that sets it apart: the closed box cuts the end
+        <option key={s.id} value={s.id} title={s.name}>
+          {distinctPart(
+            s.name,
+            samples.map((x) => x.name),
+          )}
         </option>
       ))}
     </select>

@@ -1206,6 +1206,20 @@ export function GateLayer(props: GateLayerProps) {
   // label already placed.
   const names = new Set(gates.map((g) => g.name))
   const texts = new Set<string>()
+  // The room in a quadrant's corner, the smallest of its four: its labels are shortened alike, so
+  // one cross never reads "Hel− Fox+" in one corner and "Helios+ FoxP3+" in the next.
+  const quadRoom = new Map<string, number>()
+  for (const g of gates) {
+    const q = g.quadId ? quadPx.get(g.quadId) : undefined
+    if (!q || !g.quadId || offView.has(g.id) || offView.has(g.quadId)) continue
+    const part = g.quadTilt?.part ?? quadPartOfRect(g.shape)
+    if (!part) continue
+    const left = part.endsWith('l')
+    const y = part.startsWith('u') ? by + 14 : by + bh - 8
+    const from = left ? bx + 6 : bx + bw - 6
+    const room = freeWidth({ y0: y - 11, y1: y + 3 }, from, left ? 1 : -1, q.segs, bw - 12, 10)
+    quadRoom.set(g.quadId, Math.min(quadRoom.get(g.quadId) ?? room, room))
+  }
   for (const g of gates) {
     if (offView.has(g.id) || (g.quadId && offView.has(g.quadId))) continue
     const shape = anchorShapeOf(g)
@@ -1228,7 +1242,8 @@ export function GateLayer(props: GateLayerProps) {
       const from = left ? bx + 6 : bx + bw - 6
       // a wide gap from the lines, so the labels either side of one never run together
       const band = { y0: a[1] - 11, y1: a[1] + 3 }
-      const room = freeWidth(band, from, left ? 1 : -1, q.segs, bw - 12, 10)
+      const own = freeWidth(band, from, left ? 1 : -1, q.segs, bw - 12, 10)
+      const room = Math.min(own, (g.quadId ? quadRoom.get(g.quadId) : undefined) ?? own)
       text = fitLabel(markerSigned(g.name), pct, room, 5, taken)
       const w = labelWidth(`${text}  ${pct}`)
       x = left ? from + w / 2 : from - w / 2

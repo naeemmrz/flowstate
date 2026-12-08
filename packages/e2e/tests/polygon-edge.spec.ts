@@ -59,13 +59,15 @@ test.describe('FlowJo-style edge gates', () => {
       const [x0, y0] = at(...(pts[0] as [number, number]))
       await page.mouse.click(x0, y0)
     }
-    // near the bottom edge but inside the frame
-    await draw([
-      [0.2, 0.925],
-      [0.4, 0.925],
-      [0.4, 0.7],
-      [0.2, 0.7],
-    ])
+    // near the bottom edge but inside the frame (placed on the frame itself: the square frame
+    // sits anywhere in the plot element, depending on the window and panel widths)
+    const frame = await page.getByTestId('gate-hitarea').first().boundingBox()
+    if (!frame) throw new Error('no frame')
+    const inFrame = (fx: number, fy: number): [number, number] => [
+      (frame.x + frame.width * fx - bb.x) / bb.width,
+      (frame.y + frame.height * fy - bb.y) / bb.height,
+    ]
+    await draw([inFrame(0.2, 0.96), inFrame(0.4, 0.96), inFrame(0.4, 0.7), inFrame(0.2, 0.7)])
     await expect(page.getByText('Drawn to the axis limit')).toHaveCount(0)
     await expect(page.getByText('4 vertices')).toBeVisible()
     await page.keyboard.press('Delete')

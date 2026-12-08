@@ -81,10 +81,29 @@ export function plotBoxOf(w: number, h: number, style: LayoutStyle, hasTitle: bo
 }
 
 /** A title that fits `maxW`: a little smaller first, then cut with an ellipsis (the full text stays as a tooltip). */
-function fitTitle(x: number, y: number, title: string, size: number, maxW: number): string {
+export function fitTitle(x: number, y: number, title: string, size: number, maxW: number): string {
   if (textWidth(title, size, true) <= maxW) return text(x, y, title, size, { bold: true })
   const small = Math.max(size * 0.85, 5)
   let t = title
+  // "sample · population · n=…": the count is what a reader checks, so the sample and then the
+  // population lose their middle before the end is cut
+  const parts = title.split(' · ')
+  if (parts.length >= 3 && textWidth(t, small, true) > maxW) {
+    // cut part i (bold widths, as drawn) until the whole title fits: the sample keeps its end
+    // ("…12_LINEA2": names of one experiment differ there), the population its middle
+    const fit = (i: number, keepEnd: boolean) => {
+      const chars = [...(parts[i] as string)]
+      for (let k = chars.length - 1; k >= 3; k--) {
+        const head = keepEnd ? 0 : Math.ceil(k / 2)
+        parts[i] =
+          `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
+        if (textWidth(parts.join(' · '), small, true) <= maxW) return
+      }
+    }
+    fit(0, true)
+    if (textWidth(parts.join(' · '), small, true) > maxW) fit(1, false)
+    t = parts.join(' · ')
+  }
   if (textWidth(t, small, true) > maxW) {
     let k = t.length
     while (k > 1 && textWidth(`${t.slice(0, k)}…`, small, true) > maxW) k--
@@ -269,7 +288,11 @@ export function fitGateText(
     signed !== null && (fits(signed) || keepSigns || markersOnly)
       ? signed
       : middleEllipsis(m.name, font, room)
-  return fits(short) ? `${short}${m.rest}` : pct
+  if (fits(short)) return `${short}${m.rest}`
+  // markers alone may run a little past a small gate rather than leave a bare percentage that
+  // names no population (as on screen, a signed name can stay a little wider)
+  if (markersOnly && !keepSigns && textWidth(short, font) <= room * 1.6) return `${short}${m.rest}`
+  return pct
 }
 
 type RowFit = { lines: (g: GateOverlay) => string[]; title: boolean }

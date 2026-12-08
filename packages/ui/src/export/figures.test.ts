@@ -4,7 +4,7 @@ import { problemsHeading, safeName, svgInPoints } from './batch'
 import { defaultWidthMm, figureOf } from './charts'
 import { populationItemFor, TEXT_TOKENS, unknownTokens } from './render'
 import { mapItemParams, stainParam } from './resolve'
-import { fitGateText, middleEllipsis, textWidth } from './tile'
+import { fitGateText, fitTitle, middleEllipsis, textWidth } from './tile'
 
 describe('layout SVG in physical units', () => {
   it('sizes the page in points and keeps the viewBox', () => {
@@ -134,5 +134,17 @@ describe('chart figure width', () => {
     expect(defaultWidthMm({ columnIds: ['a', 'b'], layout: 'grouped' })).toBe(90)
     expect(figureOf({ columnIds: ['a', 'b'], widthMm: 100 }).widthMm).toBe(100)
     expect(figureOf({ columnIds: ['a', 'b'] }).widthMm).toBe(140)
+  })
+})
+
+describe('plot titles that name their sample', () => {
+  it('lose the middle of the sample name before the count', () => {
+    const t = '240611_EXP07_TcellsPanelA_D07_PBMC12_WT · Lymphocyte · n=136,078'
+    const svg = fitTitle(0, 0, t, 8, textWidth('PBMC12_WT · Lymphocyte · n=136,078', 8, true))
+    const shown = /<\/title>([^<]*)/.exec(svg)?.[1] ?? ''
+    expect(shown).toContain('n=136,078')
+    expect(shown).toContain('…')
+    expect(shown).toContain('Lymphocyte')
+    expect(shown).toMatch(/^…\S*_WT · /)
   })
 })

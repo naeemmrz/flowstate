@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   diffMatrices,
   identity,
+  instrumentMatrix,
   isIdentity,
   isUnstainedName,
   matchControl,
   matchControls,
   parseMatrixText,
+  rowDeparture,
   serializeMatrixCsv,
   setCell,
   spilloverFromKeywords,
@@ -394,5 +396,17 @@ describe('stain names in a pasted matrix', () => {
     const r = parseMatrixText('Foo,BL1-A\n100,1\n2,100', { params })
     expect(r.ok && r.spec.detectors).toEqual(['Foo', 'BL1-A'])
     expect(r.ok && r.renamed).toEqual([])
+  })
+})
+
+describe('a computed row against the instrument matrix', () => {
+  it('finds the cell that departs most, beyond 3 points', () => {
+    const ref = { detectors: ['A', 'B', 'C'], values: [1, 0.1, 0.02, 0, 1, 0, 0, 0, 1] }
+    const got = { detectors: ['A', 'B', 'C'], values: [1, 0.15, 0.03, 0, 1, 0.01, 0, 0, 1] }
+    expect(rowDeparture(got, ref, 'A')).toEqual({ to: 'B', got: 0.15, ref: 0.1 })
+    expect(rowDeparture(got, ref, 'B')).toBeNull()
+    expect(instrumentMatrix([{ spillover: ref }, { spillover: identity(['A', 'B', 'C']) }])).toBe(
+      ref,
+    )
   })
 })

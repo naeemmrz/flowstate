@@ -37,7 +37,11 @@ export function groupMode(doc: WorkspaceDoc, samples: SampleDoc[]): CompMode {
   if (used.every((c) => !c)) return 'none'
   const allAcq = samples.every((s, i) => {
     const c = used[i]
-    return c && s.spillover && specKey(c.spec) === specKey(s.spillover)
+    // a pasted or edited matrix with the file's values is still that matrix, not the file's: the
+    // mode, the badge and the override box then agree on what the data use
+    return (
+      c && c.origin === 'acquisition' && s.spillover && specKey(c.spec) === specKey(s.spillover)
+    )
   })
   return allAcq ? 'acquisition' : 'edit'
 }

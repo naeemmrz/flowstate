@@ -207,7 +207,8 @@ export function LayoutToolbar({
           >
             {sampleIds.map((id) => (
               <option key={id} value={id} title={doc.samples[id]?.name ?? id}>
-                {layoutListName(doc, layout, id, 48)}
+                {/* short enough for the closed box, which cuts the end: the end tells samples apart */}
+                {layoutListName(doc, layout, id, 26)}
               </option>
             ))}
           </select>

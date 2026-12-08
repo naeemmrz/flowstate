@@ -1,3 +1,4 @@
+import type { CompSpec } from '@flowstate/schemas'
 import { type FromControls, useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import { Trash2 } from 'lucide-react'
@@ -5,6 +6,7 @@ import '../../project/ui.css'
 import { selectedSampleAtom } from '../../shell/atoms'
 import { deleteMatrix } from './actions'
 import { canDeleteComp } from './groups'
+import { instrumentMatrix, rowDeparture } from './spillover'
 import { compRemovedAtom, compSummaryAtom, compTabAtom, selectedCompAtom } from './state'
 
 const ORIGIN: Record<string, string> = {
@@ -66,7 +68,13 @@ export function CompensationInspector() {
         <dt>Detectors</dt>
         <dd className="fs-num">{summary.detectors}</dd>
       </dl>
-      {comp?.fromControls && <ControlsUsed from={comp.fromControls} />}
+      {comp?.fromControls && (
+        <ControlsUsed
+          from={comp.fromControls}
+          spec={comp.spec}
+          instrument={instrumentMatrix(Object.values(doc.samples))}
+        />
+      )}
       {summary.identity && (
         <p className="fsx-faint fsx-comp-insp-note" data-testid="inspector-identity">
           Identity matrix: compensation changes nothing (every value off the diagonal is 0).
@@ -117,7 +125,18 @@ export function controlWarning(c: FromControls['controls'][number]): string | nu
 
 /** The events each control gave to a matrix computed from controls: a row with few positive
  * events, or many saturated ones, deserves a look before the matrix is applied. */
-function ControlsUsed({ from }: { from: FromControls }) {
+const pctText = (v: number) => `${(100 * v).toFixed(1)}%`
+
+function ControlsUsed({
+  from,
+  spec,
+  instrument,
+}: {
+  from: FromControls
+  spec: CompSpec
+  /** The matrix the instrument wrote into the samples, to compare each row with (null: none). */
+  instrument: CompSpec | null
+}) {
   return (
     <>
       <h3 className="fsx-h">Events used</h3>
@@ -129,6 +148,7 @@ function ControlsUsed({ from }: { from: FromControls }) {
       <ul className="fsx-comp-insp-users" data-testid="inspector-controls-used">
         {from.controls.map((c) => {
           const warn = controlWarning(c)
+          const off = instrument ? rowDeparture(spec, instrument, c.detector) : null
           return (
             <li key={`${c.detector}-${c.sample}`} title={c.sample}>
               <strong>{c.detector}</strong> {c.sample.replace(/^.*?([^_]+_[^_]+)$/, '$1')}:{' '}
@@ -138,6 +158,14 @@ function ControlsUsed({ from }: { from: FromControls }) {
                 <span className="fsx-error" role="note">
                   {' '}
                   Check this control: {warn}.
+                </span>
+              )}
+              {off && (
+                <span className="fsx-error" role="note" data-testid="control-departure">
+                  {' '}
+                  Differs from the instrument's matrix: {c.detector} into {off.to}{' '}
+                  {pctText(off.got)} here, {pctText(off.ref)} in the files (cell controls with dead
+                  or autofluorescent cells often do this).
                 </span>
               )}
             </li>
