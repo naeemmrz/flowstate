@@ -105,7 +105,7 @@ export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
 export function leftDefault(view: View, vw: number): number | undefined {
   const d = LEFT_DEFAULTS[view]
   if (d === undefined || view !== 'gating') return d
-  return Math.max(d, Math.min(340, Math.round(vw * 0.2)))
+  return Math.max(d, Math.min(360, Math.round(vw * 0.22)))
 }
 const LEFT_KEY = 'fs.panel.left'
 const readLeft = (): Partial<Record<View, number>> => {

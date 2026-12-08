@@ -63,7 +63,10 @@ function GroupDetails({ id }: { id: string }) {
         <dt>Populations</dt>
         <dd className="fs-num">{group.gateOrder.length}</dd>
         <dt>Tailored</dt>
-        <dd className="fs-num">{Object.keys(group.tailored).length} samples</dd>
+        <dd className="fs-num">
+          {Object.keys(group.tailored).length}{' '}
+          {Object.keys(group.tailored).length === 1 ? 'sample' : 'samples'}
+        </dd>
       </dl>
       <label className="fsx-ws-controls" style={{ display: 'flex', gap: 6, marginTop: 8 }}>
         <input

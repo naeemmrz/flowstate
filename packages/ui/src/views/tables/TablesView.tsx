@@ -23,7 +23,13 @@ import {
 } from 'react'
 import { commands } from '../../commands/registry'
 import { copyTextOrSave } from '../../design-system/clipboard'
-import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
+import {
+  EmptyState,
+  IconButton,
+  MiddleName,
+  PanelHeader,
+  TabStrip,
+} from '../../design-system/components'
 import { tableSheet, xlsxWorkbook } from '../../export/xlsx'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
@@ -1038,13 +1044,14 @@ export function TablesView() {
                             onClick={(e) => clickRow(e, r.sample.id)}
                           >
                             <td
+                              aria-label={r.sample.name}
                               title={
                                 r.sample.every
                                   ? `${r.sample.name}: subsample, ${subsampleText(r.sample.every)}`
                                   : r.sample.name
                               }
                             >
-                              {r.sample.name}
+                              <MiddleName text={r.sample.name} />
                               {r.sample.every && (
                                 <sup className="fsx-tbl-tailored" data-testid="table-subsample">
                                   ‡

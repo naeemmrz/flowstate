@@ -126,6 +126,26 @@ export interface CompDoc {
   origin: 'acquisition' | 'manual' | 'controls' | 'import'
   /** Group the matrix was made for (edited copies, imports); absent for shared or legacy matrices. */
   groupId?: string
+  /** For a matrix computed from controls: the events each control contributed (shown, not used). */
+  fromControls?: FromControls
+}
+
+/** How a matrix was computed from single-stain controls, kept so the choice can be checked. */
+export interface FromControls {
+  /** Unstained control (sample name) whose medians were the negatives; null: each control's own. */
+  unstained: string | null
+  controls: {
+    sample: string
+    detector: string
+    events: number
+    /** Events left out because a detector sat at the top of its range. */
+    saturated: number
+    positive: number
+    negative: number
+    /** Medians of the stained detector in the positive and negative events. */
+    posMedian: number
+    negMedian: number
+  }[]
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   densityScaleMax,
   type EdgeClamp,
   edgeClampOf,
+  markerSigned,
 } from '@flowstate/plot-engine'
 import type { Gate } from '@flowstate/schemas'
 import {
@@ -69,7 +70,7 @@ import {
   stainDim,
   stainMaps,
 } from './resolve'
-import { layoutSampleName } from './sampleName'
+import { layoutSampleName, layoutShortSampleName } from './sampleName'
 import { esc, n2 } from './svgText'
 import {
   INK,
@@ -189,6 +190,15 @@ export function expandTokens(
     .replaceAll('{date}', new Date().toISOString().slice(0, 10))
 }
 
+/**
+ * Whether the page shows another sample than the one it is drawn for: a plot fixed to another
+ * sample, or plots of several samples. The default plot titles then name their sample, so a figure
+ * never shows one sample's plot under another's name.
+ */
+export function pageMixesSamples(layout: LayoutSheet, iter: string): boolean {
+  return layout.items.some((i) => i.kind === 'plot' && !!i.sample && i.sample !== iter)
+}
+
 const pick = <T>(v: T | null | undefined, d: T): T => (v === null || v === undefined ? d : v)
 
 /** Marks a gate (or a population below one) that the drawn sample has its own version of. */
@@ -262,7 +272,7 @@ async function renderPlot(
     style.showTitle === false
       ? ''
       : it.title === null
-        ? `${name} · n=${fmtCount(popCount)}`
+        ? `${pageMixesSamples(layout, iter) ? `${layoutShortSampleName(env.doc, layout, sampleId)} · ` : ''}${name} · n=${fmtCount(popCount)}`
         : expandTokens(env, layout, sampleId, it.title.replaceAll('{population}', name))
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const rangeOf = (param: string) => sample.params.find((p) => p.name === param)?.range ?? 262144
@@ -315,7 +325,9 @@ async function renderPlot(
     gatesOnPlot(c.gates, it.population, view).map((g) => {
       const mine = !!tailored[g.id]
       if (mine && labelsShown) marked = true
-      const label = mine ? `${g.name}${TAILORED_MARK}` : g.name
+      // stain names on a figure read as their markers ("Helios− FoxP3+", not the full $PnS)
+      const shown = markerSigned(g.name)
+      const label = mine ? `${shown}${TAILORED_MARK}` : shown
       return {
         id: g.id,
         name: label,
@@ -587,6 +599,14 @@ export function saturatedEdges(
   }
 }
 
+/** "CD4 · " when every series of an overlay shows the same population (the legend names samples). */
+function overlayPopulation(env: RenderEnv, it: LayoutOverlayItem, iter: string): string {
+  const first = it.series[0]
+  if (!first || it.series.some((s) => s.population !== first.population)) return ''
+  if (new Set(it.series.map((s) => s.sample ?? iter)).size < 2) return ''
+  return `${popName(env, first.sample ?? iter, first.population)} · `
+}
+
 async function renderOverlay(
   env: RenderEnv,
   layout: LayoutSheet,
@@ -612,9 +632,7 @@ async function renderOverlay(
     style.showTitle === false
       ? ''
       : it.title === null
-        ? p0
-          ? paramLabel(p0)
-          : it.x_dim.param
+        ? `${overlayPopulation(env, it, iter)}${p0 ? paramLabel(p0) : it.x_dim.param}`
         : expandTokens(env, layout, iter, it.title)
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
@@ -999,6 +1017,9 @@ export function itemRenderKey(
   return JSON.stringify([
     rest,
     near,
+    it.kind === 'plot' &&
+      pageMixesSamples(layout, iter) &&
+      layoutShortSampleName(env.doc, layout, it.sample ?? iter),
     loaded,
     layout.style,
     layout.name,

@@ -17,6 +17,7 @@ import {
   labelAnchor,
   labelWidth,
   type Mapper,
+  markerSigned,
   nudgeLabels,
   type Pt,
   type QuadPart,
@@ -1228,12 +1229,12 @@ export function GateLayer(props: GateLayerProps) {
       // a wide gap from the lines, so the labels either side of one never run together
       const band = { y0: a[1] - 11, y1: a[1] + 3 }
       const room = freeWidth(band, from, left ? 1 : -1, q.segs, bw - 12, 10)
-      text = fitLabel(g.name, pct, room, 5, taken)
+      text = fitLabel(markerSigned(g.name), pct, room, 5, taken)
       const w = labelWidth(`${text}  ${pct}`)
       x = left ? from + w / 2 : from - w / 2
     } else {
       // no wider than its gate (a few letters at least), so it does not cross other gates
-      text = fitLabel(g.name, pct, gateWidth(shape), 5, taken)
+      text = fitLabel(markerSigned(g.name), pct, gateWidth(shape), 5, taken)
       x = a[0]
     }
     texts.add(text)
@@ -2017,6 +2018,12 @@ export function GateLayer(props: GateLayerProps) {
             style={renameStyle ?? undefined}
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              // An app shortcut (Ctrl+S, …) keeps the name typed so far and then runs; the text
+              // field keeps its own undo, select-all and clipboard keys.
+              if ((e.ctrlKey || e.metaKey) && e.key.length === 1 && !/^[zyacvx]$/i.test(e.key)) {
+                props.onRename(renamingGate.id, e.currentTarget.value)
+                return
+              }
               e.stopPropagation()
               if (isToolKeyOverAutoName(e, renamingGate.name)) {
                 // A tool key right after drawing (default name still selected, nothing typed) picks

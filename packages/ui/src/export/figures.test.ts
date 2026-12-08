@@ -24,8 +24,14 @@ describe('gate labels keep their percentage', () => {
     const out = fitGateText(t, 'CD8 CD107a+ granule release', 8, max)
     expect(out.endsWith('  2.02%')).toBe(true)
     expect(out).toContain('…')
-    expect(out.startsWith('CD')).toBe(true)
+    expect(out).toContain('+')
     expect(textWidth(out, 8)).toBeLessThanOrEqual(max)
+  })
+  it('keeps the signs of a gate named by markers ("CD25+ CD127-" never "CD…7-")', () => {
+    const t = 'CD25+ CD127-  7.91%'
+    const out = fitGateText(t, 'CD25+ CD127-', 8, textWidth('CD25+ CD1  7.91%', 8))
+    expect(out).not.toBe('CD…7-  7.91%')
+    expect(out.endsWith('7.91%')).toBe(true)
   })
   it('falls back to the percentage alone when no name fits', () => {
     expect(fitGateText('Lymphocytes  89.7%', 'Lymphocytes', 8, textWidth('89.7%', 8) + 2)).toBe(

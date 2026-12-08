@@ -254,10 +254,22 @@ export function fitGateText(
   if (!m || !/%\s*$/.test(m.rest)) return middleEllipsis(t, font, maxW)
   const pct = m.rest.trim()
   const room = maxW - textWidth(m.rest, font)
-  const short = keepSigns
-    ? shortenSigned(m.name, (x) => textWidth(x, font) <= room, 3)
-    : middleEllipsis(m.name, font, room)
-  return textWidth(short, font) <= room && [...short].length >= 3 ? `${short}${m.rest}` : pct
+  // a signed name ("CD25+ CD127-") keeps its markers' signs, as on screen: a middle cut ("CD…7-")
+  // would read as one marker
+  // a name of signed markers only ("CD25+ CD127-") keeps its signs, as on screen: a middle cut
+  // ("CD…7-") would read as one marker. Longer names are cut in the middle when that is all that fits.
+  const markersOnly =
+    nameSigns(m.name).length > 0 && m.name.replace(/\S+?[+\-−]+(?=\s|$)/g, '').trim() === ''
+  const fits = (x: string) => textWidth(x, font) <= room && [...x].length >= 3
+  const signed =
+    keepSigns || nameSigns(m.name).length > 0
+      ? shortenSigned(m.name, (x) => textWidth(x, font) <= room, 3)
+      : null
+  const short =
+    signed !== null && (fits(signed) || keepSigns || markersOnly)
+      ? signed
+      : middleEllipsis(m.name, font, room)
+  return fits(short) ? `${short}${m.rest}` : pct
 }
 
 type RowFit = { lines: (g: GateOverlay) => string[]; title: boolean }
@@ -898,13 +910,16 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
       const y = box.y + 6 + fs + (i % g.perCol) * g.lead
       // Inside: right-aligned in the box, columns leftwards. Outside: right of the box, rightwards.
       const x = outside ? box.x + box.w + 8 + col * g.colW : box.x + box.w - 6 - col * g.colW
+      // a long name loses its middle (sample names share their start), never runs off the item
+      const fitsCol = s.label.length * fs * 0.52 + 26 <= g.colW
+      const label = fitsCol ? s.label : middleEllipsis(s.label, fs, Math.max(fs * 3, g.colW - 24))
       out.push(
         outside
           ? `<line x1="${n2(x)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x + 12)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`
           : `<line x1="${n2(x - 16)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x - 4)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`,
         outside
-          ? text(x + 16, y, s.label, fs, { anchor: 'start' })
-          : text(x - 20, y, s.label, fs, { anchor: 'end' }),
+          ? text(x + 16, y, label, fs, { anchor: 'start' })
+          : text(x - 20, y, label, fs, { anchor: 'end' }),
       )
     }
   }

@@ -63,6 +63,7 @@ describe('fieldText', () => {
   it('shows up to six significant digits, rounded', () => {
     expect(fieldText(4.418539922)).toBe('4.41854')
     expect(fieldText(262144)).toBe('262144')
+    expect(fieldText(1048576)).toBe('1048576')
     expect(fieldText(0.5)).toBe('0.5')
     expect(fieldText(1)).toBe('1')
   })

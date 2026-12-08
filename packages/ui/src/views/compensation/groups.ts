@@ -1,6 +1,6 @@
 import type { CompSpec } from '@flowstate/schemas'
 import type { CompDoc, SampleDoc, WorkspaceDoc } from '@flowstate/state'
-import { canApply } from './spillover'
+import { canApply, isIdentity } from './spillover'
 
 export type CompMode = 'acquisition' | 'none' | 'edit'
 export type ChannelFilter = 'both' | 'area' | 'height'
@@ -58,15 +58,43 @@ export interface GroupEntry {
 const isAcqDoc = (c: CompDoc | undefined): boolean => c?.origin === 'acquisition'
 
 /**
+ * The part of a name after the prefix every name of the group shares, cut at a separator, so
+ * "240611_EXP07_D07_Compensation_BL1-A" reads "Compensation_BL1-A" in a group of runs of one day.
+ */
+export function distinctPart(name: string, all: readonly string[]): string {
+  if (all.length < 2) return name
+  let n = all.reduce(
+    (m, x) => {
+      let i = 0
+      while (i < m && i < x.length && x[i] === (all[0] as string)[i]) i++
+      return i
+    },
+    (all[0] as string).length,
+  )
+  while (n > 0 && !/[_\-\s.]/.test(name[n - 1] ?? '')) n--
+  const rest = name.slice(n)
+  return rest.length >= 3 ? rest : name
+}
+
+/**
  * Tree label of a spillover matrix from the file. When only some samples of the group carry it
  * (several different matrices, or some removed) it is named after those samples, so the name
- * stays the same when another matrix is deleted and says which samples it belongs to.
+ * stays the same when another matrix is deleted and says which samples it belongs to. Names lose
+ * the prefix the whole group shares (`groupNames`), and a matrix that changes nothing ends in
+ * "· identity".
  */
-export function fileMatrixLabel(sampleNames: string[], partial: boolean): string {
-  if (!partial) return 'Spillover matrix from the file'
-  const shown = sampleNames.slice(0, 2).join(', ')
-  const more = sampleNames.length - 2
-  return `Spillover matrix from the file (${shown}${more > 0 ? ` +${more}` : ''})`
+export function fileMatrixLabel(
+  sampleNames: string[],
+  partial: boolean,
+  opts: { groupNames?: readonly string[]; identity?: boolean } = {},
+): string {
+  const what = 'Spillover matrix from the file'
+  const ident = opts.identity ? ' · identity' : ''
+  if (!partial) return `${what}${ident}`
+  const names = sampleNames.map((n) => distinctPart(n, opts.groupNames ?? []))
+  const shown = names.slice(0, 2).join(', ')
+  const more = names.length - 2
+  return `${what} (${shown}${more > 0 ? ` +${more}` : ''})${ident}`
 }
 
 /** Samples whose spillover matrix from the file was removed by the user (its keywords still hold it). */
@@ -92,6 +120,7 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
       label: fileMatrixLabel(
         v.sampleIds.map((id) => doc.samples[id]?.name ?? id),
         v.sampleIds.length < samples.length,
+        { groupNames: samples.map((s) => s.name), identity: isIdentity(v.spec) },
       ),
       kind: 'acq',
       spec: v.spec,

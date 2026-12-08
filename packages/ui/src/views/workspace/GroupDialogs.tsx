@@ -302,7 +302,14 @@ function RuleDialog({ groupId, onClose }: { groupId: string | null; onClose: () 
     [doc.sampleOrder, doc.samples],
   )
   const fields = useMemo(() => ruleFields(samples), [samples])
-  const [field, setField] = useState(group?.rule?.field ?? fields[1] ?? 'name')
+  // a tag, else a keyword someone wrote (Condition, Donor), else the sample name: instrument
+  // keywords ($… and #…, such as #FLOWRATE on an Attune) are rarely what samples are grouped by
+  const [field, setField] = useState(
+    group?.rule?.field ??
+      fields.find((f) => f.startsWith('tag:')) ??
+      fields.find((f) => /^kw:[^$#]/.test(f)) ??
+      'name',
+  )
   const [op, setOp] = useState<GroupRule['op']>(group?.rule?.op ?? 'contains')
   const [value, setValue] = useState(group?.rule?.value ?? '')
   const [name, setName] = useState<string | null>(null)

@@ -5,6 +5,7 @@
 The first public release. Three rounds of testing by scientists' workflows (a first visit with no manual, both tutorials step by step, a FlowJo power user, publication figures, big files and long sessions, keyboard and screen-reader use) and the fixes they called for.
 
 Highlights
+- **"From controls…" computes the matrix a cytometer would.** Checked on a real Attune NxT panel (8 bead controls): every value agrees with the instrument's own matrix to within a few tenths of a percent. Saturated events (at the top of a detector's range) are left out, so a bright control no longer drags its row down, and the Inspector lists, for each control, the events used: positive and negative counts and medians and how many saturated events were dropped, with a warning when a control is weak. The defaults pick one control set (preferring files named "comp…"), never an FMO, and an unstained only from the same set.
 - **Gates go back out as Gating-ML 2.0** (Gating › More › Export gates as Gating-ML…): every gate kind, scale, compensation and Boolean gate, readable by FlowKit and other Gating-ML tools, with the population names kept. Checked with FlowKit on the tutorial and test workspaces: every population count is identical. **Tables also export as native Excel workbooks (.xlsx)** with numeric cells and the on-screen decimals.
 - **Gating-ML from FlowKit and FlowJo gates Time correctly.** Their files give Time in seconds; FlowState read them as raw ticks, so a Time gate kept almost no events and every population below it was wrong. Time is now converted with each sample's $TIMESTEP, and FlowKit's own 8-colour ICS file gives FlowKit's counts on every population.
 - **Help explains the words.** Help (or F1) opens on a Concepts page: sample, group, gate and population, compensation and scales, preset, table, layout, run, and where the tutorials are. `?` opens the keyboard shortcuts. The Getting started card no longer leads to empty screens: its later steps open once there is data, and it stays, ticking steps off, until dismissed.
@@ -19,7 +20,8 @@ Gating
 - **Quadrant arms turn one at a time.** A quadrant's cross has four arms from the centre, not two lines: dragging an arm's handle turns that arm alone, from the centre to the edge (Shift+drag turns the whole line). The Inspector has Left, Right, Top and Bottom arm angles. Arms keep 5° apart, so every event stays in exactly one quadrant. Projects with tilted quadrants open as before.
 - **Events beyond the axis are counted on the plot.** A biex or logicle axis does not pile events past its limit on the edge, so a population there simply vanished (in a real CD4 single-stain control, a fifth of the cells sat left of the CD8 axis and the plot showed none). 2-D plots now mark them at that edge ("20% below axis"), as log-scale piles already were; the tooltip says they are not drawn and that a gate ending at the axis leaves them out unless opened from the Inspector.
 - **Quadrant names from Attune-style stains.** Stain labels that also name the fluorochrome ("Helios-PE-A", "FoxP3-Alexa Fluor™ 647-A") give quadrants named after the marker ("Helios− FoxP3+"), not the whole label.
-- **Deep gating trees stay readable.** A shortened name never splits a marker's number ("CD25+ CD127−" falls back to "25+ 127−", not "5+ 7−", and "CD127" never reads as "…27", another marker); the Gating side panel starts wider on wide windows (up to 340 px).
+- **Deep gating trees stay readable.** A shortened name never splits a marker's number ("CD25+ CD127−" falls back to "25+ 127−", not "5+ 7−", and "CD127" never reads as "…27", another marker); named markers keep their start ("Hel− Fox+", never "s− 3+"); stain labels in a gate name shorten to their markers ("Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+" reads "Helios− FoxP3+" on plots and figures, never "A− … A+"). The Gating side panel starts wider on wide windows (up to 360 px).
+- The statistics bar shows each parameter once; a plot with one parameter on both axes could leave the previous population's median beside the new one. Leaving a histogram for a 2-D plot no longer puts the same parameter on both axes. Ctrl+S saves while the gate-name box is open (the name typed so far is kept).
 - **Pan tool** (H, the hand next to Select): drag the plot to move the view, scroll to zoom. Gates are locked while it is on, so adjusting the view never moves one.
 - **Fit and Reset hold up against outliers.** Fit leaves off the few far events at either end (at most 0.1% each side) instead of squashing the plot to reach them, says so, and shows every event when pressed again. Reset always returns to the window the plot opened with; Fit used to overwrite that, so Reset changed nothing.
 - Polygon, quadrant and magnetic gates can be made from the keyboard: with the plot focused, Enter makes one (a quadrant centred on the median of the plotted events) with the name box open. "New gate from coordinates" also takes a polygon as a list of vertices.
@@ -42,6 +44,9 @@ Gating
 - A shortened label never reads as another population: where words are dropped an ellipsis stays ("CD3⁺ CD4⁺ …"), and a shortening that saves no room is not made. Zoomed far in on a logicle or log axis, each axis keeps at least two labelled ticks (2×10⁴, 5×10⁴).
 
 Compensation
+- Pasted or imported matrices whose headers are stain names ("CD4-PerCP-Cy5.5", as spreadsheets carry them) are read as their detectors, and a Time row that takes part in no spillover is left out; the panel says so before the matrix is added. Imported matrices take the samples' detector order.
+- The preview marks events beyond its axes ("◂ 20% below axis"), as Gating does, instead of hiding them.
+- A file matrix that changes nothing says so in its name ("Spillover matrix from the file · identity") and in the Workspace chip's tooltip; several file matrices are named after the part of their samples' names that differs ("Compensation_BL1-A", not a shared 30-character prefix). Redo of the edit that made a copy opens that copy again. Transform boxes show whole numbers in full (T 1048576).
 - **A deleted spillover matrix from the file can be restored, even in a later session** ("Restore from file"). The view says it was removed instead of claiming the files carry none.
 - Pasted and imported matrices are applied to the group at once (a tick turns this off) and are named "<date>_pasted" or after the file. The mode buttons show what the data really use.
 - The matrix says its size and shows fades where it scrolls, with sticky headers; below 1400 px the plot moves under the matrix. An identity matrix is flagged: compensation changes nothing. Several file matrices in a group are named after their samples.
@@ -59,6 +64,7 @@ Workspace and FlowJo import
 - The QC sample list shows whole sample names, wrapped, as Gating does: names that share a long prefix ("240611_…_Compensation_BL1-A") no longer all read the same.
 
 Tables
+- Sample names that share a long start are shortened in the middle, keeping the end that tells them apart, in the Table editor and in the Layout sample list.
 - TSV export; CSV for Excel rounds as on screen; statistics on the displayed scale name it ("(logicle 0-1)") and are left out of CSV for LIMS unless asked; Mode is taken on the displayed scale, as FlowJo does; the Find-a-column list closes after a pick.
 - Statistic headers name the scale whenever the samples that have the parameter share it.
 
@@ -70,6 +76,7 @@ Analysis
 - Marker names stay readable in the run form at 125 % and 150 % display scaling; the merging-table box shows six rows.
 
 Layout, figures and exports
+- **A plot never shows one sample under another's name.** On a page that shows plots of another sample than the page's own, the default plot titles name their sample ("PBMC12_LINEA2 · Lymphocyte · n=22,106"). "Apply to all samples" says when items fixed to another sample keep it on every page. Overlay titles name the population they compare, and long legend names lose their middle rather than run off the plot. Gate labels on figures keep their signs ("CD25+ CD127−", never "CD…7-").
 - **Change the sample of several plots at once, overlays included.** With several items selected, one Sample choice changes every plot, table, label and overlay that shows one sample; overlays that compare samples keep theirs, and the Inspector says so. A single plot, table or label shows its Sample at the top too, where the multi-selection has it.
 - Layout SVGs are sized in points, so an A4 page opens at A4 and 8 pt text at 8 pt; chart PNGs record their dpi.
 - A chart on a layout page no longer breaks on a sample that lacks one of its parameters. Overlays across cytometers match channels by stain name and say on the page which samples were left out.
@@ -84,7 +91,7 @@ Layout, figures and exports
 Help, start-up and projects
 - "Ask me" at start-up is honoured after a reload too; "Welcome back" and Open recent name sessions after their project, never "Untitled".
 - Ctrl+O always opens a file chooser, also in browsers without the File System Access picker.
-- "Try with sample data" shows its progress; first saves are named after the project's group or first sample.
+- "Try with sample data" shows its progress; first saves are named after the project's group, or the start its files' names share. The group-rule dialog opens on a tag or a keyword someone wrote (Condition), else the sample name, never an instrument keyword such as #FLOWRATE.
 - The shortcut sheet lists the population tree keys and the keyboard gates; Help keeps one size between its pages and lists all five scales. Getting started ticks Export once a layout export has finished. Closing with unsaved changes says the autosave keeps them in Open recent.
 
 Tabs and windows

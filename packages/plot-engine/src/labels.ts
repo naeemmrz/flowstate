@@ -1,4 +1,5 @@
 import type { Pt } from './mapper'
+import { stainMarker } from './markers'
 import type { LabelBox } from './offscale'
 
 // ---------- gate labels: fitting and keeping clear of lines and handles ----------
@@ -53,8 +54,9 @@ const signKey = (s: string) =>
 
 /**
  * Shorter forms of a name that keep every marker sign, longest first: the signed markers with the
- * rest as "…" ("CD3+ CD4+ …"), then each marker cut to its last characters ("…45RA+ …"), and
- * last the final character of each ("3+ 4− …"), which is always returned. Dropped words always
+ * rest as "…" ("CD3+ CD4+ …"), then each marker cut ("…45RA+ …", "Heli…− FoxP3+"), and last
+ * the number of a numbered marker or the first letters of a named one ("3+ 4− …", "Hel− Fox+"),
+ * which is always returned. Dropped words always
  * leave a "…", so a shortened name never reads as the plain markers (another population's name).
  */
 function signedForms(name: string): string[] {
@@ -78,8 +80,11 @@ function signedForms(name: string): string[] {
       .join(' ')
   const forms = [join((s) => s)]
   const longest = Math.max(...marks.map((u) => u.stem.length))
-  // a marker is cut only when that hides three characters or more (an "…" is as wide as two), and
-  // never inside its number: "CD127" cut to "…27" would read as another marker (CD27)
+  // a marker is cut only when that hides three characters or more (an "…" is as wide as two).
+  // Numbered markers (CD127, CD45RA, CCR7) keep their end, and are never cut inside their number:
+  // "CD127" cut to "…27" would read as another marker (CD27). Named ones (Helios, FoxP3, Ki67)
+  // keep their start: "…3+" says nothing, "Fox…+" does.
+  const numbered = (s: string) => /^[A-Z]{1,4}\d/.test(s)
   const tail = (s: string, k: number) => {
     let i = s.length - k
     while (i > 0 && /\d/.test(s[i] as string) && /\d/.test(s[i - 1] as string)) i--
@@ -88,13 +93,37 @@ function signedForms(name: string): string[] {
   for (let k = longest - 3; k >= 1; k--)
     forms.push(
       join((s) => {
-        const t = tail(s, k)
-        return s.length >= t.length + 3 ? `…${t}` : s
+        if (numbered(s)) {
+          const t = tail(s, k)
+          return s.length >= t.length + 3 ? `…${t}` : s
+        }
+        const h = s.slice(0, Math.max(3, k))
+        return s.length >= h.length + 3 ? `${h}…` : s
       }),
     )
-  // last resort: each marker's number ("25+ 127−"), or its last character
-  forms.push(join((s) => /\d+$/.exec(s)?.[0] ?? s.slice(-1)))
+  // last resort: a numbered marker from its number ("25+ 127− 45RA+"), a named one its first letters
+  forms.push(join((s) => (numbered(s) ? s.slice(s.search(/\d/)) : s.slice(0, 3))))
   return [...new Set(forms)]
+}
+
+/**
+ * A signed name with each signed term reduced to its marker when it is a stain label
+ * ("Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+" → "Helios− FoxP3+"); other names are returned as they are.
+ */
+export function markerSigned(name: string): string {
+  let out = ''
+  let last = 0
+  let changed = false
+  for (const { at, sign } of nameSigns(name)) {
+    const chunk = name.slice(last, at)
+    const lead = /^\s*/.exec(chunk)?.[0] ?? ''
+    const term = chunk.slice(lead.length)
+    const m = term ? stainMarker(term) : term
+    if (m !== term && m) changed = true
+    out += lead + (m || term) + name.slice(at, at + sign.length)
+    last = at + sign.length
+  }
+  return changed ? out + name.slice(last) : name
 }
 
 /**
@@ -106,6 +135,9 @@ function signedForms(name: string): string[] {
  */
 export function shortenSigned(name: string, fits: (s: string) => boolean, minChars = 5): string {
   if (fits(name)) return name
+  // stain names first lose their fluorochrome and channel: "Helios-PE-A− FoxP3-AF647-A+" → "Helios− FoxP3+"
+  const compact = markerSigned(name)
+  if (compact !== name) return shortenSigned(compact, fits, minChars)
   const whole = textUnits(name)
   const gains = (s: string) => textUnits(s) < whole
   const chars = [...name]

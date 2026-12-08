@@ -887,9 +887,9 @@ impl Session {
                 frame: f,
             })
             .collect();
-        let spec = flowstate_compensation::auto_comp(&ctl, unstained)
+        let report = flowstate_compensation::auto_comp_report(&ctl, unstained)
             .map_err(|e| RpcError::new("comp", e.to_string()))?;
-        RpcOut::json(&spec)
+        RpcOut::json(&report)
     }
 }
 

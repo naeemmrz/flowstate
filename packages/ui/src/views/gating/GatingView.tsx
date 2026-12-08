@@ -1427,7 +1427,16 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     return () => el.removeEventListener('wheel', onWheel)
   }, [mainEl, zoom])
 
-  const setKind = (k: PlotKindLite) => setView({ ...view, y: view.y ?? yDim, kind: k })
+  const setKind = (k: PlotKindLite) => {
+    let y = view.y ?? yDim
+    // back from a histogram whose parameter is also the stored Y: a 2-D plot of one parameter
+    // against itself says nothing, so Y goes to another of the default axes
+    if (k !== 'histogram' && y.param === view.x.param) {
+      const d = defaultView(doc, sample, pop)
+      y = [d.y, d.x].find((c): c is Dim => !!c && c.param !== view.x.param) ?? y
+    }
+    setView({ ...view, y, kind: k })
+  }
   // Histogram overlay: kept in the plot's view; only histograms draw it.
   const overlayOpen = useRef<(() => void) | null>(null)
   const setOverlay = (o: PlotOverlay | undefined) => {

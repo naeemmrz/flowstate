@@ -7,6 +7,7 @@ import {
   labelAnchor,
   labelWidth,
   makeMapper,
+  markerSigned,
   nameSigns,
   shortenDistinct,
   shortenMiddle,
@@ -225,3 +226,26 @@ describe('gate labels', () => {
 })
 
 const signs2 = (t: string) => nameSigns(t).length
+
+describe('stain names in signed labels', () => {
+  it('reduces each signed stain to its marker', () => {
+    expect(markerSigned('Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+')).toBe('Helios− FoxP3+')
+    expect(markerSigned('CD25+ CD127-')).toBe('CD25+ CD127-')
+    expect(markerSigned('HLA-DR-PE+ T cells')).toBe('HLA-DR+ T cells')
+  })
+  it('shortens a quadrant of stain names to its markers, never to the channel suffix', () => {
+    const q = 'Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+'
+    expect(shortenSigned(q, (s) => s.length <= 16)).toBe('Helios− FoxP3+')
+    expect(shortenSigned(q, (s) => s.length <= 10)).not.toContain('A−')
+  })
+  it('keeps the start of named markers: never "s− 3+"', () => {
+    const q = 'Helios− FoxP3+'
+    const forms = [14, 12, 10, 9, 8, 6, 1].map((n) => shortenSigned(q, (s) => textUnits(s) <= n))
+    for (const f of forms) {
+      expect(f).toMatch(/^Hel/)
+      expect(f).toMatch(/Fox/)
+    }
+    expect(forms.at(-1)).toBe('Hel− Fox+')
+    expect(shortenSigned('CD45RA+ CD45RO-', () => false)).toBe('45RA+ 45RO-')
+  })
+})

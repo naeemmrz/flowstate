@@ -24,7 +24,13 @@ interface Props {
 type Row = { param: string; median: number | null; mean: number | null }
 
 /** Bottom strip: counts for the selected population and median/mean of the plotted parameters. */
-export function StatsStrip(p: Props) {
+export function StatsStrip(props: Props) {
+  // one entry per parameter: a plot with the same parameter on both axes shows it once (two entries
+  // with one key would leave a stale one behind)
+  const p = {
+    ...props,
+    dims: props.dims.filter((d, i) => props.dims.findIndex((e) => e.param === d.param) === i),
+  }
   // Stats are kept with the population + axes they were computed for: never shown for another.
   const [got, setGot] = useState<{ key: string; rows: Row[] }>({ key: '', rows: [] })
   const [scaled, setScaled] = useAtom(stripScaleAtom)

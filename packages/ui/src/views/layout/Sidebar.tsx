@@ -25,7 +25,7 @@ import {
   Type,
 } from 'lucide-react'
 import { type MouseEvent, useMemo, useRef, useState } from 'react'
-import { IconButton, PanelHeader } from '../../design-system/components'
+import { IconButton, MiddleName, PanelHeader } from '../../design-system/components'
 import { layoutListName } from '../../export/sampleName'
 import { selectedPopAtom } from '../../shell/atoms'
 import { treeRows } from '../gating/lib'
@@ -482,6 +482,8 @@ export function Sidebar({
                             type="button"
                             role="checkbox"
                             aria-checked={on}
+                            // the name as shown, in one piece (its middle-cut parts would read apart)
+                            aria-label={shown}
                             className={`fs-lay-sample${on ? ' is-on' : ''}`}
                             data-testid="layout-sample-tick"
                             title={`${name}\nClick to tick; Shift+click ticks a run of samples`}
@@ -492,7 +494,7 @@ export function Sidebar({
                             <span className="fs-lay-tickbox" aria-hidden="true">
                               {on && <Check size={10} strokeWidth={3} />}
                             </span>
-                            <span>{shown}</span>
+                            <MiddleName text={shown} />
                           </button>
                         </li>
                       )

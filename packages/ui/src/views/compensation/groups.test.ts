@@ -6,6 +6,7 @@ import {
   datedName,
   deleteFallback,
   detectorLabels,
+  distinctPart,
   editedName,
   fileMatrixLabel,
   groupEntries,
@@ -62,6 +63,21 @@ describe('compensation groups', () => {
     expect(datedName('pasted', [], now)).toBe('20261125_pasted')
     expect(datedName('pasted', ['20261125_pasted'], now)).toBe('20261125_pasted_2')
     expect(datedName('imported', ['20261125_pasted'], now)).toBe('20261125_imported')
+  })
+  it('names file matrices by what sets their samples apart, and says when one is the identity', () => {
+    const all = [
+      '240611_D07_Compensation_BL1-A',
+      '240611_D07_Compensation_BL2-A',
+      '240611_D07_PBMC1',
+    ]
+    expect(distinctPart(all[0] as string, all)).toBe('Compensation_BL1-A')
+    expect(distinctPart('x', ['x'])).toBe('x')
+    expect(fileMatrixLabel(all.slice(0, 2), true, { groupNames: all, identity: true })).toBe(
+      'Spillover matrix from the file (Compensation_BL1-A, Compensation_BL2-A) · identity',
+    )
+    expect(fileMatrixLabel(['a', 'b'], false, { identity: true })).toBe(
+      'Spillover matrix from the file · identity',
+    )
   })
   it('names a file matrix after its samples only when some samples of the group lack it', () => {
     expect(fileMatrixLabel(['a', 'b'], false)).toBe('Spillover matrix from the file')

@@ -1,4 +1,4 @@
-import { useWorkspace } from '@flowstate/state'
+import { type FromControls, useWorkspace } from '@flowstate/state'
 import { useAtomValue } from 'jotai'
 import { Trash2 } from 'lucide-react'
 import '../../project/ui.css'
@@ -66,6 +66,7 @@ export function CompensationInspector() {
         <dt>Detectors</dt>
         <dd className="fs-num">{summary.detectors}</dd>
       </dl>
+      {comp?.fromControls && <ControlsUsed from={comp.fromControls} />}
       {summary.identity && (
         <p className="fsx-faint fsx-comp-insp-note" data-testid="inspector-identity">
           Identity matrix: compensation changes nothing (every value off the diagonal is 0).
@@ -100,6 +101,49 @@ export function CompensationInspector() {
         )
       )}
       {removedNote}
+    </>
+  )
+}
+
+const fmt = (n: number) => Math.round(n).toLocaleString('en-US')
+
+/** Whether a control's positive events are too few (or too many saturated) to trust its row. */
+export function controlWarning(c: FromControls['controls'][number]): string | null {
+  if (c.positive < 100) return `only ${fmt(c.positive)} positive events`
+  if (c.saturated > 0.05 * c.events) return `${fmt(c.saturated)} saturated events left out`
+  if (c.posMedian - c.negMedian <= 0) return 'no brighter positive population'
+  return null
+}
+
+/** The events each control gave to a matrix computed from controls: a row with few positive
+ * events, or many saturated ones, deserves a look before the matrix is applied. */
+function ControlsUsed({ from }: { from: FromControls }) {
+  return (
+    <>
+      <h3 className="fsx-h">Events used</h3>
+      <p className="fsx-faint fsx-comp-insp-note">
+        Negatives:{' '}
+        {from.unstained ? `medians of ${from.unstained}` : "each control's own negative events"}.
+        Saturated events (at the top of a detector's range) are left out.
+      </p>
+      <ul className="fsx-comp-insp-users" data-testid="inspector-controls-used">
+        {from.controls.map((c) => {
+          const warn = controlWarning(c)
+          return (
+            <li key={`${c.detector}-${c.sample}`} title={c.sample}>
+              <strong>{c.detector}</strong> {c.sample.replace(/^.*?([^_]+_[^_]+)$/, '$1')}:{' '}
+              {fmt(c.positive)} positive (median {fmt(c.posMedian)}), {fmt(c.negative)} negative
+              {c.saturated > 0 && `, ${fmt(c.saturated)} saturated left out`}
+              {warn && (
+                <span className="fsx-error" role="note">
+                  {' '}
+                  Check this control: {warn}.
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </>
   )
 }

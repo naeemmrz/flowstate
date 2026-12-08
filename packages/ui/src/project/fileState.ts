@@ -38,8 +38,25 @@ export function suggestProjectName(doc: WorkspaceDoc, today: Date = new Date()):
     .map((g) => doc.groups[g])
     .filter((g) => g && g.id !== DEFAULT_GROUP_ID && g.name.trim() !== '')
   if (named.length === 1 && named[0]) return named[0].name.trim()
-  const first = doc.samples[doc.sampleOrder[0] ?? '']
-  if (first) return first.name.replace(/\.(fcs|lmd|csv)$/i, '').trim() || 'Untitled'
+  const names = doc.sampleOrder
+    .map((id) => doc.samples[id]?.name.replace(/\.(fcs|lmd|csv)$/i, '').trim() ?? '')
+    .filter(Boolean)
+  // several files: the start they share ("240611_EXP07_D07"), cut at a separator, not the first file
+  if (names.length > 1) {
+    const a = names[0] as string
+    let n = a.length
+    for (const b of names) {
+      let i = 0
+      while (i < n && a[i] === b[i]) i++
+      n = i
+    }
+    const shared = a
+      .slice(0, n)
+      .replace(/[^_\-\s.]*$/, '')
+      .replace(/[_\-\s.]+$/, '')
+    if (shared.length >= 4) return shared
+  }
+  if (names[0]) return names[0]
   return `FlowState ${today.toISOString().slice(0, 10)}`
 }
 

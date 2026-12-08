@@ -183,6 +183,19 @@ export interface AutoCompRequest {
   controls: { sample: string; detector: string }[]
   unstained: string | null
 }
+/** What one single-stain control contributed to a computed matrix (events counted after saturated ones are left out). */
+export interface AutoCompControl {
+  detector: string
+  events: number
+  /** Events left out because a detector sat at the top of its range. */
+  saturated: number
+  positive: number
+  negative: number
+  threshold: number
+  pos_median: number
+  neg_median: number
+}
+export type AutoCompResult = CompSpec & { controls?: AutoCompControl[] }
 export interface StatsRequest {
   sample: string
   gates: Gate[]
@@ -237,7 +250,7 @@ export interface Engine {
   axisInfo(transform: TransformSpec, paramRange: number): Promise<AxisInfo>
   axisTicks(transform: TransformSpec, range: [number, number]): Promise<Tick[]>
   convert(transform: TransformSpec, values: number[], inverse: boolean): Promise<number[]>
-  autoComp(req: AutoCompRequest): Promise<CompSpec>
+  autoComp(req: AutoCompRequest): Promise<AutoCompResult>
   exportEvents(req: {
     sample: string
     gates: Gate[]

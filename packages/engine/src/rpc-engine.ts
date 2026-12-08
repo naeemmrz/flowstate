@@ -17,6 +17,7 @@ import type {
   AnalysisResult,
   AnalysisRunOptions,
   AutoCompRequest,
+  AutoCompResult,
   BeadNormResult,
   ByteSource,
   DebarcodeRequest,
@@ -129,7 +130,7 @@ export class RpcEngine implements Engine {
       .values
   }
   async autoComp(req: AutoCompRequest) {
-    return (await this.call<CompSpec>('auto_comp', req)).value
+    return (await this.call<AutoCompResult>('auto_comp', req)).value
   }
   async exportEvents(req: Parameters<Engine['exportEvents']>[0]) {
     return (await this.call('export_events', req)).bin

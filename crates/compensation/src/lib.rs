@@ -187,18 +187,20 @@ fn median(v: &mut [f32]) -> f64 {
     }
 }
 
-/// Split events into (negative, positive) on `stained` by a 2-means threshold seeded at the median.
-fn split(stained: &[f32]) -> (Vec<usize>, Vec<usize>) {
-    let mut sorted = stained.to_vec();
+/// Split the events `idx` into (negative, positive) on `stained` by a 2-means threshold seeded at
+/// the median; also returns the threshold.
+fn split(stained: &[f32], idx: &[usize]) -> (Vec<usize>, Vec<usize>, f64) {
+    let mut sorted: Vec<f32> = idx.iter().map(|&i| stained[i]).collect();
     let mut thr = median(&mut sorted);
     for _ in 0..50 {
         let (mut lo, mut nlo, mut hi, mut nhi) = (0.0f64, 0usize, 0.0f64, 0usize);
-        for &v in stained {
-            if f64::from(v) <= thr {
-                lo += f64::from(v);
+        for &i in idx {
+            let v = f64::from(stained[i]);
+            if v <= thr {
+                lo += v;
                 nlo += 1;
             } else {
-                hi += f64::from(v);
+                hi += v;
                 nhi += 1;
             }
         }
@@ -212,14 +214,14 @@ fn split(stained: &[f32]) -> (Vec<usize>, Vec<usize>) {
         thr = next;
     }
     let (mut neg, mut pos) = (Vec::new(), Vec::new());
-    for (i, &v) in stained.iter().enumerate() {
-        if f64::from(v) <= thr {
+    for &i in idx {
+        if f64::from(stained[i]) <= thr {
             neg.push(i);
         } else {
             pos.push(i);
         }
     }
-    (neg, pos)
+    (neg, pos, thr)
 }
 
 fn median_at(col: &[f32], idx: &[usize]) -> f64 {
@@ -227,21 +229,88 @@ fn median_at(col: &[f32], idx: &[usize]) -> f64 {
     median(&mut v)
 }
 
-/// Estimate a spillover matrix from single-stain controls. For control `i` (stained detector `d_i`), events
-/// are split into negative/positive populations with a 2-means threshold on `d_i` (seeded at the median);
-/// then `S[i][j] = (med_pos_j - med_neg_j) / (med_pos_i - med_neg_i)`. If `unstained` is given, its
-/// per-detector medians replace the control's own negative medians. The detectors of the result are the
-/// controls' detectors in order.
+/// Events of `frame` that no detector in `detectors` holds at the top of its range ($PnR): a
+/// saturated event's signal is cut off, so its spill ratio is wrong, and a few of them pull a
+/// 2-means split to the top of the scale (the "positive" population becomes the saturated events).
+/// A detector whose range is unknown, or that would lose more than half the events (a range that
+/// does not describe the data), is not used to drop events. Returns (kept, dropped).
+fn unsaturated(frame: &EventFrame, detectors: &[String]) -> (Vec<usize>, usize) {
+    let n = frame.n_events();
+    let mut sat = vec![false; n];
+    for d in detectors {
+        let Some(col) = frame.column_by_name(d) else {
+            continue;
+        };
+        let Some(r) = col.meta.range.filter(|r| r.is_finite() && *r > 0.0) else {
+            continue;
+        };
+        let top = r * (1.0 - 1e-4);
+        let at_top = col.data.iter().filter(|&&v| f64::from(v) >= top).count();
+        if at_top * 2 > n {
+            continue;
+        }
+        for (s, &v) in sat.iter_mut().zip(&col.data) {
+            if f64::from(v) >= top {
+                *s = true;
+            }
+        }
+    }
+    let kept: Vec<usize> = (0..n).filter(|&i| !sat[i]).collect();
+    let dropped = n - kept.len();
+    (kept, dropped)
+}
+
+/// What one single-stain control contributed to an estimate, so the events used can be shown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ControlReport {
+    pub detector: String,
+    pub events: usize,
+    /// Events left out because a detector sat at the top of its range.
+    pub saturated: usize,
+    pub positive: usize,
+    pub negative: usize,
+    /// Threshold on the stained detector between negative and positive events.
+    pub threshold: f64,
+    /// Medians of the stained detector in the positive and the negative events (the negative is
+    /// the unstained control's when one is given).
+    pub pos_median: f64,
+    pub neg_median: f64,
+}
+
+/// A spillover estimate with what each control contributed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AutoComp {
+    #[serde(flatten)]
+    pub spec: CompSpec,
+    pub controls: Vec<ControlReport>,
+}
+
+/// Estimate a spillover matrix from single-stain controls. Saturated events (any detector at the
+/// top of its range) are left out first. For control `i` (stained detector `d_i`), the rest are
+/// split into negative/positive populations with a 2-means threshold on `d_i` (seeded at the
+/// median); then `S[i][j] = (med_pos_j - med_neg_j) / (med_pos_i - med_neg_i)`. If `unstained` is
+/// given, its per-detector medians (saturated events left out too) replace the control's own
+/// negative medians. The detectors of the result are the controls' detectors in order.
 pub fn auto_comp(
     controls: &[Control<'_>],
     unstained: Option<&EventFrame>,
 ) -> Result<CompSpec, CompError> {
+    auto_comp_report(controls, unstained).map(|r| r.spec)
+}
+
+/// [`auto_comp`] with a report of the events each control contributed.
+pub fn auto_comp_report(
+    controls: &[Control<'_>],
+    unstained: Option<&EventFrame>,
+) -> Result<AutoComp, CompError> {
     if controls.is_empty() {
         return Err(CompError::NoControls);
     }
     let detectors: Vec<String> = controls.iter().map(|c| c.detector.to_string()).collect();
     let n = detectors.len();
     let mut values = vec![0.0f64; n * n];
+    let mut reports = Vec::with_capacity(n);
+    let unstained_kept = unstained.map(|u| unsaturated(u, &detectors).0);
     for (i, ctl) in controls.iter().enumerate() {
         let stained_idx = ctl
             .frame
@@ -251,24 +320,33 @@ pub fn auto_comp(
         if stained.len() < 20 {
             return Err(CompError::BadControl(detectors[i].clone()));
         }
-        let (neg, pos) = split(stained);
+        let (kept, saturated) = unsaturated(ctl.frame, &detectors);
+        if kept.len() < 20 {
+            return Err(CompError::BadControl(detectors[i].clone()));
+        }
+        let (neg, pos, threshold) = split(stained, &kept);
         if neg.len() < 10 || pos.len() < 10 {
             return Err(CompError::BadControl(detectors[i].clone()));
         }
         let mut delta = vec![0.0f64; n];
+        let (mut pos_median, mut neg_median) = (0.0, 0.0);
         for (j, dj) in detectors.iter().enumerate() {
             let cj = ctl
                 .frame
                 .column_by_name(dj)
                 .ok_or_else(|| CompError::MissingDetector(dj.clone()))?;
             let med_pos = median_at(&cj.data, &pos);
-            let med_neg = match unstained.and_then(|u| u.column_by_name(dj)) {
-                Some(u) => {
-                    let mut v = u.data.clone();
-                    median(&mut v)
-                }
-                None => median_at(&cj.data, &neg),
+            let med_neg = match (unstained, &unstained_kept) {
+                (Some(u), Some(k)) => match u.column_by_name(dj) {
+                    Some(c) => median_at(&c.data, k),
+                    None => median_at(&cj.data, &neg),
+                },
+                _ => median_at(&cj.data, &neg),
             };
+            if j == i {
+                pos_median = med_pos;
+                neg_median = med_neg;
+            }
             delta[j] = med_pos - med_neg;
         }
         if delta[i].abs() < f64::EPSILON {
@@ -277,8 +355,21 @@ pub fn auto_comp(
         for j in 0..n {
             values[i * n + j] = if i == j { 1.0 } else { delta[j] / delta[i] };
         }
+        reports.push(ControlReport {
+            detector: detectors[i].clone(),
+            events: stained.len(),
+            saturated,
+            positive: pos.len(),
+            negative: neg.len(),
+            threshold,
+            pos_median,
+            neg_median,
+        });
     }
-    Ok(CompSpec { detectors, values })
+    Ok(AutoComp {
+        spec: CompSpec { detectors, values },
+        controls: reports,
+    })
 }
 
 #[cfg(test)]
@@ -435,6 +526,65 @@ mod tests {
             median(&mut v)
         };
         assert!(pos_med(&out[1].1).abs() < 60.0);
+    }
+
+    #[test]
+    fn auto_comp_leaves_out_saturated_events() {
+        // bead-like control: a big negative peak, a positive peak at 30k with 10% spill into D1, and
+        // a few events pinned at the top of the range in both detectors (the 2-means split used to
+        // take those as "the positives", giving a spill of ~100%)
+        let dets = names(2);
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        let range = 1_048_576.0f64;
+        let (mut d0, mut d1) = (Vec::new(), Vec::new());
+        for e in 0..20_000 {
+            let (a, b) = if e < 100 {
+                ((range - 1.0) as f32, (range - 1.0) as f32)
+            } else if e % 5 == 0 {
+                let s = 30_000.0 * (1.0 + 0.2 * gauss(&mut rng));
+                (s as f32, (0.1 * s + 50.0 * gauss(&mut rng)) as f32)
+            } else {
+                ((100.0 * gauss(&mut rng)) as f32, (100.0 * gauss(&mut rng)) as f32)
+            };
+            d0.push(a);
+            d1.push(b);
+        }
+        let mut f = EventFrame::new(d0.len());
+        for (name, col) in dets.iter().zip([d0, d1]) {
+            f.push_column(
+                ColumnMeta {
+                    name: name.clone(),
+                    stain: None,
+                    range: Some(range),
+                },
+                col,
+            )
+            .unwrap();
+        }
+        let r = auto_comp_report(
+            &[Control {
+                detector: "D0",
+                frame: &f,
+            }],
+            None,
+        )
+        .unwrap();
+        assert_eq!(r.controls[0].saturated, 100);
+        assert!(r.controls[0].positive > 3000, "{:?}", r.controls[0]);
+        assert!(r.controls[0].pos_median < 40_000.0);
+        // D1 is not a control here: the 1x1 estimate only has D0; check the ratio directly
+        let two = [
+            Control {
+                detector: "D0",
+                frame: &f,
+            },
+            Control {
+                detector: "D1",
+                frame: &f,
+            },
+        ];
+        let est = auto_comp_report(&two, None).unwrap();
+        assert!((est.spec.get(0, 1) - 0.1).abs() < 0.01, "{}", est.spec.get(0, 1));
     }
 
     #[test]

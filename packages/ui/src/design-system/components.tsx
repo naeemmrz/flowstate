@@ -13,10 +13,25 @@ import {
   useState,
 } from 'react'
 import '../project/dialogs.css'
+import './middle.css'
 
 type Icon = ComponentType<{ size?: number; 'aria-hidden'?: boolean }>
 
 /** Boxed icon button used in panel headers. */
+/**
+ * A name that, when its cell is too narrow, loses the middle rather than the end: sample names of
+ * one experiment share a long start, and the end ("PBMC12_WT") is what tells them apart.
+ */
+export function MiddleName({ text }: { text: string }) {
+  const n = Math.min(16, Math.floor(text.length / 2))
+  return (
+    <span className="fs-midname">
+      <span className="fs-midname-head">{text.slice(0, text.length - n)}</span>
+      <span className="fs-midname-tail">{text.slice(text.length - n)}</span>
+    </span>
+  )
+}
+
 export function IconButton({
   icon: I,
   label,

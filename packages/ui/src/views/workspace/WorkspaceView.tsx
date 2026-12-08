@@ -37,6 +37,7 @@ import { removeSampleFromEngine, useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
 import { GettingStarted } from '../../shell/GettingStarted'
 import { FLOWJO_GROUPS_TAG } from '../../wsp/convert'
+import { isIdentity } from '../compensation/spillover'
 import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
@@ -1067,7 +1068,14 @@ function SampleRow(props: {
       )}
       <td className="fsx-ws-comp">
         {comp ? (
-          <span className="fsx-chip fsx-chip-ok" title={compLabel(comp)}>
+          <span
+            className={`fsx-chip ${comp.origin === 'acquisition' && isIdentity(comp.spec) ? '' : 'fsx-chip-ok'}`}
+            title={
+              comp.origin === 'acquisition' && isIdentity(comp.spec)
+                ? `${compLabel(comp)}: an identity matrix, so compensation changes nothing`
+                : compLabel(comp)
+            }
+          >
             {/* short for the narrow column; the tip names it as Compensation does */}
             {comp.origin === 'acquisition' ? 'From file' : comp.name}
           </span>

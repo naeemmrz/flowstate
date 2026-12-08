@@ -1,4 +1,4 @@
-import type { CompSpec } from '@flowstate/schemas'
+import type { CompSpec, ParamInfo } from '@flowstate/schemas'
 import { type CompDoc, newId, type SampleDoc, useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -57,6 +57,7 @@ import {
   applyBlockReason,
   detectorNames,
   identity,
+  inParamOrder,
   isIdentity,
   parseMatrixText,
   serializeMatrixCsv,
@@ -207,13 +208,25 @@ export function CompensationView() {
   const lastKeys = useRef<{ gid: string | null; keys: string[] }>({ gid: null, keys: [] })
   const picked = gid ? entryPick[gid] : undefined
   const pickedGone = !!picked && !entries.some((e) => e.key === picked)
+  // A matrix that comes back (Redo of the edit that made it) is opened again, unless another was picked since.
+  const vanished = useRef<{ gid: string; key: string; instead: string } | null>(null)
   useEffect(() => {
     const prev = lastKeys.current
     lastKeys.current = { gid, keys: entries.map((e) => e.key) }
+    const v = vanished.current
+    if (v && (v.gid !== gid || v.instead !== picked)) vanished.current = null
+    else if (v && gid && entries.some((e) => e.key === v.key)) {
+      vanished.current = null
+      setEntryPick((m) => ({ ...m, [gid]: v.key }))
+      return
+    }
     if (!gid || !picked || !pickedGone || prev.gid !== gid) return
     const at = prev.keys.indexOf(picked)
     const next = entries[Math.min(Math.max(0, at), entries.length - 1)]
-    if (next) setEntryPick((m) => ({ ...m, [gid]: next.key }))
+    if (next) {
+      vanished.current = { gid, key: picked, instead: next.key }
+      setEntryPick((m) => ({ ...m, [gid]: next.key }))
+    }
   }, [gid, picked, pickedGone, entries, setEntryPick])
 
   const entry =
@@ -588,8 +601,10 @@ export function CompensationView() {
   )
 
   /** Add a pasted or imported matrix to the group and, unless the user unticked it, apply it to the group's samples. */
-  const addParsed = async (spec: CompSpec, name: string, units?: string, apply = true) => {
+  const addParsed = async (given: CompSpec, name: string, units?: string, apply = true) => {
     if (!gid) return
+    // detectors in acquisition order, as computed matrices and the file's own have them
+    const spec = inParamOrder(given, samples[0]?.params.map((p) => p.name) ?? [])
     const taken = allNames()
     let free = name
     for (let i = 2; taken.includes(free); i++) free = `${name} (${i})`
@@ -631,8 +646,10 @@ export function CompensationView() {
     if (!f) return
     const text = await f.text()
     const name = f.name.replace(/\.[^.]+$/, '').trim() || datedName('imported', allNames())
-    const r = parseMatrixText(text, { detectors: fluorDetectors })
-    if (r.ok && !r.headerless) await addParsed(r.spec, name, r.units)
+    const r = parseMatrixText(text, { detectors: fluorDetectors, params: samples[0]?.params })
+    // a matrix whose names had to be read as detectors is shown first, so the mapping can be checked
+    if (r.ok && !r.headerless && r.renamed.length === 0 && r.dropped.length === 0)
+      await addParsed(r.spec, name, r.units)
     else setInput({ text, name })
   }
 
@@ -1178,6 +1195,7 @@ export function CompensationView() {
                 key={input.name ?? 'paste'}
                 initial={input.text}
                 detectors={fluorDetectors}
+                params={samples[0]?.params}
                 group={groupName}
                 onAdd={(spec, apply) =>
                   void addParsed(
@@ -1383,6 +1401,7 @@ function MatrixName({ name, onRename }: { name: string; onRename: (n: string) =>
 function MatrixInput({
   initial,
   detectors,
+  params,
   group,
   onAdd,
   onCancel,
@@ -1390,6 +1409,8 @@ function MatrixInput({
   initial: string
   /** The samples' fluorescence detectors, used for a block without detector names. */
   detectors: string[]
+  /** The samples' parameters: stain names in the text are read as their detectors. */
+  params: ParamInfo[] | undefined
   /** Name of the group the matrix is added to. */
   group: string
   /** `apply`: use the matrix for the group's samples at once. */
@@ -1399,7 +1420,9 @@ function MatrixInput({
   const [text, setText] = useState(initial)
   const [units, setUnits] = useState<Units | null>(null)
   const [apply, setApply] = useState(true)
-  const r = text.trim() ? parseMatrixText(text, { units: units ?? undefined, detectors }) : null
+  const r = text.trim()
+    ? parseMatrixText(text, { units: units ?? undefined, detectors, params })
+    : null
   const shownUnits = r?.ok ? r.units : (units ?? 'percent')
   return (
     <section className="fsx-matrix-input" aria-label="Paste matrix">
@@ -1443,6 +1466,18 @@ function MatrixInput({
         <p className="fsx-error fsx-comp-note" role="alert">
           No detector names in this text: rows and columns will be mapped, in order, to the samples’
           fluorescence detectors {r.spec.detectors.join(', ')}. Check the order before adding.
+        </p>
+      )}
+      {r?.ok && r.renamed.length > 0 && (
+        <p className="fsx-muted fsx-comp-note" data-testid="paste-renamed">
+          Stain names read as detectors:{' '}
+          {r.renamed.map(([from, to]) => `${from} → ${to}`).join(', ')}.
+        </p>
+      )}
+      {r?.ok && r.dropped.length > 0 && (
+        <p className="fsx-muted fsx-comp-note" data-testid="paste-dropped">
+          Left out {r.dropped.join(', ')}: not a fluorescence detector, and nothing spills into or
+          out of it.
         </p>
       )}
       <div className="fsx-toolbar" style={{ border: 0, padding: '0 0 6px' }}>

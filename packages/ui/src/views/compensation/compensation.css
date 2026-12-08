@@ -719,6 +719,10 @@
 }
 .fsx-comp-insp-users li {
   padding: 2px 0;
+  /* long sample names differ only at the end: wrap them whole rather than cut them */
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 .fsx-comp-insp-note {
   margin: 10px 0 0;

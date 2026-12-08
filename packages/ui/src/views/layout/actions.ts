@@ -577,6 +577,18 @@ export function applyPageToAllSamples(
   const from = page.sample && samples[page.sample] ? page.sample : iter
   const pages = todo.map((sid) => pageForSample(page, from, sid))
   dispatch({ type: 'applyLayoutPageToSamples', id: layout.id, pageId, sample: from, pages })
+  // plots fixed to another sample stay on it on every page: say so (their titles name it)
+  const fixed = page.items.filter(
+    (it) =>
+      (it.kind === 'plot' || it.kind === 'table' || it.kind === 'label') &&
+      !!it.sample &&
+      it.sample !== from,
+  ).length
+  if (fixed > 0)
+    getDefaultStore().set(toastAtom, {
+      id: Date.now(),
+      text: `${pages.length} pages added. ${fixed} item${fixed === 1 ? ' is' : 's are'} fixed to another sample and show${fixed === 1 ? 's' : ''} it on every page; their titles name the sample (Inspector › Sample to change)`,
+    })
   return pages.map((p) => p.id)
 }
 
