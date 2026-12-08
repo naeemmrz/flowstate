@@ -59,10 +59,11 @@ The [user guide](docs/user-guide.md) describes each screen.
   [Releases](../../releases) page. It installs for the current user and does not need
   administrator rights. The installer is not code-signed yet, so Windows SmartScreen may warn
   before it runs ([details](docs/engineering/windows-signing.md)).
-- **Browser (any operating system):** download `flowstate-web-<version>.zip` from the Releases page
-  and serve the folder with any static web server. A browser tab can hold about 3.6 GB of event
-  data (less on computers with under 8 GB of memory), a WebAssembly limit; the app asks before
-  loading more. The desktop app has no such limit.
+- **Browser (Windows, macOS, Linux):** download `flowstate-web-<version>.zip` from the Releases
+  page and serve the folder with any static web server. Use Chrome or Edge: the test suite runs in
+  Chromium. Firefox is not tested yet, and Safari does not yet work reliably. A browser tab can
+  hold about 3.6 GB of event data (less on computers with under 8 GB of memory), a WebAssembly
+  limit; the app asks before loading more. The desktop app has no such limit.
 - **macOS and Linux desktop app:** build from source. Set up the toolchain as described under
   *Development*, run `cargo install tauri-cli --version "^2"`, then `cargo tauri build` in
   `apps/desktop/src-tauri`. On macOS an unsigned build needs
