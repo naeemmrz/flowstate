@@ -165,7 +165,7 @@ Gating every population by hand with 10 lineage markers would take a long time. 
 | Events | 172,791 (all) | 172,791 |
 | Grid, metaclusters | 10 x 10, 20 (consensus) | 10 x 10, 20 (ConsensusClusterPlus, maxK = 20) |
 | Seed | 1234 | 1234 |
-| Time | 7.4 s (16-core compute node) | |
+| Time | 7.4 s (16-core computer) | |
 
 The seed is the same, but FlowState and the paper's R packages are different implementations, so the same seed does not give the same clusters. You get 20 metaclusters of your own, and you merge them yourself, as the paper's "expert" did.
 

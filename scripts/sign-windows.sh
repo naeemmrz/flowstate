@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign a built Windows installer. Needs internet for the timestamp (run on the login node, after
+# Sign a built Windows installer. Needs internet for the timestamp (run it after
 # the build). Without a trusted code-signing certificate the installer stays unsigned, and Windows
 # SmartScreen warns about an unknown publisher: see docs/engineering/windows-signing.md.
 #
