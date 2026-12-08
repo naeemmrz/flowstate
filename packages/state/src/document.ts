@@ -38,9 +38,11 @@ export interface GateDoc extends Gate {
   /** Quadrant gates created together share a quad id so their split lines move together. */
   quadId?: string
   /**
-   * Set when a quadrant's two lines are tilted: the gate is then a polygon wedge of that corner
-   * (`part`), cut by a horizontal line turned `h` degrees and a vertical line turned `v` degrees,
-   * crossing at (`cx`, `cy`) in scale units. Absent for straight quadrants (plain rectangles).
+   * Set when an arm of a quadrant's cross is tilted: the gate is then a polygon wedge of that corner
+   * (`part`) between two arms meeting at (`cx`, `cy`) in scale units. The right arm is turned `h`
+   * degrees and the top arm `v`; the left and bottom arms `hl` and `vb` (absent: in line with the
+   * right and top arms, as projects before four-arm quadrants have it). Absent for straight
+   * quadrants (plain rectangles).
    */
   quadTilt?: {
     part: 'ul' | 'ur' | 'll' | 'lr'
@@ -48,6 +50,8 @@ export interface GateDoc extends Gate {
     cy: number
     h: number
     v: number
+    hl?: number
+    vb?: number
     /** Scale units per unit of the angle's axes (the axes' full widths), so degrees read as drawn. */
     ux?: number
     uy?: number

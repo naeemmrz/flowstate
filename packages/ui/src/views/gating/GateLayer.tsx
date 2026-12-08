@@ -45,6 +45,7 @@ import { modalOpen } from '../../shell/useShortcuts'
 import { type GateTool, labelOffsetsAtom } from './atoms'
 import {
   alignOpenStretch,
+  clampArm,
   clampAtAxis,
   clampBodyDrag,
   clampToView,
@@ -74,11 +75,13 @@ import {
   quadGeom,
   quadPartOfRect,
   quadSetUpdates,
+  quadTilted,
   sidesOfHit,
   snapLine,
   snapToAxis,
   tiltAtPoint,
   viewIncluding,
+  withArm,
 } from './lib'
 import { SignedSvg } from './SignedName'
 
@@ -222,6 +225,9 @@ const drawnShape = (tool: 'rect' | 'ellipse' | 'range', p0: Pt, p1: Pt): Shape =
     : tool === 'ellipse'
       ? ellipseFromDrag(p0, p1)
       : rangeFromDrag(p0, p1)
+
+/** The other arm of the same line of a quadrant cross. */
+const OPPOSITE: Record<QuadEnd, QuadEnd> = { hr: 'hl', hl: 'hr', vt: 'vb', vb: 'vt' }
 
 /** Pixel position kept within reach of the plot, so far-out polygon vertices draw cleanly. */
 const near = (p: Pt, m: Mapper): Pt => {
@@ -478,8 +484,8 @@ export function GateLayer(props: GateLayerProps) {
           if (Math.hypot(px - q.at[0], py - q.at[1]) <= TILT_TOL)
             return { qid, list, part: q.end, split: s, pinned: false }
       }
-      if (s.h !== 0 || s.v !== 0) {
-        // a tilted cross is picked along its lines and moves as one
+      if (quadTilted(s)) {
+        // a tilted cross is picked along its arms and moves as one
         const ends = quadEnds(s, m)
         for (const end of ['hl', 'hr', 'vt', 'vb'] as const) {
           const q = ends[end]
@@ -619,7 +625,7 @@ export function GateLayer(props: GateLayerProps) {
     const first = members[0]
     const geom = first ? geomOf(first) : null
     if (!geom) return []
-    return quadSetUpdates(members, xs, ys, geom.h, geom.v, geom.ux, geom.uy)
+    return quadSetUpdates(members, { ...geom, x: xs, y: ys })
   }
 
   const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -669,12 +675,14 @@ export function GateLayer(props: GateLayerProps) {
       }
       const q = pickQuad(px, py)
       if (q) {
-        if (e.shiftKey) {
+        const arm = q.part !== 'center' && q.part !== 'hline' && q.part !== 'vline'
+        // Shift on an arm's handle turns the whole line; elsewhere it edits the selection
+        if (e.shiftKey && !arm) {
           props.onSelect(q.list[0]?.id ?? null, true)
           return
         }
         target.setPointerCapture(e.pointerId)
-        props.onSelect(q.list[0]?.id ?? null)
+        if (!e.shiftKey) props.onSelect(q.list[0]?.id ?? null)
         if (q.part !== 'center' && q.part !== 'hline' && q.part !== 'vline') {
           gesture.current = {
             kind: 'qtilt',
@@ -869,11 +877,15 @@ export function GateLayer(props: GateLayerProps) {
       schedule([{ id: g.gateId, shape }], g.key)
     } else if (g.kind === 'qtilt') {
       const val2 = m.toVal(clampToBox(px, py))
+      // only the dragged arm turns, from the centre to the edge; Shift turns the whole line
       const a = tiltAtPoint(g.end, g.geom, val2)
-      const horizontal = g.end === 'hl' || g.end === 'hr'
-      const { x, y, h, v, ux, uy } = g.geom
+      let next = withArm(g.geom, g.end, a)
+      if (e.shiftKey) {
+        const other = OPPOSITE[g.end]
+        next = withArm(next, other, clampArm(other, a, next))
+      }
       const members = gates.filter((x2) => g.ids.includes(x2.id))
-      schedule(quadSetUpdates(members, x, y, horizontal ? a : h, horizontal ? v : a, ux, uy), g.key)
+      schedule(quadSetUpdates(members, next), g.key)
     } else if (g.kind === 'quad') {
       const c = clampToView(
         [g.start.x + val[0] - g.from[0], g.start.y + val[1] - g.from[1]],
@@ -1121,7 +1133,7 @@ export function GateLayer(props: GateLayerProps) {
     const geom = list[0] ? geomOf(list[0]) : null
     if (!geom) continue
     const c: Pt = [m.px(geom.x), m.py(geom.y)]
-    const tilted = geom.h !== 0 || geom.v !== 0
+    const tilted = quadTilted(geom)
     const sel = list.some(selected)
     const { x, y, w, h } = m.box
     const ends = quadEnds(geom, m)
@@ -1643,7 +1655,7 @@ export function GateLayer(props: GateLayerProps) {
           const key = n === 1 ? end : `${end}-${n}`
           return (
             <g key={`tilt-${key}`} data-testid={`quad-tilt-handle-${key}`}>
-              <title>Drag to tilt this line (drag back to the middle to straighten it)</title>
+              <title>Drag to turn this arm (drag back to straight to straighten it)</title>
               <circle
                 cx={at[0]}
                 cy={at[1]}

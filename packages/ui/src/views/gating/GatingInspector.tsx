@@ -32,7 +32,10 @@ import {
 import { ChannelMapActions, SharedGateNote } from './ChannelMap'
 import { confirmGateDelete } from './confirmGate'
 import {
+  ARM_GAP,
+  armAngle,
   checkName,
+  clampArm,
   closePolygon,
   derivedRange,
   ellipseCrossesAxis,
@@ -51,12 +54,16 @@ import {
   openAtAxis,
   parseNumber,
   popKey,
+  type QuadEnd,
+  type QuadGeom,
   quadSetUpdates,
+  quadTilted,
   resolveView,
   sidesAtAxis,
   sig4,
   TRANSFORM_LABELS,
   unmapCommand,
+  withArm,
 } from './lib'
 import { SignedName } from './SignedName'
 import { MaxPointsInput } from './Toolbar'
@@ -1340,18 +1347,27 @@ function QuadTilt({
   const straight = gate.shape.kind === 'rect' ? quadSplit(gate.shape) : null
   const cx = gate.quadTilt?.cx ?? straight?.x
   const cy = gate.quadTilt?.cy ?? straight?.y
-  const h = gate.quadTilt?.h ?? 0
-  const v = gate.quadTilt?.v ?? 0
+  const t = gate.quadTilt
   // the angles read on the plot: each axis' full width counts as one unit
-  const ux = gate.quadTilt?.ux ?? (units.x > 0 ? units.x : 1)
-  const uy = gate.quadTilt?.uy ?? (units.y > 0 ? units.y : 1)
+  const ux = t?.ux ?? (units.x > 0 ? units.x : 1)
+  const uy = t?.uy ?? (units.y > 0 ? units.y : 1)
   const id = useId()
   /** A typed angle beyond the limit was held at it: said under the fields. */
   const [held, setHeld] = useState<string | null>(null)
   if (cx === undefined || cy === undefined) return null
-  const apply = (nh: number, nv: number, fresh = false) => {
+  const geom: QuadGeom = {
+    x: cx,
+    y: cy,
+    h: t?.h ?? 0,
+    v: t?.v ?? 0,
+    hl: t?.hl ?? t?.h ?? 0,
+    vb: t?.vb ?? t?.v ?? 0,
+    ux,
+    uy,
+  }
+  const apply = (g: QuadGeom, fresh = false) => {
     const key = `quad-tilt-${gate.quadId}${fresh ? `-${Date.now()}` : ''}`
-    for (const u of quadSetUpdates(members, cx, cy, nh, nv, ux, uy)) {
+    for (const u of quadSetUpdates(members, g)) {
       dispatch(
         {
           type: 'updateGate',
@@ -1363,17 +1379,31 @@ function QuadTilt({
       )
     }
   }
-  const field = (label: string, value: number, set: (n: number) => void, testId: string) => (
-    <TiltField label={label} value={value} testId={testId} onHeld={setHeld} onSet={set} />
+  const setArm = (end: QuadEnd) => (n: number) => {
+    const c = clampArm(end, n, geom)
+    if (c !== Math.max(-75, Math.min(75, n)))
+      setHeld(`${n}° would cross the next arm: held at ${c}°, ${ARM_GAP}° clear of it`)
+    apply(withArm(geom, end, c))
+  }
+  const field = (label: string, end: QuadEnd, testId: string) => (
+    <TiltField
+      label={label}
+      value={armAngle(end, geom)}
+      testId={testId}
+      onHeld={setHeld}
+      onSet={setArm(end)}
+    />
   )
   return (
     <fieldset className="fs-g-quadtilt" aria-labelledby={id} data-testid="quad-tilt">
       <div className="fs-panel-subheader" id={id}>
-        Tilt the quadrant lines
+        Tilt the quadrant arms
       </div>
       <div className="fs-g-fields">
-        {field('Horizontal line (°)', h, (n) => apply(n, v), 'quad-tilt-h')}
-        {field('Vertical line (°)', v, (n) => apply(h, n), 'quad-tilt-v')}
+        {field('Left arm (°)', 'hl', 'quad-tilt-hl')}
+        {field('Right arm (°)', 'hr', 'quad-tilt-h')}
+        {field('Top arm (°)', 'vt', 'quad-tilt-v')}
+        {field('Bottom arm (°)', 'vb', 'quad-tilt-vb')}
       </div>
       {held && (
         <p className="fs-g-hint fs-g-warnhint" role="status" data-testid="quad-tilt-held">
@@ -1381,13 +1411,17 @@ function QuadTilt({
         </p>
       )}
       <p className="fs-g-hint">
-        Turns a line about the shared centre (−75 to 75°). You can also drag the round handle where
-        a line meets the edge of the plot. Positive turns the horizontal line anticlockwise and
-        leans the top of the vertical line to the right. Drag the centre to move all four gates, or
-        set both to 0 for a straight quadrant.
+        Each arm turns on its own about the shared centre (−75 to 75°): drag the round handle where
+        an arm meets the edge of the plot (Shift turns the whole line), or type its angle. Positive
+        turns the left and right arms anticlockwise and leans the top and bottom arms to the right
+        at the top. Drag the centre to move all four gates; Straighten sets every arm to 0.
       </p>
-      {(h !== 0 || v !== 0) && (
-        <button type="button" className="fs-g-linkbtn" onClick={() => apply(0, 0, true)}>
+      {quadTilted(geom) && (
+        <button
+          type="button"
+          className="fs-g-linkbtn"
+          onClick={() => apply({ ...geom, h: 0, v: 0, hl: 0, vb: 0 }, true)}
+        >
           Straighten
         </button>
       )}

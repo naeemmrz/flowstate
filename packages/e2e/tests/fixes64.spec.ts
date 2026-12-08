@@ -152,7 +152,7 @@ test('the axis range popup holds its Min and Max boxes', async ({ page }) => {
   expect(lo.x + lo.width).toBeLessThanOrEqual(hi.x)
 })
 
-test('a quadrant line turns by dragging the handle where it meets the plot edge', async ({
+test('a quadrant arm turns on its own by dragging the handle where it meets the plot edge', async ({
   page,
 }) => {
   test.setTimeout(90_000)
@@ -172,7 +172,9 @@ test('a quadrant line turns by dragging the handle where it meets the plot edge'
     return n
   }
   await expect.poll(total, { timeout: 15_000 }).toBe(50_000)
-  // drag the right end of the horizontal line up
+  // drag the right arm up: the left arm stays where it is (four arms, not two lines)
+  const left = page.getByTestId('quad-tilt-handle-hl').locator('circle')
+  const lb0 = await left.boundingBox()
   const end = page.getByTestId('quad-tilt-handle-hr').locator('circle')
   const eb = await end.boundingBox()
   if (!eb) throw new Error('no handle')
@@ -188,7 +190,11 @@ test('a quadrant line turns by dragging the handle where it meets the plot edge'
   await expect(page.getByTestId('quad-tilt-h')).not.toHaveValue('0')
   const tilt = Number(await page.getByTestId('quad-tilt-h').inputValue())
   expect(tilt).toBeGreaterThan(5)
-  // the top of the vertical line, dragged to the right, leans it
+  await expect(page.getByTestId('quad-tilt-hl')).toHaveValue('0')
+  const lb1 = await left.boundingBox()
+  if (!lb0 || !lb1) throw new Error('no left handle')
+  expect(Math.abs(lb1.y - lb0.y)).toBeLessThan(2)
+  // the top arm, dragged to the right, leans; the bottom arm does not
   const top = page.getByTestId('quad-tilt-handle-vt').locator('circle')
   const tb = await top.boundingBox()
   if (!tb) throw new Error('no top handle')
@@ -198,10 +204,27 @@ test('a quadrant line turns by dragging the handle where it meets the plot edge'
   await page.mouse.up()
   await page.waitForTimeout(1000)
   expect(Number(await page.getByTestId('quad-tilt-v').inputValue())).toBeGreaterThan(5)
+  await expect(page.getByTestId('quad-tilt-vb')).toHaveValue('0')
   await expect.poll(total, { timeout: 15_000 }).toBe(50_000)
-  // dragging a handle back to the middle straightens the line
+  // Shift+drag turns the whole line: the bottom arm takes the top arm along
+  const bottom = page.getByTestId('quad-tilt-handle-vb').locator('circle')
+  const bb = await bottom.boundingBox()
+  if (!bb) throw new Error('no bottom handle')
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2)
+  await page.keyboard.down('Shift')
+  await page.mouse.down()
+  await page.mouse.move(area.x + area.width * 0.35, area.y + area.height, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  await page.waitForTimeout(1000)
+  const vb = Number(await page.getByTestId('quad-tilt-vb').inputValue())
+  expect(vb).toBeGreaterThan(5)
+  await expect(page.getByTestId('quad-tilt-v')).toHaveValue(String(vb))
+  await expect.poll(total, { timeout: 15_000 }).toBe(50_000)
+  // Straighten sets every arm back to 0
   await page.getByRole('button', { name: 'Straighten' }).click()
-  await expect(page.getByTestId('quad-tilt-h')).toHaveValue('0')
+  for (const id of ['h', 'hl', 'v', 'vb'])
+    await expect(page.getByTestId(`quad-tilt-${id}`)).toHaveValue('0')
   await expect.poll(total, { timeout: 15_000 }).toBe(50_000)
 })
 

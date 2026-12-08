@@ -354,6 +354,27 @@ async function pickTarget(
  * File System Access API download instead. Resolves true once the project is on disk.
  */
 export async function saveProject(as = false, auto = false): Promise<boolean> {
+  // One save at a time: a second one (Ctrl+S during the first save of a new project) waits, then
+  // saves to the file the first one chose instead of asking again.
+  const before = saving
+  const fileBefore = useProjectFile.getState().file
+  const run = (async () => {
+    await before?.catch(() => false)
+    // the first-save prompt queued behind a save that has just saved the project: nothing to ask
+    if (auto && before && useProjectFile.getState().file !== fileBefore) return true
+    return saveOnce(as, auto)
+  })()
+  saving = run
+  try {
+    return await run
+  } finally {
+    if (saving === run) saving = null
+  }
+}
+
+let saving: Promise<boolean> | null = null
+
+async function saveOnce(as: boolean, auto: boolean): Promise<boolean> {
   const doc = useWorkspace.getState().doc
   const cur = useProjectFile.getState().file
   const suggested = cur?.name ?? `${safeFileName(suggestProjectName(doc))}${BUNDLE_EXT}`

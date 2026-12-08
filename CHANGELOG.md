@@ -16,6 +16,7 @@ Highlights
 - **A saved project reopens without a false alarm.** Files whose header puts the end of the data one byte past the end of the file (the public CyTOF data among them) were reported as "cut off" on reopening; the data were intact. A byte or two of slack is now accepted, as the reader already did.
 
 Gating
+- **Quadrant arms turn one at a time.** A quadrant's cross has four arms from the centre, not two lines: dragging an arm's handle turns that arm alone, from the centre to the edge (Shift+drag turns the whole line). The Inspector has Left, Right, Top and Bottom arm angles. Arms keep 5° apart, so every event stays in exactly one quadrant. Projects with tilted quadrants open as before.
 - **Pan tool** (H, the hand next to Select): drag the plot to move the view, scroll to zoom. Gates are locked while it is on, so adjusting the view never moves one.
 - **Fit and Reset hold up against outliers.** Fit leaves off the few far events at either end (at most 0.1% each side) instead of squashing the plot to reach them, says so, and shows every event when pressed again. Reset always returns to the window the plot opened with; Fit used to overwrite that, so Reset changed nothing.
 - Polygon, quadrant and magnetic gates can be made from the keyboard: with the plot focused, Enter makes one (a quadrant centred on the median of the plotted events) with the name box open. "New gate from coordinates" also takes a polygon as a list of vertices.

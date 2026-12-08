@@ -1584,11 +1584,13 @@ export function quadPartOfRect(s: Shape): QuadPartId | null {
 }
 
 /**
- * The four quadrants of lines crossing at (`cx`, `cy`), the horizontal one turned `h` degrees and
- * the vertical one `v` degrees (scale units, positive turns anticlockwise for `h` and clockwise for
- * `v`, so a positive `v` leans the top of the line to the right). Straight lines give the usual
- * open rectangles. Tilted wedges are polygons run out to ±FAR, so they take every event beyond the
- * axes like open sides do.
+ * The four gates of a quadrant set whose cross is centred at (cx, cy). The cross has four arms,
+ * each turned on its own: the right arm `h` degrees and the left arm `hl` (both anticlockwise from
+ * the horizontal, so equal values make one straight tilted line), the top arm `v` and the bottom
+ * arm `vb` (positive leans the top of the line to the right). Angles read on the plot: an axis'
+ * full width counts as one unit (`ux`, `uy` scale units). Straight arms give the usual open
+ * rectangles. Tilted wedges are polygons run out to ±FAR, so they take every event beyond the axes
+ * like open sides do.
  */
 export function quadShapes(
   cx: number,
@@ -1597,19 +1599,17 @@ export function quadShapes(
   v: number,
   ux = 1,
   uy = 1,
+  hl = h,
+  vb = v,
 ): Record<QuadPartId, Shape> {
-  if (h === 0 && v === 0)
+  if (h === 0 && v === 0 && hl === 0 && vb === 0)
     return {
       ul: { kind: 'rect', x: [null, cx], y: [cy, null] },
       ur: { kind: 'rect', x: [cx, null], y: [cy, null] },
       ll: { kind: 'rect', x: [null, cx], y: [null, cy] },
       lr: { kind: 'rect', x: [cx, null], y: [null, cy] },
     }
-  const rad = (d: number) => (d * Math.PI) / 180
-  // angles read on the plot: an axis' full width counts as one unit, however different the scales
-  const dh: P2 = [Math.cos(rad(h)) * ux, Math.sin(rad(h)) * uy]
-  const dv: P2 = [Math.sin(rad(v)) * ux, Math.cos(rad(v)) * uy]
-  const neg = (d: P2): P2 => [-d[0], -d[1]]
+  const g = { x: cx, y: cy, h, v, hl, vb, ux, uy }
   /** Where a ray from the centre leaves the ±FAR box. */
   const hit = (d: P2): P2 => {
     const t = Math.min(
@@ -1618,26 +1618,28 @@ export function quadShapes(
     )
     return [cx + t * d[0], cy + t * d[1]]
   }
-  const cross = (a: P2, b: P2) => a[0] * b[1] - a[1] * b[0]
+  const TAU = 2 * Math.PI
+  const ang = (d: P2) => Math.atan2(d[1], d[0])
+  /** Anticlockwise turn from a to b, in [0, 2π). */
+  const turn = (a: number, b: number) => (((b - a) % TAU) + TAU) % TAU
+  // the region swept anticlockwise from arm r1 to arm r2 (it may be wider than half a turn)
   const wedge = (r1: P2, r2: P2): Shape => {
-    const turn = Math.sign(cross(r1, r2))
-    const corners = ([-FAR, FAR] as const).flatMap((x) =>
-      ([-FAR, FAR] as const).flatMap((y): P2[] => {
-        const k: P2 = [x - cx, y - cy]
-        return Math.sign(cross(r1, k)) === turn && Math.sign(cross(k, r2)) === turn ? [[x, y]] : []
-      }),
-    )
-    const angle = (p: P2) =>
-      Math.atan2(cross(r1, [p[0] - cx, p[1] - cy]), r1[0] * (p[0] - cx) + r1[1] * (p[1] - cy)) *
-      turn
-    corners.sort((a, b) => angle(a) - angle(b))
+    const a1 = ang(r1)
+    const span = turn(a1, ang(r2))
+    const corners = ([-FAR, FAR] as const)
+      .flatMap((x) => ([-FAR, FAR] as const).map((y): P2 => [x, y]))
+      .map((p) => ({ p, t: turn(a1, ang([p[0] - cx, p[1] - cy])) }))
+      .filter((c) => c.t > 0 && c.t < span)
+      .sort((a, b) => a.t - b.t)
+      .map((c) => c.p)
     return { kind: 'polygon', points: [[cx, cy], hit(r1), ...corners, hit(r2)] }
   }
+  const d = (end: QuadEnd) => armDir(end, g)
   return {
-    ul: wedge(neg(dh), dv),
-    ur: wedge(dh, dv),
-    ll: wedge(neg(dh), neg(dv)),
-    lr: wedge(dh, neg(dv)),
+    ur: wedge(d('hr'), d('vt')),
+    ul: wedge(d('vt'), d('hl')),
+    ll: wedge(d('hl'), d('vb')),
+    lr: wedge(d('vb'), d('hr')),
   }
 }
 
@@ -1645,36 +1647,126 @@ export function quadShapes(
 export interface QuadGeom {
   x: number
   y: number
+  /** Right and top arms. */
   h: number
   v: number
+  /** Left and bottom arms (each turns on its own). */
+  hl: number
+  vb: number
   ux: number
   uy: number
+}
+
+/** Direction (scale units) of one arm of a quadrant cross, from the centre outwards. */
+export function armDir(
+  end: QuadEnd,
+  g: { h: number; v: number; hl: number; vb: number; ux: number; uy: number },
+): [number, number] {
+  const r = (deg: number) => (deg * Math.PI) / 180
+  switch (end) {
+    case 'hr':
+      return [Math.cos(r(g.h)) * g.ux, Math.sin(r(g.h)) * g.uy]
+    case 'hl':
+      return [-Math.cos(r(g.hl)) * g.ux, -Math.sin(r(g.hl)) * g.uy]
+    case 'vt':
+      return [Math.sin(r(g.v)) * g.ux, Math.cos(r(g.v)) * g.uy]
+    case 'vb':
+      return [-Math.sin(r(g.vb)) * g.ux, -Math.cos(r(g.vb)) * g.uy]
+  }
+}
+
+/** Any arm of the cross turned. */
+export const quadTilted = (g: QuadGeom): boolean =>
+  g.h !== 0 || g.v !== 0 || g.hl !== 0 || g.vb !== 0
+
+/** The angle of each arm (degrees). */
+export const armAngle = (end: QuadEnd, g: QuadGeom): number =>
+  end === 'hr' ? g.h : end === 'hl' ? g.hl : end === 'vt' ? g.v : g.vb
+
+/** The cross with one arm at a new angle. */
+export const withArm = (g: QuadGeom, end: QuadEnd, deg: number): QuadGeom =>
+  end === 'hr'
+    ? { ...g, h: deg }
+    : end === 'hl'
+      ? { ...g, hl: deg }
+      : end === 'vt'
+        ? { ...g, v: deg }
+        : { ...g, vb: deg }
+
+/** Closest two neighbouring arms may come (degrees): each quadrant keeps a wedge of its own. */
+export const ARM_GAP = 5
+
+/**
+ * The angle an arm may take (within ±75°) that keeps the arms in their order round the centre, at
+ * least ARM_GAP apart, so the four wedges never overlap. Angles as read on the plot.
+ */
+export function clampArm(end: QuadEnd, deg: number, g: QuadGeom): number {
+  const lim = (d: number) => Math.max(-75, Math.min(75, d))
+  // anticlockwise from the right: right, top, left, bottom
+  const ORDER: QuadEnd[] = ['hr', 'vt', 'hl', 'vb']
+  const toAbs = (e: QuadEnd, d: number) =>
+    e === 'hr' ? d : e === 'vt' ? 90 - d : e === 'hl' ? 180 + d : 270 - d
+  const fromAbs = (e: QuadEnd, a: number) =>
+    e === 'hr' ? a : e === 'vt' ? 90 - a : e === 'hl' ? a - 180 : 270 - a
+  const i = ORDER.indexOf(end)
+  const prev = ORDER[(i + 3) % 4] as QuadEnd
+  const next = ORDER[(i + 1) % 4] as QuadEnd
+  const mod = (a: number) => ((a % 360) + 360) % 360
+  const lo = toAbs(prev, armAngle(prev, g))
+  const span = mod(toAbs(next, armAngle(next, g)) - lo)
+  // the arm's place measured anticlockwise from its previous neighbour, the far side split evenly
+  let t = mod(toAbs(end, lim(deg)) - lo)
+  if (t > span) t = t - span > (360 - span) / 2 ? 0 : span
+  t = Math.max(ARM_GAP, Math.min(span - ARM_GAP, t))
+  // back to the arm's own angle, near its unclamped value (no jump by a full turn)
+  let a = fromAbs(end, lo + t)
+  while (a - deg > 180) a -= 360
+  while (deg - a > 180) a += 360
+  return Math.round(lim(a) * 10) / 10
 }
 
 /** The cross a quadrant gate belongs to: straight (an open rectangle) or tilted (`quadTilt`). */
 export function quadGeom(g: {
   shape: Shape
-  quadTilt?: { cx: number; cy: number; h: number; v: number; ux?: number; uy?: number } | undefined
+  quadTilt?:
+    | {
+        cx: number
+        cy: number
+        h: number
+        v: number
+        hl?: number
+        vb?: number
+        ux?: number
+        uy?: number
+      }
+    | undefined
 }): QuadGeom | null {
   const t = g.quadTilt
-  if (t) return { x: t.cx, y: t.cy, h: t.h, v: t.v, ux: t.ux ?? 1, uy: t.uy ?? 1 }
+  if (t)
+    return {
+      x: t.cx,
+      y: t.cy,
+      h: t.h,
+      v: t.v,
+      hl: t.hl ?? t.h,
+      vb: t.vb ?? t.v,
+      ux: t.ux ?? 1,
+      uy: t.uy ?? 1,
+    }
   const s = g.shape.kind === 'rect' ? quadSplit(g.shape) : null
-  return s ? { x: s.x, y: s.y, h: 0, v: 0, ux: 1, uy: 1 } : null
+  return s ? { x: s.x, y: s.y, h: 0, v: 0, hl: 0, vb: 0, ux: 1, uy: 1 } : null
 }
 
 export type QuadEnd = 'hl' | 'hr' | 'vt' | 'vb'
 
-/** Update for each gate of a quadrant set with the cross at (cx, cy) and these tilts. */
+/** Update for each gate of a quadrant set with the cross `g` (centre, arm angles, units). */
 export function quadSetUpdates(
   members: readonly { id: string; shape: Shape; quadTilt?: QuadTiltDoc | undefined }[],
-  cx: number,
-  cy: number,
-  h: number,
-  v: number,
-  ux: number,
-  uy: number,
+  g: QuadGeom,
 ): { id: string; shape: Shape; quadTilt: QuadTiltDoc | null }[] {
-  const shapes = quadShapes(cx, cy, h, v, ux, uy)
+  const { x: cx, y: cy, h, v, hl, vb, ux, uy } = g
+  const shapes = quadShapes(cx, cy, h, v, ux, uy, hl, vb)
+  const straight = !quadTilted(g)
   return members.flatMap((g) => {
     const part = g.quadTilt?.part ?? (g.shape.kind === 'rect' ? quadPartOfRect(g.shape) : null)
     if (!part) return []
@@ -1682,13 +1774,28 @@ export function quadSetUpdates(
       {
         id: g.id,
         shape: shapes[part],
-        quadTilt: h === 0 && v === 0 ? null : { part, cx, cy, h, v, ux, uy },
+        quadTilt: straight
+          ? null
+          : {
+              part,
+              cx,
+              cy,
+              h,
+              v,
+              ...(hl !== h ? { hl } : {}),
+              ...(vb !== v ? { vb } : {}),
+              ux,
+              uy,
+            },
       },
     ]
   })
 }
 
-/** The angle (degrees, within ±75) a line end dragged to `val` gives, snapping to straight near 0. */
+/**
+ * The angle (degrees, within ±75) an arm dragged to `val` gives, snapping to straight near 0 and
+ * kept clear of its neighbouring arms.
+ */
 export function tiltAtPoint(end: QuadEnd, g: QuadGeom, val: [number, number]): number {
   const dx = (val[0] - g.x) / g.ux
   const dy = (val[1] - g.y) / g.uy
@@ -1702,7 +1809,7 @@ export function tiltAtPoint(end: QuadEnd, g: QuadGeom, val: [number, number]): n
   if (Math.abs(deg) > 90) deg = deg > 0 ? 75 : -75
   deg = Math.max(-75, Math.min(75, deg))
   if (Math.abs(deg) < 1.5) deg = 0
-  return Math.round(deg * 10) / 10
+  return clampArm(end, Math.round(deg * 10) / 10, g)
 }
 
 /** Where each half of the cross meets the plot frame (null when it does not), in pixels. */
@@ -1717,9 +1824,10 @@ export function quadEnds(
   const c: [number, number] = [m.px(g.x), m.py(g.y)]
   const kx = m.px(g.x + 1) - c[0]
   const ky = m.py(g.y + 1) - c[1]
-  const rad = (d: number) => (d * Math.PI) / 180
-  const dh: [number, number] = [Math.cos(rad(g.h)) * g.ux * kx, Math.sin(rad(g.h)) * g.uy * ky]
-  const dv: [number, number] = [Math.sin(rad(g.v)) * g.ux * kx, Math.cos(rad(g.v)) * g.uy * ky]
+  const px = (end: QuadEnd): [number, number] => {
+    const d = armDir(end, g)
+    return [d[0] * kx, d[1] * ky]
+  }
   const { x, y, w, h } = m.box
   const ray = (d: [number, number]): [number, number] | null => {
     let t = Number.POSITIVE_INFINITY
@@ -1729,8 +1837,7 @@ export function quadEnds(
     else if (d[1] < -1e-9) t = Math.min(t, (y - c[1]) / d[1])
     return Number.isFinite(t) && t >= 0 ? [c[0] + t * d[0], c[1] + t * d[1]] : null
   }
-  const neg = (d: [number, number]): [number, number] => [-d[0], -d[1]]
-  return { hr: ray(dh), hl: ray(neg(dh)), vt: ray(dv), vb: ray(neg(dv)) }
+  return { hr: ray(px('hr')), hl: ray(px('hl')), vt: ray(px('vt')), vb: ray(px('vb')) }
 }
 
 /**
@@ -1749,9 +1856,10 @@ export function quadFrameHandles(
   const c: [number, number] = [m.px(g.x), m.py(g.y)]
   const kx = m.px(g.x + 1) - c[0]
   const ky = m.py(g.y + 1) - c[1]
-  const rad = (d: number) => (d * Math.PI) / 180
-  const dh: [number, number] = [Math.cos(rad(g.h)) * g.ux * kx, Math.sin(rad(g.h)) * g.uy * ky]
-  const dv: [number, number] = [Math.sin(rad(g.v)) * g.ux * kx, Math.cos(rad(g.v)) * g.uy * ky]
+  const px = (end: QuadEnd): [number, number] => {
+    const d = armDir(end, g)
+    return [d[0] * kx, d[1] * ky]
+  }
   const { x, y, w, h } = m.box
   const out: { end: QuadEnd; at: [number, number] }[] = []
   const along = (end: QuadEnd, d: [number, number]) => {
@@ -1771,10 +1879,7 @@ export function quadFrameHandles(
     if (Number.isFinite(t1) && t1 > t0 + 1e-9) ts.push(t1)
     for (const t of ts) out.push({ end, at: [c[0] + t * d[0], c[1] + t * d[1]] })
   }
-  along('hr', dh)
-  along('hl', [-dh[0], -dh[1]])
-  along('vt', dv)
-  along('vb', [-dv[0], -dv[1]])
+  for (const end of ['hr', 'hl', 'vt', 'vb'] as const) along(end, px(end))
   return out
 }
 
