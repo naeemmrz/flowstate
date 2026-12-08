@@ -106,7 +106,7 @@ export function plotItemFor(
 
 /**
  * One plot of `population` per sample, all on the axes the first sample shows it on, each bound to
- * its own sample and titled with the sample's name. A sample of another panel reads the axes
+ * its own sample; the default title names the sample on such a page. A sample of another panel reads the axes
  * through its channel map; one of another group finds the population by its path.
  */
 export function plotItemsForSamples(
@@ -125,8 +125,9 @@ export function plotItemsForSamples(
             id: newId(),
             ...DEFAULT_TILE,
             sample: id,
-            // which sample and which population: plots side by side otherwise look alike
-            title: '{sample} · {population}',
+            // the default title: on a page of several samples it names the sample by the part of
+            // its name that sets it apart, then the population
+            title: null,
           },
         ]
       : [],

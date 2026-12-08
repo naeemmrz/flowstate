@@ -425,3 +425,58 @@ export function toPolygon(shape: Shape): PolygonShape | null {
       return null
   }
 }
+
+/** A shape's extent in pixels (clipped to the plot box), or null for one with no outline. */
+export function shapeBoxPx(
+  s: Shape,
+  m: Mapper,
+): { x0: number; x1: number; y0: number; y1: number } | null {
+  const pts: Pt[] =
+    s.kind === 'rect'
+      ? (() => {
+          const r = resolveRect(s, m)
+          return [
+            [m.px(r.x0), m.py(r.y0)],
+            [m.px(r.x1), m.py(r.y1)],
+          ]
+        })()
+      : s.kind === 'range'
+        ? [
+            [m.px(s.x[0] ?? m.xr[0]), m.box.y],
+            [m.px(s.x[1] ?? m.xr[1]), m.box.y + m.box.h],
+          ]
+        : s.kind === 'polygon'
+          ? s.points.map((p) => [m.px(p[0]), m.py(p[1])] as Pt)
+          : s.kind === 'ellipse'
+            ? ellipsePolygon(s, 24).map((p) => [m.px(p[0]), m.py(p[1])] as Pt)
+            : []
+  if (pts.length === 0) return null
+  const cx = (v: number) => Math.min(m.box.x + m.box.w, Math.max(m.box.x, v))
+  const cy = (v: number) => Math.min(m.box.y + m.box.h, Math.max(m.box.y, v))
+  const xs = pts.map((p) => cx(p[0]))
+  const ys = pts.map((p) => cy(p[1]))
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
+}
+
+/**
+ * The free stretch [lo, hi] of the band y0..y1 around `x`, from `lo0`..`hi0` (the frame), short of
+ * the `others` (other gates' extents) by `gap`. One that covers `x` itself is passed over: a label
+ * on overlapping gates sits on it whatever its width.
+ */
+export function freeSpan(
+  x: number,
+  band: { y0: number; y1: number },
+  lo0: number,
+  hi0: number,
+  others: readonly { x0: number; x1: number; y0: number; y1: number }[],
+  gap = 6,
+): [number, number] {
+  let lo = lo0
+  let hi = hi0
+  for (const b of others) {
+    if (b.y1 < band.y0 || b.y0 > band.y1) continue
+    if (b.x1 <= x) lo = Math.max(lo, b.x1 + gap)
+    else if (b.x0 >= x) hi = Math.min(hi, b.x0 - gap)
+  }
+  return [Math.min(lo, x), Math.max(hi, x)]
+}

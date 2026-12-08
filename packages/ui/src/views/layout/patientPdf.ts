@@ -1,3 +1,4 @@
+import { markerSigned, nameSigns, shortenSigned } from '@flowstate/plot-engine'
 import { gatesForSample, type SampleDoc, type WorkspaceDoc } from '@flowstate/state'
 import { esc, loadCounts, type RenderEnv, type RenderedPage, sampleCtx } from '../../export'
 import { useSteps } from '../../runtime'
@@ -64,6 +65,17 @@ const fmtPct = (p: number | null) => (p === null ? '' : `${p.toFixed(2)}%`)
 const PAD = 12
 const MAX_ROWS = 24
 const trunc = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+/**
+ * A population name in at most `n` characters: stain labels reduced to their markers and signed
+ * names shortened keeping every sign, so quadrants never read alike ("Helios− FoxP3+", not
+ * "Helios-PE-A− FoxP3-Alex…" twice).
+ */
+const popLabel = (s: string, n: number) => {
+  if (s.length <= n) return s
+  const m = markerSigned(s)
+  if (m.length <= n) return m
+  return nameSigns(m).length > 0 ? shortenSigned(m, (t) => [...t].length <= n, 3) : trunc(m, n)
+}
 
 /** Height of the header band for a page of this width. */
 export function headerHeight(h: PatientHeader, width: number): number {
@@ -95,7 +107,7 @@ export function withHeader(page: RenderedPage, h: PatientHeader): RenderedPage {
       const cx = PAD + Math.floor(i / per) * cw
       const cy = y0 + (i % per) * 10 + 7
       return (
-        `<text x="${cx.toFixed(1)}" y="${cy}" font-size="6.5" fill="#222222">${esc(trunc(r.name, 24))}</text>` +
+        `<text x="${cx.toFixed(1)}" y="${cy}" font-size="6.5" fill="#222222">${esc(popLabel(r.name, 24))}</text>` +
         `<text x="${(cx + cw - 10).toFixed(1)}" y="${cy}" font-size="6.5" fill="#222222" text-anchor="end">${esc(`${fmtCount(r.count)}${r.pct === null ? '' : ` (${fmtPct(r.pct)})`}`)}</text>`
       )
     })
@@ -139,7 +151,13 @@ export function patientHeader(
     : []
   return {
     sample: s.name,
-    file: KEYWORD(s, '$FIL') || s.name,
+    // the sample's own name: $FIL is what the instrument wrote, often shared by several files
+    // ("LINEA2.fcs" for four donors); it follows when it says something else
+    file: (() => {
+      const fil = KEYWORD(s, '$FIL')
+      const own = /\.fcs$/i.test(s.name) ? s.name : `${s.name}.fcs`
+      return fil && fil !== own && fil !== s.name ? `${own} ($FIL ${fil})` : own
+    })(),
     acquired: acquisitionText(s),
     exported: (o.today ?? new Date()).toISOString().slice(0, 10),
     layout: o.layout,

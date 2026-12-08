@@ -18,13 +18,14 @@ describe('layout SVG in physical units', () => {
 })
 
 describe('gate labels keep their percentage', () => {
-  it('shortens the name in the middle, never the number', () => {
+  it('shortens the name keeping its start, never the number', () => {
     const t = 'CD8 CD107a+ granule release  2.02%'
     const max = textWidth('CD8 CD1  2.02%', 8) + 6
     const out = fitGateText(t, 'CD8 CD107a+ granule release', 8, max)
     expect(out.endsWith('  2.02%')).toBe(true)
     expect(out).toContain('…')
-    expect(out).toContain('+')
+    // never "…7a+ …": a cut that leaves the start reads as the population it is
+    expect(out.startsWith('CD8')).toBe(true)
     expect(textWidth(out, 8)).toBeLessThanOrEqual(max)
   })
   it('keeps the signs of a gate named by markers ("CD25+ CD127-" never "CD…7-")', () => {
@@ -146,5 +147,13 @@ describe('plot titles that name their sample', () => {
     expect(shown).toContain('…')
     expect(shown).toContain('Lymphocyte')
     expect(shown).toMatch(/^…\S*_WT · /)
+  })
+  it('keep the donor and condition: the population gives way before the sample', () => {
+    const t = 'PBMC13_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293'
+    const svg = fitTitle(0, 0, t, 10, textWidth('PBMC13_LINEB025 · Helios+ Fo… · n=293', 8.5, true))
+    const shown = /<\/title>([^<]*)/.exec(svg)?.[1] ?? ''
+    expect(shown).toContain('13_LINEB025')
+    expect(shown).toContain('n=293')
+    expect(shown).toMatch(/Hel/)
   })
 })

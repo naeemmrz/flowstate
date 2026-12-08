@@ -1,4 +1,4 @@
-import { type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
+import { fixedPageSamples, type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import { cropSheet, type PngArea } from './crop'
@@ -103,10 +103,12 @@ interface Rendered {
  */
 export function exportOrder(
   samples: Record<string, unknown>,
-  sheets: Pick<LayoutSheet, 'sample'>[],
+  sheets: (Pick<LayoutSheet, 'sample'> & { items?: LayoutSheet['items'] })[],
   sampleIds: string[],
 ): { pageIndex: number; sampleId: string }[] {
-  const pinnedTo = (s: Pick<LayoutSheet, 'sample'>) => sheetSample(samples, s, '')
+  // a page whose items are all fixed to samples (a comparison page) goes once, with its first sample
+  const pinnedTo = (s: Pick<LayoutSheet, 'sample'> & { items?: LayoutSheet['items'] }) =>
+    sheetSample(samples, s, '') || (fixedPageSamples(samples, s)[0] ?? '')
   const out: { pageIndex: number; sampleId: string }[] = []
   for (const iter of sampleIds)
     for (const [p, sheet] of sheets.entries()) {

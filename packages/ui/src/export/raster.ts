@@ -232,12 +232,23 @@ export const domRaster: Rasterizer = {
   },
   async svgToPng(svg, width, height, scale) {
     const px = Math.min(scale, 8000 / Math.max(width, height))
+    // The image is laid out at the pixel size it is drawn at (the viewBox keeps the page's units):
+    // text laid out at the page's point size and then scaled up comes out letter-spaced and wider,
+    // so a title that fits in the PDF could run off the PNG.
+    const sized = svg.replace(/<svg\b[^>]*>/, (tag) =>
+      !/\bviewBox=/.test(tag)
+        ? tag
+        : tag.replace(
+            / width="[\d.]+(pt)?" height="[\d.]+(pt)?"/,
+            ` width="${Math.round(width * px)}" height="${Math.round(height * px)}"`,
+          ),
+    )
     const img = new Image()
     const loaded = new Promise<void>((res, rej) => {
       img.onload = () => res()
       img.onerror = () => rej(new Error('The page could not be rasterised'))
     })
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`
     await loaded
     const c = canvas(width * px, height * px)
     const ctx = c.getContext('2d')

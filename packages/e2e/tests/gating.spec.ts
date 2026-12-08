@@ -1215,14 +1215,16 @@ test.describe('gating round 4: open-ended edges, geometry fields', () => {
   }) => {
     await single(page)
     const long = 'CD3+ CD4+ Very Long Population Name For Truncation Test'
-    await drawFrom(page, await at(page, 0.3, 0.3), await at(page, 0.55, 0.55), long)
-    const label = page.locator('[data-gate-label]')
+    // a gate beside it: the label stops short of it (with nothing beside it, it would show whole)
+    await drawFrom(page, await at(page, 0.5, 0.3), await at(page, 0.7, 0.55), 'Next')
+    await drawFrom(page, await at(page, 0.25, 0.3), await at(page, 0.45, 0.55), long)
+    const label = page.locator('[data-gate-label]').filter({ hasText: 'CD3' })
     await expect(label).toContainText('…')
     await expect(label.locator('title')).toContainText(long)
     const box = await label.boundingBox()
-    const gate = await page.getByTestId('gate-hitarea').boundingBox()
-    if (!box || !gate) throw new Error('no label')
-    expect(box.width).toBeLessThan(gate.width * 0.4)
+    const next = await at(page, 0.5, 0.3)
+    if (!box) throw new Error('no label')
+    expect(box.x + box.width).toBeLessThan(next.x)
     // the tree row stays on one line, shortened in the middle, with the whole name as tooltip
     const row = page.getByTestId(`tree-${long}`).locator('.fs-g-rowname')
     await expect(row).toContainText('…')

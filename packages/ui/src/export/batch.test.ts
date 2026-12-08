@@ -1,6 +1,7 @@
 import type { Engine } from '@flowstate/engine'
 import {
   DEFAULT_GROUP_ID,
+  fixedPageSamples,
   type LayoutItem,
   layoutSheets,
   newLayout,
@@ -137,6 +138,21 @@ describe('multi-page export', () => {
         (o) => `${o.sampleId}${o.pageIndex + 1}`,
       ),
     ).toEqual(['a2', 'x1'])
+  })
+
+  it('a page whose plots are all fixed to samples is exported once, with its first sample', () => {
+    const samples = { a: {}, b: {}, c: {} }
+    const plot = (sample: string | null) => ({ kind: 'plot', sample }) as never
+    const sheets = [
+      { sample: null, items: [plot(null)] },
+      // a comparison page: b and c side by side
+      { sample: null, items: [plot('b'), plot('c'), { kind: 'text', text: '{sample}' } as never] },
+    ]
+    expect(
+      exportOrder(samples, sheets, ['a', 'b', 'c']).map((o) => `${o.sampleId}${o.pageIndex + 1}`),
+    ).toEqual(['a1', 'b1', 'b2', 'c1'])
+    expect(fixedPageSamples(samples, sheets[1] as never)).toEqual(['b', 'c'])
+    expect(fixedPageSamples(samples, sheets[0] as never)).toEqual([])
   })
 
   it('a single sheet keeps the one-file-per-sample names', async () => {

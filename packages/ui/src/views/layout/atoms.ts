@@ -78,13 +78,15 @@ export function tickedInScope(
   scopeIds: readonly string[],
 ): string[] {
   if (!layoutId || ticked.layout !== layoutId) return []
-  const on = new Set(ticked.ids)
-  return scopeIds.filter((id) => on.has(id))
+  // in the order they were ticked: plots of the ticked samples come out in that order
+  const scope = new Set(scopeIds)
+  return ticked.ids.filter((id) => scope.has(id))
 }
 
 /**
  * The ticks after a click on one sample: a plain click flips it; Shift+click from an anchor sets
- * the whole run between them to the state the anchor has, as file managers do.
+ * the whole run between them to the state the anchor has, as file managers do. The ticks keep the
+ * order they were made in.
  */
 export function clickTick(
   chosen: readonly string[],
@@ -96,6 +98,7 @@ export function clickTick(
   const i = scopeIds.indexOf(id)
   if (i < 0) return [...chosen]
   const a = anchor ? scopeIds.indexOf(anchor) : -1
+  // kept in the order they were ticked (a Shift run in list order after the earlier ticks)
   const on = new Set(chosen)
   if (shift && a >= 0 && a !== i) {
     const run = scopeIds.slice(Math.min(a, i), Math.max(a, i) + 1)
@@ -103,7 +106,8 @@ export function clickTick(
     for (const x of run) tickRun ? on.add(x) : on.delete(x)
   } else if (on.has(id)) on.delete(id)
   else on.add(id)
-  return scopeIds.filter((x) => on.has(x))
+  const scope = new Set(scopeIds)
+  return [...on].filter((x) => scope.has(x))
 }
 
 /** The drawing tool picked in the Layout sidebar: drag on the page to draw a line or an arrow. */

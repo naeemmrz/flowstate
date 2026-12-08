@@ -362,3 +362,27 @@ export function freeSpot(
     return spotFor(box, { boxes: near.boxes ?? [] }, top, bottom, step, bottom - top) ?? 0
   return 0
 }
+
+/**
+ * Whether a shortened name still begins as the name does: its first marker or word is not cut
+ * ("CD25+ …" and "Hel− Fox+" do; "25+ 127−" and "…3+ …4+" do not).
+ */
+export function keepsStart(short: string, name: string): boolean {
+  const head = (s: string) => [...s].slice(0, 3).join('')
+  return head(short) === head(name) && !short.startsWith('…')
+}
+
+/**
+ * `name` cut from its end ("CD25+ CD1…") until `fits` says it fits, keeping at least `minChars`
+ * characters; the shortest such cut when none fits.
+ */
+export function startCut(name: string, fits: (s: string) => boolean, minChars = 3): string {
+  if (fits(name)) return name
+  const chars = [...name]
+  let k = chars.length - 1
+  for (; k > minChars; k--) {
+    const c = `${chars.slice(0, k).join('').trimEnd()}…`
+    if (fits(c)) return c
+  }
+  return `${chars.slice(0, Math.min(chars.length, minChars)).join('').trimEnd()}…`
+}

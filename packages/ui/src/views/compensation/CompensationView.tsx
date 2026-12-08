@@ -459,8 +459,11 @@ export function CompensationView() {
     )
   }
 
-  /** Copy-on-write: the first change to an open spillover matrix from the file creates the edited copy. */
-  const editAcquisition = (spec: CompSpec, key: string) => {
+  /**
+   * Copy-on-write: the first change to the spillover matrix from the file, or to one computed from
+   * controls or imported, creates an edited copy; the original keeps its values and its origin.
+   */
+  const editCopy = (spec: CompSpec, key: string, from: string) => {
     if (!gid) return
     const id = newId()
     const name = editedName(allNames())
@@ -472,7 +475,7 @@ export function CompensationView() {
     pickEntry(gid, `doc:${id}`)
     setNotice({
       kind: 'ok',
-      text: `Editable copy “${name}” created; the data still use the spillover matrix from the file until you apply it`,
+      text: `Editable copy “${name}” created; the data still use ${from} until you apply it`,
     })
   }
 
@@ -608,9 +611,11 @@ export function CompensationView() {
   }
 
   const onEdit = (spec: CompSpec, key: string) => {
-    if (entry?.docId)
+    if (entryDoc && (entryDoc.origin === 'controls' || entryDoc.origin === 'import'))
+      editCopy(spec, key, `“${entryDoc.name}”`)
+    else if (entry?.docId)
       dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
-    else if (entry?.kind === 'acq') editAcquisition(spec, key)
+    else if (entry?.kind === 'acq') editCopy(spec, key, 'the spillover matrix from the file')
   }
 
   const fluorDetectors = useMemo(

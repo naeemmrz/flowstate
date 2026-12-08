@@ -364,14 +364,16 @@ test('a singular matrix cannot be applied; typed values are validated', async ({
   await expect(page.locator('.fsx-override')).toContainText('Cannot apply')
   await expect(page.getByTestId('comp-applied')).toContainText('Spillover matrix from the file')
 
-  // an applied matrix refuses an edit that would make it singular
+  // an applied matrix refuses an edit that would make it singular (a pasted matrix is edited
+  // through its copy, which is applied first)
   await page.getByRole('button', { name: 'Paste…' }).click()
   await page.getByLabel('Matrix text').fill([dets.join(','), ...block(false)].join('\n'))
   await page.getByRole('button', { name: 'Add matrix' }).click()
   await expect(override).toBeEnabled()
-  await override.check()
-  await expect(page.getByTestId('comp-applied')).not.toContainText('Spillover matrix from the file')
   await c01.fill('100')
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/_edited(_\d+)?$/)
+  await override.check()
+  await expect(page.getByTestId('comp-applied')).toContainText('_edited')
   await c10.fill('100')
   await expect(page.getByTestId('cell-error')).toContainText('singular')
   await c10.blur()
@@ -733,4 +735,36 @@ test('at 1440 px the matrix takes the full width: all 14 columns in view, the pl
   ])
   expect(pb?.y ?? 0).toBeGreaterThanOrEqual((tb?.y ?? 0) + (tb?.height ?? 0) - 1)
   await page.screenshot({ path: '../../demo/beta/fix17/panels17/comp-1440.png' })
+})
+
+test('editing an imported matrix makes an edited copy; Escape leaves the cell', async ({
+  page,
+}) => {
+  await openCompensation(page)
+  await page.getByRole('button', { name: 'Edit matrix', exact: true }).click()
+  const matrix = page.getByRole('table', { name: 'Spillover matrix' })
+  const dets = await matrix.locator('thead .fsx-det').allInnerTexts()
+  const rows = dets.map((_, i) => dets.map((_, j) => (i === j ? '1' : '0.1')).join('\t'))
+  await page.getByRole('button', { name: 'Paste…' }).click()
+  await page.getByLabel('Matrix text').fill([dets.join('\t'), ...rows].join('\n'))
+  await page.getByRole('button', { name: 'Add matrix' }).click()
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_pasted$/)
+  await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_pasted/)
+  // the first change leaves the imported matrix as it came and opens an edited copy
+  const cell = matrix.locator('input[data-cell="0-1"]')
+  await cell.fill('20')
+  await expect(page.getByLabel('Matrix name')).toHaveValue(/^\d{8}_edited$/)
+  await expect(cell).toHaveValue('20')
+  await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_pasted/)
+  await expect(page.locator('.fsx-comp-notice')).toContainText(/still use “\d{8}_pasted”/)
+  await page
+    .getByRole('list', { name: 'Compensation by group' })
+    .getByRole('button', { name: /^\d{8}_pasted/ })
+    .click()
+  await expect(matrix.locator('input[data-cell="0-1"]')).toHaveValue('10')
+  // Enter keeps the cell; Escape leaves it, so a view key switches views again
+  await matrix.locator('input[data-cell="0-1"]').focus()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('2')
+  await expect(page.getByTestId('gate-hitarea')).toBeVisible()
 })

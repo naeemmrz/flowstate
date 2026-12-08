@@ -1,4 +1,5 @@
 import {
+  fixedPageSamples,
   type LayoutDoc,
   type LayoutItem,
   type LayoutPageDoc,
@@ -311,7 +312,18 @@ export function addPlotGrid(
 function placeTiles(layout: LayoutSheet, made: LayoutItem[]) {
   const page = pageDims(layout.page)
   if (layout.items.length === 0 || isAutoTiled(layout.items))
-    setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
+    // tiled in page order: the new tiles after the ones already there, in the order made
+    setItems(
+      layout,
+      tidyItems(
+        [
+          ...layout.items,
+          ...made.map((m, i) => ({ ...m, x: i, y: page.height * 4 }) as LayoutItem),
+        ],
+        page,
+        MARGIN,
+      ),
+    )
   else {
     const placed: LayoutItem[] = [...layout.items]
     for (const m of made)
@@ -738,10 +750,23 @@ export async function runExport(
   })
   const base = safeName(layout.name)
   const sampleName = (id: string) => safeName(env.doc.samples[id]?.name ?? id)
+  // A page whose plots, overlays, tables and labels are each fixed to a sample (a comparison
+  // page) does not show the sample it is drawn for: its file is not named after that one, and a
+  // per-sample export puts it only with the samples it shows.
+  const showsIter = (sheet: LayoutSheet) => fixedPageSamples(env.doc.samples, sheet).length === 0
+  const forSample = (sheet: LayoutSheet, sid: string, onlyShown = false) => {
+    const fixed = fixedPageSamples(env.doc.samples, sheet)
+    return (
+      (!sheet.sample || sheet.sample === sid || !env.doc.samples[sheet.sample]) &&
+      (!onlyShown || fixed.length === 0 || fixed.includes(sid))
+    )
+  }
+  const named = (id: string, sheets: LayoutSheet[]) =>
+    sheets.some(showsIter) ? `${base}_${sampleName(id)}` : base
   // One page of a multi-page layout carries its page number, so pages do not overwrite each other.
   const pageNo = full.pages.findIndex((p) => p.id === layout.pageId)
   const one = (id: string) =>
-    `${base}_${sampleName(id)}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
+    `${named(id, [layout])}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
   const set = (p: Partial<ExportState>) =>
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
   // Pages that draw a note instead of a population (the sample's group lacks it).
@@ -767,26 +792,20 @@ export async function runExport(
           prefs.set(toastAtom, { id: Date.now(), text })
         },
       })
-    } else if (kind === 'pdf')
+    } else if (kind === 'pdf') {
+      // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
+      const sheets = layoutSheets(full).filter((s) => forSample(s, iter))
       downloadBlob(
-        `${base}_${sampleName(iter)}.pdf`,
-        // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
-        await exportPdf(
-          env,
-          layoutSheets(full).filter(
-            (s) => !s.sample || s.sample === iter || !env.doc.samples[s.sample],
-          ),
-          [iter],
-          {
-            signal: controller.signal,
-            onProgress,
-            meta: meta([iter]),
-            dpi: rasterDpi,
-            problems,
-          },
-        ),
+        `${named(iter, sheets)}.pdf`,
+        await exportPdf(env, sheets, [iter], {
+          signal: controller.signal,
+          onProgress,
+          meta: meta([iter]),
+          dpi: rasterDpi,
+          problems,
+        }),
       )
-    else if (kind === 'pdf-each') {
+    } else if (kind === 'pdf-each') {
       // One PDF per sample in a zip, each page with a header block (sample, file, dates, QC, counts).
       const files: Record<string, Uint8Array> = {}
       const operator = meta([]).author
@@ -801,9 +820,7 @@ export async function runExport(
         const head = await loadPatientHeader(env, sid, full.name, operator)
         const blob = await exportPdf(
           env,
-          layoutSheets(full).filter(
-            (s) => !s.sample || s.sample === sid || !env.doc.samples[s.sample],
-          ),
+          layoutSheets(full).filter((s) => forSample(s, sid, true)),
           [sid],
           {
             signal: controller.signal,

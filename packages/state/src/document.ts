@@ -584,6 +584,31 @@ export function sheetSample(
   return sheet.sample && samples[sheet.sample] ? sheet.sample : iter
 }
 
+/**
+ * The samples a page shows when every plot, overlay, table and label on it is fixed to a sample
+ * (a comparison page), in item order; empty when some item follows the sample the page is drawn
+ * for, or the page has none. Such a page is exported once, not once per sample, and `{sample}` on
+ * it names the samples it shows.
+ */
+export function fixedPageSamples(
+  samples: Record<string, unknown>,
+  sheet: { items?: readonly LayoutItem[] },
+): string[] {
+  const data = (sheet.items ?? []).filter(
+    (i) => i.kind === 'plot' || i.kind === 'overlay' || i.kind === 'table' || i.kind === 'label',
+  )
+  const ids: string[] = []
+  for (const i of data) {
+    const own =
+      i.kind === 'overlay' ? i.series.map((s) => s.sample) : 'sample' in i ? [i.sample] : [null]
+    for (const sid of own) {
+      if (!sid || !samples[sid]) return []
+      if (!ids.includes(sid)) ids.push(sid)
+    }
+  }
+  return ids
+}
+
 /** Every page of a layout as sheets, in page order. */
 export const layoutSheets = (layout: LayoutDoc): LayoutSheet[] =>
   layout.pages.map((p) => layoutSheet(layout, p.id))

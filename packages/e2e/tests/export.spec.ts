@@ -131,7 +131,7 @@ test.describe('export quality', () => {
       .toBe(true)
   })
 
-  test('a long gate name on a layout page is shortened to its gate', async ({ page }) => {
+  test('a long gate name on a layout page stops short of the gate beside it', async ({ page }) => {
     test.setTimeout(120_000)
     await loadDemo(page)
     await page.getByRole('button', { name: 'Gating', exact: true }).click()
@@ -140,6 +140,15 @@ test.describe('export quality', () => {
     const b = await hit.boundingBox()
     if (!b) throw new Error('no plot')
     const long = 'CD3+ CD4+ helper T cells activated memory subset'
+    // a gate beside it, drawn first (alone on the plot the name would show whole)
+    await page.getByTestId('tool-rect').click()
+    await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.3)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width * 0.65, b.y + b.height * 0.6, { steps: 6 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill('Next')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('tree-Next')).toBeVisible()
     await page.getByTestId('tool-rect').click()
     await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.3)
     await page.mouse.down()

@@ -9,6 +9,7 @@ import {
 import type { Gate } from '@flowstate/schemas'
 import {
   DEFAULT_LAYOUT_STYLE,
+  fixedPageSamples,
   gatesForSample,
   type LayoutChartItem,
   type LayoutItem,
@@ -70,7 +71,12 @@ import {
   stainDim,
   stainMaps,
 } from './resolve'
-import { layoutSampleName, layoutShortSampleName } from './sampleName'
+import {
+  layoutSampleName,
+  layoutShortSampleName,
+  sharedNamePrefix,
+  trimSampleName,
+} from './sampleName'
 import { esc, n2 } from './svgText'
 import {
   INK,
@@ -170,6 +176,22 @@ function textPopulation(
   const sid = r.sample ?? sampleId
   const pop = r.population
   return popName(env, sid, pop)
+}
+
+/**
+ * `{sample}` in a page's text, on a comparison page (every plot, overlay, table and label fixed to
+ * a sample): the samples the page shows, not the one it happens to be drawn for.
+ */
+function pageSampleText(env: RenderEnv, layout: LayoutSheet, iter: string, s: string): string {
+  if (!s.includes('{sample}')) return s
+  const shown = fixedPageSamples(env.doc.samples, layout)
+  if (shown.length === 0 || (shown.length === 1 && shown[0] === iter)) return s
+  const names = shown.map((sid) =>
+    shown.length > 1
+      ? layoutShortSampleName(env.doc, layout, sid)
+      : layoutSampleName(env.doc, layout, sid),
+  )
+  return s.replaceAll('{sample}', names.join(', '))
 }
 
 export function expandTokens(
@@ -628,15 +650,32 @@ async function renderOverlay(
     it.xLim,
   )
   const p0 = firstSample.params.find((p) => p.name === xDim.param)
+  const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
+  // legend names: the part that sets the compared samples apart, not the prefix they all share
+  const shownNames = new Map(
+    [...sampleIds]
+      .filter((sid) => env.doc.samples[sid])
+      .map((sid) => [sid, layoutSampleName(env.doc, layout, sid)]),
+  )
+  const legendPrefix = sharedNamePrefix([...shownNames.values()])
+  // what the compared samples share goes in the default title ("PBMC14 · CD25+ CD127- · …"), so
+  // overlays of different donors never read alike
+  const shared =
+    sampleIds.size > 1
+      ? sharedNamePrefix(
+          [...sampleIds]
+            .filter((sid) => env.doc.samples[sid])
+            .map((sid) => layoutShortSampleName(env.doc, layout, sid)),
+        ).replace(/[_\-. ]+$/, '')
+      : ''
   const titleText =
     style.showTitle === false
       ? ''
       : it.title === null
-        ? `${overlayPopulation(env, it, iter)}${p0 ? paramLabel(p0) : it.x_dim.param}`
+        ? `${shared ? `${shared} · ` : ''}${overlayPopulation(env, it, iter)}${p0 ? paramLabel(p0) : it.x_dim.param}`
         : expandTokens(env, layout, iter, it.title)
   const box = plotBoxOf(it.w, it.h, style, titleText !== '')
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
-  const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
   const [lo, hi] = await loadClamp(env, xDim)
   const edge = edgeClampOf(lo, hi, xInfo.range, bins)
   const series: OverlaySeriesSpec[] = []
@@ -653,13 +692,17 @@ async function renderOverlay(
       chainGates(c.gates, s.population),
       s.population,
     )
-    const label =
+    const { counts, total } = await loadCounts(env, c)
+    const n = s.population ? (counts[s.population] ?? 0) : total
+    // each series says how many events it is: curves are drawn to their own maximum
+    const label = `${
       s.label ??
       (sampleIds.size > 1
-        ? env.doc.samples[sid]
-          ? layoutSampleName(env.doc, layout, sid)
+        ? shownNames.has(sid)
+          ? trimSampleName(shownNames.get(sid) as string, { remove: '', prefix: legendPrefix })
           : sid
         : popName(env, sid, s.population))
+    } (n=${fmtCount(n)})`
     series.push({ color: s.color, label, bins: h.data, clamp: edge })
   }
   return overlayTileSvg({
@@ -941,7 +984,7 @@ async function renderItemRaw(
           env,
           layout,
           iter,
-          t.text,
+          pageSampleText(env, layout, iter, t.text),
           t.text.includes('{population}') ? textPopulation(env, layout, t, iter) : undefined,
         ),
       })
@@ -985,6 +1028,9 @@ export function itemRenderKey(
   const sampleIds = new Set<string>([iter])
   if ('sample' in it && it.sample) sampleIds.add(it.sample)
   if (it.kind === 'overlay') for (const s of it.series) if (s.sample) sampleIds.add(s.sample)
+  // {sample} in a text on a comparison page names the samples the page shows
+  if (it.kind === 'text' && it.text.includes('{sample}'))
+    for (const sid of fixedPageSamples(env.doc.samples, layout)) sampleIds.add(sid)
   if (it.kind === 'chart')
     return JSON.stringify([rest, chartDeps(env, env.doc, it.chartId), layout.style, env.scale])
   const parts = [...sampleIds].map((sid) => {
@@ -994,6 +1040,7 @@ export function itemRenderKey(
       sid,
       // the name as drawn: a shortened name also depends on the layout's other samples
       s && layoutSampleName(env.doc, layout, sid),
+      s && layoutShortSampleName(env.doc, layout, sid),
       env.engineIdOf(sid),
       env.compVersionOf(sid),
       g?.gates,

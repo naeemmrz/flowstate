@@ -9,17 +9,22 @@ import {
   contourSegments,
   type EdgeClamp,
   ellipsePolygon,
+  freeSpan,
   histogramScale,
+  keepsStart,
   labelAnchor,
   layoutTicks,
   type Mapper,
   makeMapper,
+  markerSigned,
   nameSigns,
   nudgeLabels,
   type PlotBox,
   quadSplit,
   resolveRect,
+  shapeBoxPx,
   shortenSigned,
+  startCut,
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
 import type { HistNorm, LayoutStyle } from '@flowstate/state'
@@ -89,6 +94,7 @@ export function fitTitle(x: number, y: number, title: string, size: number, maxW
   // population lose their middle before the end is cut
   const parts = title.split(' · ')
   if (parts.length >= 3 && textWidth(t, small, true) > maxW) {
+    const fitsAll = () => textWidth(parts.join(' · '), small, true) <= maxW
     // cut part i (bold widths, as drawn) until the whole title fits: the sample keeps its end
     // ("…12_LINEA2": names of one experiment differ there), the population its middle
     const fit = (i: number, keepEnd: boolean) => {
@@ -97,11 +103,30 @@ export function fitTitle(x: number, y: number, title: string, size: number, maxW
         const head = keepEnd ? 0 : Math.ceil(k / 2)
         parts[i] =
           `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
-        if (textWidth(parts.join(' · '), small, true) <= maxW) return
+        if (fitsAll()) return
       }
     }
-    fit(0, true)
-    if (textWidth(parts.join(' · '), small, true) > maxW) fit(1, false)
+    // "sample · population · n=…": plots side by side differ by their sample and the count is what
+    // a reader checks. Stain labels in the population become their markers ("Helios-PE-A+
+    // FoxP3-Alexa Fluor™ 647-A−" → "Helios+ FoxP3−"); a long sample loses its start down to its
+    // last 12 characters (donor and condition: "…12_LINEB025"); then the population is
+    // shortened keeping its signs, and only then the sample further
+    parts[1] = markerSigned(parts[1] as string)
+    const sample = [...(parts[0] as string)]
+    for (let k = sample.length - 1; k >= 12 && !fitsAll(); k--)
+      parts[0] = `…${sample.slice(sample.length - k).join('')}`
+    if (!fitsAll()) {
+      const others = textWidth(parts.filter((_, i) => i !== 1).join(' ·  · '), small, true)
+      const signed = shortenSigned(
+        parts[1] as string,
+        (x) => others + textWidth(x, small, true) <= maxW,
+        3,
+      )
+      if (others + textWidth(signed, small, true) <= maxW && keepsStart(signed, parts[1] as string))
+        parts[1] = signed
+      else fit(1, false)
+    }
+    if (!fitsAll()) fit(0, true)
     t = parts.join(' · ')
   }
   if (textWidth(t, small, true) > maxW) {
@@ -284,9 +309,15 @@ export function fitGateText(
     keepSigns || nameSigns(m.name).length > 0
       ? shortenSigned(m.name, (x) => textWidth(x, font) <= room, 3)
       : null
+  // a plain gate label never loses its start ("25+ …" for "CD25+ CD127int"): it is cut from the
+  // end instead; quadrant labels keep their signs, which tell the four apart
+  const startKept =
+    signed !== null && !keepSigns && !keepsStart(signed, markerSigned(m.name))
+      ? startCut(markerSigned(m.name), (x) => textWidth(x, font) <= room, 3)
+      : signed
   const short =
-    signed !== null && (fits(signed) || keepSigns || markersOnly)
-      ? signed
+    startKept !== null && (fits(startKept) || keepSigns || markersOnly)
+      ? startKept
       : middleEllipsis(m.name, font, room)
   if (fits(short)) return `${short}${m.rest}`
   // markers alone may run a little past a small gate rather than leave a bare percentage that
@@ -368,7 +399,8 @@ function occupancyScorer(m: Mapper, occ: Occupancy | undefined) {
  * corner of their own quadrant: the plot's corner, as on the Gating plot, unless it covers the
  * dense core (with `occ`) and a corner by the split lines (kept clear of them) covers less; each
  * row (left and right) is fitted so the two never overprint, keeping the names' signs. Other
- * labels sit above their gate, shortened to its width, clamped inside the frame and nudged apart
+ * labels sit above their gate, shortened only to the stretch free of other gates around them,
+ * clamped inside the frame and nudged apart
  * so none overlap.
  */
 export function placeGateLabels(
@@ -446,22 +478,38 @@ export function placeGateLabels(
       })
       continue
     }
-    // no wider than its gate (a few letters and the percentage at least), as on the plot
+    // as wide as the free stretch around it (its gate's width, or a few letters and the
+    // percentage, at least), as on the plot: never over another gate, not cut where nothing is
+    const at = labelAnchor(g.shape, m)
+    if (!at) continue
+    const y = Math.min(by + bh - pad - font * 0.22, Math.max(by + pad + font * 0.8, at[1]))
+    const others = gates.flatMap((o) => {
+      if (o.id === g.id || o.shape.kind === 'boolean') return []
+      const b = shapeBoxPx(o.shape, m)
+      // with the room its own label takes above it
+      return b ? [{ ...b, y0: b.y0 - font * 1.4 }] : []
+    })
+    const [lo, hi] = freeSpan(
+      at[0],
+      { y0: y - font * 0.95, y1: y + font * 0.25 },
+      bx + pad,
+      bx + bw - pad,
+      others,
+      font * 0.5,
+    )
     const rest = splitLabel(g).pct
     const least = textWidth(`Wwww  ${rest}`, font)
     const text = fitGateText(
       g.text,
       g.name,
       font,
-      Math.min(bw - 2 * pad, Math.max(least, gateWidthPx(g.shape, m))),
+      Math.min(bw - 2 * pad, Math.max(least, gateWidthPx(g.shape, m), (hi - lo) / LABEL_SLACK)),
     )
     const w = textWidth(text, font)
-    const at = labelAnchor(g.shape, m)
-    if (!at) continue
     // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
     const half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
-    const cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, at[0]))
-    const y = Math.min(by + bh - pad - font * 0.22, Math.max(by + pad + font * 0.8, at[1]))
+    const inSpan = 2 * half <= hi - lo ? Math.min(hi - half, Math.max(lo + half, at[0])) : at[0]
+    const cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, inSpan))
     out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
   }
   // Quadrant labels come first, so they keep their corners and the others move.
@@ -933,9 +981,15 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
       const y = box.y + 6 + fs + (i % g.perCol) * g.lead
       // Inside: right-aligned in the box, columns leftwards. Outside: right of the box, rightwards.
       const x = outside ? box.x + box.w + 8 + col * g.colW : box.x + box.w - 6 - col * g.colW
-      // a long name loses its middle (sample names share their start), never runs off the item
-      const fitsCol = s.label.length * fs * 0.52 + 26 <= g.colW
-      const label = fitsCol ? s.label : middleEllipsis(s.label, fs, Math.max(fs * 3, g.colW - 24))
+      // a long name first drops its count ("(n=…)"), then loses its middle (sample names share
+      // their start); it never runs off the item
+      const fits = (t: string) => t.length * fs * 0.52 + 26 <= g.colW
+      const bare = s.label.replace(/ \(n=[\d,]+\)$/, '')
+      const label = fits(s.label)
+        ? s.label
+        : fits(bare)
+          ? bare
+          : middleEllipsis(bare, fs, Math.max(fs * 3, g.colW - 24))
       out.push(
         outside
           ? `<line x1="${n2(x)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x + 12)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`

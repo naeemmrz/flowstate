@@ -94,7 +94,8 @@
   border: 1px solid var(--fs-border);
 }
 .fsx-matrix input {
-  width: 44px;
+  /* six characters ("-0.059", "15.089") show whole in the monospace font */
+  width: calc(6ch + 5px);
   height: 22px;
   box-sizing: border-box;
   border: 0;
@@ -102,7 +103,7 @@
   color: var(--fs-fg);
   text-align: right;
   font: 11px var(--fs-mono);
-  padding: 0 3px;
+  padding: 0 2px;
 }
 .fsx-matrix input:disabled {
   color: var(--fs-fg-faint);

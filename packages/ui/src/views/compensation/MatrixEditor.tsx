@@ -169,6 +169,11 @@ export function MatrixEditor({
       e.preventDefault()
       return el.select()
     }
+    // Escape leaves the matrix, so the next key is a shortcut again and not a new value
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      return el.blur()
+    }
     const next = moveCell(shown, r, c, e.key)
     if (!next) return
     e.preventDefault()

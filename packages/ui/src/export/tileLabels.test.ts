@@ -28,24 +28,42 @@ describe('gate labels on layout pages', () => {
     }
   })
 
-  it('shortens a long gate name to the gate width', () => {
+  it('shortens a long gate name only to the stretch free of other gates', () => {
     const m = makeMapper({ x: 40, y: 20, w: 300, h: 200 }, [0, 100], [0, 100])
     const name = 'CD3+ CD4+ helper T cells activated memory subset'
-    const gate = {
-      id: 'g',
-      name,
-      shape: {
-        kind: 'rect' as const,
-        x: [40, 70] as [number, number],
-        y: [20, 60] as [number, number],
-      },
-      text: `${name}  16.1%`,
-    }
-    const [l] = placeGateLabels(m, [gate], 8)
+    const rect = (x: [number, number]) => ({
+      kind: 'rect' as const,
+      x,
+      y: [20, 60] as [number, number],
+    })
+    const gate = { id: 'g', name, shape: rect([40, 70]), text: `${name}  16.1%` }
+    // alone on the plot, the name is not cut: nothing else is drawn beside it
+    const [alone] = placeGateLabels(m, [gate], 8)
+    expect(alone?.text).toBe(`${name}  16.1%`)
+    // a gate to its right: the label stops short of it
+    const next = { id: 'h', name: 'B', shape: rect([75, 95]), text: 'B  2.0%' }
+    const placed = placeGateLabels(m, [gate, next], 8)
+    const l = placed.find((p) => p.id === 'g')
     expect(l?.text).toContain('…')
     expect(l?.text.endsWith('  16.1%')).toBe(true)
-    // the gate is 90 points wide
-    expect(textWidth(l?.text ?? '', 8)).toBeLessThanOrEqual(90)
+    const right = (l?.x ?? 0) + (l?.w ?? 0) / 2
+    expect(right).toBeLessThanOrEqual(m.px(75))
+  })
+
+  it('keeps a short signed name whole on a narrow gate when there is room', () => {
+    const m = makeMapper({ x: 40, y: 20, w: 300, h: 200 }, [0, 100], [0, 100])
+    const gate = {
+      id: 'g',
+      name: 'CD25+ CD127-',
+      shape: {
+        kind: 'rect' as const,
+        x: [80, 86] as [number, number],
+        y: [5, 40] as [number, number],
+      },
+      text: 'CD25+ CD127-  8.19%',
+    }
+    const [l] = placeGateLabels(m, [gate], 8)
+    expect(l?.text).toBe('CD25+ CD127-  8.19%')
   })
 
   it('keeps quadrant labels in the plot corners unless they would cover the dense core', () => {

@@ -362,10 +362,13 @@ test.describe('Layout: sample ticks and shorter sample names (#61, #62)', () => 
     await expect(svg).toContainText('CART-D12')
     await expect(svg).toContainText('Mock')
     await expect(svg).not.toContainText('20251218')
+    // the page header ({sample}) follows the setting; plot titles always name a sample by the
+    // part that sets it apart
     await page.getByTestId('layout-trim-prefix').uncheck()
-    await expect(svg).toContainText('20251218_ExpX-SpinZ_CART-D7')
+    await expect(svg).toContainText('20251218_ExpX-SpinZ_CART-D12')
+    await expect(svg).toContainText('CART-D7 · Gate 1')
     await page.getByTestId('layout-name-remove').fill('20251218_ExpX-')
-    await expect(svg).toContainText('SpinZ_CART-D7')
+    await expect(svg).toContainText('SpinZ_CART-D12')
     await expect(svg).not.toContainText('20251218')
   })
 })

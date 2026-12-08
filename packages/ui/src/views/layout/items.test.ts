@@ -383,7 +383,7 @@ describe('plots across samples', () => {
     ws.sampleOrder = ['a', 'b']
     const plots = plotItemsForSamples(ws, ['a', 'b', 'gone'], null)
     expect(plots.map((p) => p.sample)).toEqual(['a', 'b'])
-    expect(plots.every((p) => p.title === '{sample} · {population}')).toBe(true)
+    expect(plots.every((p) => p.title === null)).toBe(true)
     expect(new Set(plots.map((p) => p.id)).size).toBe(2)
     const ov = overlayItemForSamples(ws, ['a', 'b'], null)
     expect(ov?.series.map((s) => s.sample)).toEqual(['a', 'b'])

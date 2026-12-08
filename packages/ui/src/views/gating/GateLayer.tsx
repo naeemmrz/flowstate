@@ -6,6 +6,7 @@ import {
   ellipseHandles,
   ellipsePolygon,
   fitLabel,
+  freeSpan,
   freeSpot,
   freeWidth,
   HIT_TOLERANCE,
@@ -13,6 +14,8 @@ import {
   hitTestQuad,
   hitTestShape,
   insertVertex,
+  keepsStart,
+  LABEL_CHAR_PX,
   type LabelBox,
   labelAnchor,
   labelWidth,
@@ -25,6 +28,9 @@ import {
   rectFromDrag,
   removeVertex,
   resolveRect,
+  shapeBoxPx,
+  startCut,
+  textUnits,
 } from '@flowstate/plot-engine'
 import type { Shape } from '@flowstate/schemas'
 import type { GateDoc } from '@flowstate/state'
@@ -1248,9 +1254,25 @@ export function GateLayer(props: GateLayerProps) {
       const w = labelWidth(`${text}  ${pct}`)
       x = left ? from + w / 2 : from - w / 2
     } else {
-      // no wider than its gate (a few letters at least), so it does not cross other gates
-      text = fitLabel(markerSigned(g.name), pct, gateWidth(shape), 5, taken)
-      x = a[0]
+      // as wide as the free stretch around it (its gate's width at least), so it never runs over
+      // another gate but is not cut where nothing else is drawn
+      const others = gates.flatMap((o) => {
+        if (o.id === g.id || o.shape.kind === 'boolean' || offView.has(o.id)) return []
+        const b = shapeBoxPx(anchorShapeOf(o), m)
+        // with the room its own label takes above it
+        return b ? [{ ...b, y0: b.y0 - 16 }] : []
+      })
+      const [lo, hi] = freeSpan(a[0], { y0: a[1] - 11, y1: a[1] + 3 }, bx + 4, bx + bw - 4, others)
+      const room = Math.max(gateWidth(shape), hi - lo)
+      const signed = markerSigned(g.name)
+      text = fitLabel(signed, pct, room, 5, taken)
+      // never cut away its start ("25+ …" for "CD25+ CD127int"): cut from the end instead
+      if (!keepsStart(text, signed)) {
+        const chars = Math.floor((room - 4) / LABEL_CHAR_PX) - pct.length - 2
+        text = startCut(signed, (t) => textUnits(t) <= chars, 5)
+      }
+      const w = labelWidth(`${text}  ${pct}`)
+      x = w <= hi - lo ? Math.min(hi - w / 2, Math.max(lo + w / 2, a[0])) : a[0]
     }
     texts.add(text)
     const shown = `${text}  ${pct}`
