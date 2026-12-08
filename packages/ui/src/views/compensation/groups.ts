@@ -1,6 +1,6 @@
 import type { CompSpec } from '@flowstate/schemas'
 import type { CompDoc, SampleDoc, WorkspaceDoc } from '@flowstate/state'
-import { canApply } from './spillover'
+import { canApply, isIdentity } from './spillover'
 
 export type CompMode = 'acquisition' | 'none' | 'edit'
 export type ChannelFilter = 'both' | 'area' | 'height'
@@ -37,7 +37,11 @@ export function groupMode(doc: WorkspaceDoc, samples: SampleDoc[]): CompMode {
   if (used.every((c) => !c)) return 'none'
   const allAcq = samples.every((s, i) => {
     const c = used[i]
-    return c && s.spillover && specKey(c.spec) === specKey(s.spillover)
+    // a pasted or edited matrix with the file's values is still that matrix, not the file's: the
+    // mode, the badge and the override box then agree on what the data use
+    return (
+      c && c.origin === 'acquisition' && s.spillover && specKey(c.spec) === specKey(s.spillover)
+    )
   })
   return allAcq ? 'acquisition' : 'edit'
 }
@@ -58,6 +62,50 @@ export interface GroupEntry {
 const isAcqDoc = (c: CompDoc | undefined): boolean => c?.origin === 'acquisition'
 
 /**
+ * The part of a name after the prefix every name of the group shares, cut at a separator, so
+ * "240611_EXP07_D07_Compensation_BL1-A" reads "Compensation_BL1-A" in a group of runs of one day.
+ */
+export function distinctPart(name: string, all: readonly string[]): string {
+  if (all.length < 2) return name
+  let n = all.reduce(
+    (m, x) => {
+      let i = 0
+      while (i < m && i < x.length && x[i] === (all[0] as string)[i]) i++
+      return i
+    },
+    (all[0] as string).length,
+  )
+  while (n > 0 && !/[_\-\s.]/.test(name[n - 1] ?? '')) n--
+  const rest = name.slice(n)
+  return rest.length >= 3 ? rest : name
+}
+
+/**
+ * Tree label of a spillover matrix from the file. When only some samples of the group carry it
+ * (several different matrices, or some removed) it is named after those samples, so the name
+ * stays the same when another matrix is deleted and says which samples it belongs to. Names lose
+ * the prefix the whole group shares (`groupNames`), and a matrix that changes nothing ends in
+ * "· identity".
+ */
+export function fileMatrixLabel(
+  sampleNames: string[],
+  partial: boolean,
+  opts: { groupNames?: readonly string[]; identity?: boolean } = {},
+): string {
+  const what = 'Spillover matrix from the file'
+  const ident = opts.identity ? ' · identity' : ''
+  if (!partial) return `${what}${ident}`
+  const names = sampleNames.map((n) => distinctPart(n, opts.groupNames ?? []))
+  const shown = names.slice(0, 2).join(', ')
+  const more = names.length - 2
+  return `${what} (${shown}${more > 0 ? ` +${more}` : ''})${ident}`
+}
+
+/** Samples whose spillover matrix from the file was removed by the user (its keywords still hold it). */
+export const removedSpillover = (samples: SampleDoc[]): SampleDoc[] =>
+  samples.filter((s) => !s.spillover && s.spilloverRemoved)
+
+/**
  * The matrices of a group, acquisition first: one entry per unique spillover matrix from the file, then the
  * group's edited/imported matrices, then shared matrices (no group, or computed from controls) and
  * any other matrix a sample of the group uses.
@@ -67,16 +115,17 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
   const variants = acquisitionVariants(samples)
   const usedBy = (pred: (c: CompDoc | undefined) => boolean) =>
     samples.filter((s) => pred(s.compensationId ? doc.compensations[s.compensationId] : undefined))
-  const acq = variants.map<GroupEntry>((v, i) => {
+  const acq = variants.map<GroupEntry>((v) => {
     const users = usedBy((c) => isAcqDoc(c) && !!c && specKey(c.spec) === v.key).filter((s) =>
       v.sampleIds.includes(s.id),
     )
     return {
       key: `acq:${v.key}`,
-      label:
-        variants.length > 1
-          ? `Spillover matrix from the file (${i + 1})`
-          : 'Spillover matrix from the file',
+      label: fileMatrixLabel(
+        v.sampleIds.map((id) => doc.samples[id]?.name ?? id),
+        v.sampleIds.length < samples.length,
+        { groupNames: samples.map((s) => s.name), identity: isIdentity(v.spec) },
+      ),
       kind: 'acq',
       spec: v.spec,
       docId: null,
@@ -109,6 +158,23 @@ export function groupEntries(doc: WorkspaceDoc, groupId: string): GroupEntry[] {
     }
   })
   return [...acq, ...own]
+}
+
+/**
+ * The sample the preview plots show: the user's pick, else the selected sample or the first one,
+ * taken from the samples the matrix belongs to (carry it, or use it) when there are any.
+ */
+export function previewSampleFor(
+  entry: GroupEntry | undefined,
+  compatible: SampleDoc[],
+  pick: string | null,
+  selected: string | null,
+): SampleDoc | undefined {
+  const own = entry?.sampleIds.length
+    ? compatible.filter((s) => entry.sampleIds.includes(s.id))
+    : []
+  const pool = own.length ? own : compatible
+  return compatible.find((s) => s.id === pick) ?? pool.find((s) => s.id === selected) ?? pool[0]
 }
 
 /** What each sample of a group uses, by tree label, with how many samples use it. */
@@ -183,12 +249,20 @@ export function deleteFallback(
 const ymd = (now: Date) =>
   `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
 
-/** `YYYYMMDD_edited`, with `_2`, `_3`, ... when that name is taken. */
-export function editedName(existing: string[], now = new Date()): string {
-  const base = `${ymd(now)}_edited`
+/** `YYYYMMDD_<how>` (edited, pasted, imported), with `_2`, `_3`, ... when that name is taken. */
+export function datedName(
+  how: 'edited' | 'pasted' | 'imported',
+  existing: string[],
+  now = new Date(),
+): string {
+  const base = `${ymd(now)}_${how}`
   if (!existing.includes(base)) return base
   for (let i = 2; ; i++) if (!existing.includes(`${base}_${i}`)) return `${base}_${i}`
 }
+
+/** `YYYYMMDD_edited`, with `_2`, `_3`, ... when that name is taken. */
+export const editedName = (existing: string[], now = new Date()): string =>
+  datedName('edited', existing, now)
 
 /** `From controls YYYYMMDD`, with ` (2)`, ` (3)`, ... when that name is taken. */
 export function controlsName(existing: string[], now = new Date()): string {

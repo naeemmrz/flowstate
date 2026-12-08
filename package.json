@@ -1,6 +1,7 @@
 {
   "name": "flowstate",
   "private": true,
+  "license": "GPL-3.0-only",
   "version": "0.0.1",
   "packageManager": "pnpm@12.4.1",
   "engines": {

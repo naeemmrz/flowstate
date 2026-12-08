@@ -37,7 +37,7 @@ describe('transform presets', () => {
   })
 })
 
-import { specError } from './transforms'
+import { fieldText, specError } from './transforms'
 
 describe('transform field validation', () => {
   it('accepts defaults and rejects out-of-range fields with a reason', () => {
@@ -56,5 +56,15 @@ describe('biexponential defaults', () => {
     expect(BIEX_DEFAULTS).toEqual({ positive: 4.41854, negative: 0, width: -10 })
     const p = { range: 262144 } as Parameters<typeof defaultTransformFor>[1]
     expect(defaultTransformFor('biex', p)).toEqual(defaultSpecFor('biex', 262144))
+  })
+})
+
+describe('fieldText', () => {
+  it('shows up to six significant digits, rounded', () => {
+    expect(fieldText(4.418539922)).toBe('4.41854')
+    expect(fieldText(262144)).toBe('262144')
+    expect(fieldText(1048576)).toBe('1048576')
+    expect(fieldText(0.5)).toBe('0.5')
+    expect(fieldText(1)).toBe('1')
   })
 })

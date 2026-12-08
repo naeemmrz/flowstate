@@ -362,6 +362,10 @@ export function checkDoc(raw: unknown): CheckedDoc {
     const comp: Obj = { ...c, id, name: isStr(c.name) ? c.name : 'Compensation' }
     if (!['acquisition', 'manual', 'controls', 'import'].includes(c.origin as string))
       comp.origin = 'import'
+    if ('editedFrom' in comp) {
+      const f = comp.editedFrom
+      if (!isObj(f) || !isStr(f.name) || !isComp(f.spec)) delete comp.editedFrom
+    }
     compensations[id] = comp
   }
 
@@ -400,6 +404,7 @@ export function checkDoc(raw: unknown): CheckedDoc {
       ),
       spillover: isComp(s.spillover) ? s.spillover : null,
     }
+    if (s.spilloverRemoved !== true || sample.spillover !== null) delete sample.spilloverRemoved
     if (!isStr(s.groupId) || !groupIds.has(s.groupId)) {
       sample.groupId = DEFAULT_GROUP_ID
       notes.add(

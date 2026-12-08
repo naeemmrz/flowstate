@@ -109,6 +109,52 @@ export function descendants(gates: Record<string, GateDoc>, id: string): string[
   return out
 }
 
+/** `name`, else "name (2)", "name (3)"…: the first no other child of `parent` (but `except`) has. */
+export function freeSiblingName(
+  gates: Record<string, GateDoc>,
+  parent: string | null,
+  name: string,
+  except?: string,
+): string {
+  const taken = new Set(
+    Object.values(gates)
+      .filter((g) => g.parent === parent && g.id !== except)
+      .map((g) => g.name),
+  )
+  if (!taken.has(name)) return name
+  // "CD3+ (2)" taken as well: "CD3+ (3)", not "CD3+ (2) (2)"
+  const base = name.replace(/ \(\d+\)$/, '')
+  let k = 2
+  while (taken.has(`${base} (${k})`)) k++
+  return `${base} (${k})`
+}
+
+/**
+ * Gate ids depth-first (each gate right before its subtree), siblings in the order they have in
+ * `order`; ids whose parent is missing keep their place at the end.
+ */
+export function treeOrder(gates: Record<string, GateDoc>, order: readonly string[]): string[] {
+  const ids = order.filter((id) => gates[id])
+  const kids = new Map<string | null, string[]>()
+  for (const id of ids) {
+    const p = gates[id]?.parent ?? null
+    kids.set(p, [...(kids.get(p) ?? []), id])
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  const walk = (p: string | null) => {
+    for (const id of kids.get(p) ?? []) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push(id)
+      walk(id)
+    }
+  }
+  walk(null)
+  for (const id of ids) if (!seen.has(id)) out.push(id)
+  return out
+}
+
 /** Population path like `/Cells/Live/CD3+` derived from the tree, never stored. */
 export function populationPath(gates: Record<string, GateDoc>, id: string | null): string {
   const parts: string[] = []

@@ -20,6 +20,7 @@ export default defineConfig({
   // Wasm threads will use coi-serviceworker when they land.
   server: { fs: { allow: ['../..'] } },
   worker: { format: 'es' },
-  build: { target: 'es2022', sourcemap: true },
+  // no source maps in the shipped build: they would carry the whole source, comments included
+  build: { target: 'es2022', sourcemap: false },
   optimizeDeps: { exclude: ['@flowstate/engine'] },
 })

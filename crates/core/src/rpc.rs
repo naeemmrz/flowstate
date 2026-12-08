@@ -887,9 +887,9 @@ impl Session {
                 frame: f,
             })
             .collect();
-        let spec = flowstate_compensation::auto_comp(&ctl, unstained)
+        let report = flowstate_compensation::auto_comp_report(&ctl, unstained)
             .map_err(|e| RpcError::new("comp", e.to_string()))?;
-        RpcOut::json(&spec)
+        RpcOut::json(&report)
     }
 }
 
@@ -954,6 +954,8 @@ fn stat_value(sm: &flowstate_stats::Summary, name: &str, count: usize) -> Option
         "p90" => sm.p90,
         "p95" => sm.p95,
         "p99" => sm.p99,
+        "p0.1" => sm.p0_1,
+        "p99.9" => sm.p99_9,
         _ => None,
     }
 }

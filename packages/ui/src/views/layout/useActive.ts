@@ -59,8 +59,20 @@ export function useActive(): Active {
     [full, doc],
   )
   const pinned = layout?.sample && doc.samples[layout.sample] ? layout.sample : null
+  // A page whose plots are fixed to samples opens on the one most of them show (not the project's
+  // first file, which may be a compensation control the page never shows).
+  const fixedOn = useMemo(() => {
+    const n = new Map<string, number>()
+    for (const it of layout?.items ?? [])
+      if (it.kind === 'plot' && it.sample && sampleIds.includes(it.sample))
+        n.set(it.sample, (n.get(it.sample) ?? 0) + 1)
+    let best: string | null = null
+    for (const [id, k] of n) if (best === null || k > (n.get(best) ?? 0)) best = id
+    return best
+  }, [layout, sampleIds])
   const repeat =
     (iterAtom && sampleIds.includes(iterAtom) ? iterAtom : null) ??
+    fixedOn ??
     (selSample && sampleIds.includes(selSample) ? selSample : null) ??
     sampleIds[0] ??
     null

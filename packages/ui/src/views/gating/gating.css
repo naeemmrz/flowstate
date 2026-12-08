@@ -205,6 +205,11 @@ fieldset.fs-g-swatches {
   min-height: var(--fs-row);
   padding-block: 3px;
 }
+/* a sample with its own version of some gates (same chip as Workspace) */
+.fs-g-samplebtn > .fs-g-sampletail {
+  flex: none;
+  white-space: nowrap;
+}
 
 /* plot */
 .fs-g-plot {
@@ -835,6 +840,8 @@ fieldset.fs-g-swatches {
 }
 .fs-g-tailorbox > span {
   flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fs-g-tailorbox > button {
   white-space: nowrap;
@@ -879,6 +886,19 @@ fieldset.fs-g-swatches {
 .fs-g-cell input {
   width: 100%;
   text-align: right;
+}
+/* a typed value beyond the axis, kept (the gate is drawn on the axis edge) */
+.fs-g-field input[data-beyond] {
+  border-style: dashed;
+  border-color: var(--fs-fg-muted);
+}
+.fs-g-srnote {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .fs-g-fieldnote {
   grid-column: 1 / -1;
@@ -1086,19 +1106,17 @@ fieldset.fs-g-swatches {
   z-index: 20;
 }
 /* Counts and % are never cut (a clipped number reads as a wrong one). Long names (FlowJo
-   quadrants such as "Q1: CD4-A-, CD8-A+") wrap to a second line, then ellipsize with the full
-   name in the tooltip. The delete button has its own slot, so it never covers the %. */
+   quadrants such as "Q1: CD4-A-, CD8-A+") stay on one line: PopulationTree shortens them in
+   the middle, and what still does not fit ends in "…", with the full name in the tooltip. The
+   delete button has its own slot, so it never covers the %. */
 /* biome-ignore lint/style/noDescendingSpecificity: tree rows only; unrelated to the viewing state */
 .fs-g-tree .fs-g-rowname {
   flex: 1 1 auto;
   min-width: 2.5em;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.25;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
 }
 .fs-g-tree .fs-g-row {
   gap: 4px;
@@ -1170,6 +1188,60 @@ fieldset.fs-g-swatches {
 .fs-g-row[data-nodrop] {
   outline: 2px dashed var(--fs-danger, #c0392b);
   outline-offset: -2px;
+}
+/* a drop on the top or bottom third of a row places the gate above / below it: a line shows where */
+.fs-g-row[data-drop="before"],
+.fs-g-row[data-drop="after"] {
+  outline: none;
+}
+.fs-g-row[data-drop="before"]::before,
+.fs-g-row[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fs-accent);
+  pointer-events: none;
+}
+.fs-g-row[data-drop="before"]::before {
+  top: -1px;
+}
+.fs-g-row[data-drop="after"]::after {
+  bottom: -1px;
+}
+/* cut (Ctrl+X), waiting for a paste that moves it */
+.fs-g-row[data-cut] {
+  opacity: 0.6;
+  font-style: italic;
+}
+/* the selected or focused row shows its delete button without hovering */
+.fs-g-tree .fs-g-row[data-selected] .fs-g-rowdel {
+  visibility: visible;
+}
+/* "Move to…" dialog: the tree as a list of radio buttons */
+.fs-g-movelist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(50vh, 360px);
+  overflow: auto;
+  margin: 8px 0;
+  padding: 4px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+}
+.fs-g-moverow {
+  min-height: 24px;
+}
+.fs-g-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* toolbar: two rows at 1280×720; less-used controls under "More" */
@@ -1724,6 +1796,13 @@ fieldset.fs-g-swatches {
   min-width: 0;
 }
 
+/* Both scale tags read in full text colour on a raised surface: the muted text of the design
+   token was near black on the dark plot margin, worst on the rotated Y tag. */
+.fs-g-axisctl .fs-xtag {
+  color: var(--fs-fg);
+  background: var(--fs-bg-elev);
+  border-color: var(--fs-border-strong);
+}
 /* The Y scale badge reads along the axis, like its name, so it fits the narrow strip. */
 .fs-g-axisctl-y .fs-xtag {
   writing-mode: vertical-rl;

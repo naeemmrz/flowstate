@@ -169,7 +169,7 @@ test('one PDF per sample: a zip with a header block on every page', async ({ pag
       await page.getByTestId('export-pdf-each').click()
     })(),
   ])
-  expect(dl.suggestedFilename()).toMatch(/_patients\.zip$/)
+  expect(dl.suggestedFilename()).toMatch(/_per_sample\.zip$/)
   const files = unzip(readFileSync(await dl.path()))
   const names = Object.keys(files).sort()
   expect(names[0]).toMatch(/donor_a\.pdf$/)

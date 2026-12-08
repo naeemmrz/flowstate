@@ -2,7 +2,7 @@
 export interface ResourceReading {
   /** Memory the app uses (measured on the desktop, estimated from the loaded data in a browser), bytes. */
   usedBytes: number
-  /** The most it can use: the computer's memory (desktop) or the browser engine's budget. */
+  /** The most it can use: the computer's memory (desktop) or the budget of the browser engine that holds the samples. */
   limitBytes: number
   /** Processor use of the app, percent of the whole computer; null where a browser cannot tell. */
   cpu: number | null
@@ -26,6 +26,12 @@ export function fmtGB(bytes: number, binary = false): string {
       ? `${gb.toFixed(2)} GB`
       : `${Math.round(bytes / (binary ? 1024 ** 2 : 1e6))} MB`
 }
+
+/** The memory of every tab of a window: each tab is a page of its own with its own engine. */
+export const tabsTotal = (perTab: number[]): { n: number; bytes: number } => ({
+  n: perTab.length,
+  bytes: perTab.reduce((a, b) => a + b, 0),
+})
 
 /** Raw numbers of the desktop command `resource_usage`. */
 export interface NativeResources {

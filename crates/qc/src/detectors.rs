@@ -59,12 +59,12 @@ pub(crate) fn flow_rate(t: &TimeOrder, p: &QcParams, flow: &mut Bitset, report: 
         centers.push(0.5 * (start + end));
         rates.push(count / duration);
     }
-    let logs: Vec<f64> = rates.iter().map(|r| r.max(1e-3).ln()).collect();
+    let logs: Vec<f64> = rates.iter().map(|r| libm::log(r.max(1e-3))).collect();
     let flags = iterative_outliers(
         &logs,
         p.flow_k,
         0.0,
-        (1.0 + p.flow_min_rel_dev).ln(),
+        libm::log(1.0 + p.flow_min_rel_dev),
         p.flow_two_sided,
     );
     for (b, &f) in flags.iter().enumerate() {

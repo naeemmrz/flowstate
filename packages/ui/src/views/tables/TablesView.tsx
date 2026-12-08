@@ -6,6 +6,7 @@ import {
   scopeSamples,
   type TableColumn,
   type TableDoc,
+  transformFor,
   useWorkspace,
 } from '@flowstate/state'
 import { zipSync } from 'fflate'
@@ -22,7 +23,14 @@ import {
 } from 'react'
 import { commands } from '../../commands/registry'
 import { copyTextOrSave } from '../../design-system/clipboard'
-import { EmptyState, IconButton, PanelHeader, TabStrip } from '../../design-system/components'
+import {
+  EmptyState,
+  IconButton,
+  MiddleName,
+  PanelHeader,
+  TabStrip,
+} from '../../design-system/components'
+import { tableSheet, xlsxWorkbook } from '../../export/xlsx'
 import { downloadBytes, safeFileName, withBom } from '../../project'
 import '../../project/ui.css'
 import { useSteps } from '../../runtime'
@@ -67,6 +75,7 @@ import {
   rankKeywords,
   type SampleStats,
   STAT_HELP,
+  samplesWith,
   serializeLong,
   serializeNotes,
   serializePrism,
@@ -76,6 +85,8 @@ import {
   subsampleText,
   templateCountsAndParent,
   uniqueTableName,
+  withoutScaleColumns,
+  withScaleNames,
 } from './compute'
 import { KeywordPicker } from './KeywordPicker'
 import { selectedChartAtom, selectedTableAtom, tablesModeAtom } from './state'
@@ -83,7 +94,16 @@ import './tables.css'
 import { groupLabel, rangeBetween } from '../workspace/samples'
 import { type TableStatsState, useTableStats } from './useTableStats'
 
-type ExportFormat = 'csv' | 'excel' | 'lims' | 'long' | 'prism' | 'notes'
+type ExportFormat =
+  | 'csv'
+  | 'tsv'
+  | 'excel'
+  | 'xlsx'
+  | 'lims'
+  | 'lims-scale'
+  | 'long'
+  | 'prism'
+  | 'notes'
 const lastTableKey = (docId: string) => `fs.tables.last.${docId}`
 const LEFT_PREV_KEY = 'fs.tables.leftPrev'
 const LEFT_DEFAULT = LEFT_DEFAULTS.tables ?? 240
@@ -280,7 +300,15 @@ export function TablesView() {
   )
   const stats = useTableStats(table, sampleIds, views)
   const gates = group?.gates ?? {}
-  const pl = useMemo(() => paramLabelsOf(samples), [samples])
+  // "(scale)" columns name their scale in the header ("logicle 0-1")
+  const pl = useMemo(
+    () =>
+      withScaleNames(paramLabelsOf(samples), table?.columns ?? [], (p) =>
+        // a sample without the parameter has no scale for it (it would read as linear)
+        samplesWith(samples, p).map((s) => transformFor(doc, s.id, p)),
+      ),
+    [samples, table, doc],
+  )
   const multi = new Set(samples.map((s) => s.groupId)).size > 1
   const stepResults = useSteps((s) => s.results)
   const wantsQc = !!table?.columns.some((c) => c.param === QC_PARAM)
@@ -520,24 +548,50 @@ export function TablesView() {
       downloadBytes(`${plainFileName(base)}_notes.txt`, text, 'text/plain;charset=utf-8')
       return
     }
+    if (format === 'xlsx') {
+      // the CSV's data as numbers, with the on-screen decimals as each cell's number format
+      downloadBytes(
+        `${safeFileName(base.replace(/%/g, 'pct'))}.xlsx`,
+        xlsxWorkbook([tableSheet(table, rows, gates, pl, exportOptions(table))]),
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      return
+    }
+    if (format === 'tsv') {
+      // the CSV's data, tab-separated (UTF-8, LF, no BOM)
+      downloadBytes(
+        `${safeFileName(base.replace(/%/g, 'pct'))}.tsv`,
+        serializeTable(table, rows, gates, '\t', pl, exportOptions(table)),
+        'text/tab-separated-values;charset=utf-8',
+      )
+      return
+    }
     // Data files hold no footnotes (a blank line and free text break R, pandas and LIMS importers);
     // "Footnotes (text file)" saves them. LF line endings; only the Excel variant has CRLF and a BOM.
     const o = exportOptions(table)
     const csv =
       format === 'long'
         ? serializeLong(table, rows, gates, pl)
-        : format === 'lims'
-          ? serializeTable(table, rows, gates, ',', pl, { ...o, ascii: true, lims: true })
+        : format === 'lims' || format === 'lims-scale'
+          ? (() => {
+              // scale columns (0-1 numbers with no unit) only when asked for
+              const t = format === 'lims' ? withoutScaleColumns(table, rows) : { table, rows }
+              return serializeTable(t.table, t.rows, gates, ',', pl, {
+                ...o,
+                ascii: true,
+                lims: true,
+              })
+            })()
           : serializeTable(
               table,
               rows,
               gates,
               ',',
               pl,
-              format === 'excel' ? { ...o, eol: '\r\n' } : o,
+              format === 'excel' ? { ...o, eol: '\r\n', rounded: true } : o,
             )
     downloadBytes(
-      format === 'lims'
+      format === 'lims' || format === 'lims-scale'
         ? `${plainFileName(base)}_lims.csv`
         : `${safeFileName(base.replace(/%/g, 'pct'))}${format === 'long' ? '_long' : format === 'excel' ? '_excel' : ''}.csv`,
       // No BOM by default (R, pandas and Prism show it as a stray character); only the Excel variant has one.
@@ -813,10 +867,21 @@ export function TablesView() {
                     }}
                   >
                     <option value="">More formats…</option>
+                    <option value="tsv">TSV (as the CSV, tab-separated)</option>
                     <option value="lims">
                       CSV for LIMS (one header row, ASCII names, pct, rounded, no footnotes)
                     </option>
-                    <option value="excel">CSV for Excel (UTF-8 with BOM, for accents and ·)</option>
+                    {table.columns.some((c) => c.space === 'scale') && (
+                      <option value="lims-scale">
+                        CSV for LIMS with the scale columns (0-1 values, no unit)
+                      </option>
+                    )}
+                    <option value="excel">
+                      CSV for Excel (rounded as on screen or to Decimals; UTF-8 with BOM)
+                    </option>
+                    <option value="xlsx">
+                      Excel workbook (.xlsx; numbers as numbers, shown to the table's decimals)
+                    </option>
                     <option value="long">Long CSV (one row per sample and statistic)</option>
                     <option value="notes">Footnotes (text file; data files carry none)</option>
                     <option value="prism">
@@ -979,13 +1044,14 @@ export function TablesView() {
                             onClick={(e) => clickRow(e, r.sample.id)}
                           >
                             <td
+                              aria-label={r.sample.name}
                               title={
                                 r.sample.every
                                   ? `${r.sample.name}: subsample, ${subsampleText(r.sample.every)}`
                                   : r.sample.name
                               }
                             >
-                              {r.sample.name}
+                              <MiddleName text={r.sample.name} />
                               {r.sample.every && (
                                 <sup className="fsx-tbl-tailored" data-testid="table-subsample">
                                   ‡
@@ -1129,18 +1195,24 @@ function AddColumnBar(props: {
         <input
           className="fsx-input"
           aria-label="Find column"
-          placeholder="Find a column: cd25 parent, b count, median cd69"
+          placeholder="Find a column…"
           title="Type words from the population, statistic and marker; Enter adds the first match. Focus it empty for common statistics."
           value={find}
           onFocus={() => setFinding(true)}
           onBlur={() => setTimeout(() => setFinding(false), 150)}
-          onChange={(e) => setFind(e.target.value)}
+          onChange={(e) => {
+            setFind(e.target.value)
+            setFinding(true)
+          }}
+          onClick={() => setFinding(true)}
           onKeyDown={(e) => {
             const first = found[0]
             if (e.key === 'Enter' && first) {
               e.preventDefault()
               props.onAdd(first.col)
               setFind('')
+              // the list closes after a pick, so it does not cover the buttons beside it
+              setFinding(false)
             } else if (e.key === 'Escape') setFinding(false)
           }}
         />
@@ -1155,6 +1227,7 @@ function AddColumnBar(props: {
                   onClick={() => {
                     props.onAdd(f.col)
                     setFind('')
+                    setFinding(false)
                   }}
                 >
                   {f.text}

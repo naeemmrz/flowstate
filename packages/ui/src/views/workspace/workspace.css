@@ -77,11 +77,21 @@
 .fsx-ws-table-wrap {
   scrollbar-width: auto;
   scrollbar-color: var(--fs-border-strong) var(--fs-bg-sunken);
-  flex: 1;
+  /* as tall as its rows, so the sideways scrollbar sits under the last row, not at the panel's
+     foot (the space below stays empty) */
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: auto;
   outline: none;
   /* the name column is capped by the width of the table (cqw) */
   container-type: inline-size;
+  /* sideways scrolling stops with a column at the pinned Name column's edge (--fsx-ws-pin is
+     measured in WorkspaceView), never half under it: "290,172" must not read "72" */
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: var(--fsx-ws-pin, 0px);
+}
+.fsx-ws-table th:not(.fsx-ws-check, .fsx-ws-namecol) {
+  scroll-snap-align: start;
 }
 .fsx-ws-table {
   width: 100%;
@@ -129,6 +139,23 @@
   text-overflow: ellipsis;
   font-weight: 500;
 }
+/* A long name is cut in the middle: the head shrinks to an ellipsis, the end stays whole. */
+.fsx-ws-nm {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: bottom;
+}
+.fsx-ws-nm-head {
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsx-ws-nm-tail {
+  flex: none;
+  white-space: nowrap;
+}
 /* The other columns keep a readable minimum however long a name is. */
 .fsx-ws-table td.fsx-ws-groupcell,
 .fsx-ws-table th.fsx-ws-groupcol {
@@ -170,23 +197,8 @@
 .fsx-ws-table tbody tr[aria-selected="true"] td.fsx-ws-namecol {
   background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
 }
-/* Status stays in view on narrow screens too (the extra columns scroll under it). */
-.fsx-ws-table-wrap > .fsx-ws-table th:last-child,
-.fsx-ws-table-wrap > .fsx-ws-table td:last-child {
-  position: sticky;
-  right: 0;
-  background: var(--fs-bg);
-  box-shadow: inset 1px 0 0 var(--fs-border);
-}
-.fsx-ws-table-wrap > .fsx-ws-table th:last-child {
-  z-index: 2;
-}
-.fsx-ws-table-wrap > .fsx-ws-table tbody tr:hover td:last-child {
-  background: linear-gradient(var(--fs-bg-sunken), var(--fs-bg-sunken)), var(--fs-bg);
-}
-.fsx-ws-table-wrap > .fsx-ws-table tbody tr[aria-selected="true"] td:last-child {
-  background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
-}
+/* Compensation and Status scroll with the other columns: pinned to the right they covered the
+   columns added before them (a new keyword or tag column was laid out underneath). */
 .fsx-ws-table td.fsx-ws-groupcell,
 .fsx-ws-table td.fsx-ws-kwcell {
   max-width: 160px;
@@ -200,7 +212,7 @@
 }
 .fsx-ws-table th.fsx-ws-comp,
 .fsx-ws-table td.fsx-ws-comp {
-  min-width: 128px;
+  min-width: 112px;
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -208,31 +220,12 @@
 .fsx-ws-table th.fsx-ws-status,
 .fsx-ws-table td.fsx-ws-status {
   box-sizing: border-box;
-  width: 112px;
-  min-width: 112px;
-  max-width: 112px;
+  /* --fsx-ws-tail: room after the last column so the farthest scroll is a column stop too */
+  width: calc(104px + var(--fsx-ws-tail, 0px));
+  min-width: calc(104px + var(--fsx-ws-tail, 0px));
+  max-width: calc(104px + var(--fsx-ws-tail, 0px));
   overflow: hidden;
   text-overflow: ellipsis;
-}
-/* Compensation stays beside the sticky status (never scrolls under it, which cut its chip). */
-.fsx-ws-table-wrap > .fsx-ws-table th.fsx-ws-comp,
-.fsx-ws-table-wrap > .fsx-ws-table td.fsx-ws-comp {
-  position: sticky;
-  right: 112px;
-  background: var(--fs-bg);
-  /* shadow on the left edge: columns scroll under it, so more lie to the left */
-  box-shadow:
-    inset 1px 0 0 var(--fs-border),
-    -8px 0 8px -8px rgba(0, 0, 0, 0.35);
-}
-.fsx-ws-table-wrap > .fsx-ws-table th.fsx-ws-comp {
-  z-index: 2;
-}
-.fsx-ws-table-wrap > .fsx-ws-table tbody tr:hover td.fsx-ws-comp {
-  background: linear-gradient(var(--fs-bg-sunken), var(--fs-bg-sunken)), var(--fs-bg);
-}
-.fsx-ws-table-wrap > .fsx-ws-table tbody tr[aria-selected="true"] td.fsx-ws-comp {
-  background: linear-gradient(var(--fs-selection), var(--fs-selection)), var(--fs-bg);
 }
 .fsx-ws-table th.fsx-ws-extra {
   min-width: 104px;
@@ -344,6 +337,13 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* the message centred in the room left by the Getting started card under it */
+  display: flex;
+  flex-direction: column;
+}
+.fsx-ws-drop > .fs-empty {
+  flex: 1 0 auto;
+  height: auto;
 }
 .fsx-ws-count {
   white-space: nowrap;
@@ -508,8 +508,14 @@
   min-height: 0;
 }
 .fsx-ws-main:has(> .fsx-wsp[aria-label="FlowJo import verification"]) > .fsx-ws-table-wrap {
-  flex: 0 1 auto;
-  min-height: calc(var(--fs-row) * 3.5);
+  /* as tall as its rows up to the header and 8 rows (40 to 60% of the panel): the verification
+     above gives way and scrolls inside */
+  flex: 0 0 auto;
+  max-height: min(max(calc(var(--fs-row) * 9.5), 40%), 60%);
+}
+/* Folded to its header and counts: the sample table takes the height. */
+.fsx-ws-main > .fsx-wsp[data-folded] {
+  flex: none;
 }
 .fsx-wsp-list {
   list-style: none;
@@ -524,6 +530,11 @@
   border-radius: var(--fs-radius);
   color: var(--fs-fg);
   background: color-mix(in srgb, var(--fs-warning) 10%, var(--fs-bg-elev));
+}
+/* Notes (nothing lost): neutral, not a warning. */
+.fsx-wsp-issues[data-kind="info"] {
+  border-color: var(--fs-border-strong);
+  background: var(--fs-bg-elev);
 }
 .fsx-wsp-issues summary {
   cursor: pointer;
@@ -646,6 +657,22 @@
   margin: 4px 0 0;
   padding-left: 18px;
 }
+/* "Gates for the moved samples": the buttons wrap to a second row before the dialog would scroll
+   sideways (group names are shortened in the middle on them, whole in the text) */
+.fsx-move-ask {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.fsx-move-ask > .fsx-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 26px;
+}
+[data-testid="move-dialog"] p {
+  overflow-wrap: anywhere;
+}
 fieldset.fsx-move-list {
   border: 0;
   margin: 0;
@@ -699,4 +726,76 @@ fieldset.fsx-move-list {
   border-radius: var(--fs-radius);
   background: var(--fs-bg-elev);
   border: 1px solid var(--fs-border);
+}
+
+/* Inspector, Sample: the Group row sits a little apart from the key/value rows above it, and the
+   Compensation select takes the whole width (the Transforms button drops under it) so a matrix
+   name is not cut to a few letters. */
+.fsx-ws-insp-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 10px 0 8px;
+}
+.fsx-ws-insp-group > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fsx-ws-insp-comp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.fsx-ws-insp-comp > .fsx-select {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrower still (1280 px wide with the Groups panel and the Inspector open): the name column
+   gives way first and the fixed columns take what they need, so a keyword column such as $DATE
+   is not pushed under the pinned Compensation column and cut mid-word. (After the 1400 px media
+   rule above, whose cell padding it tightens further.) */
+@container (max-width: 760px) {
+  .fsx-ws-table th,
+  .fsx-ws-table td {
+    padding: 0 4px;
+  }
+  .fsx-ws-table th.fsx-ws-comp {
+    letter-spacing: 0;
+  }
+  .fsx-ws-table td.fsx-name,
+  .fsx-ws-table th.fsx-ws-namecol {
+    max-width: min(280px, 20cqw);
+  }
+  .fsx-ws-table td.fsx-ws-groupcell,
+  .fsx-ws-table th.fsx-ws-groupcol {
+    min-width: 92px;
+    max-width: 120px;
+  }
+  .fsx-ws-table th.fsx-ws-extra,
+  .fsx-ws-table td.fsx-ws-kwcell {
+    min-width: 72px;
+    max-width: 112px;
+  }
+  .fsx-ws-table th.fsx-ws-comp,
+  .fsx-ws-table td.fsx-ws-comp {
+    min-width: 100px;
+  }
+  .fsx-ws-table th.fsx-ws-status,
+  .fsx-ws-table td.fsx-ws-status {
+    width: calc(96px + var(--fsx-ws-tail, 0px));
+    min-width: calc(96px + var(--fsx-ws-tail, 0px));
+    max-width: calc(96px + var(--fsx-ws-tail, 0px));
+  }
+}
+
+/* "3 more columns →": the table is wider than the panel. */
+.fsx-ws-more {
+  white-space: nowrap;
 }

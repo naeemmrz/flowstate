@@ -112,3 +112,33 @@ test('save downloads a project, tracks unsaved changes and guards replacing it',
   await expect(page.getByRole('option', { name: /Second/ })).toHaveCount(0)
   expect(errors).toEqual([])
 })
+
+test('Ctrl+O opens a file chooser without the File System Access picker, and when the picker fails', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  // no showOpenFilePicker (this file's beforeEach): the plain file input opens at once
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.keyboard.press('ControlOrMeta+o'),
+  ])
+  expect(chooser.isMultiple()).toBe(false)
+  await chooser.setFiles([])
+
+  // a picker that gives up at once (never shown, the key press used up): one more click opens it
+  await page.evaluate(() => {
+    ;(window as unknown as Record<string, unknown>).showOpenFilePicker = () =>
+      Promise.reject(new DOMException('no picker here', 'AbortError'))
+    // as the real picker does, it uses up the key press
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } })
+  })
+  await page.keyboard.press('ControlOrMeta+o')
+  const ask = page.getByTestId('confirm-dialog')
+  await expect(ask).toContainText('Choose the FlowState project')
+  const [again] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Choose file…' }).click(),
+  ])
+  await again.setFiles([])
+})

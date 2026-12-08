@@ -341,7 +341,7 @@ test.describe('cross-group comparison', () => {
     const pdf = readFileSync(await dl.path()).toString('latin1')
     expect(pdf.match(/\/Type\s*\/Page\b/g)?.length).toBe(4)
     const problems = page.getByTestId('layout-export-problems')
-    await expect(problems).toContainText('2 pages without a population')
+    await expect(problems).toContainText('2 pages: samples without the plotted populations')
     await problems.locator('summary').click()
     await expect(problems).toContainText(
       'Stim_D1, page 1: No population /Cells/CD8/Act in group Stim',

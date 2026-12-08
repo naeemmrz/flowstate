@@ -94,7 +94,9 @@
   border: 1px solid var(--fs-border);
 }
 .fsx-matrix input {
-  width: 44px;
+  /* the longest value shows whole in the monospace font ("-15.089"): the table sets the count,
+     six characters at least ("-0.059", "15.089") */
+  width: calc(var(--fsx-cell-ch, 6) * 1ch + 5px);
   height: 22px;
   box-sizing: border-box;
   border: 0;
@@ -102,7 +104,7 @@
   color: var(--fs-fg);
   text-align: right;
   font: 11px var(--fs-mono);
-  padding: 0 3px;
+  padding: 0 2px;
 }
 .fsx-matrix input:disabled {
   color: var(--fs-fg-faint);
@@ -248,17 +250,41 @@
   border: 0;
   padding: 0;
 }
-/* Matrix and preview. Narrow: the plot sits above the matrix. From 1280 px: two columns that fill
-   the remaining height, the matrix scrolling in its own box on the left and the plots on the right,
-   so neither ever falls below the fold. */
+/* The notice shares the tab row and never wraps it onto a second line (the full text is its tooltip). */
+.fsx-comp-notice {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsx-comp-removed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.fsx-comp-removed .fsx-comp-help {
+  margin: 6px 0 0;
+}
+.fsx-comp-removed .fsx-btn {
+  margin-top: 6px;
+}
+.fsx-apply-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+/* Matrix and preview. Below 1700 px the matrix (what the view is about) takes the full width with
+   the plot stacked under it: at 1440 a 14-detector matrix beside the plot showed 8 columns, stacked
+   all 14. From 1700 px: two columns that fill the remaining height, the matrix
+   scrolling in its own box on the left and the plots on the right, so neither falls below the fold. */
 .fsx-comp-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
-}
-.fsx-comp-split > .fsx-comp-plot {
-  order: -1;
 }
 .fsx-comp-matrix {
   display: flex;
@@ -266,24 +292,69 @@
   min-width: 0;
   min-height: 0;
 }
+.fsx-comp-matrix > .fsx-comp-matrix-help {
+  margin: 0 0 8px;
+}
 .fsx-matrix-wrap {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
 }
+.fsx-matrix-size {
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+/* The scroll box shrinks to the table; a fade on an edge says there is more past it (native
+   scrollbars are overlays on some systems and hidden in headless browsers). */
+.fsx-matrix-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.fsx-matrix-box::after,
+.fsx-matrix-box::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+  z-index: 4;
+}
+.fsx-matrix-box::after {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 36px;
+  background: linear-gradient(to right, transparent, var(--fs-bg));
+}
+.fsx-matrix-box::before {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  background: linear-gradient(to bottom, transparent, var(--fs-bg));
+}
+.fsx-matrix-box[data-more-right="true"]::after,
+.fsx-matrix-box[data-more-down="true"]::before {
+  opacity: 1;
+}
 .fsx-matrix-scroll {
   scrollbar-width: auto;
   scrollbar-color: var(--fs-border-strong) var(--fs-bg-sunken);
   max-width: 100%;
   max-height: 60vh;
-  align-self: flex-start;
+  min-height: 0;
 }
 .fsx-comp-plot {
   min-width: 0;
   min-height: 0;
 }
-@media (min-width: 1280px) {
+@media (min-width: 1700px) {
   .fsx-comp-split {
     flex: 1 1 0;
     min-height: 380px;
@@ -291,17 +362,18 @@
     grid-template-rows: minmax(0, 1fr);
   }
   .fsx-comp-split > .fsx-comp-plot {
-    order: 0;
     display: flex;
     flex-direction: column;
   }
   .fsx-matrix-wrap {
     flex: 1 1 auto;
   }
+  .fsx-matrix-box {
+    flex: 0 1 auto;
+  }
   .fsx-matrix-scroll {
     flex: 0 1 auto;
     max-height: none;
-    min-height: 0;
   }
   .fsx-comp-plot .fsx-pairgrid-wrap {
     display: flex;
@@ -394,6 +466,11 @@
   cursor: pointer;
   opacity: 0.55;
 }
+/* The restore button beside a removed file matrix is always visible: it is the way back. */
+.fsx-ctree-removed .fsx-ctree-del {
+  opacity: 1;
+  color: var(--fs-fg-muted);
+}
 .fsx-ctree-item:hover .fsx-ctree-del,
 .fsx-ctree-item:focus-within .fsx-ctree-del,
 .fsx-ctree-del:focus-visible {
@@ -409,6 +486,38 @@
 .fsx-ctree-empty {
   padding: 4px 6px;
   font-size: 12px;
+}
+.fsx-ctree-removed .fsx-ctree-empty {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* "Removed: spillover matrix from the file", then "(sample, …)" on a line of its own; both wrap */
+.fsx-ctree-removed .fsx-ctree-empty > span {
+  overflow-wrap: anywhere;
+}
+.fsx-ctree-removed .fsx-ctree-del:hover {
+  color: var(--fs-accent);
+}
+/* A long matrix name ("Spillover matrix from the file (donor1)") wraps onto a second line, then is cut. */
+.fsx-ctree-leaf .fsx-comp-item-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.25;
+}
+.fsx-ctree-leaf .fsx-comp-item-lines {
+  display: flex;
+  flex-direction: column;
+}
+.fsx-ctree-leaf .fsx-comp-item-lines > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Override switch */
@@ -602,6 +711,26 @@
 }
 .fsx-apply-name {
   font-weight: 600;
+}
+
+/* Inspector: the list of samples lines up with the text; notes keep a gap from what is above. */
+.fsx-comp-insp-users {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fsx-comp-insp-users li {
+  padding: 2px 0;
+  /* long sample names differ only at the end: wrap them whole rather than cut them */
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.fsx-comp-insp-note {
+  margin: 10px 0 0;
+}
+.fsx-comp-insp-name {
+  overflow-wrap: anywhere;
 }
 
 .fsx-clampnote {

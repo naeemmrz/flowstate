@@ -12,7 +12,7 @@ import {
 } from '../../export/charts'
 import { columnTitle, type ParamLabels } from '../tables/compute'
 import { ADJUST_NAME } from './compare'
-import { type GroupInfo, keyTitle, MARKERS, pairName } from './data'
+import { type GroupInfo, keyTitle, MARKERS, NO_VALUE_KEY, pairName } from './data'
 
 export type Patch = (changes: { [K in keyof ChartDoc]?: ChartDoc[K] | undefined }) => void
 
@@ -79,6 +79,9 @@ export function Popover(p: {
     </div>
   )
 }
+
+/** Group by entry that opens the keyword search (not a grouping key). */
+const ALL_KEYWORDS = '\u0001all-keywords'
 
 /** Every keyword of the samples, searchable (the Group by list holds the useful ones). */
 function AllKeywords(p: {
@@ -343,7 +346,11 @@ export function ChartSettings(p: ChartSettingsProps) {
           id="chart-groupby"
           className="fsx-select"
           value={chart.groupBy}
-          onChange={(e) => patch({ groupBy: e.target.value })}
+          onChange={(e) => {
+            // the last entry opens the searchable list of every keyword
+            if (e.target.value === ALL_KEYWORDS) p.setPop('allkw')
+            else patch({ groupBy: e.target.value })
+          }}
         >
           {!p.keyOptions.some(([k]) => k === chart.groupBy) && (
             <option value={chart.groupBy}>{keyTitle(chart.groupBy)}</option>
@@ -353,6 +360,12 @@ export function ChartSettings(p: ChartSettingsProps) {
               {t}
             </option>
           ))}
+          {p.moreKeys.length > 0 && (
+            <>
+              <option disabled>──────────</option>
+              <option value={ALL_KEYWORDS}>All keywords…</option>
+            </>
+          )}
         </select>
         {p.moreKeys.length > 0 && (
           <AllKeywords
@@ -794,11 +807,13 @@ export function ChartSettings(p: ChartSettingsProps) {
           }
         >
           <option value="">No normalisation</option>
-          {groups.map((g) => (
-            <option key={g.key} value={g.key}>
-              Normalise to {g.name}
-            </option>
-          ))}
+          {groups
+            .filter((g) => g.key !== NO_VALUE_KEY)
+            .map((g) => (
+              <option key={g.key} value={g.key}>
+                Normalise to {g.name}
+              </option>
+            ))}
         </select>
         {chart.normalize && (
           <select

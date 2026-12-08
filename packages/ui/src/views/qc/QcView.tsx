@@ -162,9 +162,7 @@ export function QcView() {
                 aria-current={sel?.id === s.id ? 'true' : undefined}
                 onClick={() => setSelected(s.id)}
               >
-                <span className="fsq-sample-name" title={s.name}>
-                  {middleEllipsis(s.name, 30)}
-                </span>
+                <span className="fsq-sample-name">{s.name}</span>
                 {qc ? (
                   <SeverityChip pct={pctRemoved(qc.report)} />
                 ) : (

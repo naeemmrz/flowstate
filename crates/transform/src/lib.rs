@@ -86,12 +86,12 @@ impl Compiled {
                 if x.is_nan() {
                     return x;
                 }
-                let floor = top * 10f64.powf(-decades);
-                ((x.max(floor)).log10() - top.log10() + decades) / decades
+                let floor = top * libm::pow(10.0, -decades);
+                (libm::log10(x.max(floor)) - libm::log10(*top) + decades) / decades
             }
             Kind::Logicle(l) => l.apply(x),
             Kind::Biex(b) => b.apply(x),
-            Kind::Asinh { cofactor } => (x / cofactor).asinh(),
+            Kind::Asinh { cofactor } => libm::asinh(x / cofactor),
         }
     }
 
@@ -99,10 +99,10 @@ impl Compiled {
     pub fn invert(&self, s: f64) -> f64 {
         match &self.kind {
             Kind::Linear => s,
-            Kind::Log { decades, top } => top * 10f64.powf(s * decades - decades),
+            Kind::Log { decades, top } => top * libm::pow(10.0, s * decades - decades),
             Kind::Logicle(l) => l.invert(s),
             Kind::Biex(b) => b.invert(s),
-            Kind::Asinh { cofactor } => s.sinh() * cofactor,
+            Kind::Asinh { cofactor } => libm::sinh(s) * cofactor,
         }
     }
 
@@ -133,7 +133,10 @@ impl Compiled {
             // would otherwise spend a third of the axis on empty negative decades).
             Kind::Logicle(_) => [self.apply(-pr * 0.02).max(0.0), self.apply(pr)],
             Kind::Biex(_) => [0.0, 1.0],
-            Kind::Asinh { cofactor } => [(-pr * 0.01 / cofactor).asinh(), (pr / cofactor).asinh()],
+            Kind::Asinh { cofactor } => [
+                libm::asinh(-pr * 0.01 / cofactor),
+                libm::asinh(pr / cofactor),
+            ],
         }
     }
 
@@ -141,7 +144,7 @@ impl Compiled {
         let kmax = |raw_hi: f64, raw_lo: f64| -> i32 {
             let m = raw_hi.abs().max(raw_lo.abs());
             if m.is_finite() && m > 1.0 {
-                m.log10().ceil() as i32 + 1
+                libm::log10(m).ceil() as i32 + 1
             } else {
                 1
             }

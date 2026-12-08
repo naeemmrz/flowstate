@@ -416,7 +416,7 @@ fn axis_for(param: &str, raw: Option<&RawTransform>, w: &mut Warnings) -> Axis {
         RawTransform::Log { offset, decades } => (
             TransformSpec::Log {
                 decades: *decades,
-                top: offset * 10f64.powf(*decades),
+                top: offset * libm::pow(10.0, *decades),
             },
             Affine::IDENTITY,
         ),
@@ -447,7 +447,7 @@ fn axis_for(param: &str, raw: Option<&RawTransform>, w: &mut Warnings) -> Axis {
         ),
         RawTransform::Asinh { t, m, a } => (
             TransformSpec::Asinh {
-                cofactor: t / (m * ln10).sinh(),
+                cofactor: t / libm::sinh(m * ln10),
             },
             Affine {
                 a: (m + a) * ln10,
@@ -685,9 +685,13 @@ fn ellipse_shape(
     }
     let c = [(f[0][0] + f[1][0]) / 2.0, (f[0][1] + f[1][1]) / 2.0];
     let (dx, dy) = (f[1][0] - f[0][0], f[1][1] - f[0][1]);
-    let focal = dx.hypot(dy) / 2.0; // distance centre -> focus
-    let theta = if focal < 1e-12 { 0.0 } else { dy.atan2(dx) };
-    let (s, co) = theta.sin_cos();
+    let focal = libm::hypot(dx, dy) / 2.0; // distance centre -> focus
+    let theta = if focal < 1e-12 {
+        0.0
+    } else {
+        libm::atan2(dy, dx)
+    };
+    let (s, co) = libm::sincos(theta);
     // Express an edge point in the foci frame (x along the focal line).
     let rot = |p: [f64; 2]| -> [f64; 2] {
         let (x, y) = (p[0] - c[0], p[1] - c[1]);
@@ -1042,5 +1046,6 @@ pub fn import_wsp(xml: &str) -> Result<WspImport, WspError> {
         samples,
         groups,
         warnings: w.list,
+        time_in_ticks: true,
     })
 }

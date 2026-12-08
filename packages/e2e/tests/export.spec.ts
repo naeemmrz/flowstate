@@ -4,15 +4,17 @@ import { expect, type Page, test } from '@playwright/test'
 
 const DEMO = fileURLToPath(new URL('../../../demo/demo_pbmc.fcs', import.meta.url))
 
-async function loadDemo(page: Page) {
+async function loadDemo(page: Page, files: string[] = ['demo_pbmc.fcs']) {
   await page.goto('/')
   await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
   const buffer = readFileSync(DEMO)
   await page
     .locator('input[type=file]')
     .first()
-    .setInputFiles([{ name: 'demo_pbmc.fcs', mimeType: 'application/octet-stream', buffer }])
-  await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
+    .setInputFiles(files.map((name) => ({ name, mimeType: 'application/octet-stream', buffer })))
+  await expect(page.getByText(files[0]?.replace('.fcs', '') ?? '').first()).toBeVisible({
+    timeout: 30_000,
+  })
 }
 
 async function openLayout(page: Page) {
@@ -71,6 +73,30 @@ test.describe('export quality', () => {
     expect(Math.round(png.readUInt32BE(phys + 4) * 0.0254)).toBe(300)
   })
 
+  test('one-page exports take seconds, not a wait', async ({ page }) => {
+    test.setTimeout(120_000)
+    await loadDemo(page, ['s1.fcs', 's2.fcs', 's3.fcs'])
+    await openLayout(page)
+    const timed = async (id: string) => {
+      const t0 = Date.now()
+      const bytes = await download(page, id)
+      const ms = Date.now() - t0
+      await expect(page.getByTestId('layout-export-status')).toContainText('Export finished')
+      return { bytes, ms }
+    }
+    const svg = await timed('export-svg')
+    expect(svg.bytes.toString('utf8')).toContain('>FSC-A</text>')
+    // physical units: an A4 landscape page opens as 842 x 595 pt, text at its point size
+    expect(svg.bytes.toString('utf8')).toMatch(
+      /<svg[^>]* width="84[12][.\d]*pt" height="595[.\d]*pt" viewBox="0 0 84[12][.\d]* 595[.\d]*"/,
+    )
+    expect(svg.ms).toBeLessThan(5000)
+    expect((await timed('export-png')).ms).toBeLessThan(5000)
+    expect((await timed('export-pdf')).ms).toBeLessThan(5000)
+    // a page with nothing missing has no problem list (nothing to wait for)
+    await expect(page.getByTestId('layout-export-problems')).toHaveCount(0)
+  })
+
   test('histograms default to % of max with headroom: the peak stays below 95% of the frame', async ({
     page,
   }) => {
@@ -103,5 +129,42 @@ test.describe('export quality', () => {
     await expect
       .poll(async () => (await pageSvg(page).innerHTML()).includes('>Count<'), { timeout: 20_000 })
       .toBe(true)
+  })
+
+  test('a long gate name on a layout page stops short of the gate beside it', async ({ page }) => {
+    test.setTimeout(120_000)
+    await loadDemo(page)
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
+    const hit = page.getByTestId('gate-hitarea').first()
+    await expect(hit).toBeVisible({ timeout: 30_000 })
+    const b = await hit.boundingBox()
+    if (!b) throw new Error('no plot')
+    const long = 'CD3+ CD4+ helper T cells activated memory subset'
+    // a gate beside it, drawn first (alone on the plot the name would show whole)
+    await page.getByTestId('tool-rect').click()
+    await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.3)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width * 0.65, b.y + b.height * 0.6, { steps: 6 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill('Next')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('tree-Next')).toBeVisible()
+    await page.getByTestId('tool-rect').click()
+    await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.3)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width * 0.45, b.y + b.height * 0.6, { steps: 6 })
+    await page.mouse.up()
+    await page.getByLabel('Gate name').fill(long)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId(`tree-${long}`)).toBeVisible()
+    await openLayout(page)
+    // shortened on one line, or whole above its percentage: never whole on one line into "Next"
+    await expect
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('Next'), { timeout: 20_000 })
+      .toBe(true)
+    const html = await pageSvg(page).innerHTML()
+    // (the tooltip keeps the whole name)
+    expect(html.replace(/<title>[^<]*<\/title>/g, '')).not.toMatch(/memory subset\s+[\d.]+%/)
+    await page.screenshot({ path: '../../demo/beta/fix17/labels17/layout-label.png' })
   })
 })

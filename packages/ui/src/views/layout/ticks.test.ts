@@ -4,9 +4,9 @@ import { clickTick, tickedInScope } from './atoms'
 const scope = ['a', 'b', 'c', 'd', 'e']
 
 describe('Layout sidebar sample ticks', () => {
-  it('belong to the layout they were made in, in list order, within its samples', () => {
+  it('belong to the layout they were made in, in the order they were ticked, within its samples', () => {
     const t = { layout: 'L1', ids: ['d', 'x', 'b'] }
-    expect(tickedInScope(t, 'L1', scope)).toEqual(['b', 'd'])
+    expect(tickedInScope(t, 'L1', scope)).toEqual(['d', 'b'])
     expect(tickedInScope(t, 'L2', scope)).toEqual([])
     expect(tickedInScope(t, null, scope)).toEqual([])
   })
@@ -15,7 +15,7 @@ describe('Layout sidebar sample ticks', () => {
     on = clickTick(on, scope, 'c', null, false)
     expect(on).toEqual(['c'])
     on = clickTick(on, scope, 'a', 'c', false)
-    expect(on).toEqual(['a', 'c'])
+    expect(on).toEqual(['c', 'a'])
     on = clickTick(on, scope, 'c', 'a', false)
     expect(on).toEqual(['a'])
     on = clickTick(on, scope, 'c', 'c', false)
@@ -23,7 +23,7 @@ describe('Layout sidebar sample ticks', () => {
   })
   it('Shift+click sets the run from the anchor to the anchor’s state, nothing outside it', () => {
     expect(clickTick(['b'], scope, 'd', 'b', true)).toEqual(['b', 'c', 'd'])
-    expect(clickTick(['b'], scope, 'a', 'b', true)).toEqual(['a', 'b'])
+    expect(clickTick(['b'], scope, 'a', 'b', true)).toEqual(['b', 'a'])
     // untick b, then Shift+click d: the run from the (now unticked) anchor is cleared
     const all = ['a', 'b', 'c', 'd', 'e']
     const off = clickTick(all, scope, 'b', 'a', false)

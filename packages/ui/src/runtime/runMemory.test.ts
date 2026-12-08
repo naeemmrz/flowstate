@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import {
-  bytesPerFitEvent,
-  RUN_HEAP_LIMIT,
-  runMemory,
-  runMemoryProblem,
-  shapeOfRequest,
-} from './runMemory'
+import { bytesPerFitEvent, runMemory, runMemoryProblem, shapeOfRequest } from './runMemory'
+import { MEMORY_BUDGET } from './runtime'
 
 describe('analysis run memory', () => {
-  it('lets the default FlowSOM on 5M x 40 through (measured 2.75 GB and 1.7 GB)', () => {
+  it('lets the default FlowSOM on 5M x 40 through (within the budget in both engines)', () => {
     const shape = { kind: 'flowsom' as const, total: 5e6, fit: 2e5, params: 40 }
     const m = runMemory(shape, 5e6 * 47 * 4)
     expect(m.samples).toBeGreaterThan(2.6e9)
-    expect(m.samples).toBeLessThan(RUN_HEAP_LIMIT)
+    expect(m.samples).toBeLessThan(MEMORY_BUDGET)
     expect(m.worker).toBeGreaterThan(1.6e9)
     expect(m.worker).toBeLessThan(2.2e9)
     expect(runMemoryProblem(shape, 5e6 * 47 * 4)).toBeNull()

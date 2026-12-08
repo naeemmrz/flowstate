@@ -98,9 +98,12 @@ export async function createPdf(meta: PdfMeta = {}): Promise<PdfBuilder> {
     const raw = doc as unknown as { addImage: (...a: unknown[]) => unknown }
     const orig = raw.addImage.bind(doc)
     raw.addImage = (...a: unknown[]) => {
-      const px =
-        typeof a[0] === 'string' && swap.has(a[0]) ? takeRaw(swap.get(a[0]) as string) : null
-      // svg2pdf places the placeholder as a 1x1 image and scales it to the box with the transform
+      const href = typeof a[0] === 'string' ? swap.get(a[0]) : undefined
+      const px = href ? takeRaw(href) : null
+      // svg2pdf places the placeholder as a 1x1 image and scales it to the box with the transform.
+      // Each layer gets its own alias: jsPDF would otherwise name it by a hash of only the first
+      // half of its bytes, and two plots whose top halves are blank (sparse populations sit low)
+      // would share one image, so a figure could show one sample's events in another's plot.
       return px
         ? orig(
             { data: px.data, width: px.width, height: px.height },
@@ -109,6 +112,7 @@ export async function createPdf(meta: PdfMeta = {}): Promise<PdfBuilder> {
             a[3],
             a[4],
             a[5],
+            `fs-${href}`,
           )
         : orig(...a)
     }

@@ -261,10 +261,19 @@
     opacity: 0.3;
   }
 }
+/* reduced motion: busy marks hold still (the status dot; counts being computed in Gating, whose
+   pulse is fs-g-pulse in gating.css), shown dimmed instead */
+@media (prefers-reduced-motion: reduce) {
+  :root .fs-dot-busy,
+  :root .fs-g-stat[aria-busy="true"] b {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+/* Bottom right, above the status bar (where "Autosaved" sits), so it never lies on a plot's axis. */
 .fs-toast {
   position: fixed;
-  left: 50%;
-  translate: -50% 0;
+  right: 12px;
   bottom: 36px;
   z-index: 900;
   display: flex;
@@ -279,14 +288,15 @@
   border-radius: var(--fs-radius);
   box-shadow: var(--fs-shadow);
   font-size: 13px;
-  /* the toast can sit over a plot: clicks on its text reach the plot (a polygon vertex near the
-     bottom axis must not be swallowed); its buttons still take clicks */
+  /* in a narrow window the toast can still sit over a plot: clicks on its text reach the plot (a
+     polygon vertex near the bottom axis must not be swallowed); its buttons still take clicks */
   pointer-events: none;
 }
 .fs-toast button {
   pointer-events: auto;
 }
-/* Clear of the gating stats strip along the bottom of the stage. */
+/* Clear of the gating stats strip along the bottom of the stage (at 1280 it covered its last
+   chip; below 1100 px the Inspector is a drawer and the strip runs to the right edge). */
 body:has(.fs-g-stats) .fs-toast {
   bottom: calc(36px + 1.5em + 14px);
 }
@@ -324,14 +334,16 @@ body:has(.fs-g-stats) .fs-toast {
 /* Not over the Getting started card (bottom right) or the import report (bottom of Workspace). */
 body:has(.fs-gs) .fs-toast {
   left: 60px;
-  translate: none;
+  right: auto;
   max-width: min(460px, calc(100vw - 440px));
 }
 body:has(.fsx-ws-report) .fs-toast {
   bottom: auto;
   top: 56px;
 }
-/* Over a modal dialog the toast moves to the top centre, clear of its footer buttons. */
+/* Over a modal dialog the toast moves to the top: a tall dialog's footer buttons reach the bottom
+   right, and a toast must never lie over them (it would read as part of the dialog). It sits
+   under the dialog's backdrop there, so it only dims what is behind. */
 body:has(dialog[open]) .fs-toast {
   bottom: auto;
   top: 12px;
@@ -891,15 +903,64 @@ body:has(dialog[open]) .fs-toast {
   border: 1px solid var(--fs-border);
 }
 
-/* keyboard shortcut sheet: the columns grow downwards and the body scrolls (a height cap on the
-   multi-column box itself would spill extra columns sideways, out of view) */
+/* keyboard shortcut sheet: the dialog is a column whose middle (the list) takes the height left
+   by the title, links, note and buttons and scrolls; the columns grow downwards inside it (a
+   height cap on the multi-column box itself would spill extra columns sideways, out of view) */
+.fs-keys-modal[open] {
+  display: flex;
+  flex-direction: column;
+  /* only the list scrolls, never the dialog around it */
+  overflow: hidden;
+  /* one size for both pages: switching Concepts / Keyboard shortcuts does not move the dialog */
+  height: min(760px, calc(100vh - 32px));
+}
+.fs-keys-modal > .fs-modal-title,
+.fs-keys-modal > .fs-modal-actions {
+  flex: none;
+}
+.fs-keys-modal > .fs-modal-title {
+  padding-right: 32px;
+}
+/* close button in the dialog's top right corner, as on the Getting started card */
+.fs-keys-x {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--fs-radius);
+  background: transparent;
+  color: var(--fs-fg-muted);
+  cursor: pointer;
+}
+.fs-keys-x:hover {
+  color: var(--fs-fg);
+  background: var(--fs-bg-sunken);
+}
+.fs-keys-x:focus-visible {
+  outline: 2px solid var(--fs-accent);
+  outline-offset: 1px;
+}
 .fs-keys {
-  max-height: calc(100vh - 230px);
+  flex: 1 1 auto;
+  min-height: 96px;
   overflow-y: scroll;
   overscroll-behavior: contain;
   padding-right: 10px;
+  /* the last row sits clear of the bottom edge once scrolled to the end */
+  padding-bottom: 6px;
   scrollbar-width: thin;
   scrollbar-color: var(--fs-border-strong) transparent;
+  /* scroll cue: a shade at the foot while more lies below; the cover (scrolling with the
+     content) hides it at the end */
+  background:
+    linear-gradient(transparent, var(--fs-bg-elev) 70%) 0 100% / 100% 32px no-repeat local,
+    linear-gradient(transparent, color-mix(in srgb, var(--fs-fg) 16%, transparent)) 0 100% / 100%
+    18px no-repeat scroll,
+    var(--fs-bg-elev);
 }
 .fs-keys::-webkit-scrollbar {
   width: 8px;
@@ -913,6 +974,7 @@ body:has(dialog[open]) .fs-toast {
   column-gap: 24px;
 }
 .fs-keys-note {
+  flex: none;
   margin: 12px 0 12px;
 }
 .fs-keys section {
@@ -947,6 +1009,28 @@ body:has(dialog[open]) .fs-toast {
   gap: 4px;
   flex: none;
   max-width: 60%;
+}
+.fs-keys-modal > .fs-tabstrip {
+  flex: none;
+  align-self: flex-start;
+  margin-bottom: 10px;
+}
+/* Help, Concepts: a term above its explanation */
+.fs-help-guide dl > div {
+  display: block;
+  padding: 6px 0;
+}
+.fs-help-guide dt {
+  color: var(--fs-fg);
+  font-weight: 600;
+}
+.fs-help-guide dd {
+  display: block;
+  max-width: 70ch;
+  margin-top: 2px;
+  color: var(--fs-fg-muted);
+  user-select: text;
+  -webkit-user-select: text;
 }
 .fs-keys .fs-kbd {
   white-space: nowrap;
@@ -1075,12 +1159,13 @@ body:has(dialog[open]) .fs-toast {
   background: var(--fs-bg);
 }
 
-/* Getting started card (empty workspace) */
+/* Getting started card (Workspace): in the flow under the table or the empty-state message, on
+   its own row, never over them */
 .fs-gs {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: 5;
+  position: relative;
+  flex: none;
+  align-self: flex-end;
+  margin: 8px 16px 12px;
   width: 290px;
   max-width: calc(100% - 32px);
   padding: 10px 12px 8px;
@@ -1166,6 +1251,56 @@ body:has(dialog[open]) .fs-toast {
   flex-basis: 100%;
   color: var(--fs-fg-muted);
   font-size: 11px;
+}
+/* steps that need data: greyed until there is some */
+.fs-gs-link[aria-disabled="true"] {
+  color: var(--fs-fg-muted);
+  text-decoration-style: dotted;
+  cursor: not-allowed;
+}
+.fs-gs li[data-next] .fs-gs-num {
+  background: var(--fs-accent);
+  color: var(--fs-accent-fg);
+}
+.fs-gs-wait {
+  margin: -2px 0 6px;
+  color: var(--fs-fg-muted);
+  font-size: 11px;
+}
+.fs-gs header .fs-gs-less,
+.fs-gs-compact header .fs-gs-link {
+  margin-left: auto;
+  margin-right: 6px;
+  font-size: 11.5px;
+}
+/* with data: one line with the next step */
+.fs-gs.fs-gs-compact {
+  width: auto;
+  padding-bottom: 8px;
+}
+.fs-gs-compact header {
+  gap: 8px;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.fs-gs-count {
+  color: var(--fs-fg-muted);
+  font-size: 11.5px;
+}
+.fs-gs-next {
+  margin: 4px 0 0;
+}
+.fs-gs .fs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* an import report at the bottom of Workspace takes the card's place until dismissed */
+.fs-stage-body:has(.fsx-ws-report) .fs-gs-compact {
+  display: none;
 }
 
 .fs-status-autosave {
@@ -1381,13 +1516,15 @@ button.fs-status-project:hover {
   font-size: 11px;
   color: var(--fs-fg-muted);
 }
+/* the sample and event counts stay at 1280 (the Workspace toolbar hides its own count below
+   1400 px, so this is the only place they show) */
 @media (max-width: 1280px) {
-  .fs-status:has(.fs-status-prompt) .fs-status-hint,
-  .fs-status:has(.fs-status-prompt) .fs-status-counts {
+  .fs-status:has(.fs-status-prompt) .fs-status-hint {
     display: none;
   }
 }
 @media (max-width: 1100px) {
+  .fs-status:has(.fs-status-prompt) .fs-status-counts,
   .fs-status:has(.fs-status-prompt) .fs-status-res .fs-res-bar {
     display: none;
   }

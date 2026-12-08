@@ -106,7 +106,7 @@ export function plotItemFor(
 
 /**
  * One plot of `population` per sample, all on the axes the first sample shows it on, each bound to
- * its own sample and titled with the sample's name. A sample of another panel reads the axes
+ * its own sample; the default title names the sample on such a page. A sample of another panel reads the axes
  * through its channel map; one of another group finds the population by its path.
  */
 export function plotItemsForSamples(
@@ -125,8 +125,9 @@ export function plotItemsForSamples(
             id: newId(),
             ...DEFAULT_TILE,
             sample: id,
-            // which sample and which population: plots side by side otherwise look alike
-            title: '{sample} · {population}',
+            // the default title: on a page of several samples it names the sample by the part of
+            // its name that sets it apart, then the population
+            title: null,
           },
         ]
       : [],
@@ -351,6 +352,78 @@ export function gridUpItems(
   return items.map((i) => {
     const b = box.get(i.id)
     return b ? ({ ...i, ...b, placed: true } as LayoutItem) : i
+  })
+}
+
+/**
+ * Arrange plots in blocks, each starting on a new row (a population across the compared samples):
+ * every block fills `cols` columns, all plots the same size, as large as fits, in the first one's
+ * proportions. The column count is the one giving the largest plots, from one row per block (as
+ * many columns as the longest block) to more rows per block. Null when even that leaves plots below
+ * `minSize` (the page has too many). Items stay auto-tiled, so the next block arranges them again.
+ */
+export function gridBlocks(
+  items: LayoutItem[],
+  blocks: readonly (readonly string[])[],
+  page: { width: number; height: number },
+  margin = 36,
+  gap = 12,
+  minSize = 90,
+): LayoutItem[] | null {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const first = byId.get(blocks[0]?.[0] ?? '')
+  const longest = Math.max(0, ...blocks.map((b) => b.length))
+  if (!first || longest === 0) return null
+  const inGrid = new Set(blocks.flat())
+  const others = items.filter((i) => !inGrid.has(i.id))
+  const headers = others.filter((i) => i.y < page.height * 0.25 && !isTile(i))
+  const rest = others.filter((i) => !headers.includes(i) && !isTile(i))
+  const top = Math.max(margin, ...headers.map((i) => i.y + i.h + 12))
+  const reserve = rest.length > 0 ? Math.max(...rest.map((i) => i.h)) + 12 : 0
+  const area: Box = {
+    x: margin,
+    y: top,
+    w: page.width - 2 * margin,
+    h: Math.max(MIN_SIZE * 2, page.height - margin - top - reserve),
+  }
+  const ratio = first.w / first.h
+  let best: { cols: number; rows: number; w: number; h: number } | null = null
+  for (let per = 1; per <= longest; per++) {
+    const cols = Math.ceil(longest / per)
+    if (best && cols === best.cols) continue
+    const rows = blocks.reduce((n, b) => n + Math.ceil(b.length / cols), 0)
+    const cellW: number = (area.w - gap * (cols - 1)) / cols
+    const cellH: number = (area.h - gap * (rows - 1)) / rows
+    let w: number = cellW
+    let h: number = w / ratio
+    if (h > cellH) {
+      h = cellH
+      w = h * ratio
+    }
+    if (!best || w > best.w) best = { cols, rows, w: Math.floor(w), h: Math.floor(h) }
+  }
+  if (!best || best.w < minSize || best.h < minSize) return null
+  const { cols, rows, w, h } = best
+  const gridW = cols * w + gap * (cols - 1)
+  const gridH = rows * h + gap * (rows - 1)
+  const x0 = Math.max(0, area.x + (area.w - gridW) / 2)
+  const y0 = rows === 1 ? area.y : area.y + Math.max(0, (area.h - gridH) / 2)
+  const box = new Map<string, Box>()
+  let row = 0
+  for (const b of blocks) {
+    b.forEach((id, i) => {
+      box.set(id, {
+        x: Math.round(x0 + (i % cols) * (w + gap)),
+        y: Math.round(y0 + (row + Math.floor(i / cols)) * (h + gap)),
+        w,
+        h,
+      })
+    })
+    row += Math.ceil(b.length / cols)
+  }
+  return items.map((i) => {
+    const bx = box.get(i.id)
+    return bx ? ({ ...i, ...bx } as LayoutItem) : i
   })
 }
 
@@ -602,4 +675,42 @@ export function fitTextItems(
     return { ...it, h: need }
   })
   return grew ? out : items
+}
+
+/**
+ * The item keyboard focus moves to after `ids` are deleted: the first one left after the last
+ * deleted item, else the one before it; null when nothing is left.
+ */
+export function focusAfterRemoval(items: { id: string }[], ids: string[]): string | null {
+  let last = -1
+  items.forEach((it, i) => {
+    if (ids.includes(it.id)) last = i
+  })
+  if (last < 0) return null
+  const after = items.slice(last + 1).find((it) => !ids.includes(it.id))
+  if (after) return after.id
+  const before = items.slice(0, last).filter((it) => !ids.includes(it.id))
+  return before.at(-1)?.id ?? null
+}
+
+/**
+ * The one sample an item shows, for changing several items' sample at once: a plot's, table's or
+ * label's own (null: the page's sample), and an overlay's when every series shows the same sample.
+ * Undefined for items without one and for overlays that compare samples.
+ */
+export function oneSampleOf(it: LayoutItem): string | null | undefined {
+  if (it.kind === 'plot' || it.kind === 'table' || it.kind === 'label') return it.sample ?? null
+  if (it.kind !== 'overlay') return undefined
+  const ids = new Set(it.series.map((s) => s.sample ?? null))
+  return ids.size === 1 ? [...ids][0] : undefined
+}
+
+/** The patch that makes an item show `sample` (null: the page's sample); null if it has none. */
+export function sampleSwitch(
+  it: LayoutItem,
+  sample: string | null,
+): Record<string, unknown> | null {
+  if (oneSampleOf(it) === undefined) return null
+  if (it.kind === 'overlay') return { series: it.series.map((s) => ({ ...s, sample })) }
+  return { sample }
 }

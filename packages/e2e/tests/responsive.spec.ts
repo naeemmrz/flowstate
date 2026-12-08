@@ -107,6 +107,66 @@ for (const s of sizes) {
   })
 }
 
+test.describe('Layout and Analysis at 1280x720', () => {
+  test.use({ viewport: { width: 1280, height: 720 } })
+
+  test('the Layout toolbar keeps to two rows with Export on the first, and the page fits the canvas', async ({
+    page,
+  }) => {
+    await load(page)
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
+    await page.getByTestId('layout-create').click()
+    await expect(page.getByTestId('layout-item-plot')).toBeVisible()
+    const tb = page.getByRole('toolbar', { name: 'Layout toolbar' })
+    const box = await tb.boundingBox()
+    // two rows of 24 px buttons plus padding; a third row would pass 80
+    expect(box?.height ?? 999).toBeLessThan(70)
+    const exp = await page.getByTestId('layout-export').boundingBox()
+    const sample = await page.getByTestId('layout-sample').boundingBox()
+    expect(exp && sample && Math.abs(exp.y - sample.y) < 8).toBe(true)
+    await expect(page.getByTestId('layout-export')).toBeInViewport()
+    // default zoom is fit to width: the page spans the canvas less its padding
+    const canvas = await page.getByTestId('layout-scroll').evaluate((el) => el.clientWidth)
+    const pg = await page.getByTestId('layout-page').boundingBox()
+    expect(pg?.width ?? 0).toBeGreaterThan(canvas * 0.85)
+    expect(pg?.width ?? 999).toBeLessThanOrEqual(canvas)
+    await page.screenshot({ path: `${SHOTS}a4r_1280_layout.png` })
+  })
+
+  test('the Analysis validation message sits in the Run bar, in view', async ({ page }) => {
+    await load(page)
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
+    await page.getByRole('button', { name: /^PCA/ }).click()
+    const form = page.getByRole('form', { name: /PCA settings/ })
+    await form.getByRole('button', { name: 'None', exact: true }).click()
+    const hint = form.getByTestId('run-hint')
+    await expect(hint).toHaveText('Tick at least one marker.')
+    await expect(hint).toBeInViewport({ ratio: 1 })
+    const run = await form.getByRole('button', { name: 'Run' }).boundingBox()
+    const h = await hint.boundingBox()
+    // beside Run, not on a line under it
+    expect(run && h && h.y < run.y + run.height).toBe(true)
+    await expect(form.getByRole('button', { name: 'Run' })).toBeDisabled()
+    await page.screenshot({ path: `${SHOTS}a4r_1280_analysis_hint.png` })
+  })
+})
+
+test.describe('Analysis at 1024x576 and 125 % zoom', () => {
+  test.use({ viewport: { width: 1024, height: 576 }, deviceScaleFactor: 1.25 })
+  test('the form opens with its settings above the Run bar and the message in view', async ({
+    page,
+  }) => {
+    await load(page)
+    await page.getByRole('button', { name: 'Analysis', exact: true }).click()
+    await page.getByRole('button', { name: /^PCA/ }).click()
+    const form = page.getByRole('form', { name: /PCA settings/ })
+    // the form scrolled up: its Settings legend is on screen without the user scrolling
+    await expect(form.getByText('Settings', { exact: true })).toBeInViewport()
+    await form.getByRole('button', { name: 'None', exact: true }).click()
+    await expect(form.getByTestId('run-hint')).toBeInViewport({ ratio: 1 })
+  })
+})
+
 test.describe('wide window', () => {
   test.use({ viewport: { width: 1360, height: 768 } })
   test('panels stay docked', async ({ page }) => {

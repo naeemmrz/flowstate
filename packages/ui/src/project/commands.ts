@@ -54,6 +54,7 @@ import {
 } from './dialogs'
 import { downloadBytes, inTauri, pickFiles, safeFileName } from './download'
 import './presets'
+import { dataCutOff } from './dataEnd'
 import {
   baseName,
   hasLocation,
@@ -62,6 +63,7 @@ import {
   type ProjectFile,
   projectName,
   startProject,
+  stripExt,
   suggestProjectName,
   useProjectFile,
 } from './fileState'
@@ -101,8 +103,7 @@ async function damagedSamples(doc: WorkspaceDoc): Promise<{ missing: string[]; c
     try {
       // header: DATA segment begin/end offsets at bytes 26-41 (0 when they live in the text)
       const h = new TextDecoder().decode(await src.read(0, Math.min(58, src.size)))
-      const end = Number(h.slice(34, 42))
-      if (Number.isFinite(end) && end > 0 && src.size < end + 1) cut.push(s.name)
+      if (dataCutOff(h, src.size)) cut.push(s.name)
     } catch {
       cut.push(s.name)
     }
@@ -271,7 +272,11 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   if (!(await confirmReplace())) return false
   await flushAutosave()
   await unloadAll()
-  const doc = asCopy ? { ...src, id: newId(), name: `${src.name || 'Untitled'} (copy)` } : src
+  // named as Open recent lists it: its file, else its group or first sample
+  const meta0 = await getStored<ProjectFile>(autosaveFileKey(src.id)).catch(() => undefined)
+  const own = src.name && src.name !== 'Untitled' ? src.name : ''
+  const title = meta0?.name ? stripExt(meta0.name) : own || suggestProjectName(src)
+  const doc = asCopy ? { ...src, id: newId(), name: `${own || title} (copy)` } : src
   useWorkspace.getState().reset(doc)
   let file: ProjectFile | null = null
   if (!asCopy) {
@@ -285,9 +290,7 @@ export async function openAutosave(entry: AutosaveEntry, copy = false): Promise<
   startProject(useWorkspace.getState().doc, file)
   clearProjectUi()
   store.set(heldProjectAtom, null)
-  const opened = asCopy
-    ? `Opened a copy of ${src.name || 'Untitled'}`
-    : `Opened ${src.name || 'Untitled'}`
+  const opened = asCopy ? `Opened a copy of ${title}` : `Opened ${title}`
   if (!(await warnMissing(doc, opened))) toast(opened)
   await afterReplace()
   return true
@@ -330,10 +333,12 @@ async function pickTarget(
   suggested: string,
   cur: ProjectFile | null,
   auto: boolean,
+  why?: string,
 ): Promise<ProjectFile | null | undefined> {
   const t0 = Date.now()
   // never silent: where the browser shows no dialog (headless, blocked) this is all the user sees
-  if (!auto && !inTauri()) toast(`Choose where to save “${suggested}”…`)
+  if (why) toast(`${why}: choose where to save it`)
+  else if (!auto && !inTauri()) toast(`Choose where to save “${suggested}”…`)
   try {
     const chosen = await chooseSaveTarget(suggested, cur)
     // a picker that "cancels" before anyone could have seen it never opened (headless)
@@ -349,6 +354,27 @@ async function pickTarget(
  * File System Access API download instead. Resolves true once the project is on disk.
  */
 export async function saveProject(as = false, auto = false): Promise<boolean> {
+  // One save at a time: a second one (Ctrl+S during the first save of a new project) waits, then
+  // saves to the file the first one chose instead of asking again.
+  const before = saving
+  const fileBefore = useProjectFile.getState().file
+  const run = (async () => {
+    await before?.catch(() => false)
+    // the first-save prompt queued behind a save that has just saved the project: nothing to ask
+    if (auto && before && useProjectFile.getState().file !== fileBefore) return true
+    return saveOnce(as, auto)
+  })()
+  saving = run
+  try {
+    return await run
+  } finally {
+    if (saving === run) saving = null
+  }
+}
+
+let saving: Promise<boolean> | null = null
+
+async function saveOnce(as: boolean, auto: boolean): Promise<boolean> {
   const doc = useWorkspace.getState().doc
   const cur = useProjectFile.getState().file
   const suggested = cur?.name ?? `${safeFileName(suggestProjectName(doc))}${BUNDLE_EXT}`
@@ -356,8 +382,15 @@ export async function saveProject(as = false, auto = false): Promise<boolean> {
     // Pick (or re-permit) the target before the slow export, while the key press still counts as a gesture.
     let target: ProjectFile | undefined =
       cur && hasLocation(cur) && !as && (await canWrite(cur)) ? cur : undefined
+    // The project's file was moved, renamed or deleted since: Save as, not a failure (and not a
+    // copy quietly written back where the file used to be).
+    let why: string | undefined
+    if (target && !(await fileExists(target))) {
+      why = `${target.name} was moved or deleted`
+      target = undefined
+    }
     if (!target) {
-      const chosen = await pickTarget(suggested, cur, auto)
+      const chosen = await pickTarget(suggested, cur, auto, why)
       if (chosen === null) {
         if (!auto) toast('Nothing saved')
         return false
@@ -371,8 +404,27 @@ export async function saveProject(as = false, auto = false): Promise<boolean> {
     }
     const saved = useWorkspace.getState().doc
     const bytes = await exportBundle(saved)
-    if (target) await writeTarget(target, bytes)
-    else downloadBytes(suggested, bytes, 'application/zip')
+    if (target) {
+      try {
+        await writeTarget(target, bytes)
+      } catch (e) {
+        // the file (or its folder) went away or became read-only while saving: Save as instead
+        if (target !== cur) throw e
+        const chosen = await pickTarget(
+          suggested,
+          cur,
+          auto,
+          `${target.name} could not be written (${message(e)})`,
+        )
+        if (chosen === null) {
+          if (!auto) toast('Nothing saved')
+          return false
+        }
+        target = chosen
+        if (target) await writeTarget(target, bytes)
+        else downloadBytes(suggested, bytes, 'application/zip')
+      }
+    } else downloadBytes(suggested, bytes, 'application/zip')
     const file = target ?? { name: suggested }
     markSaved(saved, file)
     store.set(savePromptAtom, false)

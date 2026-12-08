@@ -9,15 +9,23 @@ import {
   contourSegments,
   type EdgeClamp,
   ellipsePolygon,
+  freeSpan,
   histogramScale,
+  keepsStart,
   labelAnchor,
   layoutTicks,
   type Mapper,
   makeMapper,
-  nudgeLabels,
+  markerSigned,
+  nameSigns,
   type PlotBox,
   quadSplit,
   resolveRect,
+  shapeBoxPx,
+  shortenSigned,
+  spreadLabels,
+  stainMarker,
+  startCut,
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
 import type { HistNorm, LayoutStyle } from '@flowstate/state'
@@ -57,19 +65,33 @@ export function axisText(style: LayoutStyle) {
   }
 }
 
-/** Space around the plotting box; hidden axis text gives its room back to the plot. */
-export function tileMargins(style: LayoutStyle, hasTitle: boolean): TileMargins {
+/** Line spacing of a title on two lines, as a share of the title's size. */
+const TITLE_LEADING = 1.12
+
+/**
+ * Space around the plotting box; hidden axis text gives its room back to the plot, and a title on
+ * two lines takes one line more.
+ */
+export function tileMargins(style: LayoutStyle, hasTitle: boolean, titleLines = 1): TileMargins {
   const a = axisText(style)
   return {
     left: (a.yLabel ? style.axisFont * 1.5 : 0) + (a.yTicks ? style.tickFont * 3.4 : 0) + 4,
     right: 10,
-    top: hasTitle ? style.axisFont * 1.5 + 4 : 8,
+    top: hasTitle
+      ? style.axisFont * 1.5 + 4 + (titleLines > 1 ? style.axisFont * TITLE_LEADING : 0)
+      : 8,
     bottom: (a.xLabel ? style.axisFont * 1.5 : 0) + (a.xTicks ? style.tickFont * 1.7 : 0) + 6,
   }
 }
 
-export function plotBoxOf(w: number, h: number, style: LayoutStyle, hasTitle: boolean): PlotBox {
-  const m = tileMargins(style, hasTitle)
+export function plotBoxOf(
+  w: number,
+  h: number,
+  style: LayoutStyle,
+  hasTitle: boolean,
+  titleLines = 1,
+): PlotBox {
+  const m = tileMargins(style, hasTitle, titleLines)
   return {
     x: m.left,
     y: m.top,
@@ -78,17 +100,170 @@ export function plotBoxOf(w: number, h: number, style: LayoutStyle, hasTitle: bo
   }
 }
 
-/** A title that fits `maxW`: a little smaller first, then cut with an ellipsis (the full text stays as a tooltip). */
-function fitTitle(x: number, y: number, title: string, size: number, maxW: number): string {
-  if (textWidth(title, size, true) <= maxW) return text(x, y, title, size, { bold: true })
-  const small = Math.max(size * 0.85, 5)
-  let t = title
-  if (textWidth(t, small, true) > maxW) {
-    let k = t.length
-    while (k > 1 && textWidth(`${t.slice(0, k)}…`, small, true) > maxW) k--
-    t = `${t.slice(0, k)}…`
+/** The parts of a "sample · population · n=…" title, the population by its markers when long. */
+function titleParts(title: string): string[] {
+  const parts = title.split(' · ')
+  if (parts.length >= 3) parts[1] = markerSigned(parts[1] as string)
+  return parts
+}
+
+/**
+ * The size a title is drawn at to fit `maxW`: its own size when it fits, else smaller, down to two
+ * thirds of it (`fitTitle` shortens what still does not fit). Plots in a row share the smallest.
+ */
+export function titleFontSize(title: string, size: number, maxW: number): number {
+  if (textWidth(title, size, true) <= maxW) return size
+  const t = titleParts(title).join(' · ')
+  const least = Math.max(5, size * 0.65)
+  let fs = Math.max(size * 0.85, 5)
+  while (textWidth(t, fs, true) > maxW && fs > least) fs = Math.max(least, fs - 0.25)
+  return fs
+}
+
+/** Where a name may be cut so whole words stay: just after each "_", "-", ".", space or "/". */
+function wordStarts(chars: readonly string[]): number[] {
+  const out: number[] = []
+  for (let i = 1; i < chars.length; i++)
+    if (/[_\-. /]/.test(chars[i - 1] as string) && !/[_\-. /]/.test(chars[i] as string)) out.push(i)
+  return out
+}
+
+/** How a title is set: its size and whether it takes two lines (sample, then population and count). */
+export interface TitleFit {
+  size: number
+  lines: 1 | 2
+}
+
+/** The size a title takes on `lines` lines (two only for "sample · population · n=…" titles). */
+export function titleSizeAt(title: string, size: number, maxW: number, lines: 1 | 2): number {
+  const parts = titleParts(title)
+  if (lines === 1 || parts.length < 3) return titleFontSize(title, size, maxW)
+  const head = parts[0] as string
+  const rest = parts.slice(1).join(' · ')
+  return Math.min(titleFontSize(head, size, maxW), titleFontSize(rest, size, maxW))
+}
+
+/**
+ * How a title fits `maxW`: on one line, smaller when needed (down to two thirds of its size); a
+ * "sample · population · n=…" title that would still be cut goes on two lines instead (the sample
+ * above the population and count), where each part keeps more of itself. Plots of one grid share the
+ * result, so their titles read at one size and their plots line up.
+ */
+export function titleFit(title: string, size: number, maxW: number): TitleFit {
+  const one = titleFontSize(title, size, maxW)
+  const parts = titleParts(title)
+  const fitsOne =
+    textWidth(title, size, true) <= maxW || textWidth(parts.join(' · '), one, true) <= maxW
+  if (fitsOne || parts.length < 3) return { size: one, lines: 1 }
+  const two = titleSizeAt(title, size, maxW, 2)
+  const fitsTwo =
+    textWidth(parts[0] as string, two, true) <= maxW &&
+    textWidth(parts.slice(1).join(' · '), two, true) <= maxW
+  if ((!fitsOne && (fitsTwo || two >= one)) || (fitsTwo && two > one))
+    return { size: two, lines: 2 }
+  return { size: one, lines: 1 }
+}
+
+/**
+ * A title that fits `maxW`: smaller first (down to two thirds of its size, or at `fixed`, the size
+ * its grid shares), on two lines when `lines` says so, then shortened with an ellipsis (the full
+ * text stays as a tooltip). In "sample · population · n=…" titles (plots side by side differ by
+ * their sample; the count is what a reader checks) the count is never cut; the population shows by
+ * its markers ("Helios+ FoxP3−" for "Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A−"), the sample loses
+ * whole words from its start ("…LINEB025" for "PBMC12_LINEB025", never "…MC12_LINEB025"), keeping
+ * 12 characters where it can, and only then is the population shortened, never to a stub ("Li…e"
+ * for "Live"): signed names keep their start and signs ("Hel+ Fox−"), other names at least 8
+ * characters.
+ */
+export function fitTitle(
+  x: number,
+  y: number,
+  title: string,
+  size: number,
+  maxW: number,
+  fixed?: number,
+  lines: 1 | 2 = 1,
+): string {
+  const parts = titleParts(title)
+  const tri = parts.length >= 3
+  const two = lines === 2 && tri
+  // the grid's size, or smaller when this title needs it (the grid's guess at its count fell short)
+  const fs = Math.min(fixed ?? size, titleSizeAt(title, size, maxW, two ? 2 : 1))
+  if (!two && textWidth(title, fs, true) <= maxW) return text(x, y, title, fs, { bold: true })
+  const tip = (svg: string) => svg.replace('>', `><title>${esc(title)}</title>`)
+  // what goes on a line: the sample alone (two lines), else every part
+  const lineOf = (from: number, to: number) => parts.slice(from, to).join(' · ')
+  const fits = (t: string) => textWidth(t, fs, true) <= maxW
+  const line1 = () => (two ? lineOf(0, 1) : lineOf(0, parts.length))
+  const line2 = () => lineOf(1, parts.length)
+  const fitsAll = () => fits(line1()) && (!two || fits(line2()))
+  const done = () => {
+    let a = line1()
+    if (!two) a = keepCount(a)
+    else if (!fits(a)) a = cutStart(a)
+    if (!two) return tip(text(x, y, a, fs, { bold: true }))
+    const b = keepCount(line2())
+    return (
+      tip(text(x, y, a, fs, { bold: true })) +
+      text(x, y + fs * TITLE_LEADING, b, fs, { bold: true })
+    )
   }
-  return text(x, y, t, small, { bold: true }).replace('>', `><title>${esc(title)}</title>`)
+  // a line still too wide loses the end of what comes before the count, never the count
+  const keepCount = (t: string): string => {
+    if (fits(t)) return t
+    const at = tri ? t.lastIndexOf(' · ') : -1
+    const tail = at >= 0 ? t.slice(at) : ''
+    const head = [...(at >= 0 ? t.slice(0, at) : t)]
+    let k = head.length
+    while (k > 1 && !fits(`${head.slice(0, k).join('')}…${tail}`)) k--
+    return fits(`${head.slice(0, k).join('')}…${tail}`) || !tail
+      ? `${head.slice(0, k).join('')}…${tail}`
+      : tail.slice(3)
+  }
+  const cutStart = (t: string): string => {
+    const c = [...t]
+    let k = c.length
+    while (k > 1 && !fits(`…${c.slice(c.length - k).join('')}`)) k--
+    return `…${c.slice(c.length - k).join('')}`
+  }
+  if (fitsAll()) return done()
+  // the sample keeps its end: whole words, down to `min` characters (a name of one long word is
+  // cut inside it, as it has no other place to be cut)
+  const sample = [...(parts[0] as string)]
+  const starts = wordStarts(sample)
+  const sampleFits = () => (two ? fits(line1()) : fitsAll())
+  const trimSample = (min: number) => {
+    if (starts.length === 0) {
+      for (let k = sample.length - 1; k >= min && !sampleFits(); k--)
+        parts[0] = `…${sample.slice(sample.length - k).join('')}`
+      return
+    }
+    for (const i of starts) {
+      if (sampleFits() || sample.length - i < min) break
+      parts[0] = `…${sample.slice(i).join('')}`
+    }
+  }
+  if (tri) {
+    if (!two) trimSample(12)
+    if (!fitsAll()) {
+      const pop = parts[1] as string
+      const popLine = two ? line2 : () => lineOf(0, parts.length)
+      const others = () =>
+        textWidth((two ? parts.slice(1) : parts).filter((p) => p !== pop).join(' ·  · '), fs, true)
+      if (nameSigns(pop).length > 0) {
+        const signed = shortenSigned(pop, (t) => others() + textWidth(t, fs, true) <= maxW, 3)
+        if (keepsStart(signed, pop)) parts[1] = signed
+      } else if ([...pop].length > 10) {
+        const chars = [...pop]
+        for (let k = chars.length - 1; k >= 8 && !fits(popLine()); k--) {
+          const head = Math.ceil(k / 2)
+          parts[1] = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
+        }
+      }
+    }
+    if (!sampleFits()) trimSample(Math.min(6, sample.length - (starts.at(-1) ?? 0)))
+  }
+  return done()
 }
 
 const text = (
@@ -110,7 +285,13 @@ const text = (
 }
 
 /** Axes, tick labels, axis titles and the frame around the plotting box. */
-export function axesSvg(m: Mapper, x: AxisSpec, y: AxisSpec, style: LayoutStyle): string {
+export function axesSvg(
+  m: Mapper,
+  x: AxisSpec,
+  y: AxisSpec,
+  style: LayoutStyle,
+  tile?: { w: number; h: number },
+): string {
   const { box } = m
   const out: string[] = []
   const tf = style.tickFont
@@ -139,24 +320,63 @@ export function axesSvg(m: Mapper, x: AxisSpec, y: AxisSpec, style: LayoutStyle)
       out.push(text(box.x - 5.5, t.px + tf * 0.35, t.label, tf, { anchor: 'end', fill: INK_SOFT }))
   }
   const af = style.axisFont
-  if (a.xLabel)
+  // an axis title longer than its tile shortens (the whole title stays as a tooltip); centred on its
+  // side, or moved along it only as far as it must to stay in the tile, it may run past the plot's
+  // corners into the tile's empty ones. Tiles of one size give each axis the same title.
+  const xRoom = tile ? Math.max(box.w, tile.w - 4) : box.w
+  const yRoom = tile ? Math.max(box.h, tile.h - 4) : box.h
+  const along = (c: number, len: number, room: number) =>
+    tile ? Math.min(room + 2 - len / 2, Math.max(2 + len / 2, c)) : c
+  const axisTitle = (svg: string, label: string, shown: string) =>
+    shown === label ? svg : svg.replace('>', `><title>${esc(label)}</title>`)
+  if (a.xLabel) {
+    const shown = fitAxisLabel(x.label, af, xRoom)
     out.push(
-      text(
-        box.x + box.w / 2,
-        box.y + box.h + (a.xTicks ? tf * 1.7 : 0) + af * 1.15 + 4,
+      axisTitle(
+        text(
+          along(box.x + box.w / 2, textWidth(shown, af), xRoom),
+          box.y + box.h + (a.xTicks ? tf * 1.7 : 0) + af * 1.15 + 4,
+          shown,
+          af,
+          { anchor: 'middle' },
+        ),
         x.label,
-        af,
-        {
-          anchor: 'middle',
-        },
+        shown,
       ),
     )
-  if (a.yLabel)
-    out.push(text(af * 1.1, box.y + box.h / 2, y.label, af, { anchor: 'middle', rotate: -90 }))
+  }
+  if (a.yLabel) {
+    const shown = fitAxisLabel(y.label, af, yRoom)
+    const cy = along(box.y + box.h / 2, textWidth(shown, af), yRoom)
+    out.push(
+      axisTitle(text(af * 1.1, cy, shown, af, { anchor: 'middle', rotate: -90 }), y.label, shown),
+    )
+  }
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="none" stroke="${INK}" stroke-width="0.8"/>`,
   )
   return out.join('')
+}
+
+/**
+ * An axis title that fits its side: as it is; else the channel with the stain's marker ("RL1-A ·
+ * FoxP3" for "RL1-A · FoxP3-Alexa Fluor™ 647-A"); the marker alone; the channel alone; and only
+ * then cut in the middle. A title never runs past its plot into the next one.
+ */
+export function fitAxisLabel(label: string, font: number, maxW: number): string {
+  const fits = (t: string) => !!t && textWidth(t, font) <= maxW
+  if (fits(label)) return label
+  const at = label.indexOf(' · ')
+  const channel = at >= 0 ? label.slice(0, at) : ''
+  const stain = at >= 0 ? label.slice(at + 3) : label
+  const marker = stainMarker(stain)
+  const tries = [
+    channel && marker !== stain ? `${channel} · ${marker}` : '',
+    marker !== stain ? marker : '',
+    channel && fits(channel) && !fits(marker) ? channel : '',
+  ]
+  for (const t of tries) if (fits(t)) return t
+  return middleEllipsis(fits(marker) ? marker : label, font, maxW)
 }
 
 export interface PlacedLabel {
@@ -217,6 +437,69 @@ function splitLabel(g: GateOverlay): { name: string; pct: string } {
   return m ? { name: m[1] as string, pct: m[2] as string } : { name: t, pct: '' }
 }
 
+/** `s` cut in the middle ("CD8 CD1…07a+") to fit `maxW` at `font`; at least one character each side. */
+export function middleEllipsis(s: string, font: number, maxW: number): string {
+  if (textWidth(s, font) <= maxW) return s
+  const chars = [...s]
+  for (let k = chars.length - 1; k >= 2; k--) {
+    const head = Math.ceil(k / 2)
+    const t = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
+    if (textWidth(t, font) <= maxW) return t
+  }
+  return `${chars[0] ?? ''}…`
+}
+
+/**
+ * A gate label line fitted to `maxW`: the percentage is never cut. The name is shortened in the
+ * middle first; when not even a few letters fit, the percentage stands alone.
+ */
+export function fitGateText(
+  t: string,
+  name: string,
+  font: number,
+  maxW: number,
+  /** Keep every + / − of the name (quadrant labels: the signs tell the four apart). */
+  keepSigns = false,
+): string {
+  if (textWidth(t, font) <= maxW) return t
+  const m =
+    name && t.startsWith(name) && t.length > name.length
+      ? { name, rest: t.slice(name.length) }
+      : (() => {
+          const r = /^(.*?)(\s+\S+%)$/.exec(t)
+          return r ? { name: r[1] as string, rest: r[2] as string } : null
+        })()
+  if (!m || !/%\s*$/.test(m.rest)) return middleEllipsis(t, font, maxW)
+  const pct = m.rest.trim()
+  const room = maxW - textWidth(m.rest, font)
+  // a signed name ("CD25+ CD127-") keeps its markers' signs, as on screen: a middle cut ("CD…7-")
+  // would read as one marker
+  // a name of signed markers only ("CD25+ CD127-") keeps its signs, as on screen: a middle cut
+  // ("CD…7-") would read as one marker. Longer names are cut in the middle when that is all that fits.
+  const markersOnly =
+    nameSigns(m.name).length > 0 && m.name.replace(/\S+?[+\-−]+(?=\s|$)/g, '').trim() === ''
+  const fits = (x: string) => textWidth(x, font) <= room && [...x].length >= 3
+  const signed =
+    keepSigns || nameSigns(m.name).length > 0
+      ? shortenSigned(m.name, (x) => textWidth(x, font) <= room, 3)
+      : null
+  // a plain gate label never loses its start ("25+ …" for "CD25+ CD127int"): it is cut from the
+  // end instead; quadrant labels keep their signs, which tell the four apart
+  const startKept =
+    signed !== null && !keepSigns && !keepsStart(signed, markerSigned(m.name))
+      ? startCut(markerSigned(m.name), (x) => textWidth(x, font) <= room, 3)
+      : signed
+  const short =
+    startKept !== null && (fits(startKept) || keepSigns || markersOnly)
+      ? startKept
+      : middleEllipsis(m.name, font, room)
+  if (fits(short)) return `${short}${m.rest}`
+  // markers alone may run a little past a small gate rather than leave a bare percentage that
+  // names no population (as on screen, a signed name can stay a little wider)
+  if (markersOnly && !keepSigns && textWidth(short, font) <= room * 1.6) return `${short}${m.rest}`
+  return pct
+}
+
 type RowFit = { lines: (g: GateOverlay) => string[]; title: boolean }
 
 /**
@@ -235,7 +518,23 @@ function fitRow(row: GateOverlay[], font: number, avail: number): RowFit {
     return pct ? [name, pct] : [g.text]
   }
   if (total(two) <= avail) return { lines: two, title: false }
-  const pctOnly = (g: GateOverlay) => [splitLabel(g).pct || g.text]
+  // the names shortened (keeping their signs) to an equal share of the row, on one line or above
+  // the percentage, before the percentage alone
+  const share = avail / row.length
+  const short = (g: GateOverlay) => [fitGateText(g.text, g.name, font, share, true)]
+  if (total(short) <= avail && row.every((g) => short(g)[0] !== splitLabel(g).pct))
+    return { lines: short, title: true }
+  const shortTwo = (g: GateOverlay) => {
+    const { name, pct } = splitLabel(g)
+    return pct ? [shortenSigned(name, (x) => textWidth(x, font) <= share, 3), pct] : [g.text]
+  }
+  if (total(shortTwo) <= avail) return { lines: shortTwo, title: true }
+  // the percentage alone, under the marker signs when the name has any (they tell quadrants apart)
+  const pctOnly = (g: GateOverlay) => {
+    const { name, pct } = splitLabel(g)
+    if (!pct) return [g.text]
+    return nameSigns(name).length > 0 ? [shortenSigned(name, () => false), pct] : [pct]
+  }
   return { lines: pctOnly, title: true }
 }
 
@@ -271,10 +570,12 @@ function occupancyScorer(m: Mapper, occ: Occupancy | undefined) {
 
 /**
  * Gate label positions inside the plotting box, all at the set label size. Quadrant labels go in a
- * corner of their own quadrant: the plot's corner unless a corner by the split lines covers fewer
- * events (with `occ`), never over the dense core when another corner is free; each row (left and
- * right) is fitted so the two never overprint. Other labels sit above their gate, clamped inside
- * the frame and nudged apart so none overlap. Labels wider than the box are shortened.
+ * corner of their own quadrant: the plot's corner, as on the Gating plot, unless it covers the
+ * dense core (with `occ`) and a corner by the split lines (kept clear of them) covers less; each
+ * row (left and right) is fitted so the two never overprint, keeping the names' signs. Other
+ * labels sit above their gate, shortened only to the stretch free of other gates around them,
+ * clamped inside the frame and nudged apart
+ * so none overlap.
  */
 export function placeGateLabels(
   m: Mapper,
@@ -284,12 +585,6 @@ export function placeGateLabels(
 ): PlacedLabel[] {
   const { x: bx, y: by, w: bw, h: bh } = m.box
   const pad = Math.max(2.5, font * 0.45)
-  const shorten = (t: string) => {
-    if (textWidth(t, font) <= bw - 2 * pad) return t
-    let k = t.length
-    while (k > 1 && textWidth(`${t.slice(0, k)}…`, font) > bw - 2 * pad) k--
-    return `${t.slice(0, k)}…`
-  }
   const quad = (g: GateOverlay) => {
     if (!g.text || g.shape.kind !== 'rect') return null
     const qs = quadSplit(g.shape)
@@ -312,18 +607,63 @@ export function placeGateLabels(
     const q = quad(g)
     const fit = rowFit.get(g.id)
     if (q && fit) {
-      const lines = fit.lines(g).map(shorten)
-      const w = Math.max(...lines.map((l) => textWidth(l, font)))
-      const extra = (lines.length - 1) * font * LABEL_LEADING
-      const h = font * 1.05 + extra
       // The quadrant in box coordinates.
       const sx = Math.min(bx + bw, Math.max(bx, m.px(q.split.x)))
       const sy = Math.min(by + bh, Math.max(by, m.py(q.split.y)))
+      let lines = fit.lines(g).map((l) => fitGateText(l, g.name, font, bw - 2 * pad, true))
+      let titled = fit.title
+      let lf = font
+      // wider than its quadrant, a signed label would run over the split line: the name shortened to
+      // the quadrant (keeping its signs, "Hel− Fox+") above the percentage, when that fits
+      const qw = (q.left ? sx - bx : bx + bw - sx) - 2 * pad - font * 0.5
+      const { name: qname } = splitLabel(g)
+      if (nameSigns(qname).length > 0 && Math.max(...lines.map((l) => textWidth(l, font))) > qw) {
+        // the name above the percentage; else one marker a line ("Helios−" / "FoxP3+"); else the
+        // same shortened ("Hel− Fox+", then "Hel−" / "Fox+"): the first that fits the quadrant
+        const { pct } = splitLabel(g)
+        const named = markerSigned(qname)
+        const inQuad = (t: string) => textWidth(t, font) <= qw
+        const short = shortenSigned(named, inQuad, 3)
+        const words = named.split(' ')
+        const tries = [
+          [named],
+          words,
+          keepsStart(short, named) ? [short] : [],
+          words.map((wd) => shortenSigned(wd, inQuad, 3)),
+        ]
+        let found = false
+        for (const t of tries) {
+          const cand = pct ? [...t, pct] : t
+          // every line written, and every sign kept
+          const signs = (x: string) =>
+            nameSigns(x)
+              .map((n) => n.sign)
+              .join('')
+          if (t.length === 0 || t.some((wd) => !wd.trim()) || !cand.every(inQuad)) continue
+          if (signs(t.join(' ')) !== signs(named)) continue
+          if (t.length > 1 && t.some((wd, i) => !keepsStart(wd, words[i] ?? wd))) continue
+          lines = cand
+          titled = titled || t.join(' ') !== qname
+          found = true
+          break
+        }
+        // a quadrant narrower than any name: the percentage alone, as in a plain quadrant plot,
+        // its place naming it (the full name in the tooltip)
+        if (!found && pct) {
+          lines = [pct]
+          titled = true
+          // a little smaller when even that is wider than the quadrant
+          while (textWidth(pct, lf) > qw && lf > font * 0.7) lf = Math.max(font * 0.7, lf - 0.25)
+        }
+      }
+      const w = Math.max(...lines.map((l) => textWidth(l, lf)))
+      const extra = (lines.length - 1) * lf * LABEL_LEADING
+      const h = lf * 1.05 + extra
       const qx0 = q.left ? bx : sx
       const qx1 = q.left ? sx : bx + bw
       const qy0 = q.top ? by : sy
       const qy1 = q.top ? sy : by + bh
-      const fits = w + 2 * pad <= qx1 - qx0 && h + 2 * pad <= qy1 - qy0
+      const fits = w + 2 * pad + lf * 0.5 <= qx1 - qx0 && h + 2 * pad + lf * 0.4 <= qy1 - qy0
       // Corners: the plot's own corner first, then the ones by the split lines.
       const corners: [boolean, boolean][] = [
         [q.left, q.top],
@@ -333,11 +673,15 @@ export function placeGateLabels(
       ]
       let b = { x: 0, y: 0, anchor: 'start' as 'start' | 'end', s: Number.POSITIVE_INFINITY }
       for (const [rank, [atLeft, atTop]] of corners.entries()) {
-        if (rank > 0 && !fits) break
-        const x = atLeft ? qx0 + pad : qx1 - pad
-        const y = atTop ? qy0 + pad + font * 0.8 : qy1 - pad - font * 0.22 - extra
+        // the plot's own corner unless the label would cover the dense core there
+        if (rank > 0 && (!fits || b.s < 1)) break
+        // by a split line, a wider gap so the line never cuts into the text
+        const gx = atLeft !== q.left ? lf * 0.5 : 0
+        const gy = atTop !== q.top ? lf * 0.4 : 0
+        const x = atLeft ? qx0 + pad + gx : qx1 - pad - gx
+        const y = atTop ? qy0 + pad + gy + lf * 0.8 : qy1 - pad - gy - lf * 0.22 - extra
         const lx = atLeft ? x : x - w
-        const s = score(lx, y - font * 0.85, lx + w, y - font * 0.85 + h) + rank * 0.0005
+        const s = score(lx, y - lf * 0.85, lx + w, y - lf * 0.85 + h) + rank * 0.0005
         if (s < b.s) b = { x, y, anchor: atLeft ? 'start' : 'end', s }
       }
       out.push({
@@ -347,21 +691,104 @@ export function placeGateLabels(
         anchor: b.anchor,
         text: lines.join(' '),
         lines,
-        font,
+        font: lf,
         w,
-        ...(fit.title ? { title: g.text } : {}),
+        ...(titled ? { title: g.text } : {}),
       })
       continue
     }
-    const text = shorten(g.text)
-    const w = textWidth(text, font)
+    // as wide as the free stretch around it (its gate's width, or a few letters and the
+    // percentage, at least), as on the plot: never over another gate, not cut where nothing is
     const at = labelAnchor(g.shape, m)
     if (!at) continue
-    // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
-    const half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
-    const cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, at[0]))
     const y = Math.min(by + bh - pad - font * 0.22, Math.max(by + pad + font * 0.8, at[1]))
-    out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
+    const others = gates.flatMap((o) => {
+      if (o.id === g.id || o.shape.kind === 'boolean') return []
+      const b = shapeBoxPx(o.shape, m)
+      // with the room its own label takes above it
+      return b ? [{ ...b, y0: b.y0 - font * 1.4 }] : []
+    })
+    const [lo, hi] = freeSpan(
+      at[0],
+      { y0: y - font * 0.95, y1: y + font * 0.25 },
+      bx + pad,
+      bx + bw - pad,
+      others,
+      font * 0.5,
+    )
+    const rest = splitLabel(g).pct
+    const least = textWidth(`Wwww  ${rest}`, font)
+    const room = Math.min(
+      bw - 2 * pad,
+      Math.max(least, gateWidthPx(g.shape, m), (hi - lo) / LABEL_SLACK),
+    )
+    let text = fitGateText(g.text, g.name, font, room)
+    let lines = [text]
+    // a name that would be cut on one line goes whole above its percentage when that fits
+    // ("CD25+ CD127int" / "1.97%", or "CD25+" / "CD127int" / "1.97%" by a narrow gate)
+    const { name: whole, pct: share } = splitLabel(g)
+    const named = markerSigned(whole)
+    if (text !== g.text && share) {
+      // whole on one line above the percentage, else its words on up to three lines
+      const words = named.split(' ')
+      const wrapped: string[] = []
+      for (const word of words) {
+        const last = wrapped[wrapped.length - 1]
+        if (last !== undefined && textWidth(`${last} ${word}`, font) <= room)
+          wrapped[wrapped.length - 1] = `${last} ${word}`
+        else wrapped.push(word)
+      }
+      if (wrapped.length <= 3 && wrapped.every((l) => textWidth(l, font) <= room)) {
+        lines = [...wrapped, share]
+        text = `${named} ${share}`
+      }
+    }
+    let w = Math.max(...lines.map((l) => textWidth(l, font)))
+    // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
+    let half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
+    const inSpan = 2 * half <= hi - lo ? Math.min(hi - half, Math.max(lo + half, at[0])) : at[0]
+    let cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, inSpan))
+    // a label on several lines grows upwards from where one line would sit, so its lower lines
+    // never cover its gate's top edge
+    const top = by + pad + font * 0.8
+    const lyOf = (n: number) => Math.max(top, y - (n - 1) * font * LABEL_LEADING)
+    let ly = lyOf(lines.length)
+    // a label that had to go inside its gate (the gate reaches the top of the plot) stays between
+    // the gate's sides instead of sitting across one: on more lines when one is wider than the gate
+    const gb = shapeBoxPx(g.shape, m)
+    const inside = !!gb && ly - font * 0.95 >= gb.y0 - 1 && ly - font * 0.95 < gb.y1
+    if (gb && inside) {
+      const gx0 = Math.max(bx, gb.x0) + pad
+      const gx1 = Math.min(bx + bw, gb.x1) - pad
+      if (gx1 - gx0 < 2 * half && share && lines.length === 1) {
+        const inGate = (t: string) => textWidth(t, font) * LABEL_SLACK <= gx1 - gx0
+        const wrapped = [...named.split(' '), share]
+        const tries = [[named, share], wrapped]
+        const t = tries.find((c) => c.length <= 4 && c.every(inGate))
+        if (t) {
+          lines = t
+          text = `${named} ${share}`
+          w = Math.max(...lines.map((l) => textWidth(l, font)))
+          half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
+          ly = lyOf(lines.length)
+        }
+      }
+      if (gx1 - gx0 >= 2 * half) cx = Math.min(gx1 - half, Math.max(gx0 + half, cx))
+      // a gate too narrow for it either way: just beside the gate, clear of its sides
+      else if (gx1 + 2 * pad + 2 * half <= bx + bw - pad) cx = gx1 + 2 * pad + half
+      else if (gx0 - 2 * pad - 2 * half >= bx + pad) cx = gx0 - 2 * pad - half
+    }
+    out.push({
+      id: g.id,
+      x: cx,
+      y: ly,
+      anchor: 'middle',
+      text,
+      lines,
+      font,
+      w,
+      ...(lines.length > 1 || text === g.text ? {} : { title: g.text }),
+    })
   }
   // Quadrant labels come first, so they keep their corners and the others move.
   const boxes = out.map((l) => {
@@ -372,6 +799,10 @@ export function placeGateLabels(
       y: l.y - l.font * 0.95 + h / 2,
       w: l.w * LABEL_SLACK + 2,
       h,
+      // a label above its gate moves up out of the way, never down onto its gate's outline; or
+      // sideways by up to half its width, still beside its gate (quadrant labels keep their corner)
+      up: l.anchor === 'middle',
+      slide: l.anchor === 'middle' ? l.w / 2 : 0,
     }
   })
   const order = [...boxes].sort(
@@ -379,8 +810,33 @@ export function placeGateLabels(
       Number(out.find((l) => l.id === b.id)?.anchor !== 'middle') -
       Number(out.find((l) => l.id === a.id)?.anchor !== 'middle'),
   )
-  const dy = nudgeLabels(order, by + pad + font * 0.25, by + bh - pad - font * 0.6)
-  return out.map((l) => ({ ...l, y: l.y + (dy[l.id] ?? 0) }))
+  const off = spreadLabels(order, {
+    top: by + pad + font * 0.25,
+    bottom: by + bh - pad - font * 0.6,
+    left: bx + pad,
+    right: bx + bw - pad,
+  })
+  return out.map((l) => ({ ...l, x: l.x + (off[l.id]?.dx ?? 0), y: l.y + (off[l.id]?.dy ?? 0) }))
+}
+
+/** Width of a gate on the plot, in the mapper's units (what its label is fitted to). */
+function gateWidthPx(s: Shape, m: Mapper): number {
+  const span = (xs: number[]) => (xs.length > 0 ? Math.max(...xs) - Math.min(...xs) : 0)
+  const clip = (v: number) => Math.min(m.box.x + m.box.w, Math.max(m.box.x, v))
+  switch (s.kind) {
+    case 'rect': {
+      const r = resolveRect(s, m)
+      return Math.abs(clip(m.px(r.x1)) - clip(m.px(r.x0)))
+    }
+    case 'range':
+      return Math.abs(clip(m.px(s.x[1] ?? m.xr[1])) - clip(m.px(s.x[0] ?? m.xr[0])))
+    case 'polygon':
+      return span(s.points.map((p) => clip(m.px(p[0]))))
+    case 'ellipse':
+      return span(ellipsePolygon(s, 24).map((p) => clip(m.px(p[0]))))
+    default:
+      return Number.POSITIVE_INFINITY
+  }
 }
 
 /** Width allowance for screen fonts that run wider than the Helvetica metrics used here. */
@@ -521,6 +977,10 @@ export interface PlotTileSpec {
   h: number
   style: LayoutStyle
   title: string | null
+  /** The size the title is drawn at, shared by the plots of its grid (default: its own fit). */
+  titleSize?: number | undefined
+  /** Lines the title takes (two: the sample above the population and count), shared by its grid. */
+  titleLines?: 1 | 2 | undefined
   kind: 'density' | 'contour' | 'dot' | 'histogram'
   x: AxisSpec
   /** Ignored for histograms (the axis follows `histNorm`). */
@@ -684,7 +1144,7 @@ function contoursSvg(
 
 export function plotTileSvg(p: PlotTileSpec): string {
   const hasTitle = !!p.title
-  const box = plotBoxOf(p.w, p.h, p.style, hasTitle)
+  const box = plotBoxOf(p.w, p.h, p.style, hasTitle, p.titleLines ?? 1)
   const isHist = p.kind === 'histogram'
   const norm = p.histNorm ?? 'max'
   const line = isHist && p.hist ? histLine(p.hist, norm, p.histClamp) : null
@@ -693,7 +1153,15 @@ export function plotTileSvg(p: PlotTileSpec): string {
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
     out.push(
-      fitTitle(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, p.w - box.x - 2),
+      fitTitle(
+        box.x,
+        p.style.axisFont * 1.25 + 1,
+        p.title,
+        p.style.axisFont,
+        p.w - box.x - 2,
+        p.titleSize,
+        p.titleLines ?? 1,
+      ),
     )
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
@@ -716,7 +1184,7 @@ export function plotTileSvg(p: PlotTileSpec): string {
     )
   }
   if (p.style.showGates && p.gates.length > 0) out.push(gatesSvg(m, p.gates, p.style, p.occupancy))
-  out.push(axesSvg(m, p.x, yAxis, p.style))
+  out.push(axesSvg(m, p.x, yAxis, p.style, p))
   out.push('</g>')
   return out.join('')
 }
@@ -735,12 +1203,21 @@ export interface OverlayTileSpec {
   h: number
   style: LayoutStyle
   title: string | null
+  /** The size the title is drawn at, shared by the plots of its grid (default: its own fit). */
+  titleSize?: number | undefined
+  /** Lines the title takes (two: the sample above the population and count), shared by its grid. */
+  titleLines?: 1 | 2 | undefined
   x: AxisSpec
   series: OverlaySeriesSpec[]
   legend?: 'inside' | 'outside'
   /** Y scale (default: each series as % of its own max). */
   histNorm?: HistNorm
+  /** A short line under the plot (the samples left out), kept inside the box. */
+  note?: string
 }
+
+/** Height a note under an overlay takes (one line of tick-size text). */
+export const overlayNoteH = (style: LayoutStyle) => Math.max(5, style.tickFont * 0.9) * 1.5
 
 /** Legend geometry: rows per column (it wraps into more columns when the box is short), column width. */
 function legendGrid(
@@ -766,9 +1243,19 @@ export function legendReserve(
 
 /** Overlaid histograms: one thin line per series, fixed colours, legend whenever there are two or more. */
 export function overlayTileSvg(p: OverlayTileSpec): string {
+  if (p.note) {
+    const nh = overlayNoteH(p.style)
+    const fs = Math.max(5, p.style.tickFont * 0.9)
+    const { note: _, ...plain } = p
+    const body = overlayTileSvg({ ...plain, h: Math.max(30, p.h - nh) })
+    let t = p.note
+    for (let k = t.length - 1; k > 4 && textWidth(t, fs) > p.w - 4; k--)
+      t = `${p.note.slice(0, k)}…`
+    return `${body}<text x="2" y="${n2(p.h - fs * 0.35)}" font-size="${n2(fs)}" fill="#666666" font-family="${esc(p.style.fontFamily)}" data-testid="overlay-note">${esc(t)}<title>${esc(p.note)}</title></text>`
+  }
   const outside = p.legend === 'outside' && p.series.length >= 2
   const reserve = outside ? legendReserve(p) : 0
-  const full = plotBoxOf(p.w, p.h, p.style, !!p.title)
+  const full = plotBoxOf(p.w, p.h, p.style, !!p.title, p.titleLines ?? 1)
   const box = { ...full, w: Math.max(20, full.w - reserve) }
   const norm = p.histNorm ?? 'max'
   const lines = p.series.map((s) => histLine(s.bins, norm, s.clamp))
@@ -777,7 +1264,15 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
   const out: string[] = [`<g font-family="${esc(p.style.fontFamily)}">`]
   if (p.title)
     out.push(
-      fitTitle(box.x, p.style.axisFont * 1.25 + 1, p.title, p.style.axisFont, p.w - box.x - 2),
+      fitTitle(
+        box.x,
+        p.style.axisFont * 1.25 + 1,
+        p.title,
+        p.style.axisFont,
+        p.w - box.x - 2,
+        p.titleSize,
+        p.titleLines ?? 1,
+      ),
     )
   out.push(
     `<rect x="${n2(box.x)}" y="${n2(box.y)}" width="${n2(box.w)}" height="${n2(box.h)}" fill="#ffffff"/>`,
@@ -787,7 +1282,7 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
       `<path d="${histPath(m, lines[i] as HistLine, false)}" fill="none" stroke="${esc(s.color)}" stroke-width="1.4" stroke-linejoin="round"/>`,
     )
   }
-  out.push(axesSvg(m, p.x, yAxis, p.style))
+  out.push(axesSvg(m, p.x, yAxis, p.style, p))
   if (p.series.length >= 2) {
     const fs = p.style.tickFont
     // Many series wrap into further columns instead of running off the box.
@@ -797,13 +1292,22 @@ export function overlayTileSvg(p: OverlayTileSpec): string {
       const y = box.y + 6 + fs + (i % g.perCol) * g.lead
       // Inside: right-aligned in the box, columns leftwards. Outside: right of the box, rightwards.
       const x = outside ? box.x + box.w + 8 + col * g.colW : box.x + box.w - 6 - col * g.colW
+      // a long name first drops its count ("(n=…)"), then loses its middle (sample names share
+      // their start); it never runs off the item
+      const fits = (t: string) => t.length * fs * 0.52 + 26 <= g.colW
+      const bare = s.label.replace(/ \(n=[\d,]+\)$/, '')
+      const label = fits(s.label)
+        ? s.label
+        : fits(bare)
+          ? bare
+          : middleEllipsis(bare, fs, Math.max(fs * 3, g.colW - 24))
       out.push(
         outside
           ? `<line x1="${n2(x)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x + 12)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`
           : `<line x1="${n2(x - 16)}" y1="${n2(y - fs * 0.32)}" x2="${n2(x - 4)}" y2="${n2(y - fs * 0.32)}" stroke="${esc(s.color)}" stroke-width="1.8"/>`,
         outside
-          ? text(x + 16, y, s.label, fs, { anchor: 'start' })
-          : text(x - 20, y, s.label, fs, { anchor: 'end' }),
+          ? text(x + 16, y, label, fs, { anchor: 'start' })
+          : text(x - 20, y, label, fs, { anchor: 'end' }),
       )
     }
   }

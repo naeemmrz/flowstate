@@ -1,17 +1,13 @@
 # FlowState development environment (Linux).
 # Usage:  source env.sh      (never execute it)
 # Everything (toolchains, caches, build outputs) lives under the project
-# directory so nothing touches the small $HOME quota.
+# directory, so nothing is installed system-wide or into $HOME.
 
 export FLOWSTATE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export FS_TOOLS="$FLOWSTATE_ROOT/.tools"
 mkdir -p "$FS_TOOLS"/{tmp,npm-cache,pnpm,pnpm-store,pw-browsers,mpl,xdg-cache,conda-pkgs,pip-cache,gh}
 
-# Conda (login node has Lmod; laptops may not)
-if command -v module >/dev/null 2>&1; then
-  module purge >/dev/null 2>&1
-  module load Miniforge3/24.11.3-0 >/dev/null 2>&1
-fi
+# Conda (a project-local environment, made by the bootstrap script)
 export CONDA_PKGS_DIRS="$FS_TOOLS/conda-pkgs"
 if [ -d "$FS_TOOLS/conda" ]; then
   # Direct PATH prefixing is more robust than `conda activate` in non-interactive shells.
@@ -32,6 +28,12 @@ export PNPM_HOME="$FS_TOOLS/pnpm"
 export PATH="$PNPM_HOME:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$FS_TOOLS/pw-browsers"
 
+# Compiled code records source paths (panic messages, debug info). Record them under /flowstate
+# instead of this machine's absolute path; on Windows the binary names its .pdb by file name only.
+# (Per-target variables add to the rustflags in .cargo/config.toml; RUSTFLAGS would replace them.)
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$FLOWSTATE_ROOT=/flowstate"
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="--remap-path-prefix=$FLOWSTATE_ROOT=/flowstate -Clink-arg=/PDBALTPATH:%_PDB%"
+
 # Python / misc caches
 export PIP_CACHE_DIR="$FS_TOOLS/pip-cache"
 export MPLCONFIGDIR="$FS_TOOLS/mpl"
@@ -39,14 +41,14 @@ export XDG_CACHE_HOME="$FS_TOOLS/xdg-cache"
 export TMPDIR="$FS_TOOLS/tmp"
 export GH_CONFIG_DIR="$FS_TOOLS/gh"
 
-# Threads: pin to the Slurm allocation; stay polite on the login node.
+# Threads: follow a Slurm allocation when there is one, otherwise stay at 2.
 export RAYON_NUM_THREADS="${SLURM_CPUS_PER_TASK:-2}"
 export OMP_NUM_THREADS="$RAYON_NUM_THREADS"
 export MKL_NUM_THREADS="$RAYON_NUM_THREADS"
 export OPENBLAS_NUM_THREADS="$RAYON_NUM_THREADS"
 export NUMEXPR_NUM_THREADS="$RAYON_NUM_THREADS"
 
-# Compute nodes have no internet.
+# Inside a Slurm job, build offline (fetch dependencies beforehand).
 if [ -n "${SLURM_JOB_ID:-}" ]; then
   export CARGO_NET_OFFLINE=true
 fi

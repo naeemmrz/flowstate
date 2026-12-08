@@ -20,21 +20,69 @@
   border-bottom: 1px solid var(--fs-border);
   user-select: none;
 }
-/* the tabs scroll; +, the tab list and the note stay pinned beside them */
+/* the tabs scroll; +, the list of all tabs and the note stay pinned beside them */
+/* room for every tab at full width, shrinking before the note does; the basis depends on the
+   number of tabs only (not on their measured width, which would feed back on itself) */
+.fs-tablist-wrap {
+  position: relative;
+  display: flex;
+  flex: 0 1 calc(var(--fs-tab-n, 1) * 202px);
+  min-width: 0;
+  height: 100%;
+}
 .fs-tablist {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   padding: 3px 3px 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* the bar scrolls by whole tabs: never part of one at an edge */
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 3px;
 }
 .fs-tablist::-webkit-scrollbar {
   display: none;
+}
+/* more tabs beyond an edge: a shadow falls over that edge (the tabs are whole, never cut) */
+.fs-tablist-wrap::before,
+.fs-tablist-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+}
+/* soft fades, not bars: the left one starts at the bar's edge (no light strip before it) */
+.fs-tablist-wrap::before {
+  left: -6px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--fs-fg) 18%, transparent),
+    color-mix(in srgb, var(--fs-fg) 6%, transparent) 45%,
+    transparent
+  );
+}
+.fs-tablist-wrap::after {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    color-mix(in srgb, var(--fs-fg) 18%, transparent),
+    color-mix(in srgb, var(--fs-fg) 6%, transparent) 45%,
+    transparent
+  );
+}
+.fs-tablist-wrap[data-left]::before,
+.fs-tablist-wrap[data-right]::after {
+  opacity: 1;
 }
 
 .fs-tab {
@@ -43,10 +91,10 @@
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  width: 200px;
-  min-width: 120px;
-  max-width: 240px;
+  /* set by the host: narrower when more tabs are open (TabHost.tsx, tabWidths) */
+  width: var(--fs-tab-w, 200px);
   height: 29px;
+  scroll-snap-align: start;
   padding: 0 4px 0 12px;
   border: 1px solid transparent;
   border-bottom: 0;
@@ -115,17 +163,26 @@
   height: 28px;
   margin-bottom: 3px;
 }
+/* the list of all tabs: how many there are, and a menu of them */
 .fs-tab-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex: none;
-  max-width: 180px;
   height: 26px;
   margin-bottom: 4px;
+  padding: 0 4px 0 7px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
   background: var(--fs-bg-elev);
   color: var(--fs-fg);
   font: inherit;
   font-size: 12px;
+  cursor: pointer;
+}
+.fs-tab-all:hover,
+.fs-tab-all[aria-expanded="true"] {
+  background: var(--fs-bg-sunken);
 }
 .fs-tab-close:hover,
 .fs-tab-new:hover {
@@ -139,27 +196,31 @@
   outline-offset: 1px;
 }
 
+/* a note beside the tabs: up to two short lines, the tabs give way to it before it is cut */
 .fs-tab-note {
   display: flex;
   align-items: center;
   gap: 6px;
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 250px;
+  max-width: 420px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  margin: 0 0 4px auto;
-  padding: 2px 6px 2px 10px;
+  margin: 0 0 3px auto;
+  padding: 1px 4px 1px 10px;
   border-radius: var(--fs-radius);
   background: var(--fs-bg-elev);
   border: 1px solid var(--fs-border);
   color: var(--fs-fg-muted);
-  font-size: 12px;
-  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.2;
 }
 .fs-tab-note-text {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 .fs-tab-note button {
   flex: none;
@@ -229,6 +290,9 @@
   position: fixed;
   z-index: 50;
   min-width: 180px;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius-lg);
@@ -238,6 +302,7 @@
   flex-direction: column;
 }
 .fs-tab-menu button {
+  flex: none;
   text-align: left;
   padding: 6px 10px;
   border: 0;
@@ -246,6 +311,12 @@
   color: var(--fs-fg);
   font: inherit;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-tab-menu button[aria-checked="true"] {
+  font-weight: 600;
 }
 .fs-tab-menu button:hover,
 .fs-tab-menu button:focus-visible {

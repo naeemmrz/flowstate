@@ -212,9 +212,17 @@ test.describe('leftovers 0.6.2 (round 5)', () => {
     const plot = page.getByTestId('gate-hitarea').first()
     await expect(wait.or(plot)).toBeVisible({ timeout: 30_000 })
     if (await wait.isVisible()) {
-      await expect(page.getByTestId('gating-loading-text')).toContainText('slow')
-      await expect(page.getByTestId('axis-x-loading')).toBeDisabled()
-      await expect(page.getByTestId('axis-y-loading')).toBeDisabled()
+      // one look at the DOM: the load can finish between two separate checks
+      const seen = await page.evaluate(() => {
+        const q = (id: string) => document.querySelector(`[data-testid="${id}"]`)
+        if (!q('gating-loading')) return null
+        return {
+          text: q('gating-loading-text')?.textContent ?? '',
+          x: (q('axis-x-loading') as HTMLButtonElement | null)?.disabled,
+          y: (q('axis-y-loading') as HTMLButtonElement | null)?.disabled,
+        }
+      })
+      if (seen) expect(seen).toEqual({ text: expect.stringContaining('slow'), x: true, y: true })
       await page.screenshot({ path: '../../demo/out/shots/l5/loading.png' })
     }
     await expect(plot).toBeVisible({ timeout: 120_000 })

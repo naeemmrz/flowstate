@@ -351,11 +351,16 @@ export function hitTestQuad(
 
 // ---------- labels ----------
 
-/** Pixel anchor (top-centre, just above the shape's pixel bounding box) for a gate label. */
+/**
+ * Pixel anchor (top-centre, just above the shape's pixel bounding box) for a gate label. A gate
+ * that reaches the top of the frame is labelled just inside its top edge instead, clear of the
+ * handles there.
+ */
 export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
   const { x, y, w, h } = m.box
   const clampX = (v: number) => Math.min(x + w - 4, Math.max(x + 4, v))
   const clampY = (v: number) => Math.min(y + h - 4, Math.max(y + 12, v))
+  const above = (top: number) => (top - 6 < y + 12 ? top + 18 : top - 6)
   switch (shape.kind) {
     case 'rect': {
       const r = resolveRect(shape, m)
@@ -370,7 +375,7 @@ export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
         const top = shape.y[1] === null
         return [clampX(left ? x + 36 : x + w - 36), clampY(top ? y + 14 : y + h - 8)]
       }
-      return [clampX((L + R) / 2), clampY(Math.min(T, B) - 6)]
+      return [clampX((L + R) / 2), clampY(above(Math.min(T, B)))]
     }
     case 'range': {
       const a = m.px(shape.x[0] ?? m.xr[0])
@@ -381,12 +386,12 @@ export function labelAnchor(shape: Shape, m: Mapper): Pt | null {
       const pts = shape.points.map((p) => m.toPx(p))
       const top = Math.min(...pts.map((p) => p[1]))
       const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length
-      return [clampX(cx), clampY(top - 6)]
+      return [clampX(cx), clampY(above(top))]
     }
     case 'ellipse': {
       const pts = ellipsePolygon(shape).map((p) => m.toPx(p))
       const top = Math.min(...pts.map((p) => p[1]))
-      return [clampX(m.px(shape.cx)), clampY(top - 6)]
+      return [clampX(m.px(shape.cx)), clampY(above(top))]
     }
     case 'boolean':
       return null
@@ -419,4 +424,59 @@ export function toPolygon(shape: Shape): PolygonShape | null {
     default:
       return null
   }
+}
+
+/** A shape's extent in pixels (clipped to the plot box), or null for one with no outline. */
+export function shapeBoxPx(
+  s: Shape,
+  m: Mapper,
+): { x0: number; x1: number; y0: number; y1: number } | null {
+  const pts: Pt[] =
+    s.kind === 'rect'
+      ? (() => {
+          const r = resolveRect(s, m)
+          return [
+            [m.px(r.x0), m.py(r.y0)],
+            [m.px(r.x1), m.py(r.y1)],
+          ]
+        })()
+      : s.kind === 'range'
+        ? [
+            [m.px(s.x[0] ?? m.xr[0]), m.box.y],
+            [m.px(s.x[1] ?? m.xr[1]), m.box.y + m.box.h],
+          ]
+        : s.kind === 'polygon'
+          ? s.points.map((p) => [m.px(p[0]), m.py(p[1])] as Pt)
+          : s.kind === 'ellipse'
+            ? ellipsePolygon(s, 24).map((p) => [m.px(p[0]), m.py(p[1])] as Pt)
+            : []
+  if (pts.length === 0) return null
+  const cx = (v: number) => Math.min(m.box.x + m.box.w, Math.max(m.box.x, v))
+  const cy = (v: number) => Math.min(m.box.y + m.box.h, Math.max(m.box.y, v))
+  const xs = pts.map((p) => cx(p[0]))
+  const ys = pts.map((p) => cy(p[1]))
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
+}
+
+/**
+ * The free stretch [lo, hi] of the band y0..y1 around `x`, from `lo0`..`hi0` (the frame), short of
+ * the `others` (other gates' extents) by `gap`. One that covers `x` itself is passed over: a label
+ * on overlapping gates sits on it whatever its width.
+ */
+export function freeSpan(
+  x: number,
+  band: { y0: number; y1: number },
+  lo0: number,
+  hi0: number,
+  others: readonly { x0: number; x1: number; y0: number; y1: number }[],
+  gap = 6,
+): [number, number] {
+  let lo = lo0
+  let hi = hi0
+  for (const b of others) {
+    if (b.y1 < band.y0 || b.y0 > band.y1) continue
+    if (b.x1 <= x) lo = Math.max(lo, b.x1 + gap)
+    else if (b.x0 >= x) hi = Math.min(hi, b.x0 - gap)
+  }
+  return [Math.min(lo, x), Math.max(hi, x)]
 }

@@ -15,6 +15,7 @@ interface Remote {
 
 const GATE_TOOLS: [string, string, string][] = [
   ['select', 'Select and edit gates', 'v'],
+  ['pan', 'Pan the plot (gates stay put)', 'h'],
   ['rect', 'Rectangle gate tool', 'r'],
   ['polygon', 'Polygon gate tool', 'p'],
   ['ellipse', 'Ellipse gate tool', 'e'],

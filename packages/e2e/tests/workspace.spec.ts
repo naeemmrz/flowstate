@@ -466,6 +466,11 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   const [head, row] = wide.text.replace(/^﻿/, '').split('\n')
   expect(head).toContain('G1 n')
   for (const v of (row ?? '').split(',').slice(1, 4)) expect(Number.isFinite(Number(v))).toBe(true)
+  // TSV: the same data, tab-separated, no BOM
+  const tsv = await csvOf(() => page.getByLabel('Export in another format').selectOption('tsv'))
+  expect(tsv.name).toBe('Counts and pct parent.tsv')
+  expect(tsv.text.charCodeAt(0)).not.toBe(0xfeff)
+  expect(tsv.text).toBe(wide.text.replace(/^﻿/, '').replaceAll(',', '\t'))
   const long = await csvOf(() => page.getByLabel('Export in another format').selectOption('long'))
   expect(long.name).toBe('Counts and pct parent_long.csv')
   const longLines = long.text.replace(/^﻿/, '').split('\n')
@@ -481,6 +486,8 @@ test('tables: readable column names, renamed and missing columns, rounded and re
   await page.keyboard.press('2')
   await page.getByTestId('tree-Gate 1').click()
   await page.keyboard.press('Delete')
+  // a gate a table uses asks first
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete gate' }).click()
   await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
   await page.keyboard.press('4')
   await expect(page.getByRole('columnheader')).toHaveCount(6)
@@ -811,5 +818,272 @@ test('a keyword rule makes a group, previews who moves, and sorts later imports'
   await expect(page.getByTestId('group-rule')).toContainText('Sample name matches /^fortessa/')
   await page.getByLabel('Inspector').getByLabel('Compensation controls').check()
   await expect(page.getByRole('option', { name: /^Fortessa/ })).toContainText('controls')
+  expect(errors).toEqual([])
+})
+
+test('at 1280 px wide with both panels open the $DATE column is whole, not cut under Compensation', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await ready(page)
+  await page.getByTestId('fcs-input').setInputFiles([demo, compFile])
+  const row = page.getByRole('row', { name: /^Select test_comp_example/ })
+  await expect(row).toBeVisible({ timeout: 30_000 })
+  await row.click()
+  // the table fits its scroll box: nothing scrolls under the pinned Compensation and Status columns
+  const wrap = page.locator('.fsx-ws-table-wrap')
+  await expect
+    .poll(() => wrap.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(0)
+  const date = row.locator('td.fsx-ws-kwcell').filter({ hasText: /SEP-2009/ })
+  await expect(date).toHaveText('02-SEP-2009')
+  // the cell's text is not clipped (it would end in an ellipsis and overflow otherwise)
+  expect(await date.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  const comp = row.locator('td.fsx-ws-comp')
+  const [d, c] = await Promise.all([date.boundingBox(), comp.boundingBox()])
+  if (!d || !c) throw new Error('cells not rendered')
+  expect(d.x + d.width).toBeLessThanOrEqual(c.x + 0.5)
+  await expect(date).toHaveAttribute('title', '02-SEP-2009')
+  // Inspector: the compensation select is not cut to a few letters, and Group has room
+  const sel = page.locator('#ws-sample-comp')
+  await expect(sel).toHaveAttribute('title', /test_comp_example/)
+  expect(await sel.evaluate((el) => el.clientWidth)).toBeGreaterThan(180)
+  const [status, group] = await Promise.all([
+    page.getByLabel('Inspector').getByText('Status', { exact: true }).boundingBox(),
+    page.getByTestId('ws-insp-group').boundingBox(),
+  ])
+  if (!status || !group) throw new Error('inspector rows not rendered')
+  expect(group.y - (status.y + status.height)).toBeGreaterThanOrEqual(8)
+})
+
+const icsDir = path.resolve(import.meta.dirname, '../../../demo/datasets/facs_ics')
+for (const width of [1280, 1440]) {
+  test(`at ${width} px an added keyword or tag column is in view, never under Compensation or Status`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await page.setViewportSize({ width, height: 900 })
+    await ready(page)
+    await page.getByTestId('fcs-input').setInputFiles(
+      fs
+        .readdirSync(icsDir)
+        .filter((f) => f.endsWith('.fcs'))
+        .map((f) => path.join(icsDir, f)),
+    )
+    await expect(page.getByRole('row', { name: /^Select (?!all)/ })).toHaveCount(3, {
+      timeout: 60_000,
+    })
+    const wrap = page.locator('.fsx-ws-table-wrap')
+    // the newest column is scrolled into view and nothing is drawn over it
+    const inView = async (head: import('@playwright/test').Locator) => {
+      await expect(head).toBeVisible()
+      await expect
+        .poll(async () => {
+          const [h, w] = await Promise.all([head.boundingBox(), wrap.boundingBox()])
+          return !!h && !!w && h.x >= w.x - 1 && h.x + h.width <= w.x + w.width + 1
+        })
+        .toBe(true)
+      const box = await head.boundingBox()
+      if (!box) throw new Error('header not rendered')
+      const hit = await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x as number, y as number)?.closest('th')?.textContent,
+        [box.x + box.width / 2, box.y + box.height / 2],
+      )
+      expect(hit).toBe(await head.textContent())
+    }
+    await page.getByRole('button', { name: 'Add keyword column' }).click()
+    await page.getByLabel('Search keywords to add').fill('$btim')
+    await page
+      .getByRole('dialog', { name: 'Keyword columns' })
+      .getByRole('button', { name: '$BTIM', exact: true })
+      .click()
+    await inView(page.locator('th.fsx-ws-extra[data-tip="$BTIM"]'))
+    await page.getByRole('button', { name: /Add column/ }).click()
+    await page.getByLabel('New column name').fill('Well')
+    await page.keyboard.press('Enter')
+    const well = page.locator('th.fsx-ws-extra[data-tip="Well"]')
+    await inView(well)
+    await page.screenshot({ path: `../../demo/beta/fix15/data15/ws-columns-${width}.png` })
+    // a table wider than the panel says so, and the button scrolls to the rest
+    const over = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
+    if (over > 1) {
+      await wrap.evaluate((el) => {
+        el.scrollLeft = 0
+      })
+      const more = page.getByTestId('ws-more-columns')
+      await expect(more).toContainText(/more column/)
+      await more.click()
+      await expect.poll(() => wrap.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+      await expect(page.locator('th.fsx-ws-status')).toBeInViewport()
+    }
+    expect(errors).toEqual([])
+  })
+}
+
+test('moving a gated sample to an empty group asks before copying the gate tree', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await ready(page)
+  const panel2 = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc_panel2.fcs')
+  await page.getByTestId('fcs-input').setInputFiles([demo, panel2])
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc_panel2/ })).toContainText('ready', {
+    timeout: 30_000,
+  })
+  const rail = (name: string) =>
+    page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name, exact: true })
+  await rail('Gating').click()
+  const plot = page.getByTestId('gate-hitarea').first()
+  await expect(plot).toBeVisible({ timeout: 30_000 })
+  const box = await plot.boundingBox()
+  if (!box) throw new Error('plot not rendered')
+  await page.getByTestId('tool-rect').click()
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.8)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1').first()).toBeVisible()
+  await rail('Workspace').click()
+  const groupOf = (n: RegExp) => page.getByRole('row', { name: n }).locator('.fsx-ws-groupcell')
+
+  // a new group from the dialog: asked, and "no gates" leaves it empty
+  await page.getByRole('row', { name: /^Select demo_pbmc_panel2/ }).click()
+  await page.keyboard.press('m')
+  const dlg = page.getByTestId('move-dialog')
+  await dlg.getByLabel('Name of a new group').fill('Stim')
+  await page.keyboard.press('Enter')
+  await expect(dlg.getByTestId('move-gates-ask')).toContainText('Stim has no gates')
+  await expect(dlg.getByTestId('move-gates-ask')).toContainText('The copy is separate')
+  await expect(groupOf(/^Select demo_pbmc_panel2/)).toHaveText('All samples')
+  await dlg.getByRole('button', { name: 'Start Stim with no gates' }).click()
+  await expect(groupOf(/^Select demo_pbmc_panel2/)).toHaveText('Stim')
+  await expect(page.getByTestId('toast')).toContainText('Stim has no gates yet')
+
+  // the right-click "Move to" asks too; copying is the default answer
+  await page.getByRole('option', { name: /^All groups/ }).click()
+  await page.getByRole('row', { name: /^Select demo_pbmc\b(?!_panel2)/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to Stim' }).click()
+  await expect(dlg.getByTestId('move-gates-ask')).toContainText('Copy the 1 gate of All samples')
+  await dlg.getByRole('button', { name: 'Copy 1 gate' }).click()
+  await expect(page.getByTestId('toast')).toContainText('Copied 1 gate to Stim')
+  await expect(groupOf(/^Select demo_pbmc\b(?!_panel2)/)).toHaveText('Stim')
+  expect(errors).toEqual([])
+})
+
+// Needs the tutorial data staged by scripts/stage-samples.sh; skipped on a build without it.
+test('after Try with sample data the table starts at its left edge and Name never half covers a column', async ({
+  page,
+  request,
+}) => {
+  const m = await request.get('/samples/tutorials.json')
+  test.skip(!m.ok() || (m.headers()['content-type'] ?? '').includes('html'), 'data not staged')
+  test.setTimeout(240_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => localStorage.removeItem('flowstate.samples'))
+  await page.goto('/')
+  await expect(page.getByTestId('engine-status')).toContainText(/engine v\d/, { timeout: 30_000 })
+  await page.getByTestId('load-samples').click()
+  await expect(page.locator('.fsx-ws-count')).toHaveText('19 samples', { timeout: 200_000 })
+  await expect(page.getByRole('columnheader', { name: /Condition/ })).toBeAttached()
+  const wrap = page.locator('.fsx-ws-table-wrap')
+  // the sample tags add columns, but the table is not scrolled to them
+  await page.waitForTimeout(500)
+  expect(await wrap.evaluate((el) => el.scrollLeft)).toBe(0)
+  const events = page.getByRole('columnheader', { name: /Events/ })
+  const name = page.locator('th.fsx-ws-namecol')
+  const [e, n] = await Promise.all([events.boundingBox(), name.boundingBox()])
+  if (!e || !n) throw new Error('headers not rendered')
+  expect(e.x).toBeGreaterThanOrEqual(n.x + n.width - 1)
+  await expect(page.getByRole('row', { name: /^Select 101_DEN084Y5_15_E01/ })).toContainText(
+    '290,172',
+  )
+  await page.screenshot({ path: '../../demo/beta/fix17/panels17/ws-sample-data.png' })
+  // wherever the user scrolls, every column rests wholly right of Name or wholly under it
+  const halfCovered = () =>
+    wrap.evaluate((el) => {
+      const pin = el.querySelector('th.fsx-ws-namecol')?.getBoundingClientRect().right ?? 0
+      return [...el.querySelectorAll<HTMLElement>('thead th')]
+        .filter((th) => !th.matches('.fsx-ws-check, .fsx-ws-namecol') && th.offsetWidth > 0)
+        .filter((th) => {
+          const r = th.getBoundingClientRect()
+          return r.left < pin - 1 && r.right > pin + 1
+        })
+        .map((th) => th.textContent)
+    })
+  const max = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
+  for (const x of [30, 75, max]) {
+    if (max <= 0) break
+    await wrap.evaluate((el, left) => el.scrollTo({ left }), x)
+    await page.waitForTimeout(400)
+    expect(await halfCovered()).toEqual([])
+  }
+  await page.screenshot({ path: '../../demo/beta/fix17/panels17/ws-sample-data-end.png' })
+  // at 1280 a long name is cut in the middle: the end that tells the files apart stays whole
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await wrap.evaluate((el) => el.scrollTo({ left: 0 }))
+  const tail = page
+    .getByRole('row', { name: /^Select 101_DEN084Y5_15_E03/ })
+    .locator('.fsx-ws-nm-tail')
+  await expect(tail).toHaveText('_E03_009_clean')
+  const [t, c] = await Promise.all([tail.boundingBox(), name.boundingBox()])
+  expect((t?.x ?? 0) + (t?.width ?? 0)).toBeLessThanOrEqual((c?.x ?? 0) + (c?.width ?? 0) + 1)
+  await expect(page.locator('.fs-status-counts')).toBeVisible()
+  await page.screenshot({ path: '../../demo/beta/fix17/panels17/ws-sample-data-1280.png' })
+})
+
+test('the move dialog with a long group name wraps instead of scrolling sideways', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await ready(page)
+  const panel2 = path.resolve(import.meta.dirname, '../../../demo/demo_pbmc_panel2.fcs')
+  await page.getByTestId('fcs-input').setInputFiles([demo, panel2])
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc_panel2/ })).toContainText('ready', {
+    timeout: 30_000,
+  })
+  const rail = (name: string) =>
+    page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name, exact: true })
+  await rail('Gating').click()
+  const plot = page.getByTestId('gate-hitarea').first()
+  await expect(plot).toBeVisible({ timeout: 30_000 })
+  const box = await plot.boundingBox()
+  if (!box) throw new Error('plot not rendered')
+  await page.getByTestId('tool-rect').click()
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.8)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tree-Gate 1').first()).toBeVisible()
+  await rail('Workspace').click()
+  await page.getByRole('row', { name: /^Select demo_pbmc_panel2/ }).click()
+  await page.keyboard.press('m')
+  const dlg = page.getByTestId('move-dialog')
+  const long = 'Stimulated with PMA ionomycin and brefeldin A overnight'
+  await dlg.getByLabel('Name of a new group').fill(long)
+  await page.keyboard.press('Enter')
+  await expect(dlg.getByTestId('move-gates-ask')).toContainText(`${long} has no gates`)
+  await page.screenshot({ path: '../../demo/beta/fix17/panels17/move-long-name.png' })
+  // nothing to scroll sideways, and every button lies inside the dialog
+  expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  const d = await dlg.boundingBox()
+  if (!d) throw new Error('dialog not rendered')
+  for (const b of await dlg.getByRole('button').all()) {
+    const r = await b.boundingBox()
+    if (!r) continue
+    expect(r.x).toBeGreaterThanOrEqual(d.x - 1)
+    expect(r.x + r.width).toBeLessThanOrEqual(d.x + d.width + 1)
+  }
+  await expect(dlg.getByRole('button', { name: /^(Cancel|Back)$/ })).toBeVisible()
+  await dlg.getByRole('button', { name: /^Start .* with no gates$/ }).click()
+  await expect(page.getByRole('row', { name: /^Select demo_pbmc_panel2/ })).toContainText(long)
   expect(errors).toEqual([])
 })

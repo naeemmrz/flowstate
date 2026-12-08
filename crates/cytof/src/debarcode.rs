@@ -162,7 +162,7 @@ pub fn bimodality_coefficient(x: &[f32]) -> f64 {
     if m2 <= 1e-12 {
         return 0.0;
     }
-    let skew = m3 / m2.powf(1.5);
+    let skew = m3 / libm::pow(m2, 1.5);
     let kurt = m4 / (m2 * m2) - 3.0;
     (skew * skew + 1.0) / (kurt + 3.0 * (n - 1.0).powi(2) / ((n - 2.0) * (n - 3.0)))
 }

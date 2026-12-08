@@ -1,3 +1,4 @@
+import type { Shape } from '@flowstate/schemas'
 import {
   DEFAULT_GROUP_ID,
   type GateDoc,
@@ -18,6 +19,8 @@ import {
   identityMismatch,
   matchAll,
   planImport,
+  sortRows,
+  type VerifyRow,
   verificationCsv,
 } from './convert'
 import type { ImportedGate, ImportedSample, ImportedWorkspace } from './types'
@@ -132,8 +135,14 @@ describe('planImport', () => {
     // sample B differs only in Live -> exactly one tailored gate
     expect(Object.keys(g?.tailored.d2 ?? {})).toEqual([live?.id])
     expect(g?.tailored.d1).toBeUndefined()
-    expect(d.samples.d1?.transforms['FSC-A']).toEqual({ type: 'asinh', cofactor: 5 })
+    // both samples share FlowJo's scale: it becomes the default, not two overrides
+    expect(d.transformDefaults['FSC-A']).toEqual({ type: 'asinh', cofactor: 5 })
+    expect(d.samples.d1?.transforms['FSC-A']).toBeUndefined()
+    expect(plan.created.defaults.map((x) => x.param)).toEqual(['FSC-A'])
     expect(plan.verify).toHaveLength(2)
+    // a second FlowJo group is a note, not something that was left out
+    expect(plan.info.some((n) => /is in FlowJo groups/.test(n))).toBe(true)
+    expect(plan.notes.some((n) => /is in FlowJo groups/.test(n))).toBe(false)
     expect(plan.verify[0]?.populations.find((p) => p.path === 'Cells')?.expected).toBe(90)
   })
 
@@ -231,6 +240,38 @@ describe('planImport', () => {
     expect(rep.g?.gateOrder.some((id) => rep.before.includes(id))).toBe(false)
   })
 
+  it('writes FlowJo scales to the default; a differing sample or an unimported one keeps its own', () => {
+    const d = doc()
+    const a0 = sample('A', 2, ['Tumour'], 'a')
+    const a = { ...a0, transforms: { ...a0.transforms, 'SSC-A': lin } }
+    const b = {
+      ...sample('B', 2, ['Tumour'], 'b'),
+      transforms: { 'FSC-A': lin, 'SSC-A': { type: 'asinh', cofactor: 150 } as const },
+    }
+    const c = { ...sample('C', 2, ['Tumour'], 'c'), transforms: { 'SSC-A': lin } }
+    reduce(d, {
+      type: 'addSample',
+      sample: { ...(d.samples.d1 as SampleDoc), id: 'd3', name: 'C', fcsKey: 'd3' },
+    })
+    const plan = planImport(
+      imp([a, b, c]),
+      [
+        { imported: a, docSampleId: 'd1' },
+        { imported: b, docSampleId: 'd2' },
+        { imported: c, docSampleId: 'd3' },
+      ],
+      d,
+    )
+    for (const cmd of plan.commands) reduce(d, cmd)
+    // FSC-A: d3 is imported without a scale for it, so no default; overrides as before
+    expect(d.transformDefaults['FSC-A']).toBeUndefined()
+    expect(d.samples.d2?.transforms['FSC-A']).toEqual(lin)
+    // SSC-A: two of three use linear: that is the default, d2 keeps its asinh
+    expect(d.transformDefaults['SSC-A']).toEqual(lin)
+    expect(d.samples.d3?.transforms['SSC-A']).toBeUndefined()
+    expect(d.samples.d2?.transforms['SSC-A']).toEqual({ type: 'asinh', cofactor: 150 })
+  })
+
   it('applies a Gating-ML template in the current group with its transforms', () => {
     const d = doc()
     reduce(d, { type: 'addGroup', id: 'g1', name: 'Mine' })
@@ -252,6 +293,30 @@ describe('planImport', () => {
 })
 
 describe('matching and verification', () => {
+  it('lists verification rows by sample in hierarchy order, or differences first', () => {
+    const row = (sampleName: string, population: string, status: VerifyRow['status']) =>
+      ({ sampleName, population, status }) as VerifyRow
+    const rows = [
+      row('E10', 'Cells', 'exact'),
+      row('E10', 'Cells/Live', 'fail'),
+      row('E2', 'Cells', 'fail'),
+      row('E2', 'Cells/Live', 'exact'),
+    ]
+    const key = (r: VerifyRow) => `${r.sampleName} ${r.population}`
+    expect(sortRows(rows, false).map(key)).toEqual([
+      'E2 Cells',
+      'E2 Cells/Live',
+      'E10 Cells',
+      'E10 Cells/Live',
+    ])
+    expect(sortRows(rows, true).map(key)).toEqual([
+      'E2 Cells',
+      'E10 Cells/Live',
+      'E2 Cells/Live',
+      'E10 Cells',
+    ])
+  })
+
   it('matches by file name and event count', () => {
     const d = doc()
     const w = imp([sample('A', 2, []), sample('B', 2, [])])
@@ -313,7 +378,7 @@ describe('FlowJo groups', () => {
     const gid = d.samples.d1?.groupId as string
     expect(d.groups[gid]?.name).toBe('Day 1')
     expect(d.samples.d1?.tags[FLOWJO_GROUPS_TAG]).toBe('All Samples, Stim, Day 1')
-    expect(plan.notes.join(' ')).toContain('Stim')
+    expect(plan.info.join(' ')).toContain('Stim')
   })
 
   it('a sample only in All Samples stays where it is and loses nothing', () => {
@@ -414,5 +479,129 @@ describe('FlowJo quadrants', () => {
     const ids = new Set(g?.gateOrder.map((id) => g.gates[id]?.quadId))
     expect(ids.size).toBe(1)
     expect([...ids][0]).toBeTruthy()
+  })
+})
+
+describe('Gating-ML gates on Time in seconds', () => {
+  const T = { param: 'Time', transform: lin }
+  const F = { param: 'FSC-A', transform: lin }
+  const g = (id: string, d: ImportedGate['gate']['dims'], shape: Shape): ImportedGate => ({
+    gate: { id, name: id, parent: null, dims: d, shape },
+    path: id,
+    owning_group: null,
+    expected_count: null,
+  })
+  const template: ImportedSample = {
+    ...sample('(Gating-ML)', 0, []),
+    transforms: {},
+    counts: {},
+    expected_total: null,
+    gates: [
+      g('rect', [T, F], { kind: 'rect', x: [1.5, 180], y: [null, 100] }),
+      g('range', [T], { kind: 'range', x: [null, 2] }),
+      g('poly', [F, T], {
+        kind: 'polygon',
+        points: [
+          [1, 1],
+          [2, 3],
+          [4, 0.5],
+        ],
+      }),
+      g('quad', [T, F], { kind: 'rect', x: [null, 10], y: [50, null] }),
+      g('ell', [T, F], { kind: 'ellipse', cx: 10, cy: 20, a: 4, b: 1, angle: 0.5 }),
+      g('logtime', [{ param: 'Time', transform: { type: 'asinh', cofactor: 5 } }], {
+        kind: 'range',
+        x: [1, 2],
+      }),
+      g('other', [F, { param: 'SSC-A', transform: lin }], {
+        kind: 'rect',
+        x: [1, 2],
+        y: [3, 4],
+      }),
+    ],
+  }
+  const gml = (extra: Partial<ImportedWorkspace> = {}): ImportedWorkspace => ({
+    ...imp([template]),
+    format: 'gating-ml',
+    ...extra,
+  })
+  const timeDoc = (step: string | null) => {
+    const d = doc(['FSC-A', 'SSC-A', 'Time'])
+    for (const s of Object.values(d.samples)) if (step) s.keywords = { $TIMESTEP: step }
+    return d
+  }
+  const shapes = (plan: ReturnType<typeof planImport>) => {
+    const add = plan.commands.find((c) => c.type === 'addGates')
+    if (add?.type !== 'addGates') throw new Error('no gates')
+    return Object.fromEntries(add.gates.map((x) => [x.name, x.shape]))
+  }
+  const pairs = [{ imported: template, docSampleId: 'd1' }]
+
+  it('divides every linear Time coordinate by $TIMESTEP, other axes untouched', () => {
+    const plan = planImport(gml(), pairs, timeDoc('0.01'))
+    const s = shapes(plan)
+    const near = (v: number | null | undefined, want: number) => expect(v).toBeCloseTo(want, 6)
+    if (s.rect?.kind !== 'rect' || s.quad?.kind !== 'rect') throw new Error('rect')
+    near(s.rect.x[0], 150)
+    near(s.rect.x[1], 18000)
+    expect(s.rect.y).toEqual([null, 100])
+    expect(s.range).toMatchObject({ kind: 'range', x: [null, 200] })
+    expect(s.quad.x[0]).toBeNull()
+    near(s.quad.x[1], 1000)
+    expect(s.quad.y).toEqual([50, null])
+    if (s.poly?.kind !== 'polygon') throw new Error('polygon')
+    expect(s.poly.points.map(([x]) => x)).toEqual([1, 2, 4])
+    for (const [i, [, y]] of s.poly.points.entries()) near(y, [100, 300, 50][i] as number)
+    // a Time scale other than linear is not seconds-linear: left as it is
+    expect(s.logtime).toEqual({ kind: 'range', x: [1, 2] })
+    expect(s.other).toEqual({ kind: 'rect', x: [1, 2], y: [3, 4] })
+    expect(plan.info).toContain(
+      'Gates on Time were converted from seconds to raw ticks using $TIMESTEP (0.01).',
+    )
+  })
+
+  it('scales an ellipse into the ellipse through the scaled boundary', () => {
+    const s = shapes(planImport(gml(), pairs, timeDoc('0.5')))
+    if (s.ell?.kind !== 'ellipse') throw new Error('ellipse')
+    const e = s.ell
+    expect([e.cx, e.cy]).toEqual([20, 20])
+    // boundary points of the original, with x doubled, lie on the new ellipse
+    for (let t = 0; t < 6; t += 0.7) {
+      const [c, sn] = [Math.cos(0.5), Math.sin(0.5)]
+      const [u, v] = [4 * Math.cos(t), Math.sin(t)]
+      const x = (10 + u * c - v * sn) * 2 - e.cx
+      const y = 20 + u * sn + v * c - e.cy
+      const [ce, se] = [Math.cos(e.angle), Math.sin(e.angle)]
+      const p = (x * ce + y * se) / e.a
+      const q = (-x * se + y * ce) / e.b
+      expect(p * p + q * q).toBeCloseTo(1, 9)
+    }
+  })
+
+  it('leaves Time alone without $TIMESTEP, in FlowState’s own files and in FlowJo workspaces', () => {
+    const unchanged = (plan: ReturnType<typeof planImport>) => {
+      expect(shapes(plan).rect).toEqual({ kind: 'rect', x: [1.5, 180], y: [null, 100] })
+      expect(plan.info.some((n) => n.includes('$TIMESTEP'))).toBe(false)
+    }
+    unchanged(planImport(gml(), pairs, timeDoc(null)))
+    unchanged(planImport(gml({ time_in_ticks: true }), pairs, timeDoc('0.01')))
+    unchanged(planImport({ ...gml(), format: 'flowjo-wsp' }, pairs, timeDoc('0.01')))
+  })
+
+  it('tailors the Time gate of a sample with another $TIMESTEP', () => {
+    const d = timeDoc('0.01')
+    const d2 = d.samples.d2
+    if (d2) d2.keywords = { $TIMESTEP: '0.1' }
+    const plan = planImport(
+      gml(),
+      [
+        { imported: template, docSampleId: 'd1' },
+        { imported: template, docSampleId: 'd2' },
+      ],
+      d,
+    )
+    const tailored = plan.commands.filter((c) => c.type === 'tailorGate')
+    expect(tailored).toHaveLength(5)
+    expect(plan.info.filter((n) => n.includes('$TIMESTEP'))).toHaveLength(2)
   })
 })

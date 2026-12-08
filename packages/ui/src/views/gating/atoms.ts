@@ -2,7 +2,16 @@ import type { PointShape } from '@flowstate/plot-engine'
 import { atom } from 'jotai'
 import { settings } from '../../shell/settings'
 
-export type GateTool = 'select' | 'rect' | 'polygon' | 'ellipse' | 'quadrant' | 'range' | 'magnetic'
+export type GateTool =
+  | 'select'
+  /** Drag the visible part of the plot; gates stay where they are. */
+  | 'pan'
+  | 'rect'
+  | 'polygon'
+  | 'ellipse'
+  | 'quadrant'
+  | 'range'
+  | 'magnetic'
 
 export const toolAtom = atom<GateTool>('select')
 /** When on, geometry edits create a per-sample override instead of changing the group gate. */

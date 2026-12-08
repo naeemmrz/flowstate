@@ -7,6 +7,7 @@ import { applyTheme, THEMES } from '../design-system/themes'
 import { ProjectDialogs } from '../project/ProjectDialogs'
 import { useProjectFiles } from '../project/useProjectFiles'
 import { useRuntimeSync, useStepSync } from '../runtime'
+import { inTabFrame, postToHost } from '../tabs/frame'
 import { usePrefsSync, useTabFrame } from '../tabs/useTabFrame'
 import { DuplicatePrompt, MemoryPrompt } from '../views/workspace/MemoryPrompt'
 import {
@@ -27,7 +28,7 @@ import { FocusKeeper } from './FocusKeeper'
 import { openUserGuide } from './help'
 import { Inspector } from './Inspector'
 import { Rail, useRailLabels } from './Rail'
-import { ShortcutsDialog, shortcutsOpenAtom } from './ShortcutsDialog'
+import { openHelpAtom, ShortcutsDialog } from './ShortcutsDialog'
 import { Stage } from './Stage'
 import { StatusBar } from './StatusBar'
 import { applyUiSettings, useSettings } from './settings'
@@ -41,7 +42,7 @@ import { remoteCommandDefs } from './viewCommands'
 const views: [View, string, string][] = [
   ['workspace', 'Go to Workspace', '1'],
   ['gating', 'Go to Gating', '2'],
-  ['compensation', 'Go to Compensation & transforms', '3'],
+  ['compensation', 'Go to Compensate (compensation and transforms)', '3'],
   ['tables', 'Go to Table editor', '4'],
   ['layout', 'Go to Layout editor', '5'],
   ['analysis', 'Go to Advanced analysis', '6'],
@@ -60,7 +61,7 @@ export function AppShell() {
   const setPalette = useSetAtom(paletteOpenAtom)
   const setInspector = useSetAtom(inspectorOpenAtom)
   const inspectorW = useAtomValue(inspectorWidthAtom)
-  const setShortcuts = useSetAtom(shortcutsOpenAtom)
+  const openHelp = useSetAtom(openHelpAtom)
   const [theme, setTheme] = useAtom(themeAtom)
   const setToast = useSetAtom(toastAtom)
   const narrow = useAtomValue(narrowAtom)
@@ -214,7 +215,7 @@ export function AppShell() {
       },
       {
         id: 'gating.layout.grid',
-        title: 'Gating: show a 2x2 grid of plots',
+        title: 'Gating: show a 2×2 grid of plots',
         group: 'Gating',
         run: () => useSettings.getState().set({ gatingLayout: 'grid' }),
       },
@@ -226,9 +227,10 @@ export function AppShell() {
       },
       {
         id: 'help.open',
-        title: 'Help: shortcuts and user guide',
+        title: 'Help: concepts, shortcuts and user guide',
         group: 'Help',
-        run: () => setShortcuts(true),
+        shortcut: 'f1',
+        run: () => openHelp('guide'),
       },
       {
         id: 'help.guide',
@@ -251,7 +253,7 @@ export function AppShell() {
         title: 'Keyboard shortcuts',
         group: 'Help',
         shortcut: '?',
-        run: () => setShortcuts(true),
+        run: () => openHelp('keys'),
       },
       // Undo/redo stay listed (greyed out at either end); the keys then say why nothing happened.
       {
@@ -286,7 +288,7 @@ export function AppShell() {
     setInspector,
     setTheme,
     setToast,
-    setShortcuts,
+    openHelp,
     setOverlay,
     setGuideDismissed,
     setGuideReopened,
@@ -303,6 +305,17 @@ export function AppShell() {
         } as CSSProperties
       }
     >
+      {inTabFrame() && (
+        // with FlowState's tabs the app is a frame under the tab bar: Tab reaches the bar from here
+        <button
+          type="button"
+          className="fs-skip"
+          data-testid="skip-tabbar"
+          onClick={() => postToHost({ fs: 'tabs', type: 'command', command: 'focus-bar' })}
+        >
+          Skip to the tab bar
+        </button>
+      )}
       <button type="button" className="fs-skip" onClick={() => skipTo('fs-nav')}>
         Skip to navigation
       </button>

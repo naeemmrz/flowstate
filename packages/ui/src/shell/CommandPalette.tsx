@@ -1,8 +1,9 @@
 import { Command } from 'cmdk'
 import { useAtom } from 'jotai'
 import { useEffect, useState } from 'react'
-import { type CommandDef, commands, formatShortcut, paletteScore } from '../commands/registry'
+import { type CommandDef, commands, paletteScore } from '../commands/registry'
 import { paletteOpenAtom } from './atoms'
+import { keyLabel } from './ShortcutsDialog'
 
 const filter = (_value: string, search: string, keywords?: string[]) =>
   paletteScore(keywords?.[0] ?? '', search)
@@ -53,7 +54,7 @@ export function CommandPalette() {
                   <span>{c.title}</span>
                   <span className="fs-palette-meta">
                     {disabled && <span className="fsx-muted">Not available</span>}
-                    {key && <kbd className="fs-kbd">{formatShortcut(key)}</kbd>}
+                    {key && <kbd className="fs-kbd">{keyLabel(key)}</kbd>}
                   </span>
                 </Command.Item>
               )

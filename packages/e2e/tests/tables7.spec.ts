@@ -74,16 +74,22 @@ test.describe('tables7: every sample of the table is computed', () => {
     await page.getByRole('button', { name: 'New blank table' }).click()
     const find = page.getByLabel('Find column')
     await find.fill('median cd3')
-    await expect(
-      page.getByRole('list', { name: 'Matching columns' }).getByRole('button'),
-    ).toHaveCount(1)
+    const matches = page.getByRole('list', { name: 'Matching columns' })
+    await expect(matches.getByRole('button')).toHaveCount(1)
+    const listed = await matches.getByRole('button').innerText()
     await find.press('Enter')
+    // the list closes after a pick (it covered Add several…)
+    await expect(matches).toHaveCount(0)
     await find.fill('all count')
-    await find.press('Enter')
+    await matches.getByRole('button').first().click()
+    await expect(matches).toHaveCount(0)
+    await page.getByRole('button', { name: /Add several/ }).click({ trial: true })
     const table = page.getByRole('table', { name: 'Untitled table' })
     await expect(table.getByRole('row')).toHaveCount(13, { timeout: 30_000 })
     await expect(table.getByRole('columnheader')).toHaveCount(4)
     await expect(table.getByRole('columnheader').nth(2)).toContainText('Median')
+    // the header reads as the find list did
+    await expect(table.getByRole('columnheader').nth(2)).toContainText(listed)
     // a chart on the table: deleting the table asks first
     await page.getByRole('tab', { name: 'Charts' }).click()
     await page.getByRole('button', { name: 'New chart' }).first().click()

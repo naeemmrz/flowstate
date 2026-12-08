@@ -29,16 +29,18 @@ import {
   colorMapLabel,
   layoutNameTrim,
   normalizeColorMap,
+  TEXT_TOKENS,
   tableHeightFor,
   tableRowHeight,
   trimSampleName,
+  unknownTokens,
 } from '../../export'
 import { defaultTransformFor, paramLabel, TRANSFORM_LABELS, treeRows } from '../gating/lib'
 import { shortName } from '../tables/compute'
 import { patchItem, patchItems, removeItems, setGroupBox, setItems } from './actions'
 import { layoutSelectionAtom, PDF_AUTHOR_KEY, pdfAuthorAtom, store } from './atoms'
 import { bounds } from './geometry'
-import { growTable } from './items'
+import { growTable, oneSampleOf, sampleSwitch } from './items'
 import { formatLimit, limitError, parseLimit } from './limits'
 import { MAX_SERIES, SERIES_COLORS } from './palette'
 import { useActive } from './useActive'
@@ -234,6 +236,10 @@ function ParamSelect({
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Parameter">
       {allowNone && <option value="">None (histogram)</option>}
+      {/* the parameter really plotted, also when this sample's list lacks it */}
+      {value !== '' && !params.some((p) => p.name === value) && (
+        <option value={value}>{value}</option>
+      )}
       {params.map((p) => (
         <option key={p.name} value={p.name}>
           {paramLabel(p)}
@@ -441,6 +447,9 @@ function PlotEditor({
   const patch = (p: Record<string, unknown>) => patchItem(layout, item.id, p)
   return (
     <>
+      <Field label="Sample">
+        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+      </Field>
       <Field label="Population">
         <PopSelect
           layout={layout}
@@ -539,9 +548,6 @@ function PlotEditor({
       <AxisTextEditor layout={layout} items={[item]} />
       <LimitsEditor layout={layout} items={[item]} />
       <PlotDisplayEditor layout={layout} items={[item]} />
-      <Field label="Sample">
-        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
-      </Field>
     </>
   )
 }
@@ -624,12 +630,15 @@ function OverlayEditor({
   const patch = (p: Record<string, unknown>) => patchItem(layout, item.id, p)
   const setSeries = (i: number, s: Partial<LayoutOverlayItem['series'][number]>) =>
     patch({ series: item.series.map((x, k) => (k === i ? { ...x, ...s } : x)) })
+  // the axis is read on the first series' sample: offer its channels
+  const doc = useWorkspace((st) => st.doc)
+  const firstParams = doc.samples[item.series[0]?.sample ?? sampleId]?.params ?? params
   return (
     <>
       <DimEditor
         label="Parameter"
         dim={item.x_dim}
-        params={params}
+        params={firstParams}
         sampleId={sampleId}
         onChange={(d) => d && patch({ x_dim: d, xRange: null })}
       />
@@ -769,6 +778,9 @@ function TableEditor({
   )
   return (
     <>
+      <Field label="Sample">
+        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+      </Field>
       <Field label="Statistics">
         <div className="fs-lay-checks">
           {STAT_OPTIONS.map((s) => (
@@ -874,9 +886,6 @@ function TableEditor({
             </option>
           ))}
         </select>
-      </Field>
-      <Field label="Sample">
-        <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
       </Field>
     </>
   )
@@ -1191,9 +1200,10 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
   const twoD = plots.filter((p) => p.y_dim !== null)
   const kind = common(twoD.map((p) => p.plotKind))
   const dot = common(twoD.map((p) => p.dotSize ?? layout.style.dotSize))
-  // plots, tables and labels each show one sample: change them all at once
-  const sampled = items.filter((i) => i.kind === 'plot' || i.kind === 'table' || i.kind === 'label')
-  const sample = common(sampled.map((i) => ('sample' in i ? (i.sample ?? null) : null)))
+  // plots, tables, labels and one-sample overlays each show one sample: change them all at once
+  const sampled = items.filter((i) => oneSampleOf(i) !== undefined)
+  const sample = common(sampled.map((i) => oneSampleOf(i) ?? null))
+  const comparing = items.filter((i) => i.kind === 'overlay' && oneSampleOf(i) === undefined)
   return (
     <>
       <header className="fs-lay-ih">
@@ -1230,10 +1240,17 @@ function MultiEditor({ layout, items }: { layout: LayoutSheet; items: LayoutItem
               patchItems(
                 layout,
                 sampled.map((i) => i.id),
-                { sample: v },
+                (it) => sampleSwitch(it, v),
               )
             }
           />
+          {comparing.length > 0 && (
+            <span className="fs-hint" data-testid="layout-multi-sample-hint">
+              {comparing.length === 1
+                ? 'The overlay comparing samples keeps its own.'
+                : `The ${comparing.length} overlays comparing samples keep their own.`}
+            </span>
+          )}
         </Field>
       )}
       {twoD.length > 0 && (
@@ -1344,8 +1361,13 @@ function ItemEditor({
               onChange={(e) => patch({ text: e.target.value })}
             />
             <span className="fs-hint">
-              Tokens: {'{sample}'} {'{group}'} {'{layout}'} {'{date}'}
+              Tokens: {TEXT_TOKENS.join(' ')} ({'{population}'}: the nearest plot&rsquo;s)
             </span>
+            {unknownTokens(item.text).length > 0 && (
+              <span className="fs-hint fs-lay-error" data-testid="layout-text-unknown">
+                Not a token, printed as typed: {unknownTokens(item.text).join(' ')}
+              </span>
+            )}
           </Field>
           <Num
             label="Font size"
@@ -1382,6 +1404,9 @@ function ItemEditor({
       )}
       {item.kind === 'label' && (
         <>
+          <Field label="Sample">
+            <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
+          </Field>
           <Field label="Population">
             <PopSelect
               layout={layout}
@@ -1395,9 +1420,6 @@ function ItemEditor({
             min={5}
             onChange={(v) => patch({ fontSize: v })}
           />
-          <Field label="Sample">
-            <SampleSelect value={item.sample} onChange={(v) => patch({ sample: v })} />
-          </Field>
         </>
       )}
     </>
@@ -1462,7 +1484,15 @@ function ScopeField({ layout }: { layout: LayoutSheet }) {
               }
             />{' '}
             {doc.groups[g]?.name ?? g}
-            {g === layout.groupId && <span className="fs-hint"> (populations)</span>}
+            {g === layout.groupId && (
+              <span
+                className="fsx-faint"
+                title="The plots of this layout name populations of this group; other groups draw the population with the same path."
+              >
+                {' '}
+                · plots' group
+              </span>
+            )}
           </label>
         ))}
       </fieldset>

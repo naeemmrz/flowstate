@@ -1,9 +1,10 @@
-import type { StatName } from '@flowstate/schemas'
+import type { StatName, TransformSpec } from '@flowstate/schemas'
 import {
   columnsWithPaths,
   DEFAULT_GROUP_ID,
   type GateDoc,
   gatePath,
+  mappedParam,
   missingText,
   pathText,
   populationPath,
@@ -71,7 +72,7 @@ export const STAT_HELP: Partial<Record<TableColumn['stat'], string>> = {
   sd: 'Sample standard deviation (n - 1).',
   cv: 'CV = 100 x sample SD / |mean|, in percent.',
   rcv: 'Robust CV (rCV) = 100 x 0.5 x (P84 - P16) / |median|, in percent (FlowJo definition).',
-  mode: 'Centre of the fullest of 256 equal bins between min and max.',
+  mode: 'Most frequent value, taken on the displayed scale (as FlowJo does): the centre of the fullest of 256 equal bins of the transformed values between their min and max, given back in data units (on the scale itself for a scale column).',
 }
 function STAT_LABELS(s: StatName): string {
   const map: Partial<Record<StatName, string>> = {
@@ -166,7 +167,47 @@ export const shortName = (gates: Record<string, GateDoc>, id: string): string =>
   shortNames(gates)[id] ?? gates[id]?.name ?? id
 
 const paramText = (c: TableColumn, pl: ParamLabels) =>
-  c.param ? ` (${pl[c.param] ?? c.param})${c.space === 'scale' ? ' (scale)' : ''}` : ''
+  c.param
+    ? ` (${pl[c.param] ?? c.param})${c.space === 'scale' ? ` (${pl[c.param + SCALE_SUFFIX] ?? 'scale'})` : ''}`
+    : ''
+
+/** What the numbers of a "(scale)" statistic are: the transform and the span of its values. */
+export function scaleName(t: TransformSpec): string {
+  switch (t.type) {
+    case 'logicle':
+      return 'logicle 0-1'
+    case 'log':
+      return 'log 0-1'
+    case 'biex':
+      return 'biexponential 0-1'
+    case 'asinh':
+      return `arcsinh, cofactor ${t.cofactor}`
+    default:
+      return 'linear, data units'
+  }
+}
+
+/** Samples that read `param` (by name or through their channel map): only they have a scale for it. */
+export const samplesWith = (samples: SampleDoc[], param: string): SampleDoc[] =>
+  samples.filter((s) => mappedParam(s, param) !== undefined)
+
+/**
+ * `pl` plus the scale name of each parameter the columns read on the displayed scale (under the
+ * parameter + SCALE_SUFFIX), when every sample shows it on the same kind of scale.
+ */
+export function withScaleNames(
+  pl: ParamLabels,
+  columns: TableColumn[],
+  transformOf: (param: string) => TransformSpec[],
+): ParamLabels {
+  const out = { ...pl }
+  for (const c of columns) {
+    if (c.space !== 'scale' || !c.param || out[c.param + SCALE_SUFFIX]) continue
+    const names = new Set(transformOf(c.param).map(scaleName))
+    if (names.size === 1) out[c.param + SCALE_SUFFIX] = [...names][0] as string
+  }
+  return out
+}
 
 /** Name of a deleted column's population: the last part of its saved path. */
 const deletedName = (c: TableColumn) =>
@@ -250,6 +291,8 @@ export interface ExportOptions {
   lims?: boolean | undefined
   /** Line ending of the file: LF by default, CRLF for the Excel variant. */
   eol?: '\n' | '\r\n' | undefined
+  /** With Decimals "Auto", values rounded as on screen rather than at full precision (Excel). */
+  rounded?: boolean | undefined
 }
 export const exportOptions = (t: TableDoc): ExportOptions => ({
   decimals: t.decimals,
@@ -328,6 +371,11 @@ export function neededStats(columns: TableColumn[], gates: Record<string, GateDo
       ps.add(c.param)
       ss.add(c.stat as StatName)
       if (c.stat === 'geomean') ss.add('geomean_n')
+      // the mode is binned on the displayed scale (as FlowJo does), then given in data units
+      if (c.stat === 'mode') {
+        sParams.add(c.param)
+        sStats.add('mode')
+      }
     }
   }
   return {
@@ -848,7 +896,7 @@ export function buildRows(
 }
 
 /** Rows of several groups: a Group column goes into every export. */
-const multiGroup = (rows: TableRow[]) => rows.some((r) => r.group !== undefined)
+export const multiGroup = (rows: TableRow[]) => rows.some((r) => r.group !== undefined)
 
 /**
  * Footnote lines naming each sample's tailored gates used by the given columns (none when no
@@ -950,7 +998,7 @@ const lines = (rows: (string | number | null)[][], sep: string, eol: string = '\
   `${rows.map((r) => r.map(csvCell).join(sep)).join(eol)}${eol}`
 
 /** File headers; columns that would read the same get their full population path. */
-function fileHeaders(
+export function fileHeaders(
   cols: TableColumn[],
   gates: Record<string, GateDoc>,
   pl: ParamLabels,
@@ -968,6 +1016,30 @@ function fileHeaders(
 
 const textOf = (s: string, o: ExportOptions) =>
   o.ascii ? (o.lims ? limsText(s) : asciiText(s)) : s
+
+/**
+ * The table and rows without the columns on the displayed scale (CSV for LIMS leaves out their
+ * unit-less 0-1 numbers unless asked).
+ */
+export function withoutScaleColumns(
+  table: TableDoc,
+  rows: TableRow[],
+): { table: TableDoc; rows: TableRow[] } {
+  const keep = table.columns.flatMap((c, i) => (c.space === 'scale' ? [] : [i]))
+  if (keep.length === table.columns.length) return { table, rows }
+  const pick = <T>(xs: T[] | undefined) => (xs ? keep.map((i) => xs[i] as T) : xs)
+  return {
+    table: { ...table, columns: keep.map((i) => table.columns[i] as TableColumn) },
+    rows: rows.map((r) => {
+      const out: TableRow = { ...r, cells: keep.map((i) => r.cells[i] ?? null) }
+      const t = pick(r.tailored)
+      if (t) out.tailored = t
+      const a = pick(r.absent)
+      if (a) out.absent = a
+      return out
+    }),
+  }
+}
 
 /** Wide CSV (or TSV): one row per sample, one column per table column. */
 export function serializeTable(
@@ -988,7 +1060,7 @@ export function serializeTable(
     textOf(r.sample.name, o),
     ...(grouped ? [textOf(r.group ?? '', o)] : []),
     ...table.columns.map((c, i) => {
-      const v = fileNumber(c, r.cells[i] ?? null, o.decimals, o.lims)
+      const v = fileNumber(c, r.cells[i] ?? null, o.decimals, o.lims || o.rounded)
       return typeof v === 'string' && isMetaColumn(c) ? textOf(v, o) : v
     }),
   ])
@@ -1171,7 +1243,7 @@ export function serializePrism(
 
 /**
  * How Prism data sets are formed: `group` (the sample's group), `kw:<keyword>` or `tag:<tag>`.
- * Samples without a value form the data set "(none)".
+ * Samples without a value form the data set "(no value)".
  */
 export function prismGroupKey(
   by: string,
@@ -1180,7 +1252,7 @@ export function prismGroupKey(
   if (by === 'group') return (r) => r.group ?? groupName(r.sample)
   const key = by.slice(by.indexOf(':') + 1)
   const fromKw = by.startsWith('kw:')
-  return (r) => (fromKw ? r.sample.keywords[key] : r.sample.tags[key]) || '(none)'
+  return (r) => (fromKw ? r.sample.keywords[key] : r.sample.tags[key]) || '(no value)'
 }
 
 /** File name part without `%`, spaces or other characters that trouble Prism and shells. */

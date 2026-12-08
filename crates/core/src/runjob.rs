@@ -241,7 +241,7 @@ fn prepare_chunks(
                 let cof = mem_cofactor(kind.unwrap_or(ParamKind::Fluor));
                 let col = src.column(&raw).map_err(|e| RpcError::new("column", e))?;
                 for (j, &p) in pick.iter().enumerate() {
-                    let v = (col[finite[p as usize] as usize] / cof).asinh();
+                    let v = libm::asinhf(col[finite[p as usize] as usize] / cof);
                     mem_feat[j * d + k] = if v.is_finite() { v } else { 0.0 };
                 }
             }

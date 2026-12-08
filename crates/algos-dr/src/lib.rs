@@ -46,7 +46,7 @@ pub(crate) fn gaussian(rng: &mut rand_chacha::ChaCha8Rng) -> f64 {
     use rand_chacha::rand_core::RngCore;
     let u1 = ((rng.next_u64() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
     let u2 = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    (-2.0 * libm::log(u1)).sqrt() * libm::cos(std::f64::consts::TAU * u2)
 }
 
 pub(crate) fn uniform(rng: &mut rand_chacha::ChaCha8Rng) -> f64 {

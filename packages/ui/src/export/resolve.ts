@@ -1,8 +1,10 @@
-import type { Dim } from '@flowstate/schemas'
+import type { Dim, ParamInfo } from '@flowstate/schemas'
 import {
   type LayoutItem,
   type LayoutSheet,
   mappedParam,
+  markerKey,
+  markerOf,
   missingText,
   resolveFor,
   type SampleDoc,
@@ -86,12 +88,93 @@ export function mapDim(sample: SampleDoc | undefined, d: Dim): Dim | null {
 }
 
 /**
+ * The sample's channel for `param`: its own or channel-mapped one, else the one parameter whose
+ * stain ($PnS, as channel mapping matches) is the parameter's marker. Undefined when there is none
+ * or the stain is on several channels.
+ */
+export function stainParam(
+  doc: Pick<WorkspaceDoc, 'samples'> & Partial<Pick<WorkspaceDoc, 'sampleOrder'>>,
+  sample: SampleDoc,
+  param: string,
+): string | undefined {
+  const own = mappedParam(sample, param)
+  if (own !== undefined) return own
+  const marker = (doc.sampleOrder ? markerOf(doc as WorkspaceDoc, param) : '') || param
+  const key = markerKey({ name: marker, stain: marker } as ParamInfo)
+  if (!key) return undefined
+  const hits = sample.params.filter((p) => markerKey(p) === key)
+  return hits.length === 1 ? hits[0]?.name : undefined
+}
+
+/** `mapDim` that also matches by stain name (overlays across cytometers). */
+export function stainDim(
+  doc: Pick<WorkspaceDoc, 'samples'> & Partial<Pick<WorkspaceDoc, 'sampleOrder'>>,
+  sample: SampleDoc | undefined,
+  d: Dim,
+): Dim | null {
+  if (!sample) return d
+  const to = stainParam(doc, sample, d.param)
+  return to === undefined ? null : to === d.param ? d : { ...d, param: to }
+}
+
+/** Parameters an item reads directly (its axes, or a table's statistic parameter). */
+export function itemParams(it: LayoutItem): string[] {
+  switch (it.kind) {
+    case 'plot':
+      return it.y_dim ? [it.x_dim.param, it.y_dim.param] : [it.x_dim.param]
+    case 'overlay':
+      return [it.x_dim.param]
+    case 'table':
+      return it.param ? [it.param] : []
+    default:
+      return []
+  }
+}
+
+/**
+ * The doc with each listed sample's channel map extended by stain name: a parameter of its group's
+ * gates, or one of `params`, that the sample lacks reads the one channel stained with it (as
+ * overlays do), so a plot, its gates and a table on that sample agree with an overlay of the same
+ * file. `matched` names each such parameter's channel ("CD3" -> "PE-Cy7-A") for the note on the
+ * item. The doc is returned unchanged when nothing matched.
+ */
+export function stainMaps<D extends Pick<WorkspaceDoc, 'samples' | 'groups' | 'sampleOrder'>>(
+  doc: D,
+  sampleIds: readonly string[],
+  params: readonly string[],
+): { doc: D; matched: Record<string, string> } {
+  let samples = doc.samples
+  const matched: Record<string, string> = {}
+  for (const sid of new Set(sampleIds)) {
+    const s = doc.samples[sid]
+    if (!s?.params) continue
+    const want = new Set(params)
+    for (const g of Object.values(doc.groups[s.groupId]?.gates ?? {}))
+      for (const d of g.dims) want.add(d.param)
+    const taken = new Set(Object.values(s.paramMap ?? {}))
+    const add: Record<string, string> = {}
+    for (const p of want) {
+      if (mappedParam(s, p) !== undefined) continue
+      const to = stainParam(doc, s, p)
+      // a channel already mapped, or itself a parameter in use, is left alone
+      if (!to || taken.has(to) || want.has(to)) continue
+      add[p] = to
+      taken.add(to)
+    }
+    if (Object.keys(add).length === 0) continue
+    samples = { ...samples, [sid]: { ...s, paramMap: { ...s.paramMap, ...add } } }
+    Object.assign(matched, add)
+  }
+  return { doc: samples === doc.samples ? doc : { ...doc, samples }, matched }
+}
+
+/**
  * Items name the group's parameters; a sample of another panel reads them through its channel map.
  * Dimensions are put on its channels; a parameter it cannot read is reported (the item is drawn as
  * a note and the export lists the page as a problem).
  */
 export function mapItemParams(
-  doc: Pick<WorkspaceDoc, 'samples'>,
+  doc: Pick<WorkspaceDoc, 'samples'> & Partial<Pick<WorkspaceDoc, 'sampleOrder'>>,
   it: LayoutItem,
   iter: string,
 ): ResolvedItem {
@@ -114,10 +197,12 @@ export function mapItemParams(
       return { item: { ...it, x_dim, y_dim }, missing }
     }
     case 'overlay': {
+      // across cytometers a series reads the channel with the same stain ($PnS) when it is unique
       const series = it.series.filter((s) => {
         const sample = doc.samples[s.sample ?? iter]
-        if (!sample || mapDim(sample, it.x_dim)) return true
-        lacks(sample, it.x_dim.param)
+        if (!sample || stainDim(doc, sample, it.x_dim)) return true
+        const t = `${sample.name} has no parameter '${it.x_dim.param}' (left out of the overlay)`
+        if (!missing.includes(t)) missing.push(t)
         return false
       })
       return { item: series.length === it.series.length ? it : { ...it, series }, missing }

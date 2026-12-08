@@ -3,9 +3,11 @@ import { Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { cancelStep, useSteps } from '../../runtime/steps'
 import {
+  displayFraction,
   type Eta,
   FIT_END,
   formatDuration,
+  LABEL_END,
   labelRatio,
   progressPercent,
   progressStage,
@@ -41,26 +43,33 @@ export function RunProgress({
   })
   // when labelling started (its own rate gives the time left in it)
   const labelAt = useRef<number | null>(null)
+  // when the summary after labelling started
+  const tailAt = useRef<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 500)
     return () => clearInterval(t)
   }, [])
   const queued = !progress && status !== 'running'
-  const pct = progress ? progressPercent(progress.fraction) : 0
+  // the bar weighs each phase by its expected length (labelling a large run is long)
+  const pct = progress ? progressPercent(displayFraction(progress.fraction, ratio)) : 0
   const elapsed = progress ? now - progress.startedAt : 0
   const stage = progress ? progressStage(kind, progress.fraction) : ''
   const finishing = stage === 'Finishing…'
   const eta = useRef<Eta | null>(null)
   if (!progress || progress.fraction < FIT_END) labelAt.current = null
   else labelAt.current ??= now
+  if (!progress || progress.fraction < LABEL_END) tailAt.current = null
+  else tailAt.current ??= now
+  const labelMs = labelAt.current === null ? 0 : (tailAt.current ?? now) - labelAt.current
   const raw =
     progress && !finishing
       ? runRemainingSeconds(
           progress.fraction,
           elapsed,
           ratio,
-          labelAt.current === null ? 0 : now - labelAt.current,
+          labelMs,
+          tailAt.current === null ? 0 : now - tailAt.current,
         )
       : null
   const last = eta.current

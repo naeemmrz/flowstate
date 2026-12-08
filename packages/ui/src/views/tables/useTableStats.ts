@@ -134,6 +134,7 @@ export function compute(engine: Eng, j: Job): Promise<SampleStats> {
         for (const [p, m] of Object.entries(v.params)) into.params[p + SCALE_SUFFIX] = m
       }
     }
+    if (j.stats.includes('mode')) await modeOnScale(engine, j, r)
     if (j.alias) applyAlias(r, j.alias)
     if (j.unavailable && Object.keys(j.unavailable).length > 0)
       (r as SampleStats).unavailable = j.unavailable
@@ -143,6 +144,34 @@ export function compute(engine: Eng, j: Job): Promise<SampleStats> {
   })().finally(() => running.delete(j.key))
   running.set(j.key, p)
   return p
+}
+
+/**
+ * Data-space modes taken on the displayed scale: the scale request's mode (256 bins of the
+ * transformed values), mapped back to data units with the parameter's transform. A linear 256-bin
+ * mode of log-distributed fluorescence would only find the lowest bin.
+ */
+export async function modeOnScale(engine: Eng, j: Job, r: SampleStats): Promise<void> {
+  const tf = new Map(j.scaleParams.map((d) => [d.param, d.transform]))
+  for (const d of j.params) {
+    const t = tf.get(d.param)
+    if (!t) continue
+    const at: Record<string, number | null>[] = []
+    const vals: number[] = []
+    for (const v of Object.values(r.results)) {
+      const m = v.params[d.param + SCALE_SUFFIX]?.mode
+      const into = v.params[d.param]
+      if (typeof m !== 'number' || !into || !('mode' in into)) continue
+      at.push(into)
+      vals.push(m)
+    }
+    if (vals.length === 0) continue
+    const back = await engine.convert(t, vals, true)
+    at.forEach((into, i) => {
+      const b = back[i]
+      into.mode = typeof b === 'number' && Number.isFinite(b) ? b : null
+    })
+  }
 }
 
 /** `compute` with a few attempts (a failure is reported only when they all fail). */

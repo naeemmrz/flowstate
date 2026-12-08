@@ -12,6 +12,7 @@ import { parseNumber } from './spillover'
 import {
   defaultSpecFor,
   FIELDS,
+  fieldText,
   PRESETS,
   paramRange,
   setField,
@@ -138,12 +139,13 @@ function NumField(props: {
       {props.label}
       <input
         className="fsx-input fsx-input-num"
-        style={{ width: 66 }}
+        // wide enough for six digits and a point: the value is never cut
+        style={{ width: 84 }}
         type="text"
         inputMode="decimal"
         aria-label={props.label}
         aria-invalid={!!error || undefined}
-        value={draft ?? String(props.value)}
+        value={draft ?? fieldText(props.value)}
         onChange={(e) => {
           setDraft(e.target.value)
           commit(e.target.value)

@@ -88,7 +88,23 @@ describe('names', () => {
 })
 
 describe('suggestProjectName', () => {
-  it('uses the project name, else the first named group, else the first sample, else the date', () => {
+  it('names a project of several files after the start their names share', () => {
+    const d = newWorkspace()
+    const smp = (id: string, name: string) =>
+      ({ id, name }) as unknown as WorkspaceDoc['samples'][string]
+    const doc = {
+      ...d,
+      samples: {
+        a: smp('a', '240611_EXP07_D07_Compensation_BL1-A.fcs'),
+        b: smp('b', '240611_EXP07_D07_PBMC12_WT.fcs'),
+      },
+      sampleOrder: ['a', 'b'],
+    }
+    expect(suggestProjectName(doc)).toBe('240611_EXP07_D07')
+    const apart = { ...doc, samples: { a: smp('a', 'x1.fcs'), b: smp('b', 'y2.fcs') } }
+    expect(suggestProjectName(apart)).toBe('x1')
+  })
+  it('uses the project name, else its one named group, else the first sample, else the date', () => {
     const d = newWorkspace()
     const day = new Date('2026-03-04T10:00:00Z')
     expect(suggestProjectName(d, day)).toBe('FlowState 2026-03-04')
@@ -103,5 +119,17 @@ describe('suggestProjectName', () => {
         day,
       ),
     ).toBe('TBNK week 1')
+    // two conditions as groups: neither names the project, the first sample does
+    const g3 = { id: 'g3', name: 'Stim' } as unknown as WorkspaceDoc['groups'][string]
+    expect(
+      suggestProjectName(
+        {
+          ...withSample,
+          groups: { ...d.groups, g2: g, g3 },
+          groupOrder: [...d.groupOrder, 'g2', 'g3'],
+        },
+        day,
+      ),
+    ).toBe('panel_donor1')
   })
 })

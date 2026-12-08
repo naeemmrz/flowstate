@@ -28,7 +28,7 @@ import {
   syncAllPaths,
   tableWithPaths,
 } from './popref'
-import { descendants, populationPath } from './selectors'
+import { descendants, freeSiblingName, populationPath, treeOrder } from './selectors'
 
 enablePatches()
 
@@ -103,8 +103,19 @@ export type Command =
     }
   | { type: 'removeGate'; groupId: string; gateId: string }
   | { type: 'convertGateToPolygon'; groupId: string; gateId: string }
-  /** Move a gate (with its subtree) under another population; refused when it would make a cycle. */
-  | { type: 'reparentGate'; groupId: string; gateId: string; parent: string | null }
+  /**
+   * Move a gate (with its subtree) under another population; refused when it would make a cycle.
+   * A sibling there with the same name makes the moved gate "name (2)". `before` / `after` (a
+   * child of `parent`) place it among its siblings, which also reorders gates under one parent.
+   */
+  | {
+      type: 'reparentGate'
+      groupId: string
+      gateId: string
+      parent: string | null
+      before?: string
+      after?: string
+    }
   | { type: 'tailorGate'; groupId: string; sampleId: string; gateId: string; shape: Shape | null }
   | { type: 'setView'; groupId: string; popKey: string; view: PlotView }
   | { type: 'setTransformDefault'; param: string; spec: TransformSpec | null }
@@ -123,6 +134,8 @@ export type Command =
     }
   /** Forget the spillover matrix read from these samples' files (and stop applying it). */
   | { type: 'dropSpillover'; sampleIds: string[] }
+  /** Put back a removed spillover matrix from the file, re-read from the keywords, per sample. */
+  | { type: 'restoreSpillover'; spillover: Record<string, CompSpec> }
   | {
       type: 'assignCompensation'
       sampleIds: string[]
@@ -326,12 +339,27 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
     case 'reparentGate': {
       const g = doc.groups[cmd.groupId]
       const gate = g?.gates[cmd.gateId]
-      if (!g || !gate || gate.parent === cmd.parent) break
+      const place = cmd.before ?? cmd.after
+      if (!g || !gate || (gate.parent === cmd.parent && place === undefined)) break
       if (cmd.parent !== null) {
         if (!g.gates[cmd.parent] || cmd.parent === cmd.gateId) break
         if (descendants(g.gates, cmd.gateId).includes(cmd.parent)) break
       }
-      gate.parent = cmd.parent
+      if (place !== undefined && (place === cmd.gateId || g.gates[place]?.parent !== cmd.parent))
+        break
+      const moved = gate.parent !== cmd.parent
+      if (moved) {
+        gate.parent = cmd.parent
+        // Two siblings with one name would share a path (tables, layouts and booleans use it).
+        gate.name = freeSiblingName(g.gates, cmd.parent, gate.name, gate.id)
+      }
+      if (place !== undefined || moved) {
+        // placed where asked, else last among its new siblings
+        const rest = g.gateOrder.filter((id) => id !== cmd.gateId)
+        const at = place === undefined ? -1 : rest.indexOf(place)
+        rest.splice(at < 0 ? rest.length : cmd.before !== undefined ? at : at + 1, 0, cmd.gateId)
+        g.gateOrder = treeOrder(g.gates, rest)
+      }
       break
     }
     case 'convertGateToPolygon': {
@@ -448,6 +476,7 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
         const s = doc.samples[id]
         if (!s) continue
         s.spillover = null
+        s.spilloverRemoved = true
         const c = s.compensationId ? doc.compensations[s.compensationId] : undefined
         if (c?.origin === 'acquisition') s.compensationId = null
       }
@@ -457,6 +486,15 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
           delete doc.compensations[id]
           doc.compensationOrder = doc.compensationOrder.filter((x) => x !== id)
         }
+      break
+    }
+    case 'restoreSpillover': {
+      for (const [id, spec] of Object.entries(cmd.spillover)) {
+        const s = doc.samples[id]
+        if (!s) continue
+        s.spillover = spec
+        delete s.spilloverRemoved
+      }
       break
     }
     case 'assignCompensation':
@@ -497,6 +535,7 @@ export function reduce(doc: WorkspaceDoc, cmd: Command): void {
       sm.params = cmd.params
       sm.keywords = cmd.keywords
       sm.spillover = cmd.spillover
+      delete sm.spilloverRemoved
       if (cmd.every) sm.every = cmd.every
       else delete sm.every
       break

@@ -185,8 +185,8 @@ impl Ellipse {
             cy,
             a2: a * a,
             b2: b * b,
-            cos: angle.cos(),
-            sin: angle.sin(),
+            cos: libm::cos(angle),
+            sin: libm::sin(angle),
         })
     }
 

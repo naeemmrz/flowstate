@@ -71,6 +71,58 @@ export function keyValue(
   return undefined
 }
 
+/** File keywords worth grouping by, in this order, when the samples have them. */
+const GROUP_BY_KEYWORDS = [
+  '$DATE',
+  '$CYT',
+  '$OP',
+  '$SRC',
+  '$INST',
+  '$PROJ',
+  '$SMNO',
+  '$COM',
+  '$CELLS',
+  '$WELLID',
+  '$PLATENAME',
+  '$PLATEID',
+  'EXPERIMENT NAME',
+  'TUBE NAME',
+  'SAMPLE ID',
+  'WELL ID',
+  'PLATE NAME',
+  'PLATE ID',
+]
+/** Instrument settings and per-file stamps written by acquisition software: not sample properties. */
+const INSTRUMENT_KEYWORD =
+  /GUID|EXPORT|LASER|DELAY|ASF$|SPILL|THRESHOLD|WINDOW EXT|AUTOBS|CREATOR|CYTNUM|COMPENSATION|^CST |CYTOMETER|^FSC |^SSC |^P\d+|DISPLAY/i
+
+/**
+ * The Group by list's keywords and the rest (under "All keywords…"): keywords of the samples' own
+ * (no "$") that take 2 to 20 values and are not instrument settings, then the well-known file
+ * keywords ($DATE, $CYT, $OP, $SRC, well and plate names). System keywords ($FIL, $BEGINDATA,
+ * $P1B…) only in the full list.
+ */
+export function groupByKeywords(
+  samples: Pick<SampleDoc, 'keywords'>[],
+  keys: readonly string[],
+): { short: string[]; more: string[] } {
+  const distinct = (k: string) =>
+    new Set(samples.map((s) => s.keywords[k]?.trim()).filter((v) => v)).size
+  const own = keys.filter((k) => {
+    if (k.startsWith('$') || INSTRUMENT_KEYWORD.test(k)) return false
+    const n = distinct(k)
+    return n >= 2 && n <= 20
+  })
+  const known = keys
+    .filter((k) => !own.includes(k) && GROUP_BY_KEYWORDS.includes(k.toUpperCase()))
+    .sort(
+      (a, b) =>
+        GROUP_BY_KEYWORDS.indexOf(a.toUpperCase()) - GROUP_BY_KEYWORDS.indexOf(b.toUpperCase()),
+    )
+  const short = [...own, ...known]
+  return { short, more: keys.filter((k) => !short.includes(k)) }
+}
+
 export const keyTitle = (key: string): string =>
   key === 'none'
     ? 'No grouping (all samples)'
@@ -101,7 +153,9 @@ function groupOf(
   return v === undefined ? undefined : { key: v, name: v }
 }
 
-const NONE: GroupInfo = { key: '(none)', name: '(none)' }
+/** Samples without a value for the group-by keyword or tag (never a normalisation reference). */
+export const NO_VALUE_KEY = '(none)'
+const NONE: GroupInfo = { key: NO_VALUE_KEY, name: '(no value)' }
 
 /** Groups of the chart in the default order: document order for `group`, natural text order otherwise. */
 export function chartGroups(

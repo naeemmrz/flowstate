@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,16 +35,19 @@ import { useRecent } from '../../project/recent'
 import '../../project/ui.css'
 import { removeSampleFromEngine, useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, toastAtom, viewAtom } from '../../shell/atoms'
+import { GettingStarted } from '../../shell/GettingStarted'
 import { FLOWJO_GROUPS_TAG } from '../../wsp/convert'
+import { isIdentity } from '../compensation/spillover'
 import { ContextMenu } from '../gating/ContextMenu'
 import { KeywordColumnPicker } from './ColumnPicker'
 import { collectDroppedFiles, collectDroppedGroups, SAMPLE_DRAG_MIME } from './dnd'
-import { moveSamplesTo, WorkspaceDialogs } from './GroupDialogs'
+import { moveNeedsAsk, moveSamplesTo, WorkspaceDialogs } from './GroupDialogs'
 import { describeRule, ruleResort } from './groupRules'
 import { mergeReports, onlyWorkspaces, runGroupedImport, runImport } from './importFlow'
 import { nameList } from './MemoryPrompt'
 import { loadSampleSet } from './sampleData'
 import {
+  compLabel,
   findDuplicates,
   groupLabel,
   keywordLabel,
@@ -57,7 +61,7 @@ import {
   tagNames,
   uniqueName,
 } from './samples'
-import { matchSampleTable, parseSampleTable } from './sampleTable'
+import { matchSampleTable, nameParts, parseSampleTable, scrollTail } from './sampleTable'
 import {
   importReportAtom,
   useWsColumns,
@@ -133,6 +137,8 @@ export function WorkspaceView() {
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; ids: string[] } | null>(null)
   const setDialog = useSetAtom(wsDialogAtom)
   const tableRef = useRef<HTMLTableElement>(null)
+  const wrapRef = useRef<HTMLElement>(null)
+  const { offRight, scrollToEnd, revealNext } = useColumnReveal(wrapRef, tableRef, columns)
   const tableInput = useRef<HTMLInputElement>(null)
   const [sort, setSort] = useState<Sort | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -225,12 +231,12 @@ export function WorkspaceView() {
       )
     // The first sample opens in gating, fitted to its data.
     const first = useWorkspace.getState().doc.sampleOrder[0]
+    // (current, not ticked: a ticked row would make the red "Remove 1" the first thing in view)
     if (r.added > 0 && first) {
       setSelected(first)
-      setSelection([first])
       fitWhenGatingOpens()
     }
-  }, [groupId, setReport, setColumns, setToast, setSelected, setSelection])
+  }, [groupId, setReport, setColumns, setToast, setSelected])
 
   // "Move to group" (M) acts on the selected rows, or the current row.
   const moveIds =
@@ -353,6 +359,7 @@ export function WorkspaceView() {
     const shown = columns.filter((c) => c.startsWith('tag:')).map((c) => c.slice(4))
     const name = uniqueName(raw, shown)
     if (name !== raw) toast(`There is already a column "${raw}"; added "${name}"`)
+    revealNext()
     setColumns([...columns, `tag:${name}`])
   }
   const importSampleTable = async (file: File) => {
@@ -542,7 +549,11 @@ export function WorkspaceView() {
             type="button"
             className="fsx-btn"
             disabled={empty}
-            data-tip="Add tags to the samples from a CSV or TSV table: one row per sample, matched by file name"
+            data-tip={
+              empty
+                ? 'Import samples first: a sample table adds tags to the samples already here'
+                : 'Add tags to the samples from a CSV or TSV table: one row per sample, matched by file name'
+            }
             onClick={() => tableInput.current?.click()}
           >
             <FileUp size={14} /> Sample table…
@@ -561,7 +572,10 @@ export function WorkspaceView() {
           />
           <KeywordColumnPicker
             names={availableKw}
-            onPick={(k) => setColumns([...columns, `kw:${k}`])}
+            onPick={(k) => {
+              revealNext()
+              setColumns([...columns, `kw:${k}`])
+            }}
           />
           {addingTag ? (
             <input
@@ -598,7 +612,11 @@ export function WorkspaceView() {
               className="fsx-select"
               aria-label="Show tag column"
               value=""
-              onChange={(e) => e.target.value && setColumns([...columns, `tag:${e.target.value}`])}
+              onChange={(e) => {
+                if (!e.target.value) return
+                revealNext()
+                setColumns([...columns, `tag:${e.target.value}`])
+              }}
             >
               <option value="">show tag…</option>
               {availableTags.map((k) => (
@@ -622,6 +640,17 @@ export function WorkspaceView() {
           >
             <Trash2 size={14} /> Remove {visibleSel.length}
           </button>
+          {offRight > 0 && (
+            <button
+              type="button"
+              className="fsx-btn fsx-ws-more"
+              data-testid="ws-more-columns"
+              data-tip="The table is wider than the panel: scroll sideways to see these columns"
+              onClick={scrollToEnd}
+            >
+              {offRight} more column{offRight === 1 ? '' : 's'} →
+            </button>
+          )}
           <span className="fsx-muted fs-num fsx-ws-count">
             {visible.length} sample{visible.length === 1 ? '' : 's'}
           </span>
@@ -653,9 +682,11 @@ export function WorkspaceView() {
                 </>
               }
             />
+            <GettingStarted />
           </div>
         ) : (
           <section
+            ref={wrapRef}
             className="fsx-ws-table-wrap"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard navigation for the sample grid
             tabIndex={0}
@@ -700,6 +731,7 @@ export function WorkspaceView() {
                   {extra.map((c) => (
                     <th
                       key={c}
+                      data-col={c}
                       className="fsx-ws-extra"
                       data-tip={colLabel(c)}
                       onClick={() => headerSort(c as SortKey)}
@@ -799,6 +831,7 @@ export function WorkspaceView() {
         {report && importing === 0 && (
           <ImportReportPanel onClose={closeReport} onRetry={() => fileInput.current?.click()} />
         )}
+        {!(empty && importFiles.length === 0) && <GettingStarted />}
       </section>
       {rowMenu && (
         <ContextMenu
@@ -817,7 +850,10 @@ export function WorkspaceView() {
               .slice(0, 8)
               .map((g) => ({
                 label: `Move to ${groupLabel(doc.groups[g]?.name ?? '')}`,
-                onSelect: () => toast(moveSamplesTo(rowMenu.ids, g)),
+                onSelect: () =>
+                  moveNeedsAsk(doc, rowMenu.ids, g)
+                    ? setDialog({ kind: 'move', sampleIds: rowMenu.ids, to: g })
+                    : toast(moveSamplesTo(rowMenu.ids, g)),
               })),
             null,
             {
@@ -940,7 +976,10 @@ function SampleRow(props: {
           </>
         ) : (
           <>
-            {s.name}{' '}
+            <span className="fsx-ws-nm">
+              <span className="fsx-ws-nm-head">{nameParts(s.name)[0]}</span>
+              <span className="fsx-ws-nm-tail">{nameParts(s.name)[1]}</span>
+            </span>{' '}
             {props.isDup && (
               <span
                 className="fsx-chip fsx-chip-warn"
@@ -1029,7 +1068,15 @@ function SampleRow(props: {
       )}
       <td className="fsx-ws-comp">
         {comp ? (
-          <span className="fsx-chip fsx-chip-ok" title={comp.name}>
+          <span
+            className={`fsx-chip ${comp.origin === 'acquisition' && isIdentity(comp.spec) ? '' : 'fsx-chip-ok'}`}
+            title={
+              comp.origin === 'acquisition' && isIdentity(comp.spec)
+                ? `${compLabel(comp)}: an identity matrix, so compensation changes nothing`
+                : compLabel(comp)
+            }
+          >
+            {/* short for the narrow column; the tip names it as Compensation does */}
             {comp.origin === 'acquisition' ? 'From file' : comp.name}
           </span>
         ) : s.spillover ? (
@@ -1083,7 +1130,10 @@ function GroupsPane(props: {
     const raw = e.dataTransfer.getData(SAMPLE_DRAG_MIME)
     if (raw) {
       const ids = JSON.parse(raw) as string[]
-      props.toast(moveSamplesTo(ids, gid))
+      // copying or replacing a gate tree is asked first
+      if (moveNeedsAsk(useWorkspace.getState().doc, ids, gid))
+        setDialog({ kind: 'move', sampleIds: ids, to: gid })
+      else props.toast(moveSamplesTo(ids, gid))
     } else {
       const { fcs, skipped } = await collectDroppedFiles(e.dataTransfer)
       props.setGroupId(gid)
@@ -1322,8 +1372,12 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
     return () => window.removeEventListener('keydown', k)
   }, [open, onClose])
   if (!report) return null
+  // files left out at the user's choice (a duplicate skipped, an import cancelled) are not failures
+  const byChoice = (m: string) => /skipped at your choice|import was cancelled/.test(m)
+  const chosen = report.failed.filter((f) => byChoice(f.message))
+  const failedFiles = report.failed.filter((f) => !byChoice(f.message))
   const problems =
-    report.failed.length + report.skipped.length + report.duplicates.length + report.warnings.length
+    failedFiles.length + report.skipped.length + report.duplicates.length + report.warnings.length
   const onlyOpened = report.added === 0 && report.opened.length > 0
   const cut = report.interrupted ?? []
   if (cut.length > 0)
@@ -1361,9 +1415,11 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
         <strong>
           {onlyOpened
             ? `Opened ${report.opened.join(', ')}`
-            : report.added === 0 && report.failed.length > 0
-              ? `Import failed: ${report.failed.length} file${report.failed.length === 1 ? '' : 's'} not imported`
-              : `Imported ${report.added} file${report.added === 1 ? '' : 's'}`}
+            : report.added === 0 && failedFiles.length > 0
+              ? `Import failed: ${failedFiles.length} file${failedFiles.length === 1 ? '' : 's'} not imported`
+              : report.added === 0 && chosen.length > 0
+                ? `${chosen.length} file${chosen.length === 1 ? '' : 's'} skipped${chosen.every((f) => /already in the project/.test(f.message)) ? ': already in the project' : ''}`
+                : `Imported ${report.added} file${report.added === 1 ? '' : 's'}`}
         </strong>
         {problems > 0 && <span className="fsx-chip fsx-chip-warn">{problems} to review</span>}
         <span className="fsx-spacer" style={{ flex: 1 }} />
@@ -1371,9 +1427,24 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
           Dismiss
         </button>
       </div>
-      {report.failed.length > 0 && (
+      {failedFiles.length > 0 && (
         <ul className="fsx-error" aria-label="Failed files">
-          {report.failed.map((f) => (
+          {failedFiles.map((f) => {
+            // "… (its header is damaged). Details: invalid offset …": the details in the tooltip
+            const at = f.message.indexOf('. Details: ')
+            const head = at < 0 ? f.message : `${f.message.slice(0, at)}.`
+            const more = at < 0 ? undefined : f.message.slice(at + 2)
+            return (
+              <li key={`${f.name}-${f.message}`} title={more} data-tip={more}>
+                {f.name || 'Import'}: {head}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {chosen.length > 0 && (
+        <ul className="fsx-muted" aria-label="Skipped files">
+          {chosen.map((f) => (
             <li key={`${f.name}-${f.message}`}>
               {f.name || 'Import'}: {f.message}
             </li>
@@ -1432,4 +1503,96 @@ function ImportReportPanel({ onClose, onRetry }: { onClose: () => void; onRetry:
       )}
     </div>
   )
+}
+
+/**
+ * Keeps added sample-table columns in sight: a column the user appended by hand (`revealNext`
+ * before the change) is scrolled into view; columns added by an import, the sample data or a
+ * sample table leave the scroll alone, so the table opens at its left edge. Sideways scrolling
+ * snaps a column to the edge of the pinned Name column (workspace.css), and `--fsx-ws-tail` pads
+ * the last column so the farthest scroll is such a stop too: no column is ever half under Name.
+ * `offRight` counts the columns lying past the right edge of the panel (for a button that
+ * scrolls there, since some systems show no scrollbar until you scroll).
+ */
+function useColumnReveal(
+  wrapRef: React.RefObject<HTMLElement | null>,
+  tableRef: React.RefObject<HTMLTableElement | null>,
+  columns: string[],
+) {
+  const [offRight, setOffRight] = useState(0)
+  const prev = useRef(columns)
+  const armed = useRef(false)
+  const measure = useCallback(() => {
+    const wrap = wrapRef.current
+    const cells = tableRef.current?.tHead?.rows[0]?.cells
+    if (!wrap || !cells) return setOffRight(0)
+    const stops = columnStops(wrap, cells)
+    wrap.style.setProperty('--fsx-ws-pin', `${stops.pin}px`)
+    const tail = Number.parseFloat(wrap.style.getPropertyValue('--fsx-ws-tail')) || 0
+    const next = scrollTail(stops.starts, stops.pin, stops.width - tail, wrap.clientWidth)
+    if (next !== tail) wrap.style.setProperty('--fsx-ws-tail', `${next}px`)
+    const edge = wrap.getBoundingClientRect().right
+    setOffRight([...cells].filter((c) => c.getBoundingClientRect().right > edge + 2).length)
+  }, [wrapRef, tableRef])
+  useLayoutEffect(() => {
+    const before = prev.current
+    prev.current = columns
+    const wrap = wrapRef.current
+    const added =
+      armed.current &&
+      columns.length === before.length + 1 &&
+      before.every((c, i) => columns[i] === c)
+    armed.current = false
+    const last = added ? columns.at(-1) : undefined
+    const th = last
+      ? tableRef.current?.querySelector<HTMLElement>(`th[data-col="${CSS.escape(last)}"]`)
+      : null
+    measure()
+    const cells = tableRef.current?.tHead?.rows[0]?.cells
+    if (wrap && th && cells) {
+      const over = th.getBoundingClientRect().right - wrap.getBoundingClientRect().right
+      // the first column stop that brings the new column's right edge into view
+      const { starts, pin } = columnStops(wrap, cells)
+      const stop = starts.map((x) => x - pin).find((x) => x >= wrap.scrollLeft + over)
+      if (over > 0) wrap.scrollLeft = stop ?? wrap.scrollWidth
+    }
+  }, [columns, wrapRef, tableRef, measure])
+  useEffect(() => {
+    const wrap = wrapRef.current
+    const table = tableRef.current
+    if (!wrap || !table) return
+    const ro = new ResizeObserver(measure)
+    ro.observe(wrap)
+    ro.observe(table)
+    wrap.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      ro.disconnect()
+      wrap.removeEventListener('scroll', measure)
+    }
+  })
+  const scrollToEnd = useCallback(() => {
+    const wrap = wrapRef.current
+    if (wrap) wrap.scrollTo({ left: wrap.scrollWidth, behavior: 'smooth' })
+  }, [wrapRef])
+  const revealNext = useCallback(() => {
+    armed.current = true
+  }, [])
+  return { offRight, scrollToEnd, revealNext }
+}
+
+/** Scrolling column starts and the pinned (checkbox + Name) width, in table coordinates. */
+function columnStops(wrap: HTMLElement, cells: HTMLCollectionOf<HTMLTableCellElement>) {
+  const left = wrap.getBoundingClientRect().left - wrap.scrollLeft
+  const pinned = [...cells].filter((c) => c.classList.contains('fsx-ws-namecol'))[0]
+  const pin = pinned ? Math.round(pinned.getBoundingClientRect().right - left - wrap.scrollLeft) : 0
+  const scrolling = [...cells].filter(
+    (c) =>
+      c.offsetWidth > 0 &&
+      !c.classList.contains('fsx-ws-check') &&
+      !c.classList.contains('fsx-ws-namecol'),
+  )
+  const starts = scrolling.map((c) => c.getBoundingClientRect().left - left)
+  const last = cells[cells.length - 1]
+  const width = last ? last.getBoundingClientRect().right - left : 0
+  return { starts, pin, width }
 }

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { reduce } from './commands'
 import { DEFAULT_GROUP_ID, type GateDoc, newWorkspace, type SampleDoc } from './document'
-import { gatesForSample, mappedParam, markerMatch, markerOf, transformFor } from './selectors'
+import {
+  freeSiblingName,
+  gatesForSample,
+  mappedParam,
+  markerMatch,
+  markerOf,
+  transformFor,
+  treeOrder,
+} from './selectors'
 import { useWorkspace } from './store'
 
 const dim = { param: 'FSC-A', transform: { type: 'linear' } as const }
@@ -56,6 +64,64 @@ describe('reparentGate', () => {
     expect(doc.groups[G]?.gates.c?.parent).toBeNull()
     reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'b', parent: null })
     expect(doc.groups[G]?.gates.b?.parent).toBeNull()
+  })
+
+  it('renames a gate that lands next to a sibling of the same name', () => {
+    const doc = newWorkspace()
+    const G = DEFAULT_GROUP_ID
+    const named = (id: string, parent: string | null, name: string) => ({
+      ...rect(id, parent),
+      name,
+    })
+    reduce(doc, {
+      type: 'addGates',
+      groupId: G,
+      gates: [
+        named('cd4', null, 'CD4+'),
+        named('cd8', null, 'CD8+'),
+        named('a', 'cd4', 'CD107a+'),
+        named('b', 'cd8', 'CD107a+'),
+        named('c', null, 'CD107a+ (2)'),
+      ],
+    })
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'b', parent: 'cd4' })
+    expect(doc.groups[G]?.gates.b?.name).toBe('CD107a+ (2)')
+    // "(2)" is taken at the top level: the next free number
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'a', parent: null })
+    expect(doc.groups[G]?.gates.a?.name).toBe('CD107a+')
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'b', parent: null })
+    expect(doc.groups[G]?.gates.b?.name).toBe('CD107a+ (3)')
+    expect(freeSiblingName(doc.groups[G]?.gates ?? {}, null, 'CD4+', 'cd4')).toBe('CD4+')
+  })
+
+  it('reorders siblings before / after one another, keeping the tree depth-first', () => {
+    const doc = newWorkspace()
+    const G = DEFAULT_GROUP_ID
+    reduce(doc, {
+      type: 'addGates',
+      groupId: G,
+      gates: [rect('a', null), rect('a1', 'a'), rect('b', null), rect('c', null), rect('b1', 'b')],
+    })
+    const order = () => doc.groups[G]?.gateOrder
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'c', parent: null, before: 'a' })
+    expect(order()).toEqual(['c', 'a', 'a1', 'b', 'b1'])
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'c', parent: null, after: 'b' })
+    expect(order()).toEqual(['a', 'a1', 'b', 'b1', 'c'])
+    // into another parent at a place among its children
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'c', parent: 'b', before: 'b1' })
+    expect(doc.groups[G]?.gates.c?.parent).toBe('b')
+    expect(order()).toEqual(['a', 'a1', 'b', 'c', 'b1'])
+    // `before` must be a child of the new parent, and not the gate itself
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'c', parent: 'b', before: 'a' })
+    reduce(doc, { type: 'reparentGate', groupId: G, gateId: 'c', parent: 'b', before: 'c' })
+    expect(order()).toEqual(['a', 'a1', 'b', 'c', 'b1'])
+    expect(treeOrder(doc.groups[G]?.gates ?? {}, ['b1', 'a1', 'c', 'b', 'a'])).toEqual([
+      'b',
+      'b1',
+      'c',
+      'a',
+      'a1',
+    ])
   })
 })
 

@@ -52,10 +52,17 @@ const count = async (page: Page, name: string) =>
     ),
   )
 
-test('Fit puts every event on the plot', async ({ page }) => {
+test('Fit puts every event on the plot (pressed again when far outliers were left off)', async ({
+  page,
+}) => {
   test.setTimeout(90_000)
   await open(page)
+  // the first Fit leaves the few far outliers off and says so; the second shows every event
   await page.getByRole('button', { name: 'Fit' }).click()
+  await expect(page.getByText(/Fit \(F\) again shows every event/)).toBeVisible()
+  await page.waitForTimeout(800)
+  await page.getByRole('button', { name: 'Fit' }).click()
+  await expect(page.getByText('Every event is on the plot, far outliers included')).toBeVisible()
   await page.waitForTimeout(800)
   // a gate from corner to corner of the fitted plot holds all events
   await rect(page, [0.004, 0.996], [0.996, 0.004], 'Everything')
@@ -79,7 +86,7 @@ test('axis limits can be typed in data units', async ({ page }) => {
     .getByLabel(/^X axis scale/)
     .first()
     .click()
-  await expect(page.getByTestId('axis-range-max')).toHaveValue('100K')
+  await expect(page.getByTestId('axis-range-max')).toHaveValue('100,000')
   await expect(page.getByTestId('axis-range-min')).toHaveValue('0')
   // a window the wrong way round is refused with the reason
   await page.getByTestId('axis-range-min').fill('200K')
@@ -150,7 +157,7 @@ test('the lines of a quadrant can be tilted, and straightened again', async ({ p
   await page.mouse.click(c.x, c.y)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
-  const q = page.locator('[data-testid^="tree-"]:not([data-testid="tree-All events"])')
+  const q = page.locator('[role="treeitem"][aria-level="2"]')
   await expect(q).toHaveCount(4)
   await q.first().click()
   const total = async () => {

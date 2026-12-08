@@ -119,8 +119,12 @@
   border-radius: var(--fs-radius-lg);
   background: var(--fs-bg);
 }
-.fs-an-form > :last-child:not(.fs-an-formfoot) {
-  margin-bottom: 14px;
+/* progress or error, just above the Run bar; scrolled into view clear of it */
+.fs-an-formnote {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scroll-margin-bottom: 72px;
 }
 .fs-an-form-head p {
   margin: 2px 0 0;
@@ -225,7 +229,9 @@
   max-width: 190px;
 }
 .fs-an-input-sm {
-  width: 56px;
+  /* room for "150" beside the number arrows */
+  width: 64px;
+  flex: none;
 }
 .fs-an-formfoot {
   display: flex;
@@ -241,13 +247,15 @@
   border-top: 1px solid var(--fs-border);
   border-radius: 0 0 var(--fs-radius-lg) var(--fs-radius-lg);
   background: var(--fs-bg);
+  /* a soft edge over the rows scrolling beneath, so a half-hidden row reads as scrolled, not cut */
+  box-shadow: 0 -8px 12px -10px rgb(0 0 0 / 0.35);
 }
-.fs-an-runhint {
-  flex-basis: 100%;
+/* what still stops the run, beside the estimate; takes its own line only when the bar is too narrow */
+.fs-an-formfoot .fs-an-runhint {
+  flex: 1 1 16ch;
+  min-width: 0;
   margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .fs-an-rowbtns {
   display: flex;
@@ -1041,17 +1049,23 @@
   }
 }
 
-/* parameter rows: the full "detector · marker" label, the transform picker wraps below when needed */
+/* parameter rows: one line each, the transform picker always on the right; a long "detector ·
+   marker" label (HLA-DR(Yb174)Dd · HLA-DR) is cut with an ellipsis (full in its tooltip) rather
+   than pushing the picker onto a line of its own */
 .fs-an-fieldset .fs-an-paramrow {
-  flex-wrap: wrap;
-  row-gap: 2px;
+  flex-wrap: nowrap;
 }
 .fs-an-fieldset .fs-an-paramrow .fs-an-check {
   flex: 1 1 auto;
+  /* a narrow form (1024 px at 125 %) keeps a readable name ("CD19", not "C…"): the transform
+     picker gives way first */
+  min-width: calc(26px + 8ch);
 }
 .fs-an-paramname {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fs-an-fieldset .fs-an-paramrow .fs-an-select {
   margin-left: auto;
@@ -1228,4 +1242,27 @@
 .fs-an-sorthead:hover,
 .fs-an-sorthead:focus-visible {
   color: var(--fs-fg);
+}
+
+/* Merge metaclusters: paste or load a cluster,population table */
+.fs-an-mergetable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+/* the six rows it asks for (the shared .fs-an-input height made it one and a half lines); taller
+   by dragging its corner */
+.fs-an-mergetable textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--fs-font-mono, monospace);
+  font-size: 12px;
+  resize: vertical;
+}
+.fs-an-mergetable textarea.fs-an-input {
+  height: auto;
+  min-height: calc(6 * 1.4em + 12px);
+  padding: 5px 8px;
+  line-height: 1.4;
 }

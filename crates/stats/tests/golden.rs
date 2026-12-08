@@ -132,6 +132,20 @@ fn summary_small_cases() {
 }
 
 #[test]
+fn outer_percentiles_leave_out_a_few_far_events() {
+    // 0..=999 plus two far outliers: the 0.1st/99.9th percentiles stay with the bulk
+    let mut v: Vec<f32> = (0..1000).map(|i| i as f32).collect();
+    v.push(1e6);
+    v.push(-1e6);
+    let s = summary(&v, None);
+    let (lo, hi) = (s.p0_1.unwrap(), s.p99_9.unwrap());
+    assert!((0.0..2.0).contains(&lo), "p0.1 {lo}");
+    assert!((997.0..1000.0).contains(&hi), "p99.9 {hi}");
+    assert_eq!(s.min, Some(-1e6));
+    assert_eq!(s.max, Some(1e6));
+}
+
+#[test]
 fn subsample_is_sorted_deterministic_and_exact() {
     let a = subsample_indices(100_000, 1000, 42);
     assert_eq!(a.len(), 1000);

@@ -38,9 +38,11 @@ export interface GateDoc extends Gate {
   /** Quadrant gates created together share a quad id so their split lines move together. */
   quadId?: string
   /**
-   * Set when a quadrant's two lines are tilted: the gate is then a polygon wedge of that corner
-   * (`part`), cut by a horizontal line turned `h` degrees and a vertical line turned `v` degrees,
-   * crossing at (`cx`, `cy`) in scale units. Absent for straight quadrants (plain rectangles).
+   * Set when an arm of a quadrant's cross is tilted: the gate is then a polygon wedge of that corner
+   * (`part`) between two arms meeting at (`cx`, `cy`) in scale units. The right arm is turned `h`
+   * degrees and the top arm `v`; the left and bottom arms `hl` and `vb` (absent: in line with the
+   * right and top arms, as projects before four-arm quadrants have it). Absent for straight
+   * quadrants (plain rectangles).
    */
   quadTilt?: {
     part: 'ul' | 'ur' | 'll' | 'lr'
@@ -48,6 +50,8 @@ export interface GateDoc extends Gate {
     cy: number
     h: number
     v: number
+    hl?: number
+    vb?: number
     /** Scale units per unit of the angle's axes (the axes' full widths), so degrees read as drawn. */
     ux?: number
     uy?: number
@@ -84,6 +88,8 @@ export interface SampleDoc {
   params: ParamInfo[]
   keywords: Record<string, string>
   spillover: CompSpec | null
+  /** The user removed the spillover matrix from the file (`spillover` is null, the keywords still hold it). */
+  spilloverRemoved?: boolean
   /** Key of the stored FCS bytes in the project store (never the bytes themselves). */
   fcsKey: string
   groupId: string
@@ -120,6 +126,29 @@ export interface CompDoc {
   origin: 'acquisition' | 'manual' | 'controls' | 'import'
   /** Group the matrix was made for (edited copies, imports); absent for shared or legacy matrices. */
   groupId?: string
+  /** For a matrix computed from controls: the events each control contributed (shown, not used). */
+  fromControls?: FromControls
+  /** For an edited copy: the matrix it was copied from (its name and values then), so the copy's
+   * changes are shown against it and can be undone in one step. */
+  editedFrom?: { name: string; spec: CompSpec }
+}
+
+/** How a matrix was computed from single-stain controls, kept so the choice can be checked. */
+export interface FromControls {
+  /** Unstained control (sample name) whose medians were the negatives; null: each control's own. */
+  unstained: string | null
+  controls: {
+    sample: string
+    detector: string
+    events: number
+    /** Events left out because a detector sat at the top of its range. */
+    saturated: number
+    positive: number
+    negative: number
+    /** Medians of the stained detector in the positive and negative events. */
+    posMedian: number
+    negMedian: number
+  }[]
 }
 
 /**
@@ -556,6 +585,31 @@ export function sheetSample(
   iter: string,
 ): string {
   return sheet.sample && samples[sheet.sample] ? sheet.sample : iter
+}
+
+/**
+ * The samples a page shows when every plot, overlay, table and label on it is fixed to a sample
+ * (a comparison page), in item order; empty when some item follows the sample the page is drawn
+ * for, or the page has none. Such a page is exported once, not once per sample, and `{sample}` on
+ * it names the samples it shows.
+ */
+export function fixedPageSamples(
+  samples: Record<string, unknown>,
+  sheet: { items?: readonly LayoutItem[] },
+): string[] {
+  const data = (sheet.items ?? []).filter(
+    (i) => i.kind === 'plot' || i.kind === 'overlay' || i.kind === 'table' || i.kind === 'label',
+  )
+  const ids: string[] = []
+  for (const i of data) {
+    const own =
+      i.kind === 'overlay' ? i.series.map((s) => s.sample) : 'sample' in i ? [i.sample] : [null]
+    for (const sid of own) {
+      if (!sid || !samples[sid]) return []
+      if (!ids.includes(sid)) ids.push(sid)
+    }
+  }
+  return ids
 }
 
 /** Every page of a layout as sheets, in page order. */

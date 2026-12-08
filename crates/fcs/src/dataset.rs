@@ -802,7 +802,7 @@ fn decode_value(raw: &[u8], ch: &Channel) -> f32 {
             }
             let mut x = u as f64;
             if let Some((f1_over_r, f2)) = ch.log {
-                x = 10f64.powf(f1_over_r * x) * f2;
+                x = libm::pow(10.0, f1_over_r * x) * f2;
             } else if let Some(g) = ch.gain {
                 x /= g;
             }

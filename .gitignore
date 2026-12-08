@@ -40,8 +40,8 @@ dist-types/
 demo/out/
 demo/tour/
 dist-release/
-demo/beta/*
-!demo/beta/BRIEF.md
+demo/beta/
+demo/run.sh
 apps/web/dist-*/
 packages/e2e/test-results-*/
 

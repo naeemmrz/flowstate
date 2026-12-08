@@ -3,6 +3,7 @@ import type { Dim, ParamInfo, TransformSpec } from '@flowstate/schemas'
 import type { GateDoc, GroupDoc, StepDoc, WorkspaceDoc } from '@flowstate/state'
 import { findByPath, gatePath, pathText, populationPath } from '@flowstate/state'
 import type { AnalysisSpec } from '../../runtime/steps'
+import { isTechnical } from '../gating/lib'
 
 /* ------------------------------------------------------------------ analysis kinds */
 
@@ -368,6 +369,11 @@ export function optionWarnings(kind: AnalysisKind, v: OptionValues): Record<stri
   return w
 }
 
+/** `text` cut to `max` characters from the start ("…tient1_BCR-XL"): sample names differ at the end. */
+export function startEllipsis(text: string, max: number): string {
+  return text.length > max ? `…${text.slice(text.length - Math.max(1, max - 1))}` : text
+}
+
 /** Middle ellipsis so names that differ at the end (donor1.fcs / donor2.fcs) stay distinguishable. */
 export function middleEllipsis(text: string, max: number): string {
   if (text.length <= max || max < 5) return text
@@ -505,27 +511,62 @@ export const FIT_END = 0.95
 export const LABEL_END = 0.98
 
 /**
+ * The summary after labelling (cluster medians and MEM over every event, then the hand-over) takes
+ * about this share of the labelling time: on a 3.2M-event FlowSOM run labelling took 20 s and the
+ * rest 16 s, while the engine gives that rest only the last 2% of its progress.
+ */
+export const TAIL_RATIO = 0.7
+
+/**
  * Seconds left in a run that labels every event after the fit. The fit's rate says how long it still
  * takes; labelling then takes `labelRatio` times as long as the fit (`labelSeconds` / `fitSeconds`
- * of the estimate), and once it is going its own progress (`labelMs` in) gives the rest. Null where
- * there is too little to go on (and for the short summary step after labelling).
+ * of the estimate), and once it is going its own progress (`labelMs` in) gives the rest; the summary
+ * after it takes `TAIL_RATIO` of the labelling time (`tailMs` in, with `labelMs` then the whole
+ * labelling time). Null where there is too little to go on, and for the short summary step of a run
+ * without a labelling phase.
  */
 export function runRemainingSeconds(
   fraction: number,
   elapsedMs: number,
   labelRatio = 0,
   labelMs = 0,
+  tailMs = 0,
 ): number | null {
-  if (fraction >= LABEL_END) return null
+  if (fraction >= LABEL_END) {
+    if (labelRatio <= 0 || labelMs <= 0) return null
+    return Math.max(1, (labelMs * TAIL_RATIO - tailMs) / 1000) + 1
+  }
   if (fraction < FIT_END) {
     if (!(fraction >= 0.1) || elapsedMs < 2000) return null
     const fitTotal = elapsedMs / 1000 / (fraction / FIT_END)
-    return fitTotal - elapsedMs / 1000 + fitTotal * labelRatio + 1
+    return fitTotal - elapsedMs / 1000 + fitTotal * labelRatio * (1 + TAIL_RATIO) + 1
   }
   const p = (fraction - FIT_END) / (LABEL_END - FIT_END)
-  if (p >= 0.1 && labelMs >= 1500) return (labelMs / 1000) * ((1 - p) / p) + 1
+  if (p >= 0.1 && labelMs >= 1500) {
+    const labelTotal = labelMs / 1000 / p
+    return labelTotal - labelMs / 1000 + labelTotal * TAIL_RATIO + 1
+  }
   const fitMs = elapsedMs - labelMs
-  return Math.max(1, (fitMs / 1000) * labelRatio - labelMs / 1000) + 1
+  const labelTotal = (fitMs / 1000) * labelRatio
+  return Math.max(1, labelTotal - labelMs / 1000) + labelTotal * TAIL_RATIO + 1
+}
+
+/**
+ * The share of the run done, for the progress bar: the engine's fraction gives the fit 95%, the
+ * labelling of every event 3% and the summary 2%; weighted by how long each phase takes instead
+ * (labelling `labelRatio` times the fit, the summary `TAIL_RATIO` of the labelling), so the bar
+ * does not sit at 97-98% for most of a large run's end.
+ */
+export function displayFraction(fraction: number, labelRatio = 0): number {
+  const f = Math.max(0, Math.min(1, fraction))
+  if (!(labelRatio > 0)) return f
+  const fit = 1
+  const label = labelRatio
+  const tail = labelRatio * TAIL_RATIO
+  const total = fit + label + tail
+  if (f < FIT_END) return ((f / FIT_END) * fit) / total
+  if (f < LABEL_END) return (fit + ((f - FIT_END) / (LABEL_END - FIT_END)) * label) / total
+  return (fit + label + ((f - LABEL_END) / (1 - LABEL_END)) * tail) / total
 }
 
 /** How long labelling every event takes relative to the fit, from the run's request (0 if none). */
@@ -599,7 +640,8 @@ export function formatRange([lo, hi]: [number, number]): string {
           : `${Math.round(s / 3600)} h`
   if (lo > DAY) return '> 1 day'
   if (hi > DAY) return `${f(lo)} to > 1 day`
-  return `${f(lo)} to ${f(hi)}`
+  // both ends the same once rounded ("<1 s to <1 s"): one value
+  return f(lo) === f(hi) ? f(lo) : `${f(lo)} to ${f(hi)}`
 }
 
 /**
@@ -1534,4 +1576,141 @@ export function quantile(sorted: ArrayLike<number>, q: number): number {
   const a = sorted[lo] ?? 0
   const b = sorted[hi] ?? 0
   return a + (b - a) * (pos - lo)
+}
+
+/* ------------------------------------------------------------------ merging table */
+
+export interface MergingRow {
+  cluster: number
+  population: string
+}
+
+const unquote = (s: string) =>
+  s
+    .trim()
+    .replace(/^"(.*)"$/s, '$1')
+    .replace(/""/g, '"')
+    .trim()
+
+/**
+ * A merging table as CATALYST's `mergeClusters` takes it: one line per (meta)cluster id with the
+ * population it belongs to (`original_cluster,new_cluster`; comma, semicolon or tab separated, a
+ * header line optional). Clusters given the same population are merged.
+ */
+export function parseMergingTable(text: string): { rows: MergingRow[] } | { error: string } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return { error: 'The table is empty.' }
+  const first = lines[0] as string
+  const sep = first.includes('\t') ? '\t' : first.includes(';') ? ';' : ','
+  const cells = lines.map((l) => l.split(sep).map(unquote))
+  const isId = (s: string | undefined) => !!s && /^\d+$/.test(s)
+  let col = 1
+  let start = 0
+  if (!isId(cells[0]?.[0])) {
+    // a header: the population column is the one named so, else the second
+    const head = (cells[0] ?? []).map((h) => h.toLowerCase())
+    const named = head.findIndex((h, i) => i > 0 && /new|population|label|name|merge/.test(h))
+    if (named > 0) col = named
+    start = 1
+  }
+  const rows: MergingRow[] = []
+  for (let i = start; i < cells.length; i++) {
+    const r = cells[i] ?? []
+    if (!isId(r[0]))
+      return { error: `Line ${i + 1}: "${r[0] ?? ''}" is not a cluster id (whole number).` }
+    const population = r[col] ?? ''
+    if (!population) return { error: `Line ${i + 1}: cluster ${r[0]} has no population.` }
+    rows.push({ cluster: Number(r[0]), population })
+  }
+  if (rows.length === 0) return { error: 'The table has a header but no clusters.' }
+  return { rows }
+}
+
+/**
+ * What a merging table does to a run with `n` clusters already merged as `merges`: the new merge
+ * groups (by the lowest id of each, as a merge keeps) and the population name of each cluster that
+ * is left. Ids of clusters merged earlier count as the cluster they went into.
+ */
+export function planMergingTable(
+  rows: MergingRow[],
+  n: number,
+  merges: number[][],
+): { merges: number[][]; added: number[][]; names: Map<number, string> } | { error: string } {
+  const leadOf = (c: number) => merges.find((g) => g.includes(c))?.[0] ?? c
+  const seen = new Map<number, string>()
+  for (const r of rows) {
+    if (r.cluster < 1 || r.cluster > n)
+      return { error: `There is no cluster ${r.cluster}: this run has 1 to ${n}.` }
+    const before = seen.get(r.cluster)
+    if (before !== undefined && before !== r.population)
+      return {
+        error: `Cluster ${r.cluster} is given two populations ("${before}", "${r.population}").`,
+      }
+    seen.set(r.cluster, r.population)
+  }
+  const byName = new Map<string, Set<number>>()
+  for (const [c, name] of seen) byName.set(name, (byName.get(name) ?? new Set()).add(leadOf(c)))
+  const added = [...byName.values()]
+    .map((s) => [...s].sort((a, b) => a - b))
+    .filter((g) => g.length > 1)
+  const next = added.reduce(addMerge, merges)
+  const names = new Map<number, string>()
+  const finalLead = (c: number) => next.find((g) => g.includes(c))?.[0] ?? c
+  for (const [name, leads] of byName) names.set(finalLead([...leads][0] as number), name)
+  return { merges: next, added, names }
+}
+
+/**
+ * The run's current merging table, one line per original cluster id: the population name of the
+ * cluster it is in now (else its id with the unit's prefix, "MC3").
+ */
+export function mergingTableCsv(
+  n: number,
+  merges: number[][],
+  names: ReadonlyMap<number, string> | undefined,
+  prefix: string,
+): string {
+  const leadOf = (c: number) => merges.find((g) => g.includes(c))?.[0] ?? c
+  const cell = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
+  const lines = ['original_cluster,new_cluster']
+  for (let c = 1; c <= n; c++) {
+    const lead = leadOf(c)
+    lines.push(`${c},${cell(names?.get(lead) ?? `${prefix}${lead}`)}`)
+  }
+  return `${lines.join('\n')}\n`
+}
+
+type ParamLike = Pick<ParamInfo, 'name' | 'kind'> & { stain?: string | null | undefined }
+
+/**
+ * Why a fluorescence or mass channel is not a marker, or null for a marker: barcodes (BC1..BCn,
+ * Pd102-Pd110, a stain naming a barcode), DNA (DNA1/2, Ir191/193) or another technical channel
+ * (event length, beads, Gaussian parameters, cisplatin). "Markers only" leaves these out: with the
+ * barcodes in, a UMAP separates the files, not the cells.
+ */
+export function nonMarkerReason(p: ParamLike): 'barcodes' | 'DNA' | 'technical' | null {
+  const labels = [p.name, p.stain ?? ''].map((t) => t.trim()).filter(Boolean)
+  // "102Pd_BC1", "Pd102Di": the label after the mass and metal too
+  const bare = labels.flatMap((t) => [t, t.replace(/^\d+[A-Za-z]{1,2}_?/, '')])
+  if (bare.some((t) => /^bc\d+$|barcode|^pd1(0[2-9]|10)(di)?$/i.test(t))) return 'barcodes'
+  if (bare.some((t) => /^(dna|ir19[13])/i.test(t))) return 'DNA'
+  return isTechnical(p) ? 'technical' : null
+}
+
+/** "Markers only": fluorescence and mass channels that are markers (scatter and time are off). */
+export const isMarkerParam = (p: ParamLike): boolean =>
+  (p.kind === 'fluor' || p.kind === 'mass') && nonMarkerReason(p) === null
+
+/** "BC1, BC2 (barcodes); DNA1, DNA2 (DNA)": the channels "Markers only" left out, by reason. */
+export function leftOutText(params: ParamLike[]): string {
+  const by = new Map<string, string[]>()
+  for (const p of params) {
+    if (p.kind !== 'fluor' && p.kind !== 'mass') continue
+    const why = nonMarkerReason(p)
+    if (why) by.set(why, [...(by.get(why) ?? []), p.stain?.trim() || p.name])
+  }
+  return [...by].map(([why, names]) => `${names.join(', ')} (${why})`).join('; ')
 }

@@ -1,9 +1,11 @@
 import type { Engine } from '@flowstate/engine'
+import { shortenMiddle } from '@flowstate/plot-engine'
 import type { Dim, Gate } from '@flowstate/schemas'
 import { useAtom } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { stripScaleAtom } from './atoms'
 import { fmtCount, fmtNum, fmtPct } from './lib'
+import { SignedName } from './SignedName'
 
 interface Props {
   engine: Engine | null
@@ -22,7 +24,13 @@ interface Props {
 type Row = { param: string; median: number | null; mean: number | null }
 
 /** Bottom strip: counts for the selected population and median/mean of the plotted parameters. */
-export function StatsStrip(p: Props) {
+export function StatsStrip(props: Props) {
+  // one entry per parameter: a plot with the same parameter on both axes shows it once (two entries
+  // with one key would leave a stale one behind)
+  const p = {
+    ...props,
+    dims: props.dims.filter((d, i) => props.dims.findIndex((e) => e.param === d.param) === i),
+  }
   // Stats are kept with the population + axes they were computed for: never shown for another.
   const [got, setGot] = useState<{ key: string; rows: Row[] }>({ key: '', rows: [] })
   const [scaled, setScaled] = useAtom(stripScaleAtom)
@@ -81,7 +89,9 @@ export function StatsStrip(p: Props) {
     : p.engineId && p.dims.length > 0
       ? p.dims.map((d) => ({ param: d.param, median: null, mean: null }))
       : []
-  const num = (v: number | null) => (fresh ? fmtNum(v) : '…')
+  // a population with no events has no median or mean (never another population's value)
+  const empty = p.count === 0
+  const num = (v: number | null) => (empty ? '–' : fresh ? fmtNum(v) : '…')
   const tag = (s: string, param: string) => (scaled[`${s}|${param}`] ? ' (scale)' : '')
   /** Switch one entry between data values and the displayed scale. */
   const spaceBtn = (s: 'median' | 'mean', param: string) => {
@@ -126,7 +136,9 @@ export function StatsStrip(p: Props) {
       aria-label="Population statistics"
       data-tip={parts.join('  ·  ')}
     >
-      <span className="fs-g-statpath">{path}</span>
+      <span className="fs-g-statpath" title={path}>
+        <SignedName name={shortenMiddle(path, 40)} />
+      </span>
       <span className="fs-g-stat">
         <b className="fs-num" data-testid="stat-count">
           {fmtCount(p.count)}
@@ -141,7 +153,7 @@ export function StatsStrip(p: Props) {
           className="fs-g-stat fs-g-stat-param"
           key={`m-${r.param}`}
           data-testid="stat-param"
-          aria-busy={!fresh}
+          aria-busy={!fresh && !empty}
         >
           {r.param}: median <b className="fs-num">{num(r.median)}</b> {spaceBtn('median', r.param)}
         </span>
@@ -154,7 +166,7 @@ export function StatsStrip(p: Props) {
           className="fs-g-stat fs-g-stat-param"
           key={`a-${r.param}`}
           data-testid="stat-mean"
-          aria-busy={!fresh}
+          aria-busy={!fresh && !empty}
         >
           {r.param}: mean <b className="fs-num">{num(r.mean)}</b> {spaceBtn('mean', r.param)}
         </span>

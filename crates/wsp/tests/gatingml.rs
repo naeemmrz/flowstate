@@ -390,3 +390,71 @@ fn compensation_is_described_once_and_matches_what_is_attached() {
     assert!(comp[0].contains("'MySpill' is assigned"), "{}", comp[0]);
     assert_eq!(i.samples[0].compensation.as_ref().unwrap().name, "MySpill");
 }
+
+#[test]
+fn population_names_in_flowstate_custom_info_replace_the_xml_ids() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gating:Gating-ML xmlns:gating="http://www.isac-net.org/std/Gating-ML/v2.0/gating" xmlns:data-type="http://www.isac-net.org/std/Gating-ML/v2.0/datatypes" xmlns:transforms="http://www.isac-net.org/std/Gating-ML/v2.0/transformations" xmlns:fs="urn:flowstate:gating-ml">
+  <gating:RectangleGate gating:id="CD4_pos">
+    <data-type:custom_info><fs:name ref="CD4_pos">CD4+ &amp; live</fs:name></data-type:custom_info>
+    <gating:dimension gating:min="1" gating:compensation-ref="uncompensated"><data-type:fcs-dimension data-type:name="FL1-H"/></gating:dimension>
+  </gating:RectangleGate>
+  <gating:QuadrantGate gating:id="Q.quadrants" gating:parent_id="CD4_pos">
+    <data-type:custom_info><fs:name ref="Q1">Q1: CD3+</fs:name><name ref="Q2">ignored: not FlowState's</name></data-type:custom_info>
+    <gating:divider gating:id="dx" gating:compensation-ref="uncompensated"><data-type:fcs-dimension data-type:name="FL1-H"/><gating:value>5</gating:value></gating:divider>
+    <gating:Quadrant gating:id="Q1"><gating:position gating:divider_ref="dx" gating:location="10"/></gating:Quadrant>
+    <gating:Quadrant gating:id="Q2"><gating:position gating:divider_ref="dx" gating:location="0"/></gating:Quadrant>
+  </gating:QuadrantGate>
+  <gating:RectangleGate gating:id="plain">
+    <data-type:custom_info>free text</data-type:custom_info>
+    <gating:dimension gating:max="1" gating:compensation-ref="uncompensated"><data-type:fcs-dimension data-type:name="FL1-H"/></gating:dimension>
+  </gating:RectangleGate>
+</gating:Gating-ML>"#;
+    let i = import_gatingml(xml).unwrap();
+    assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+    let names: Vec<(&str, &str)> = gates(&i)
+        .iter()
+        .map(|g| (g.gate.id.as_str(), g.gate.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("CD4_pos", "CD4+ & live"),
+            ("Q1", "Q1: CD3+"),
+            ("Q2", "Q2"),
+            ("plain", "plain")
+        ]
+    );
+    assert_eq!(find(&i, "Q1").gate.parent.as_deref(), Some("CD4_pos"));
+    assert_evaluates(&i.samples[0]).unwrap();
+}
+
+#[test]
+fn flowstate_timestep_puts_seconds_back_into_ticks_for_flin_time_gates() {
+    let doc = |extra: &str| {
+        format!(
+            r#"<gating:Gating-ML xmlns:gating="http://www.isac-net.org/std/Gating-ML/v2.0/gating" xmlns:data-type="http://www.isac-net.org/std/Gating-ML/v2.0/datatypes" xmlns:transforms="http://www.isac-net.org/std/Gating-ML/v2.0/transformations" xmlns:fs="urn:flowstate:gating-ml">
+  {extra}
+  <transforms:transformation transforms:id="t"><transforms:flin transforms:T="131072" transforms:A="0"/></transforms:transformation>
+  <gating:RectangleGate gating:id="TimeGate">
+    <gating:dimension gating:min="0.25" gating:compensation-ref="uncompensated" gating:transformation-ref="t"><data-type:fcs-dimension data-type:name="Time"/></gating:dimension>
+    <gating:dimension gating:min="0.25" gating:compensation-ref="uncompensated" gating:transformation-ref="t"><data-type:fcs-dimension data-type:name="FSC-A"/></gating:dimension>
+  </gating:RectangleGate>
+</gating:Gating-ML>"#
+        )
+    };
+    let bounds = |xml: &str| match &gates(&import_gatingml(xml).unwrap())[0].gate.shape {
+        Shape::Rect { x, y } => (x[0], y[0]),
+        s => panic!("{s:?}"),
+    };
+    // a file of another writer: seconds are taken as they are (unchanged behaviour)
+    assert_eq!(bounds(&doc("")), (Some(32768.0), Some(32768.0)));
+    // FlowState's export: Time is in seconds of $TIMESTEP 0.5, other parameters are untouched
+    let ts =
+        r#"<data-type:custom_info><fs:timestep param="Time" value="0.5"/></data-type:custom_info>"#;
+    assert_eq!(bounds(&doc(ts)), (Some(65536.0), Some(32768.0)));
+    // the app converts Time in seconds only for other writers' files
+    assert!(import_gatingml(&doc(ts)).unwrap().time_in_ticks);
+    assert!(!import_gatingml(&doc("")).unwrap().time_in_ticks);
+    assert!(!gml("8_color_ICS.xml").time_in_ticks);
+}

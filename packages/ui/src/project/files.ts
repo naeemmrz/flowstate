@@ -1,4 +1,5 @@
 import { BUNDLE_EXT } from '@flowstate/state'
+import { askConfirm } from '../design-system/confirm'
 import { inTauri, pickFiles } from './download'
 import { baseName, type ProjectFile } from './fileState'
 
@@ -70,16 +71,36 @@ export async function chooseOpenSource(): Promise<OpenSource | null> {
   }
   const pick = fsa().showOpenFilePicker
   if (pick) {
+    const t = performance.now()
     try {
       const [handle] = await pick({ types: TYPES, multiple: false })
       return handle ? { file: { name: handle.name, handle } } : null
     } catch (e) {
-      if (isAbort(e)) return null
-      // Picker unavailable here: fall through to the plain input.
+      // a real cancel takes a person some time; a picker that "closes" at once never showed
+      if (isAbort(e) && performance.now() - t > PICKER_SHOWN_MS) return null
+      // Picker unavailable or refused here: fall through to the plain input.
     }
   }
+  // The plain input opens only right after a click or key press; when that moment has passed (a
+  // question was answered, the picker above used it up), one more click is asked for.
+  if (!hasActivation() && !(await askConfirm(CHOOSE_FILE))) return null
   const [f] = await pickFiles(BUNDLE_EXT, false)
   return f ? { file: { name: f.name }, data: f } : null
+}
+
+/** Shorter than this, an "aborted" picker was never on screen (ms). */
+export const PICKER_SHOWN_MS = 400
+
+const CHOOSE_FILE = {
+  title: 'Open project',
+  message: 'Choose the FlowState project (.flowstate) to open.',
+  confirmLabel: 'Choose file…',
+}
+
+/** Does the page still count as acting on the user's click or key press (file inputs need it)? */
+function hasActivation(): boolean {
+  const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation
+  return ua ? ua.isActive : true
 }
 
 async function permitted(h: FsaHandle, mode: 'read' | 'readwrite'): Promise<boolean> {

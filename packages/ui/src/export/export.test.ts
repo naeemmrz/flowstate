@@ -603,6 +603,84 @@ describe('gate labels', () => {
     expect(ul && ul.x).toBeLessThanOrEqual(m.px(50))
     expect(ul?.font).toBe(10)
   })
+  it('a signed quadrant label stays clear of a split line near the edge', () => {
+    // the vertical split at 25%: the left quadrants are narrow
+    const mm = makeMapper({ x: 40, y: 20, w: 240, h: 160 }, [0, 100], [0, 100])
+    const names = {
+      UL: 'Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+',
+      UR: 'Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A+',
+      LR: 'Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A−',
+      LL: 'Helios-PE-A− FoxP3-Alexa Fluor™ 647-A−',
+    }
+    const gs = quads.map((q) => {
+      const k = q.id as keyof typeof names
+      const shape = {
+        ...q.shape,
+        x: (k.endsWith('L') ? [null, 25] : [25, null]) as [number | null, number | null],
+      }
+      return { ...q, shape, name: names[k], text: `${names[k]}  4.2%` }
+    })
+    const placed = placeGateLabels(mm, gs, 10)
+    const split = mm.px(25)
+    for (const id of ['UL', 'LL']) {
+      const l = placed.find((p) => p.id === id)
+      expect(l?.anchor).toBe('start')
+      expect((l?.x ?? 0) + (l?.w ?? 0)).toBeLessThan(split)
+      // one marker a line when the name does not fit the quadrant
+      expect(l?.lines.slice(0, -1).join(' ')).toMatch(/^Hel\S*− Fox\S*[+−]$/)
+      expect(l?.lines.at(-1)).toBe('4.2%')
+      expect(l?.title).toBeDefined()
+    }
+  })
+  it('a quadrant narrower than any name shows its percentage alone, clear of the split', () => {
+    // a layout plot 183×166 at 8 pt, the vertical split at a fifth of the axis
+    const box = plotBoxOf(183, 166, { ...style, axisFont: 10, tickFont: 8 }, true)
+    const mm = makeMapper(box, [0, 1], [0, 1])
+    const name = 'Helios-PE-A− FoxP3-Alexa Fluor™ 647-A+'
+    const gs = quads.map((q) => ({
+      ...q,
+      shape: {
+        ...q.shape,
+        x: (q.id.endsWith('L') ? [null, 0.205] : [0.205, null]) as [number | null, number | null],
+        y: (q.id.startsWith('U') ? [0.284, null] : [null, 0.284]) as [number | null, number | null],
+      },
+      name,
+      text: `${name}  4.2%`,
+    }))
+    const placed = placeGateLabels(mm, gs, 8)
+    for (const id of ['UL', 'LL']) {
+      const l = placed.find((p) => p.id === id)
+      expect(l?.lines).toEqual(['4.2%'])
+      // clear of the split line by the gap a label keeps from it
+      expect((l?.x ?? 0) + (l?.w ?? 0)).toBeLessThanOrEqual(mm.px(0.205) - 4)
+      expect(l?.title).toBe(`${name}  4.2%`)
+    }
+    expect(placed.find((p) => p.id === 'UR')?.lines[0]).toMatch(/^Helios/)
+  })
+  it('a label inside a gate narrower than it goes on two lines between its sides', () => {
+    const box = plotBoxOf(183, 166, { ...style, axisFont: 10, tickFont: 8 }, true)
+    const mm = makeMapper(box, [-0.2, 1], [0, 262144])
+    const live = {
+      id: 'live',
+      name: 'Live',
+      // reaching past the top of the plot, so the label goes inside
+      shape: {
+        kind: 'rect' as const,
+        x: [-0.176, 0.19] as [number, number],
+        y: [55350, 265569] as [number, number],
+      },
+      text: 'Live  81.5%',
+    }
+    const [l] = placeGateLabels(mm, [live], 8)
+    expect(l?.lines).toEqual(['Live', '81.5%'])
+    const half = ((l?.w ?? 0) * 1.0) / 2
+    expect((l?.x ?? 0) - half).toBeGreaterThan(mm.px(-0.176))
+    expect((l?.x ?? 0) + half).toBeLessThan(mm.px(0.19))
+    // narrower than even "81.5%": beside the gate, not across its side
+    const thin = { ...live, shape: { ...live.shape, x: [-0.2, 0.0] as [number, number] } }
+    const [t] = placeGateLabels(mm, [thin], 8)
+    expect((t?.x ?? 0) - (t?.w ?? 0) / 2).toBeGreaterThan(mm.px(0.0))
+  })
   it('gate labels sit on a semi-opaque halo', () => {
     const [l] = placeGateLabels(m, quads.slice(0, 1), 10)
     const svg = l ? gateLabelSvg(l) : ''
@@ -635,7 +713,9 @@ describe('gate labels', () => {
     expect(a && a.x - a.w / 2).toBeGreaterThanOrEqual(40)
     expect(a?.y).toBeGreaterThan(20)
     expect(a && b && Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(10)
-    expect(gatesSvg(m, edge, { ...style, gateLabelFont: 10 })).toContain('Edge gate 50%')
+    // shortened to the narrow gate, the percentage whole
+    expect(a?.text.endsWith(' 50%')).toBe(true)
+    expect(gatesSvg(m, edge, { ...style, gateLabelFont: 10 })).toContain(a?.text ?? 'Edge gate')
   })
 })
 

@@ -23,7 +23,7 @@ The paper clusters the 10 lineage markers and then tests the 14 signalling marke
 | Transformation | arcsinh with cofactor 5 | The default scale of mass channels (Part 1, step 4) |
 | Clustering markers | the 10 lineage markers | Tick the same 10 markers in the FlowSOM form (Part 2) |
 | FlowSOM | 10 x 10 grid, metaclustering of the 100 nodes into 20 groups with ConsensusClusterPlus, seed 1234 | FlowSOM with grid 10 x 10, 20 metaclusters, **Consensus metaclustering**, seed 1234 |
-| Merging | an expert merges the 20 metaclusters into 8 populations: B-cells IgM+, B-cells IgM-, CD4 T-cells, CD8 T-cells, DC, NK cells, monocytes, surface- | **Merge metaclusters**, then **Make gates from clusters** and rename (Part 2) |
+| Merging | an expert merges the 20 metaclusters into 8 populations with a merging table (`mergeClusters` in CATALYST): B-cells IgM+, B-cells IgM-, CD4 T-cells, CD8 T-cells, DC, NK cells, monocytes, surface- | **Merging table…** (the same two-column table), then **Make gates from clusters** (Part 2) |
 | Differential abundance (DA) | diffcyt-DA-GLMM: a generalized linear mixed model of the cell counts, with patient as a random effect; Benjamini-Hochberg over the 8 populations; 5 % FDR | **Differential analysis**, Measure **Abundance**, Test **Binomial GLMM of the counts**, paired by patient (Part 3) |
 | Differential state (DS) | diffcyt-DS-LMM: a linear mixed model of the median of each marker in each population and sample, with patient as a random effect; Benjamini-Hochberg over the 8 x 14 = 112 tests; 5 % FDR | **Differential analysis**, Measure **State**, paired by patient (Part 4) |
 | Overall DS | the same test on the medians of all cells of a sample (14 tests) | A second FlowSOM run with one cluster (Part 4) |
@@ -44,7 +44,7 @@ The paper's tests are mixed models. FlowState's panel is simpler: for every clus
 
 ### Import the files
 
-1. Open the **Workspace** view. Press **Import FCS files…** (or drop all 16 files on the page) and select the 16 files. They import in a few seconds and the status column of each row shows **ready**. The footer reads "16 samples · 172,791 events". The **Cytometer** column shows `DVSSCIENCES-CYTOF-5.1.559`, the `$CYT` keyword of the files.
+1. Open the **Workspace** view. Press **Import FCS files…** (or drop all 16 files on the page) and select the 16 files. They import in a few seconds and the status column of each row shows **ready**. The footer reads "16 samples · 172,791 events". The **Cytometer** column (shown when the window is wide enough, or with the Inspector closed) holds `DVSSCIENCES-CYTOF-5.1.559`, the `$CYT` keyword of the files.
 
 ![The workspace after importing the 16 files](img/cytof-bcrxl/01-import.png)
 
@@ -58,13 +58,13 @@ The paper's tests are mixed models. FlowState's panel is simpler: for every clus
 
 Mass cytometry values are counts with many zeros and a wide range. The paper transforms them with the inverse hyperbolic sine, `arcsinh(x / 5)` ("cofactor 5"), which is linear near zero and logarithmic above about 5 counts. All its clustering and testing is done on this scale.
 
-4. Open **Compensate** and click the **Transforms** tab. There is no compensation to do for mass cytometry ("No matrix in these files"). Look at the **In PBMC8_30min_patient2_BCR-XL** column: every marker, barcode and DNA channel is **Arcsinh** with **Cofactor** 5, marked "built-in default". `Time` and `Cell_length` are **Linear**. So there is nothing to set: the default is already the paper's scale. (The **Preset…** menu offers **CyTOF asinh 5** if you ever need to restore it.)
+4. Open **Compensate** and click the **Transforms** tab. There is no compensation to do for mass cytometry (the Compensation tab says "No matrix in this project"). Look at the **In PBMC8_30min_patient2_BCR-XL** column: every marker, barcode and DNA channel is **Arcsinh** with **Cofactor** 5, marked "built-in default". `Time` and `Cell_length` are **Linear**. So there is nothing to set: the default is already the paper's scale. (The **Preset…** menu offers **CyTOF asinh 5** if you ever need to restore it.)
 
 ![Default transforms of a CyTOF file](img/cytof-bcrxl/03-transforms-default.png)
 
 ### Plot the quality channels
 
-5. Open **Gating** and click `PBMC8_30min_patient2_BCR-XL` in the sample list. Click **1 plot** in the toolbar to get one large plot. Press `X`, type `Time` and press Enter; press `Y`, type `Cell_length` and press Enter. The events are spread evenly along `Time` (about 0 to 2.4 million) with a few short pauses, and `Cell_length` runs from about 10 to 67 with a median of 34. Nothing in the run needs to be cut out.
+5. Open **Gating** and click `PBMC8_30min_patient2_BCR-XL` in the sample list. Click **1 plot** in the toolbar to get one large plot. A mass cytometry sample opens on its first two marker channels (here CD3 against CD45). Press `X`, type `Time` and press Enter; press `Y`, type `Cell_length` and press Enter. The events are spread evenly along `Time` (about 0 to 2.4 million) with a few short pauses, and `Cell_length` runs from about 10 to 67 with a median of 34. Nothing in the run needs to be cut out.
 
 ![Time against Cell_length](img/cytof-bcrxl/04-time-cell-length.png)
 
@@ -85,11 +85,11 @@ PBMC8_30min_patient1_Reference.fcs,Reference,P1
 ...
 ```
 
-8. In the **Workspace**, press **Sample table…** and choose `sample_table.csv`. A message says "Added Condition, Patient to 16 samples". The tag columns sit at the right end of the table: **# CONDITION** (BCR-XL or Reference) and **# PATIENT** (P1 to P8). If your window is narrow, scroll the table to the right. Click any sample to see its two tags in the Inspector under **Tags**; you can edit them there.
+8. In the **Workspace**, press **Sample table…** and choose `sample_table.csv`. A message says "Added Condition, Patient to 16 samples". The new tag columns, **# CONDITION** (BCR-XL or Reference) and **# PATIENT** (P1 to P8), are scrolled into view; the button "2 more columns →" above the table takes you to the COMPENSATION and STATUS columns after them. Click any sample to see its two tags in the Inspector under **Tags**; you can edit them there.
 
 ![The Condition and Patient tags](img/cytof-bcrxl/06-sample-table-tags.png)
 
-9. Above the group list, click the first small icon, **Create group from a keyword rule**. In the dialog "New group from a rule", set **Samples whose** to **Tag Condition**, then tick **One group per value** (the dialog lists the values "BCR-XL, Reference"). The dialog previews the result: "16 samples match in 2 groups · 16 samples will move". Click **Create 2 groups and move 16 samples**.
+9. Above the group list, click the first small icon, **Create group from a keyword rule**. In the dialog "New group from a rule", set **Samples whose** to **Tag Condition**, then tick **One group per value** (the dialog lists the values "BCR-XL, Reference"). The dialog previews the result: "16 samples match in 2 groups · 16 samples will move". Click **Create 2 groups and move 16 samples**. A message says "2 groups created; 16 samples moved".
 
 ![The rule dialog with One group per value ticked](img/cytof-bcrxl/07-group-rule.png)
 
@@ -165,7 +165,7 @@ Gating every population by hand with 10 lineage markers would take a long time. 
 | Events | 172,791 (all) | 172,791 |
 | Grid, metaclusters | 10 x 10, 20 (consensus) | 10 x 10, 20 (ConsensusClusterPlus, maxK = 20) |
 | Seed | 1234 | 1234 |
-| Time | 7.4 s (16-core compute node) | |
+| Time | 7.4 s (16-core computer) | |
 
 The seed is the same, but FlowState and the paper's R packages are different implementations, so the same seed does not give the same clusters. You get 20 metaclusters of your own, and you merge them yourself, as the paper's "expert" did.
 
@@ -204,9 +204,37 @@ Merging by eye is a judgement, as the paper says of its own merging ("somewhat m
 
 ### Merge the metaclusters into the paper's eight populations
 
-21. Scroll to **Merge metaclusters**. Tick **3**, **4**, **6** and **7** and press **Merge metaclusters 3, 4, 6, 7** (monocytes). Tick **8**, **9**, **13**, **15**, **17** and **20** and merge them (CD8 T-cells). Tick **11**, **12**, **14**, **18** and **19** and merge them (CD4 T-cells). The note reads "Merged so far: 3+4+6+7, 8+9+13+15+17+20, 11+12+14+18+19." A merged cluster keeps the lowest id, so the eight populations have the ids 1, 2, 3, 5, 8, 10, 11 and 16. (One undo restores a split.)
+21. Scroll to **Merge metaclusters**. The paper (with CATALYST) merges with a *merging table*: a two-column table that gives each metacluster its population. FlowState takes the same table. Press **Merging table…** and paste this one into the box (or press **Load file…** and choose a CSV or TSV file with the same two columns; a header row is optional):
 
-![Selecting metaclusters to merge](img/cytof-bcrxl/19-merge-select.png)
+```
+cluster,population
+1,B-cells IgM+
+2,B-cells IgM-
+3,monocytes
+4,monocytes
+5,DC
+6,monocytes
+7,monocytes
+8,CD8 T-cells
+9,CD8 T-cells
+10,surface-
+11,CD4 T-cells
+12,CD4 T-cells
+13,CD8 T-cells
+14,CD4 T-cells
+15,CD8 T-cells
+16,NK cells
+17,CD8 T-cells
+18,CD4 T-cells
+19,CD4 T-cells
+20,CD8 T-cells
+```
+
+Press **Apply table**. The run is computed again with every merge in one go ("the run is computed again with the merge…" shows while it works, a few seconds), and the note under the box reads "3 merges made; 0 cluster gates renamed. 8 populations have no cluster gate yet: Make gates from clusters, then apply the table again to name them." (You make the gates in step 23.) The note at the bottom of the section reads "Merged so far: 3+4+6+7, 8+9+13+15+17+20, 11+12+14+18+19." A merged cluster keeps the lowest id, so the eight populations have the ids 1, 2, 3, 5, 8, 10, 11 and 16; until they are named, merged clusters are labelled with their parts ("MC3+4+6+7"). One undo restores the split. **Export merging table** saves the current merges and names in the same format (`FlowSOM 1_merging_table.csv`, with CATALYST's header `original_cluster,new_cluster`).
+
+You can also merge by hand: tick **3**, **4**, **6** and **7** and press **Merge metaclusters 3, 4, 6, 7**, and so on for each population. Each merge computes the run again.
+
+![The Merge metaclusters section with the merging table](img/cytof-bcrxl/19-merge-select.png)
 
 | Population | Metaclusters merged | Id | Events | Share of all events |
 | --- | --- | --- | --- | --- |
@@ -219,30 +247,19 @@ Merging by eye is a judgement, as the paper says of its own merging ("somewhat m
 | CD4 T-cells | 11, 12, 14, 18, 19 | 11 | 62,004 | 35.9 % |
 | NK cells | 16 | 16 | 17,612 | 10.2 % |
 
-22. Look at the heatmap again. After a merge it goes back to **Z-score** with no values: press **Min-max** and tick **Values** again. It now has 8 rows and is the counterpart of the paper's Figure 17, the heatmap of its 8 populations. Compare it with the paper's: B-cells IgM+ are CD20, IgM and HLA-DR high; the DC row has the highest CD123 (1.00 here) with a lower CD45 and moderate HLA-DR; NK cells are CD7-high and CD3-low; the CD4 T cells are CD3, CD4 and CD7 high; the monocytes have CD33, CD14 and HLA-DR high; "surface-" is negative for everything with the lowest CD45. The patterns agree with the paper's Figure 17 (compared by eye).
+22. Look at the heatmap again (if you have not yet, press **Min-max** and tick **Values**; the settings are kept through merges and reloads). It now has 8 rows and is the counterpart of the paper's Figure 17, the heatmap of its 8 populations. Compare it with the paper's: B-cells IgM+ are CD20, IgM and HLA-DR high; the DC row has the highest CD123 (1.00 here) with a lower CD45 and moderate HLA-DR; NK cells are CD7-high and CD3-low; the CD4 T cells are CD3, CD4 and CD7 high; the monocytes have CD33, CD14 and HLA-DR high; "surface-" is negative for everything with the lowest CD45. The patterns agree with the paper's Figure 17 (compared by eye).
 
 ![Heatmap of the 8 merged populations](img/cytof-bcrxl/20-heatmap-merged.png)
 
 ### Turn the clusters into named populations
 
-23. In **Gates from clusters** leave **Inside** on `All events` and press **Make gates from clusters**. FlowState reports "16 gates added." (8 clusters in each of the 2 groups: the gates are made in every group of the run, and a message says "16 cluster gates created in groups BCR-XL, Reference"). They show up as populations in **Gating**, can be used in tables, and can be chosen as the population of any analysis.
+23. In **Gates from clusters** leave **Inside** on `All events` and press **Make gates from clusters**. FlowState reports "16 gates added." (8 clusters in each of the 2 groups: the gates are made in every group of the run, and a message says "16 cluster gates created in groups BCR-XL, Reference"). They show up as populations in **Gating**, can be used in tables, and can be chosen as the population of any analysis. Now press **Apply table** again (the merging table is still in its box): no merge is needed this time, and the note reads "No merge needed; 16 cluster gates renamed." Every cluster gate, in both groups, now has the name of its population.
 
 ![Gates from clusters](img/cytof-bcrxl/21-gates-from-clusters.png)
 
-24. Open **Gating**, click `PBMC8_30min_patient2_BCR-XL` and look under `All events`. Each cluster has a gate with an automatic name built from the markers that are high: "MC1 IgM+ CD20+ HLA-DR+ CD7- CD3-", "MC2 CD20+ HLA-DR+ CD7- CD3-", "MC3 CD14+ CD33+ HLA-DR+ CD7-", "MC5 CD123+ CD14+ CD45- CD7-", "Metacluster 8", "MC10 CD45- CD3-", "MC11 CD4+" and "MC16 CD7+ CD3-". Rename each gate to its population: click it in the tree and change **Name** in the Inspector. You only do this in one group (here the **BCR-XL** group):
+24. Open **Gating**, click `PBMC8_30min_patient2_BCR-XL` and look under `All events`: the eight cluster gates are named `B-cells IgM+`, `B-cells IgM-`, `monocytes`, `DC`, `CD8 T-cells`, `surface-`, `CD4 T-cells` and `NK cells`. Click `PBMC8_30min_patient2_Reference`: its tree has the same eight names (and the three gates of Part 1).
 
-| Id | Automatic name | Name |
-| --- | --- | --- |
-| 1 | MC1 IgM+ CD20+ HLA-DR+ CD7- CD3- | B-cells IgM+ |
-| 2 | MC2 CD20+ HLA-DR+ CD7- CD3- | B-cells IgM- |
-| 3 | MC3 CD14+ CD33+ HLA-DR+ CD7- | monocytes |
-| 5 | MC5 CD123+ CD14+ CD45- CD7- | DC |
-| 8 | Metacluster 8 | CD8 T-cells |
-| 10 | MC10 CD45- CD3- | surface- |
-| 11 | MC11 CD4+ | CD4 T-cells |
-| 16 | MC16 CD7+ CD3- | NK cells |
-
-Then copy the names to the other group. Click any of the eight cluster gates in the tree and press Ctrl+A: the Inspector says "8 gates selected". Open **More** above the plot and choose **Apply selected gates to all groups**. A message says "Applied to 1 group · Ctrl+Z to undo". (To do one gate at a time, right-click a renamed gate and choose **Apply to all groups**.) The Reference group already has its own cluster gates, and the gates are matched by cluster, not by name, so nothing is duplicated: the Reference gates are renamed to match. Click `PBMC8_30min_patient2_Reference` to check: its tree now has the same eight names (and the three gates of Part 1).
+Without a merging table, the gates get automatic names built from the markers that are high ("MC1 IgM+ CD20+ HLA-DR+ CD7- CD3-", "MC16 CD7+ CD3-", or "Metacluster 8" when nothing stands out). You can rename them by hand: click a gate in the tree of one group and change **Name** in the Inspector; then click any of the eight cluster gates, press Ctrl+A (the Inspector says "8 gates selected"), open **More** above the plot and choose **Apply selected gates to all groups**. The gates are matched by cluster, not by name, so the other group's cluster gates are renamed to match instead of being duplicated.
 
 ![Eight cluster gates selected, with Apply selected gates to all groups in the More menu](img/cytof-bcrxl/22-apply-all-groups.png)
 
@@ -273,11 +290,11 @@ Six of the eight agree within 1.5 percentage points. CD8 T cells (32.0 % against
 
 The paper asks first whether the proportion of any population changes after BCR-XL. It finds that it does, for 6 of the 8 populations (its Figure 22).
 
-25. Scroll down the results of the run to **Metacluster frequency by sample**. Each bar is a sample, split by population in the colours of the plot above. This is the counterpart of the paper's Figure 20. The BCR-XL samples (top eight bars) have thinner B-cell slices (orange and light blue) and thicker CD8 (grey) and NK (cyan) slices than the Reference samples (bottom eight).
+25. Scroll down the results of the run to **Metacluster frequency by sample**. Each bar is a sample, split by population in the colours of the plot above. The labels leave out the part all sample names share ("patient1_BCR-XL" for `PBMC8_30min_patient1_BCR-XL`); tick **Table** to see the numbers. This is the counterpart of the paper's Figure 20. The BCR-XL samples (top eight bars) have thinner B-cell slices (orange and light blue) and thicker CD8 (grey) and NK (cyan) slices than the Reference samples (bottom eight).
 
 ![Frequency of the populations in each sample](img/cytof-bcrxl/24-frequency-bars.png)
 
-26. Scroll to **Differential analysis**. The form has already filled itself in from the tags: **Measure** `Abundance: % of cells in the cluster`, **Compare by** `Tag Condition`, **Baseline** `Reference` against `BCR-XL`, **Paired by** `Tag Patient`, **Test** `Binomial GLMM of the counts (as diffcyt)` (the default for abundance when each level has at least 3 samples, otherwise a t test with a note; the other choices are `Paired t-test` and `Wilcoxon signed-rank`). The text under the form says "BCR-XL against Reference, paired by tag patient. Percent of each sample's events that were given a cluster; log2 FC is the log2 ratio of the two means, with 0.01 percentage points added to both so an empty cluster stays finite. p values are from a binomial mixed model of the cell counts, logit(p) ~ level + (1 | patient) + (1 | sample), Wald test of the level (Laplace approximation, as lme4 and diffcyt-DA-GLMM); the table shows the percentages. p values are adjusted over all 8 rows (Benjamini-Hochberg). Rank tests are exact when there are no ties and use a normal approximation with tie correction otherwise, so they can differ slightly from other software." The table has one row per population, labelled with the name of its cluster gate, and starts sorted by adjusted p. Click a column heading to sort by it, and click it again to reverse the order (the heading shows ▲ or ▼). The **n** column is the number of pairs; click a row to select that cluster in the plot above; **Export CSV** saves the whole table, in a file whose name says what it holds: `FlowSOM_1_DA_BCR-XL_vs_Reference_paired_by_Tag_Patient_glmm.csv` (the last word is `ttest`, `rank`, `glmm` or `limma` after the test; DA is the abundance table; the state table of Part 4 is `FlowSOM_1_DS_…`). The CSV starts with the same columns as the table (cluster, means, difference, n, test, p, adjusted p) and then adds `cluster_id`, the medians of each level, `log2_fold_change`, `model_log_odds_ratio` (GLMM), a `note` and one `value_<sample>` column (and, for abundance, one `count_<sample>` column) per sample, so the whole table can be recomputed elsewhere. **Paired by** lists only the keys that pair the two levels (at least 2 values present in both); the settings of the panel are saved with the project, one set per run.
+26. Scroll to **Differential analysis**. The form has already filled itself in from the tags: **Measure** `Abundance: % of cells in the cluster`, **Compare by** `Tag Condition`, **Baseline** `Reference` against `BCR-XL`, **Paired by** `Tag Patient`, **Test** `Binomial GLMM of the counts (as diffcyt)` (the default for abundance when each level has at least 3 samples, otherwise a t test with a note; the other choices are `Paired t-test` and `Wilcoxon signed-rank`). The text under the form says "BCR-XL against Reference, paired by tag patient. Percent of each sample's events that were given a cluster; log2 FC is the log2 ratio of the two means, with 0.01 percentage points added to both so an empty cluster stays finite. p values are from a binomial mixed model of the cell counts, logit(p) ~ level + (1 | tag patient) + (1 | sample), Wald test of the level (Laplace approximation, as lme4 and diffcyt-DA-GLMM); the table shows the percentages. p values are adjusted over all 8 rows (Benjamini-Hochberg). Rank tests are exact when there are no ties and use a normal approximation with tie correction otherwise, so they can differ slightly from other software." The table has one row per population, labelled with the name of its cluster gate, and starts sorted by adjusted p. Click a column heading to sort by it, and click it again to reverse the order (the heading shows ▲ or ▼). The **n** column is the number of pairs; click a row to select that cluster in the plot above; **Export CSV** saves the whole table, in a file whose name says what it holds: `FlowSOM_1_DA_BCR-XL_vs_Reference_paired_by_Tag_Patient_glmm.csv` (the last word is `ttest`, `rank`, `glmm` or `limma` after the test; DA is the abundance table; the state table of Part 4 is `FlowSOM_1_DS_…`). The CSV starts with the same columns as the table (cluster, means, difference, n, test, p, adjusted p) and then adds `cluster_id`, the medians of each level, `log2_fold_change`, `model_log_odds_ratio` (GLMM), a `note` and one `value_<sample>` column (and, for abundance, one `count_<sample>` column) per sample, so the whole table can be recomputed elsewhere. **Paired by** lists only the keys that pair the two levels (at least 2 values present in both); the settings of the panel are saved with the project, one set per run.
 
 ![Differential abundance](img/cytof-bcrxl/25-differential-abundance.png)
 
@@ -286,7 +303,7 @@ The rows carry the gate names of step 24. (Before the gates are named, the rows 
 | Population | Id | Reference (mean %) | BCR-XL (mean %) | Direction | FlowState adj. p | Significant | Paper: Reference / BCR-XL | Paper adj. p | Significant |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | NK cells | 16 | 9.0 | 11.2 | up | <1e-10 (7.7e-55 in the CSV) | yes | 13.0 / 15.0 | 3.6e-12 | yes |
-| B-cells IgM+ | 1 | 4.5 | 2.8 | down | 8.8e-9 | yes | 4.9 / 3.3 | 9.2e-8 | yes |
+| B-cells IgM+ | 1 | 4.5 | 2.8 | down | 9.1e-9 | yes | 4.9 / 3.3 | 9.2e-8 | yes |
 | DC | 5 | 0.9 | 1.3 | up | 4.8e-8 | yes | 1.0 / 1.2 | 1.4e-4 | yes |
 | CD8 T-cells | 8 | 27.1 | 36.9 | up | 6.5e-6 | yes | 25.0 / 33.3 | 0.0019 | yes |
 | B-cells IgM- | 2 | 2.5 | 2.0 | down | 1.1e-5 | yes | 2.2 / 1.5 | 8.8e-11 | yes |
@@ -360,7 +377,7 @@ The paper also prints, for B-cells IgM+, the first five markers of the panel (a 
 
 The paper also tests each marker on all cells of a sample, without clusters (its Figure 26): 14 tests, 12 significant. You can get the same table from the panel with a run that has one cluster.
 
-32. In **Analysis**, click the **FlowSOM** card again. Tick the same 10 lineage markers, set **Name** to `All cells`, **Grid width** and **Grid height** to `4` and **Metaclusters** to `2` (the form does not accept 1). Press **Run** (1.4 s to 1.6 s in the run list). In its results, tick **Metacluster 1** and **Metacluster 2**, press **Merge metaclusters 1, 2**, and open **Differential analysis** with **Measure** `State`. There is one cluster holding all 172,791 cells, and the table has 14 rows, labelled `Metacluster 1` because this run has no cluster gates: "p values are adjusted over all 14 rows (Benjamini-Hochberg)."
+32. In **Analysis**, click the **FlowSOM** card again. Tick the same 10 lineage markers, set **Name** to `All cells`, **Grid width** and **Grid height** to `4` and **Metaclusters** to `2` (the form does not accept 1). A second run of the same kind starts with the previous run's **Seed** (1234) and **Consensus metaclustering** setting; leave them. Press **Run** (1.4 s to 1.6 s in the run list). In its results, tick **Metacluster 1** and **Metacluster 2**, press **Merge metaclusters 1, 2**, and open **Differential analysis** with **Measure** `State`. There is one cluster holding all 172,791 cells, and the table has 14 rows, labelled `Metacluster 1` because this run has no cluster gates: "p values are adjusted over all 14 rows (Benjamini-Hochberg)."
 
 ![Differential state of all cells](img/cytof-bcrxl/27-differential-overall.png)
 
@@ -397,11 +414,11 @@ The paper shows the UMAP of the lineage markers and the pS6 signal; you finish w
 
 ![The UMAP settings](img/cytof-bcrxl/28-umap-settings.png)
 
-34. Press **Run**. It takes about **30 s** (27.2 s in the run list) and embeds **16,000 events**. The plot is square, and the handle under it makes it larger or smaller (double-click the handle to reset it; the plot stays square). Set **Colour** to **FlowSOM 1 (clusters)**. The islands of the map are the populations: the island at the top right is the B cells (clusters 1 and 2), the large pink region at the top left the CD4 T cells (11), the grey band through the middle the CD8 T cells (8), the cyan region at the bottom the NK cells (16), the green region on the right the monocytes (3), with the DC (5) and the surface- cells (10) as narrow strips below it.
+34. Press **Run**. It takes about **30 s** (28.1 s in the run list here) and embeds **16,000 events**. The plot is square, and the handle under it makes it larger or smaller (double-click the handle to reset it; the plot stays square). Set **Colour** to **FlowSOM 1 (clusters)**. The legend under the plot lists the clusters by id and name ("1 B-cells IgM+", "16 NK cells"). The islands of the map are the populations: the island at the top right is the B cells (clusters 1 and 2), the large pink region at the top left the CD4 T cells (11), the grey band through the middle the CD8 T cells (8), the cyan region at the bottom the NK cells (16), the green region on the right the monocytes (3), with the DC (5) and the surface- cells (10) as narrow strips below it.
 
 ![UMAP coloured by the merged FlowSOM clusters](img/cytof-bcrxl/29-umap-clusters.png)
 
-35. **Colour by pS6.** The embedding was computed on lineage markers only, so you can colour it by a signalling marker without circularity. Set **Colour** to **pS6(Yb172)Dd · pS6** and **Sample** to `PBMC8_30min_patient3_BCR-XL`, then to `PBMC8_30min_patient3_Reference`. The colour scale is the arcsinh scale of pS6 (0, 10, 100 counts); read the legend under the plot. The colour menu offers markers and cluster labels but not the Condition tag, so the **Sample** menu is how you split by condition here. In the BCR-XL sample the B-cell island (top right) is yellow-green; in the Reference sample it is dark teal and purple. The other islands stay dark in both.
+35. **Colour by pS6.** The embedding was computed on lineage markers only, so you can colour it by a signalling marker without circularity. Set **Colour** to **pS6(Yb172)Dd · pS6** and **Sample** to `PBMC8_30min_patient3_BCR-XL`, then to `PBMC8_30min_patient3_Reference`. The colour scale is the arcsinh scale of pS6 (0, 10, 100 counts); read the legend under the plot. (The **Colour** menu also offers **Sample**, **Condition** and **Patient**; **Condition** colours the whole map by BCR-XL and Reference, but to see pS6 in each condition you pick a sample, as here.) In the BCR-XL sample the B-cell island (top right) is yellow-green; in the Reference sample it is dark teal and purple. The other islands stay dark in both.
 
 ![pS6 in donor P3, BCR-XL](img/cytof-bcrxl/30-umap-ps6-bcrxl.png)
 
@@ -409,7 +426,7 @@ The paper shows the UMAP of the lineage markers and the pS6 signal; you finish w
 
 ### A paired chart of pS6 in B cells
 
-36. Open **Tables**, press **+** (New blank table) next to **Tables** and rename the table (the **Table name** box in the Inspector) `pS6 in B cells`. In the toolbar choose **Population** `B-cells IgM+`, **Statistic** `Median`, the parameter `pS6(Yb172)Dd · pS6` and **Space** `Space: scale (as displayed)` (so that the numbers are on the arcsinh scale of the Differential analysis), and press **Add column**. Do the same for `B-cells IgM-`. The table has 16 rows, one per sample. For B-cells IgM+ the median pS6 goes from 1.1 - 1.8 in the Reference samples to 3.5 - 4.3 in the BCR-XL samples; the means are 1.507 and 3.915, the numbers of Part 4.
+36. Open **Tables**, press **+** (New blank table) next to **Tables** and rename the table (the **Table name** box in the Inspector) `pS6 in B cells`. In the toolbar choose **Population** `B-cells IgM+`, **Statistic** `Median`, the parameter `pS6(Yb172)Dd · pS6` and **Space** `Space: scale (as displayed)` (so that the numbers are on the arcsinh scale of the Differential analysis), and press **Add column**. Do the same for `B-cells IgM-`. The columns are headed "B-cells IgM+ · Median (pS6(Yb172)Dd · pS6) (arcsinh, cofactor 5)", naming the scale. The table has 16 rows, one per sample, with a Group column. For B-cells IgM+ the median pS6 goes from 1.1 - 1.8 in the Reference samples to 3.5 - 4.3 in the BCR-XL samples; the means are 1.507 and 3.915, the numbers of Part 4.
 
 ![Median pS6 in B cells per sample](img/cytof-bcrxl/32-table-ps6.png)
 
@@ -419,8 +436,8 @@ The paper shows the UMAP of the lineage markers and the pS6 signal; you finish w
 
 ### Make the figure
 
-38. Open **Gating**, click `PBMC8_30min_patient3_BCR-XL`, then open **Layout** and press **Create layout from current gating plot**. A page appears with one plot, titled with the sample name. Select the plot. In the Inspector set the **X axis** parameter to `UMAP 1_1` and the **Y axis** parameter to `UMAP 1_2` (set both, then the **Plot type** menu offers **Density**; choose it).
-39. Set the position and size of the plot in the Inspector (**X**, **Y**, **W**, **H**, in page units on the A4 landscape page): 36, 110, 340, 340. In **Add to page**, choose `B-cells IgM+ pS6` from the **Chart…** menu and set it to 400, 110, 340, 340. Press **Text**, type a title in the **Text** box (for example "BCR-XL cross-linking: UMAP of the lineage markers (patient 3, BCR-XL) and median pS6 in B-cells IgM+ of all eight patients") and set it to 36, 50, 700, 40.
+38. Open **Gating**, click `PBMC8_30min_patient3_BCR-XL`, then open **Layout** and press **Create layout from current gating plot**. A page appears with one plot and, above it, a text item that prints the sample name (its text is the token `{sample}`). Select the plot. In the Inspector set the **X axis** parameter to `UMAP 1_1` and the **Y axis** parameter to `UMAP 1_2` (set both, then the **Plot type** menu offers **Density**; choose it).
+39. Set the position and size of the plot in the Inspector (**X**, **Y**, **W**, **H**, in page units on the A4 landscape page): 36, 110, 340, 340. In **Add to page**, choose `B-cells IgM+ pS6` from the **Chart…** menu and set it to 400, 110, 340, 340. Then click the sample-name text item at the top of the page and replace its **Text** with a title, for example "BCR-XL cross-linking: UMAP of the lineage markers ({sample}) and median pS6 in B-cells IgM+ of all eight patients" (`{sample}` prints the page's sample; the hint under the box lists the other tokens), and set it to 36, 50, 700, 40. (Reusing that item matters: left where it was, it would print through the chart's own title.)
 
 ![The finished layout page](img/cytof-bcrxl/34-layout-editor.png)
 
@@ -428,9 +445,9 @@ The paper shows the UMAP of the lineage markers and the pS6 signal; you finish w
 
 ![The export menu](img/cytof-bcrxl/35-export-menu.png)
 
-41. Save the project with Ctrl+S (or **Save project…**). It is one `.flowstate` file that holds the files, tags, groups, scales, gates, analyses (settings and seeds), tables, charts and layouts (about 22.5 MB here). Browsers that can write to a chosen file ask where; others save a copy to Downloads and say so ("Saved a copy to Downloads (Untitled.flowstate)"). The project is also autosaved in the browser, and the status bar shows "Autosaved just now".
+41. Save the project with Ctrl+S (or **Save project…**). It is one `.flowstate` file that holds the files, tags, groups, scales, gates, analyses (settings and seeds), tables, charts and layouts (about 22.5 MB here). Browsers that can write to a chosen file ask where; others save a copy to Downloads and say so. The first save suggests a name: the project's own, else its group when it has just one, else the first sample, so here "Saved a copy to Downloads (PBMC8_30min_patient1_BCR-XL.flowstate)". The project is also autosaved in the browser, and the status bar shows "Autosaved just now".
 
-> After you reopen a project or reload the page, FlowSOM and UMAP are recomputed from their saved settings and seeds. Until a run is ready, the cluster populations in the **Gating** tree show "computing…" and cluster columns in **Tables** show "—". Wait until the runs in **Analysis** show **Done**; the values then fill in by themselves, and are the same as before because the seeds are saved.
+> The results of FlowSOM and UMAP are stored in the project file, so after you reopen the project or reload the page the runs show **Done** at once, with the same clusters and map; nothing is computed again.
 
 ---
 

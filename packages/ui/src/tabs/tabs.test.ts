@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { tabShortcut } from './protocol'
-import { initialTabs, nextAfterClose, tabLabel, tabSrc } from './TabHost'
+import {
+  initialTabs,
+  menuPlacement,
+  nextAfterClose,
+  TAB_GAP,
+  TAB_MIN_WIDTH,
+  TAB_WIDTH,
+  tabLabel,
+  tabSrc,
+  tabWidths,
+} from './TabHost'
 
 const key = (
   code: string,
@@ -41,9 +51,12 @@ describe('tab shortcuts', () => {
 })
 
 describe('tab host', () => {
-  it('a reload keeps this window’s tabs', () => {
-    const s = { tabs: [{ id: 'a' }, { id: 'b', fresh: true }], active: 'b' }
-    expect(initialTabs(s, null, true)).toEqual({ tabs: s.tabs, active: 'b' })
+  it('a reload keeps this window’s tabs; the one in front asks how to start', () => {
+    const s = { tabs: [{ id: 'a' }, { id: 'b', docId: 'd' }], active: 'b' }
+    expect(initialTabs(s, null, true)).toEqual({
+      tabs: [{ id: 'a' }, { id: 'b', docId: 'd', start: true }],
+      active: 'b',
+    })
   })
   it('the first window after a restart brings back each tab’s project; the front one asks', () => {
     const saved = {
@@ -72,5 +85,39 @@ describe('tab host', () => {
     expect(nextAfterClose(ts, 'b')).toBe('c')
     expect(nextAfterClose(ts, 'c')).toBe('b')
     expect(nextAfterClose([{ id: 'a' }], 'a')).toBeNull()
+  })
+})
+
+describe('tab bar', () => {
+  it('tabs keep their full width while they fit, then shrink, then fill the bar in whole tabs', () => {
+    expect(tabWidths(1000, 3)).toEqual({ per: TAB_WIDTH, fit: 3 })
+    // 6 tabs in 1000 px: 6 * (per + gap) - gap = 1000
+    const six = tabWidths(1000, 6)
+    expect(six.fit).toBe(6)
+    expect(six.per).toBeGreaterThanOrEqual(TAB_MIN_WIDTH)
+    expect(six.per).toBeLessThan(TAB_WIDTH)
+    expect(6 * (six.per + TAB_GAP) - TAB_GAP).toBeCloseTo(1000, 6)
+    // 15 tabs in 914 px: 7 whole tabs of at least the minimum width fill the bar exactly
+    const many = tabWidths(914, 15)
+    expect(many.fit).toBe(7)
+    expect(many.per).toBeGreaterThanOrEqual(TAB_MIN_WIDTH)
+    expect(7 * (many.per + TAB_GAP) - TAB_GAP).toBeCloseTo(914, 6)
+    // a bar too narrow for even one minimum tab still shows one; an unmeasured bar fits all
+    expect(tabWidths(100, 4)).toEqual({ per: 100, fit: 1 })
+    expect(tabWidths(0, 4)).toEqual({ per: TAB_WIDTH, fit: 4 })
+  })
+  it('the menu opens under its tab, left-aligned, or right-aligned at the window edge', () => {
+    const tab = { left: 100, right: 300, bottom: 36 }
+    expect(menuPlacement(tab, 180, 1280)).toEqual({ left: 100, top: 36 })
+    // 1100 + 180 would run past 1280 - 8: align the right edges instead
+    const edge = { left: 1100, right: 1272, bottom: 36 }
+    expect(menuPlacement(edge, 180, 1280)).toEqual({ left: 1092, top: 36 })
+    // a tab running past the window: the menu stays inside the window, at its right edge
+    expect(menuPlacement({ left: 300, right: 2000, bottom: 36 }, 180, 400)).toEqual({
+      left: 212,
+      top: 36,
+    })
+    // a menu wider than the room to the left of the tab's right edge stays at the left margin
+    expect(menuPlacement({ left: 0, right: 100, bottom: 36 }, 500, 400).left).toBe(8)
   })
 })

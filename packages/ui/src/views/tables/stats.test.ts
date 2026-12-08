@@ -83,3 +83,35 @@ describe('mapped channels in table columns', () => {
     expect(p['BUV395-A']).toEqual({ median: 7 })
   })
 })
+
+describe('mode on the displayed scale', () => {
+  it('a data column asks for the mode on the scale too, and gets it back in data units', async () => {
+    const { neededStats } = await import('./compute')
+    const n = neededStats(
+      [{ id: 'c', population: null, stat: 'mode', param: 'CD3', label: '' }] as never,
+      {},
+    )
+    expect(n.params).toEqual(['CD3'])
+    expect(n.stats).toContain('mode')
+    expect(n.scaleParams).toEqual(['CD3'])
+    expect(n.scaleStats).toContain('mode')
+    const logicle = { type: 'logicle', t: 262144, w: 0.5, m: 4.5, a: 0 }
+    const engine = {
+      stats: async (q: { space: string }) =>
+        q.space === 'scale'
+          ? { results: { __all__: { count: 9, params: { CD3: { mode: 0.7, count: 9 } } } } }
+          : { results: { __all__: { count: 9, params: { CD3: { mode: 2586, count: 9 } } } } },
+      // stands in for the logicle inverse
+      convert: async (_t: unknown, v: number[], inverse: boolean) =>
+        v.map((x) => (inverse ? 10 ** (x * 4.5) : x)),
+    } as never
+    const r = await compute(engine, {
+      ...job('mode1'),
+      params: [{ param: 'CD3', transform: logicle }],
+      stats: ['count', 'mode'],
+      scaleParams: [{ param: 'CD3', transform: logicle }],
+      scaleStats: ['count', 'mode'],
+    } as never)
+    expect(r.results.__all__?.params.CD3?.mode).toBeCloseTo(10 ** (0.7 * 4.5))
+  })
+})

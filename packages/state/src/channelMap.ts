@@ -32,46 +32,92 @@ export function referenceSample(
   return all.find((s) => has(s) && s.groupId === sample.groupId) ?? all.find(has)
 }
 
+type NotesDoc = Pick<WorkspaceDoc, 'samples' | 'sampleOrder' | 'transformDefaults' | 'groups'>
+
+/**
+ * Whether a gate of the sample's group is drawn on `param` with geometry the sample shares (a gate
+ * tailored for this sample is in its own units).
+ */
+function gatedOn(doc: Pick<WorkspaceDoc, 'groups'>, sample: SampleDoc, param: string): boolean {
+  const g = doc.groups[sample.groupId]
+  if (!g) return false
+  const own = g.tailored[sample.id] ?? {}
+  return Object.values(g.gates).some((x) => !own[x.id] && x.dims.some((d) => d.param === param))
+}
+
+/**
+ * The samples a gate on `param` may have been drawn on: the others of the same group that read it
+ * by name (else those of any group).
+ */
+function drawnOn(doc: NotesDoc, sample: SampleDoc, param: string): SampleDoc[] {
+  const all = doc.sampleOrder
+    .map((id) => doc.samples[id])
+    .filter(
+      (s): s is SampleDoc => !!s && s.id !== sample.id && s.params.some((p) => p.name === param),
+    )
+  const same = all.filter((s) => s.groupId === sample.groupId)
+  return same.length ? same : all
+}
+
+const spread = (a: number, b: number): number => {
+  const lo = Math.min(a, b)
+  return lo > 0 ? Math.max(a, b) / lo : 1
+}
+
 /**
  * Warnings for gate parameter `param` read from `channel` of `sample`: a range or scale that
- * differs a lot from the one the gate was drawn on (its edges are in the other file's units), and
- * a mapping that joins different markers. Empty when nothing is suspect.
+ * differs a lot from every sample the gate could have been drawn on (its edges are in another
+ * file's units), and a mapping that joins different markers. Range and scale are only reported
+ * when a shared gate of the group uses `param`, and range never for mass channels (their $PnR is
+ * the file's maximum, not a scale). Empty when nothing is suspect.
  */
 export function mapNotes(
-  doc: Pick<WorkspaceDoc, 'samples' | 'sampleOrder' | 'transformDefaults'>,
+  doc: NotesDoc,
   sample: SampleDoc,
   param: string,
   channel: string,
 ): MapNote[] {
   const ch = sample.params.find((p) => p.name === channel)
-  const ref = referenceSample(doc, sample, param)
-  const rp = ref?.params.find((p) => p.name === param)
-  if (!ch || !ref || !rp) return []
+  if (!ch) return []
   const out: MapNote[] = []
-  const mapped = channel !== param
-  const here = sample.transforms[channel] ?? doc.transformDefaults[channel] ?? defaultTransform(ch)
-  const there = ref.transforms[param] ?? doc.transformDefaults[param] ?? defaultTransform(rp)
-  const lo = Math.min(ch.range, rp.range)
-  const ratio = lo > 0 ? Math.max(ch.range, rp.range) / lo : 1
   const tip = 'Gate edges are in the other file’s units: consider Edit for this sample only.'
-  if (ratio >= RANGE_RATIO_WARN)
-    out.push({
-      kind: 'range',
-      param,
-      channel,
-      text: `Ranges differ: ${channel} spans ${fmtRange(ch.range)} here, '${param}' spans ${fmtRange(rp.range)} in ${ref.name}. ${tip}`,
-    })
-  if (here.type !== there.type)
-    out.push({
-      kind: 'scale',
-      param,
-      channel,
-      text: `Scales differ: ${channel} is ${here.type} here, '${param}' is ${there.type} in ${ref.name}. ${tip}`,
-    })
-  if (mapped) {
-    const a = markerKey(rp)
+  const refs = gatedOn(doc, sample, param) ? drawnOn(doc, sample, param) : []
+  const info = (s: SampleDoc) => s.params.find((p) => p.name === param) as ParamInfo
+  // The closest file is the most charitable guess of where the gate was drawn.
+  const ref = refs.reduce<SampleDoc | undefined>(
+    (best, s) =>
+      !best || spread(ch.range, info(s).range) < spread(ch.range, info(best).range) ? s : best,
+    undefined,
+  )
+  if (ref) {
+    const rp = info(ref)
+    const mass = ch.kind === 'mass' || rp.kind === 'mass'
+    if (!mass && spread(ch.range, rp.range) >= RANGE_RATIO_WARN)
+      out.push({
+        kind: 'range',
+        param,
+        channel,
+        text: `Ranges differ: ${channel} spans ${fmtRange(ch.range)} here, '${param}' spans ${fmtRange(rp.range)} in ${ref.name}. ${tip}`,
+      })
+    const here =
+      sample.transforms[channel] ?? doc.transformDefaults[channel] ?? defaultTransform(ch)
+    const types = refs.map(
+      (s) =>
+        (s.transforms[param] ?? doc.transformDefaults[param] ?? defaultTransform(info(s))).type,
+    )
+    if (!types.includes(here.type))
+      out.push({
+        kind: 'scale',
+        param,
+        channel,
+        text: `Scales differ: ${channel} is ${here.type} here, '${param}' is ${types[refs.indexOf(ref)]} in ${ref.name}. ${tip}`,
+      })
+  }
+  if (channel !== param) {
+    const rp = referenceSample(doc, sample, param)?.params.find((p) => p.name === param)
+    const a = rp ? markerKey(rp) : ''
     const b = markerKey(ch)
-    if (a && b && a !== b)
+    if (rp && a && b && a !== b)
       out.push({
         kind: 'marker',
         param,
@@ -86,11 +132,7 @@ export function mapNotes(
  * `mapNotes` for each of the named parameters the sample can read, by gate parameter name or by
  * the mapped channel's name (a plot's axes are already on the channels).
  */
-export function axisNotes(
-  doc: Pick<WorkspaceDoc, 'samples' | 'sampleOrder' | 'transformDefaults'>,
-  sample: SampleDoc,
-  params: readonly string[],
-): MapNote[] {
+export function axisNotes(doc: NotesDoc, sample: SampleDoc, params: readonly string[]): MapNote[] {
   const gate = (n: string) => sourceOfChannel(sample, n) ?? n
   return [...new Set(params.map(gate))].flatMap((p) => {
     const ch = mappedParam(sample, p)

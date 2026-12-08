@@ -1,7 +1,10 @@
+import { stainMarker } from '@flowstate/plot-engine'
 import {
+  fixedPageSamples,
   type LayoutDoc,
   type LayoutItem,
   type LayoutPageDoc,
+  type LayoutPlotItem,
   type LayoutSheet,
   layoutSheet,
   layoutSheets,
@@ -24,6 +27,7 @@ import {
   exportPngZip,
   exportSvg,
   type PageProblem,
+  problemsHeading,
   problemText,
   type RenderEnv,
   safeName,
@@ -58,6 +62,7 @@ import {
   DEFAULT_TILE,
   dimFor,
   fitTextItems,
+  gridBlocks,
   gridUpItems,
   itemsFromTemplate,
   lineUpItems,
@@ -69,7 +74,7 @@ import {
   tableMinHeight,
   tidyItems,
 } from './items'
-import { headerSubject, loadPatientHeader, withHeader } from './patientPdf'
+import { headerSubject, loadPatientHeader, withHeader, withSampleFooter } from './patientPdf'
 import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
@@ -310,13 +315,56 @@ export function addPlotGrid(
 function placeTiles(layout: LayoutSheet, made: LayoutItem[]) {
   const page = pageDims(layout.page)
   if (layout.items.length === 0 || isAutoTiled(layout.items))
-    setItems(layout, tidyItems([...layout.items, ...made], page, MARGIN))
+    // tiled in page order: the new tiles after the ones already there, in the order made
+    setItems(
+      layout,
+      tidyItems(
+        [
+          ...layout.items,
+          ...made.map((m, i) => ({ ...m, x: i, y: page.height * 4 }) as LayoutItem),
+        ],
+        page,
+        MARGIN,
+      ),
+    )
   else {
     const placed: LayoutItem[] = [...layout.items]
     for (const m of made)
       placed.push({ ...m, ...findFreeSlot(placed, m.w, m.h, page, MARGIN) } as LayoutItem)
     setItems(layout, placed)
   }
+}
+
+/**
+ * A comparison page (every plot fixed to a sample, still arranged automatically) with `made`, a
+ * population across samples, added: one population per row, or per few rows when the samples are
+ * many, so a row never mixes two populations. Null on other pages, or when the plots would be too
+ * small (they are then tiled as usual).
+ */
+function comparisonGrid(layout: LayoutSheet, made: LayoutItem[]): LayoutItem[] | null {
+  const tiles = layout.items.filter((i) => i.kind === 'plot' || i.kind === 'overlay')
+  if (tiles.length > 0 && !isAutoTiled(layout.items)) return null
+  if (tiles.some((t) => t.kind !== 'plot' || !t.sample)) return null
+  // the plots already there, in reading order, in runs of one population on the same axes
+  const ordered = [...tiles].sort(
+    (a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x,
+  ) as LayoutPlotItem[]
+  const keyOf = (p: LayoutPlotItem) =>
+    JSON.stringify([p.population, p.x_dim.param, p.y_dim?.param ?? null, p.plotKind])
+  const blocks: string[][] = []
+  let last: string | null = null
+  for (const p of ordered) {
+    const k = keyOf(p)
+    if (
+      k !== last ||
+      blocks.at(-1)?.some((id) => ordered.find((t) => t.id === id)?.sample === p.sample)
+    )
+      blocks.push([])
+    blocks.at(-1)?.push(p.id)
+    last = k
+  }
+  blocks.push(made.map((m) => m.id))
+  return gridBlocks([...layout.items, ...made], blocks, pageDims(layout.page), MARGIN)
 }
 
 /**
@@ -331,7 +379,9 @@ export function addPlotsAcrossSamples(
 ): string[] {
   const made = plotItemsForSamples(doc, sampleIds, population)
   if (made.length === 0) return []
-  placeTiles(layout, made)
+  const grid = comparisonGrid(layout, made)
+  if (grid) setItems(layout, grid)
+  else placeTiles(layout, made)
   return made.map((m) => m.id)
 }
 
@@ -576,6 +626,18 @@ export function applyPageToAllSamples(
   const from = page.sample && samples[page.sample] ? page.sample : iter
   const pages = todo.map((sid) => pageForSample(page, from, sid))
   dispatch({ type: 'applyLayoutPageToSamples', id: layout.id, pageId, sample: from, pages })
+  // plots fixed to another sample stay on it on every page: say so (their titles name it)
+  const fixed = page.items.filter(
+    (it) =>
+      (it.kind === 'plot' || it.kind === 'table' || it.kind === 'label') &&
+      !!it.sample &&
+      it.sample !== from,
+  ).length
+  if (fixed > 0)
+    getDefaultStore().set(toastAtom, {
+      id: Date.now(),
+      text: `${pages.length} pages added. ${fixed} item${fixed === 1 ? ' is' : 's are'} fixed to another sample and show${fixed === 1 ? 's' : ''} it on every page; their titles name the sample (Inspector › Sample to change)`,
+    })
   return pages.map((p) => p.id)
 }
 
@@ -620,10 +682,12 @@ export function addStrategyPage(
   const { doc } = useWorkspace.getState()
   const group = doc.groups[sample.groupId]
   if (!group) return null
-  // Titles name a parameter by its marker (stain) when it has one.
+  // Titles name a parameter by its marker when it has one ("Helios" for the stain "Helios-PE-A"),
+  // so "CD25+ CD127- → Helios/FoxP3 quadrants" fits above its plot.
   const marker = (param: string) => {
     const p = sample.params.find((q) => q.name === param)
-    return p?.stain?.trim() || param
+    const stain = p?.stain?.trim()
+    return stain ? stainMarker(stain) || stain : param
   }
   let layoutId: string
   let pageId: string
@@ -725,14 +789,32 @@ export async function runExport(
   })
   const base = safeName(layout.name)
   const sampleName = (id: string) => safeName(env.doc.samples[id]?.name ?? id)
+  // A page whose plots, overlays, tables and labels are each fixed to a sample (a comparison
+  // page) does not show the sample it is drawn for: its file is not named after that one, and a
+  // per-sample export puts it only with the samples it shows.
+  const showsIter = (sheet: LayoutSheet) => fixedPageSamples(env.doc.samples, sheet).length === 0
+  const forSample = (sheet: LayoutSheet, sid: string, onlyShown = false) => {
+    const fixed = fixedPageSamples(env.doc.samples, sheet)
+    return (
+      (!sheet.sample || sheet.sample === sid || !env.doc.samples[sheet.sample]) &&
+      (!onlyShown || fixed.length === 0 || fixed.includes(sid))
+    )
+  }
+  // a page names its sample in a {sample} text, or in default plot titles when plots are fixed
+  const namesSample = (sheet: LayoutSheet) =>
+    sheet.items.some((i) => i.kind === 'text' && i.text.includes('{sample}'))
+  const named = (id: string, sheets: LayoutSheet[]) =>
+    sheets.some(showsIter) ? `${base}_${sampleName(id)}` : base
   // One page of a multi-page layout carries its page number, so pages do not overwrite each other.
   const pageNo = full.pages.findIndex((p) => p.id === layout.pageId)
   const one = (id: string) =>
-    `${base}_${sampleName(id)}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
+    `${named(id, [layout])}${full.pages.length > 1 && pageNo >= 0 ? `_p${pageNo + 1}` : ''}`
   const set = (p: Partial<ExportState>) =>
     setState({ busy: true, label: '', done: 0, total: 1, error: null, ...p })
   // Pages that draw a note instead of a population (the sample's group lacks it).
   const problems: PageProblem[] = []
+  // a one-page export numbers its problem with the page's place in the layout
+  const pageProblems: PageProblem[] = []
   let copied = true
   let clipboardNote = ''
   try {
@@ -740,9 +822,9 @@ export async function runExport(
     const onProgress = (p: { done: number; total: number; label: string }) =>
       set({ label: p.label, done: p.done, total: p.total })
     if (kind === 'svg')
-      downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi))
+      downloadBlob(`${one(iter)}.svg`, await exportSvg(env, layout, iter, rasterDpi, pageProblems))
     else if (kind === 'png')
-      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi, area))
+      downloadBlob(`${one(iter)}.png`, await exportPng(env, layout, iter, dpi, area, pageProblems))
     else if (kind === 'copy') {
       copied = await copyImageOrSave(await exportPng(env, layout, iter, dpi, area), {
         fileName: `${one(iter)}.png`,
@@ -752,59 +834,60 @@ export async function runExport(
           prefs.set(toastAtom, { id: Date.now(), text })
         },
       })
-    } else if (kind === 'pdf')
+    } else if (kind === 'pdf') {
+      // This sample's pages: repeating ones, those pinned to it and comparison pages that show it,
+      // not other samples' pages (all of them when none is this sample's)
+      const own = layoutSheets(full).filter((s) => forSample(s, iter, true))
+      const sheets = own.length > 0 ? own : layoutSheets(full).filter((s) => forSample(s, iter))
       downloadBlob(
-        `${base}_${sampleName(iter)}.pdf`,
-        // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
-        await exportPdf(
-          env,
-          layoutSheets(full).filter(
-            (s) => !s.sample || s.sample === iter || !env.doc.samples[s.sample],
-          ),
-          [iter],
-          {
-            signal: controller.signal,
-            onProgress,
-            meta: meta([iter]),
-            dpi: rasterDpi,
-            problems,
-          },
-        ),
+        `${named(iter, sheets)}.pdf`,
+        await exportPdf(env, sheets, [iter], {
+          signal: controller.signal,
+          onProgress,
+          meta: meta([iter]),
+          dpi: rasterDpi,
+          problems,
+        }),
       )
-    else if (kind === 'pdf-each') {
+    } else if (kind === 'pdf-each') {
       // One PDF per sample in a zip, each page with a header block (sample, file, dates, QC, counts).
       const files: Record<string, Uint8Array> = {}
       const operator = meta([]).author
       for (const [n, sid] of sampleIds.entries()) {
         if (controller.signal.aborted) throw new ExportCancelled()
         set({
-          label: `Patient ${n + 1} of ${sampleIds.length}: ${env.doc.samples[sid]?.name ?? sid}`,
+          label: `Sample ${n + 1} of ${sampleIds.length}: ${env.doc.samples[sid]?.name ?? sid}`,
           done: n,
           total: sampleIds.length,
         })
+        // a sample no page shows (a layout of comparison pages of other samples) gets no file
+        const sheets = layoutSheets(full).filter((s) => forSample(s, sid, true))
+        if (sheets.length === 0) continue
         await ensureLoaded(sid)
         const head = await loadPatientHeader(env, sid, full.name, operator)
-        const blob = await exportPdf(
-          env,
-          layoutSheets(full).filter(
-            (s) => !s.sample || s.sample === sid || !env.doc.samples[s.sample],
-          ),
-          [sid],
-          {
+        let blob: Blob
+        try {
+          blob = await exportPdf(env, sheets, [sid], {
             signal: controller.signal,
             meta: { ...meta([sid]), subject: headerSubject(head) },
             dpi: rasterDpi,
             problems,
+            skipEmpty: true,
             decorate: async (page) => withHeader(page, head),
-          },
-        )
+          })
+        } catch (e) {
+          // every page of this sample was empty and skipped: no file for it, the others go on
+          if (e instanceof Error && e.message === 'Nothing to export') continue
+          throw e
+        }
         const stem = `${base}_${sampleName(sid)}`
         let name = `${stem}.pdf`
         for (let k = 2; files[name]; k++) name = `${stem}_${k}.pdf`
         files[name] = new Uint8Array(await blob.arrayBuffer())
       }
+      if (Object.keys(files).length === 0) throw new Error('Nothing to export')
       downloadBlob(
-        `${base}_patients.zip`,
+        `${base}_per_sample.zip`,
         new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {
           type: 'application/zip',
         }),
@@ -818,6 +901,14 @@ export async function runExport(
           meta: meta(sampleIds),
           dpi: rasterDpi,
           problems,
+          skipEmpty: true,
+          // pages of many samples in one file: a page that does not name its sample gets a footer
+          decorate: async (page, sid, p) => {
+            const sheet = layoutSheets(full)[p]
+            return sampleIds.length > 1 && sheet && showsIter(sheet) && !namesSample(sheet)
+              ? withSampleFooter(page, env.doc.samples[sid]?.name ?? sid)
+              : page
+          },
         }),
       )
     else
@@ -829,15 +920,19 @@ export async function runExport(
           dpi,
           area,
           problems,
+          skipEmpty: true,
         }),
       )
+    for (const p of pageProblems) problems.push({ ...p, page: Math.max(1, pageNo + 1) })
     setState({
       busy: false,
       label: kind === 'copy' ? (copied ? 'Copied to clipboard' : clipboardNote) : 'Export finished',
       done: 1,
       total: 1,
       error: null,
-      ...(problems.length ? { problems: problems.map(problemText) } : {}),
+      ...(problems.length
+        ? { problems: problems.map(problemText), problemsHeading: problemsHeading(problems) }
+        : {}),
     })
   } catch (e) {
     setState({

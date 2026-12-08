@@ -98,7 +98,8 @@ export function useFitSamples(doc: WorkspaceDoc, group: GroupDoc, pop: string | 
 }
 
 // The fit a plot opened with stays for the session (per population and axis), so editing a gate
-// upstream does not make the plot jump; Fit (F) refits on demand.
+// upstream does not make the plot jump. Fit (F) zooms the plot without changing it, so Reset comes
+// back here.
 const sticky = new Map<string, Promise<[number, number] | null>>()
 const stickyKey = (r: PopFitRequest) =>
   JSON.stringify([
@@ -122,11 +123,6 @@ export function stickyPopFit(r: PopFitRequest): Promise<[number, number] | null>
     if (sticky.size > 500) sticky.delete(sticky.keys().next().value as string)
   }
   return p
-}
-
-/** Replace the remembered fit (after an explicit Fit). */
-export function rememberPopFit(r: PopFitRequest, range: [number, number] | null): void {
-  sticky.set(stickyKey(r), Promise.resolve(range))
 }
 
 /**

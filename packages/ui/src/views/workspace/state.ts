@@ -59,6 +59,6 @@ export const importReportAtom = atom<ImportReport | null>(null)
 export const wsInspectAtom = atom<'sample' | 'group'>('sample')
 /** Open workspace dialog: move samples to a group, or create / edit a group rule. */
 export type WsDialog =
-  | { kind: 'move'; sampleIds: string[] }
-  | { kind: 'rule'; groupId: string | null }
+  /** `to`: open on the question about that destination's gates. */
+  { kind: 'move'; sampleIds: string[]; to?: string } | { kind: 'rule'; groupId: string | null }
 export const wsDialogAtom = atom<WsDialog | null>(null)

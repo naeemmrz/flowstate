@@ -160,7 +160,7 @@ pub fn flowsom(
             for c in 0..m {
                 let g = gd[w * m + c];
                 if g <= radius || c == w {
-                    let h = alpha * (-(g * g) / (2.0 * sigma2)).exp();
+                    let h = alpha * libm::expf(-(g * g) / (2.0 * sigma2));
                     for (cv, xv) in codes[c * d..(c + 1) * d].iter_mut().zip(x) {
                         *cv += h * (xv - *cv);
                     }

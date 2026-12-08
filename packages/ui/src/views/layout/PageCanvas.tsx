@@ -633,6 +633,12 @@ export function PageCanvas({
               }}
               aria-label={`${it.kind} item`}
               aria-pressed={selected}
+              data-item={it.id}
+              // Reaching an item with the keyboard selects it, as a click does, so Delete,
+              // Ctrl+D and the arrows act on it. Pointer focus is left to the drag code.
+              onFocus={(e) => {
+                if (!selected && e.currentTarget.matches(':focus-visible')) setSelection([it.id])
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()

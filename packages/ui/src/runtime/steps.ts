@@ -230,7 +230,7 @@ async function execAnalysis(engine: Engine, step: StepDoc): Promise<StepResult> 
   controllers.set(step.id, ctrl)
   if (engine.kind === 'wasm') {
     const shape = shapeOfRequest(req, (id) => useWorkspace.getState().doc.samples[id]?.nEvents ?? 0)
-    if (shape) setRunBytes(step.id, runMemory(shape).total)
+    if (shape) setRunBytes(step.id, runMemory(shape))
   }
   const startedAt = Date.now()
   const setProgress = (fraction: number) =>

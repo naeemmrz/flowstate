@@ -17,6 +17,8 @@ export interface ExportState {
   error: string | null
   /** Pages drawn with a note because the sample's group lacks a population (one line each). */
   problems?: string[]
+  /** What the problem pages have in common ("5 pages: samples without the plotted parameters"). */
+  problemsHeading?: string
 }
 export const exportStateAtom = atom<ExportState>({
   busy: false,
@@ -26,7 +28,7 @@ export const exportStateAtom = atom<ExportState>({
   error: null,
 })
 
-const stored = <T>(key: string, fallback: T): T => {
+export const stored = <T>(key: string, fallback: T): T => {
   try {
     const v = localStorage.getItem(key)
     return v === null ? fallback : (JSON.parse(v) as T)
@@ -42,6 +44,12 @@ export const store = (key: string, value: unknown) => {
   }
 }
 export const PNG_DPI_KEY = 'fs.layout.pngDpi'
+/** The layout last edited, and per layout the page and sample shown (back after a reload). */
+export const LAYOUT_VIEW_KEY = 'fs.layout.view'
+export interface SavedLayoutView {
+  layout?: string
+  at?: Record<string, { page: string | null; sample: string | null }>
+}
 export const PDF_AUTHOR_KEY = 'fs.layout.pdfAuthor'
 /** Resolution of PNG exports (pixels per inch, written into the file). */
 export const pngDpiAtom = atom<number>(stored(PNG_DPI_KEY, 300))
@@ -70,13 +78,15 @@ export function tickedInScope(
   scopeIds: readonly string[],
 ): string[] {
   if (!layoutId || ticked.layout !== layoutId) return []
-  const on = new Set(ticked.ids)
-  return scopeIds.filter((id) => on.has(id))
+  // in the order they were ticked: plots of the ticked samples come out in that order
+  const scope = new Set(scopeIds)
+  return ticked.ids.filter((id) => scope.has(id))
 }
 
 /**
  * The ticks after a click on one sample: a plain click flips it; Shift+click from an anchor sets
- * the whole run between them to the state the anchor has, as file managers do.
+ * the whole run between them to the state the anchor has, as file managers do. The ticks keep the
+ * order they were made in.
  */
 export function clickTick(
   chosen: readonly string[],
@@ -88,6 +98,7 @@ export function clickTick(
   const i = scopeIds.indexOf(id)
   if (i < 0) return [...chosen]
   const a = anchor ? scopeIds.indexOf(anchor) : -1
+  // kept in the order they were ticked (a Shift run in list order after the earlier ticks)
   const on = new Set(chosen)
   if (shift && a >= 0 && a !== i) {
     const run = scopeIds.slice(Math.min(a, i), Math.max(a, i) + 1)
@@ -95,7 +106,8 @@ export function clickTick(
     for (const x of run) tickRun ? on.add(x) : on.delete(x)
   } else if (on.has(id)) on.delete(id)
   else on.add(id)
-  return scopeIds.filter((x) => on.has(x))
+  const scope = new Set(scopeIds)
+  return [...on].filter((x) => scope.has(x))
 }
 
 /** The drawing tool picked in the Layout sidebar: drag on the page to draw a line or an arrow. */

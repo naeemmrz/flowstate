@@ -51,6 +51,7 @@ export type ActiveHandlers = Pick<
   | 'onCancelTool'
   | 'onContextMenu'
   | 'magnetic'
+  | 'onSay'
 >
 
 interface Shared {
@@ -233,6 +234,7 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
       <PlotSurface
         x={view.x}
         y={isHist ? null : yDim}
+        full={full}
         kind={kind}
         xAxis={xAxis}
         yAxis={yAxis}
@@ -292,7 +294,8 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             counts={s.counts}
             total={s.total}
             parentCount={pop ? s.counts?.[pop] : s.total}
-            tool={active ? s.tool : 'select'}
+            // Pan moves any plot of the grid; the other tools act on the active one
+            tool={active || s.tool === 'pan' ? s.tool : 'select'}
             selectedId={s.selectedGate}
             selectedIds={s.selectedGates}
             renamingId={s.renamingGate}
@@ -306,8 +309,10 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             onCancelTool={h.onCancelTool}
             onContextMenu={h.onContextMenu}
             magnetic={active ? h.magnetic : () => null}
+            {...(h.onSay ? { onSay: h.onSay } : {})}
             {...(full ? { full } : {})}
             label={`Plot: ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
+            summary={`${s.sample.name}, ${title}, ${fmtCount(pop ? s.counts?.[pop] : s.total)} events, ${view.x.param}${isHist ? ' histogram' : ` vs ${yDim.param}`}`}
             onShowRange={(xr, yr) =>
               setZooms((z) => ({
                 ...z,

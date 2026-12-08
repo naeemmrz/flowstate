@@ -37,10 +37,35 @@ test.describe('first hour: onboarding', () => {
     await expect(card).toBeVisible()
     for (const t of ['Add data', 'Gating', 'Layout', 'Export', 'Keyboard shortcuts', 'User guide'])
       await expect(card).toContainText(t)
-    // a step leads to its view
-    await card.getByRole('button', { name: 'draw gates on plots' }).click()
+    // before there is data, steps 2 to 4 wait (no dead end): the card stays where it is
+    await expect(card.getByTestId('gs-need-data')).toBeVisible()
+    for (const id of ['gs-gating', 'gs-layout', 'gs-tables'])
+      await expect(card.getByTestId(id)).toHaveAttribute('aria-disabled', 'true')
+    // a click on a waiting step does nothing (aria-disabled, so forced past Playwright's check)
+    await card.getByTestId('gs-gating').click({ force: true })
+    await expect(page.getByRole('heading', { level: 1, name: 'Workspace' })).toBeVisible()
+    await expect(card).toBeVisible()
+    // with data it stays, as one line with the next step, ticking step 1; a step leads to its view
+    await page
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles({
+        name: 'demo_pbmc.fcs',
+        mimeType: 'application/octet-stream',
+        buffer: readFileSync(DEMO),
+      })
+    await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
+    // the import report takes the card's place until it goes
+    await page.getByTestId('import-report').getByRole('button', { name: 'Dismiss' }).click()
+    await expect(card).toHaveAttribute('data-compact', 'true')
+    await expect(card).toContainText('1 of 4 done')
+    await expect(card).toContainText('Next: Gating')
+    await card.getByTestId('gs-expand').click()
+    await expect(card.locator('li[data-done]')).toHaveCount(1)
+    await card.getByTestId('gs-gating').click()
     await expect(page.getByRole('heading', { level: 1, name: 'Gating' })).toBeVisible()
     await page.getByRole('button', { name: 'Workspace', exact: true }).click()
+    await expect(card).toBeVisible()
     // dismiss: stays away after a reload
     await card.getByRole('button', { name: 'Dismiss getting started' }).click()
     await expect(card).toBeHidden()
@@ -49,9 +74,9 @@ test.describe('first hour: onboarding', () => {
       timeout: 30_000,
     })
     await expect(page.getByTestId('getting-started')).toBeHidden()
-    // Help reopens it
+    // Help (concepts first) reopens it
     await page.getByTestId('rail-help').click()
-    await expect(page.getByTestId('shortcuts-sheet')).toBeVisible()
+    await expect(page.getByTestId('help-concepts')).toContainText('Gate and population')
     await expect(page.getByRole('button', { name: 'User guide' })).toBeVisible()
     await page.getByTestId('help-getting-started').click()
     await expect(page.getByTestId('getting-started')).toBeVisible()
@@ -71,9 +96,14 @@ test.describe('first hour: onboarding', () => {
     await expect(rail).toContainText('Workspace')
   })
 
-  test('a project with samples does not show the card unless reopened', async ({ page }) => {
+  test('with samples the card is one line until dismissed', async ({ page }) => {
     await loadDemo(page)
-    await expect(page.getByTestId('getting-started')).toBeHidden()
+    await page.getByTestId('import-report').getByRole('button', { name: 'Dismiss' }).click()
+    const card = page.getByTestId('getting-started')
+    await expect(card).toBeVisible()
+    await expect(card).toHaveAttribute('data-compact', 'true')
+    await card.getByRole('button', { name: 'Dismiss getting started' }).click()
+    await expect(card).toBeHidden()
   })
 
   test('palette has Help entries', async ({ page }) => {
@@ -157,7 +187,9 @@ test.describe('first hour: saving', () => {
     await expect(page.getByTestId('autosave-status')).toBeVisible({ timeout: 15_000 })
     await page.reload()
     await expect(page.getByText('demo_pbmc').first()).toBeVisible({ timeout: 30_000 })
-    await expect(toast(page)).toContainText('Restored your last session')
+    // short, and gone by itself in a few seconds (it must not sit over the results)
+    await expect(toast(page)).toHaveText('Last session restored')
+    await expect(toast(page)).toBeHidden({ timeout: 4500 })
   })
 })
 

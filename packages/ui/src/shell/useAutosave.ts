@@ -13,14 +13,23 @@ import {
 import { getDefaultStore } from 'jotai'
 import { useEffect, useRef } from 'react'
 import { heldProjectAtom } from '../project/dialogs'
-import { type ProjectFile, useProjectFile } from '../project/fileState'
+import {
+  type ProjectFile,
+  stripExt,
+  suggestProjectName,
+  useProjectFile,
+} from '../project/fileState'
 import { lastAutosaveAtom, toastAtom } from './atoms'
 import { settings } from './settings'
 
-/** The autosaved session's file and whether it had unsaved changes. */
+/** The autosaved session's file, whether it had unsaved changes, and its name in Open recent. */
 interface AutosaveFile extends ProjectFile {
   dirty: boolean
+  label?: string
 }
+
+/** The "Last session restored" note goes after this long (ms). */
+export const RESTORED_TTL = 3000
 
 let restoredDone: () => void = () => undefined
 /** Settles once the last session has been restored (or there was none). */
@@ -30,8 +39,10 @@ export const autosaveRestored = new Promise<void>((r) => {
 
 function fileMeta(): AutosaveFile {
   const { file, savedDoc } = useProjectFile.getState()
-  const dirty = useWorkspace.getState().doc !== savedDoc
-  return file ? { ...file, dirty } : { name: '', dirty }
+  const doc = useWorkspace.getState().doc
+  const dirty = doc !== savedDoc
+  const label = file ? stripExt(file.name) : doc.sampleOrder.length ? suggestProjectName(doc) : ''
+  return file ? { ...file, dirty, label } : { name: '', dirty, label }
 }
 
 /**
@@ -84,7 +95,12 @@ export function useAutosave(): void {
           })
           // With startup = ask the Welcome back dialog says it instead.
           if (doc.sampleOrder.length > 0 && settings().startup !== 'ask')
-            getDefaultStore().set(toastAtom, { id: Date.now(), text: 'Restored your last session' })
+            // short and brief: it must not sit over the results the user came back to
+            getDefaultStore().set(toastAtom, {
+              id: Date.now(),
+              text: 'Last session restored',
+              ttl: RESTORED_TTL,
+            })
         }
       } catch {
         // IndexedDB unavailable (private window): run without persistence.

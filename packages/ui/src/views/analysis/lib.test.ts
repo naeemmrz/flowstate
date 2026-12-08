@@ -13,6 +13,7 @@ import {
   defaultOptions,
   defaultRunSamples,
   dendrogramSegments,
+  displayFraction,
   engineMessage,
   estimateSeconds,
   FIT_END,
@@ -23,13 +24,20 @@ import {
   hac,
   heatMatrix,
   heatValueToT,
+  isMarkerParam,
+  LABEL_END,
   labelSeconds,
+  leftOutText,
   memLabel,
+  mergingTableCsv,
   minmaxColumns,
   niceTicks,
+  nonMarkerReason,
   parseEventCount,
+  parseMergingTable,
   parseSeed,
   perSampleCap,
+  planMergingTable,
   populationAt,
   progressStage,
   rdbu,
@@ -39,6 +47,8 @@ import {
   sharedPopulations,
   similarPairs,
   simplifyPath,
+  startEllipsis,
+  TAIL_RATIO,
   tinyClusters,
   uniqueName,
   validateForm,
@@ -345,6 +355,7 @@ describe('beta round 2 fixes', () => {
     expect(formatRange([4000, 9000])).toBe('67 min to 3 h')
     expect(formatRange([40_000, 200_000])).toBe('11 h to > 1 day')
     expect(formatRange([1e7, 2e7])).toBe('> 1 day')
+    expect(formatRange([0.2, 0.6])).toBe('<1 s')
   })
   it('counts gathering and labelling every event in the FlowSOM estimate (measured 36 s on 2M x 30)', () => {
     const small = estimateSeconds('flowsom', 200_000, 30)
@@ -362,16 +373,30 @@ describe('beta round 2 fixes', () => {
   it('predicts the time left through the labelling phase', () => {
     // fit 17 s took 95%; labelling is 0.7 of that again
     expect(runRemainingSeconds(0.5, 9_000, 0.7)).toBeCloseTo(
-      9 * (0.95 / 0.5 - 1) + 9 * 1.9 * 0.7 + 1,
+      9 * (0.95 / 0.5 - 1) + 9 * 1.9 * 0.7 * (1 + TAIL_RATIO) + 1,
       5,
     )
     expect(runRemainingSeconds(0.05, 9_000, 0.7)).toBeNull()
-    // labelling started 2 s ago and is at 30%: its own rate takes over
+    // labelling started 2 s ago and is at 30%: its own rate takes over, and the summary follows
     const p = FIT_END + 0.3 * 0.03
-    expect(runRemainingSeconds(p, 20_000, 0.7, 2_000)).toBeCloseTo(2 * (0.7 / 0.3) + 1, 5)
+    expect(runRemainingSeconds(p, 20_000, 0.7, 2_000)).toBeCloseTo(
+      2 * (0.7 / 0.3) + (2 / 0.3) * TAIL_RATIO + 1,
+      5,
+    )
     // just started: the ratio gives a prediction that is not "224 ms"
     expect(runRemainingSeconds(FIT_END + 0.0001, 17_000, 0.7, 100)).toBeGreaterThan(5)
-    expect(runRemainingSeconds(0.985, 30_000, 0.7, 12_000)).toBeNull()
+    // the summary after 20 s of labelling: about 14 s, counted down, never "1.1 s" at once
+    expect(runRemainingSeconds(0.985, 40_000, 0.7, 20_000, 4_000)).toBeCloseTo(11, 5)
+    expect(runRemainingSeconds(0.985, 30_000, 0, 0)).toBeNull()
+  })
+  it('weighs the progress bar by how long each phase takes', () => {
+    // no labelling phase: the engine's fraction as it is
+    expect(displayFraction(0.5)).toBe(0.5)
+    // labelling as long as the fit: the end of the fit is less than half the run
+    expect(displayFraction(FIT_END, 1)).toBeCloseTo(1 / (2 + TAIL_RATIO), 5)
+    expect(displayFraction(LABEL_END, 1)).toBeCloseTo(2 / (2 + TAIL_RATIO), 5)
+    expect(displayFraction(1, 1)).toBeCloseTo(1, 5)
+    expect(displayFraction(0.96, 1)).toBeGreaterThan(displayFraction(0.955, 1))
   })
   it('includes perplexity in the t-SNE estimate', () => {
     const a = estimateSeconds('tsne', 20_000, 15, { perplexity: 30, iterations: 1000 })
@@ -613,5 +638,95 @@ describe('clusterNames', () => {
     } as never
     const names = clusterNames(groups, 's1', 'col')
     expect([...names]).toEqual([[1, 'B cells']])
+  })
+})
+
+describe('frequency-bar labels', () => {
+  it('cut a long name at the start, where sample names agree', () => {
+    expect(startEllipsis('PBMC8_30min_patient1_BCR-XL', 16)).toBe('…patient1_BCR-XL')
+    expect(startEllipsis('short', 16)).toBe('short')
+  })
+})
+
+describe('merging table', () => {
+  it('reads a CATALYST merging table with or without a header', () => {
+    const t = parseMergingTable('original_cluster\tnew_cluster\n1\tB cells\n2\t"B cells"\n3\tNK\n')
+    expect(t).toEqual({
+      rows: [
+        { cluster: 1, population: 'B cells' },
+        { cluster: 2, population: 'B cells' },
+        { cluster: 3, population: 'NK' },
+      ],
+    })
+    expect(parseMergingTable('1;T\n2;T')).toEqual({
+      rows: [
+        { cluster: 1, population: 'T' },
+        { cluster: 2, population: 'T' },
+      ],
+    })
+    expect(parseMergingTable('cluster,population\nx,T')).toHaveProperty('error')
+    expect(parseMergingTable('1,')).toHaveProperty('error')
+  })
+  it('turns populations into merges and names, on top of earlier merges', () => {
+    const rows = [
+      { cluster: 1, population: 'B' },
+      { cluster: 2, population: 'B' },
+      { cluster: 4, population: 'T' },
+      { cluster: 5, population: 'T' },
+      { cluster: 6, population: 'T' }, // merged into 5 before
+      { cluster: 3, population: 'NK' },
+    ]
+    const p = planMergingTable(rows, 6, [[5, 6]])
+    if ('error' in p) throw new Error(p.error)
+    expect(p.added).toEqual([
+      [1, 2],
+      [4, 5],
+    ])
+    expect(p.merges).toEqual([
+      [1, 2],
+      [4, 5, 6],
+    ])
+    expect([...p.names]).toEqual([
+      [1, 'B'],
+      [4, 'T'],
+      [3, 'NK'],
+    ])
+    expect(planMergingTable([{ cluster: 9, population: 'X' }], 6, [])).toHaveProperty('error')
+    expect(
+      planMergingTable(
+        [
+          { cluster: 1, population: 'X' },
+          { cluster: 1, population: 'Y' },
+        ],
+        6,
+        [],
+      ),
+    ).toHaveProperty('error')
+  })
+  it('exports the current table, one line per original cluster', () => {
+    expect(mergingTableCsv(3, [[1, 3]], new Map([[1, 'B, naive']]), 'MC')).toBe(
+      'original_cluster,new_cluster\n1,"B, naive"\n2,MC2\n3,"B, naive"\n',
+    )
+  })
+})
+
+describe('markers only', () => {
+  const m = (name: string, stain?: string) => ({ name, stain, kind: 'mass' as const })
+  it('leaves barcodes, DNA and technical channels out', () => {
+    expect(nonMarkerReason(m('Pd102Di', 'BC1'))).toBe('barcodes')
+    expect(nonMarkerReason(m('Pd110Di'))).toBe('barcodes')
+    expect(nonMarkerReason(m('BC7'))).toBe('barcodes')
+    expect(nonMarkerReason(m('Ir191Di', 'DNA-1'))).toBe('DNA')
+    expect(nonMarkerReason(m('193Ir_DNA2'))).toBe('DNA')
+    expect(nonMarkerReason(m('Cell_length'))).toBe('technical')
+    expect(nonMarkerReason(m('Ce140Di', 'Bead'))).toBe('technical')
+    expect(nonMarkerReason(m('Er170Di', 'CD3'))).toBeNull()
+    expect(nonMarkerReason({ name: 'FL1-A', stain: 'CD4', kind: 'fluor' })).toBeNull()
+  })
+  it('keeps markers and says what it left out', () => {
+    const ps = [m('Er170Di', 'CD3'), m('Pd102Di', 'BC1'), m('Pd104Di', 'BC2'), m('Ir191Di', 'DNA1')]
+    expect(ps.filter(isMarkerParam).map((p) => p.stain)).toEqual(['CD3'])
+    expect(isMarkerParam({ name: 'FSC-A', kind: 'scatter' })).toBe(false)
+    expect(leftOutText(ps)).toBe('BC1, BC2 (barcodes); DNA1 (DNA)')
   })
 })

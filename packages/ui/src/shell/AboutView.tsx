@@ -32,6 +32,14 @@ export function AboutView() {
         <strong>For research use only (RUO).</strong> FlowState is not a medical device and is not
         intended for diagnosis, treatment decisions or any other clinical use.
       </p>
+      <h2>Licence</h2>
+      <p data-testid="about-licence">
+        FlowState is free software: you can redistribute it and/or modify it under the terms of the
+        GNU General Public License, version 3. It comes with no warranty.{' '}
+        <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer">
+          Read the licence
+        </a>
+      </p>
       <h2>Credits</h2>
       <p>
         Created by <strong>Naeem Abdul Ghafoor</strong> (TRIG lab, University of Oxford).

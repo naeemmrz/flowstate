@@ -8,9 +8,8 @@ import {
   registerDuplicatePrompt,
   registerMemoryPrompt,
 } from '../../runtime'
+import { fmtGB as GB } from '../../shell/resources'
 import { ordinal } from './samples'
-
-const GB = (n: number) => `${(n / 1e9).toFixed(1)} GB`
 
 /** "a, b and c" (at most `max` names, then "and n more"). */
 export function nameList(names: string[], max = 4): string {
@@ -57,9 +56,12 @@ export function MemoryPrompt() {
         {single && one
           ? `${one.events.toLocaleString()} events × ${one.params} parameters`
           : `${events.toLocaleString()} events in ${c.files.length} files`}{' '}
-        need about {GB(c.estimate)} of memory at the peak of loading
-        {c.loaded > 0 ? ` (${GB(c.loaded)} is in use already)` : ''}. The browser engine can use
-        about {GB(c.budget)}; beyond that the tab may slow down or crash.
+        would bring the browser engine that holds the samples to about {GB(c.estimate)} of memory
+        {c.loaded > 0
+          ? `, counting the ${GB(c.loaded)} the samples already in the project take`
+          : ''}
+        . It can use about {GB(c.budget)} (the memory meter in the status bar shows the same
+        figure); beyond that plots and analyses may fail for lack of memory.
         {!single && c.culprits.length > 0 && (
           <>
             {' '}

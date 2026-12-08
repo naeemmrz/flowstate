@@ -370,9 +370,10 @@ test.describe('layout editor', () => {
     const labels = page.getByTestId('layout-page-sample')
     await expect(labels).toHaveText(['donor_a'])
     const applyAll = page.getByTestId('layout-apply-all')
+    // the title says which samples it covers
     await expect(applyAll).toHaveAttribute(
       'title',
-      'Generate this page for every sample in the group',
+      'Generate this page for every sample of All samples (2)',
     )
 
     // Apply to all samples: one page per sample, in one undo step.
@@ -717,6 +718,76 @@ test.describe('layout editor: focus, validation and exports', () => {
     await page.keyboard.press('Control+v')
     await expect(plots).toHaveCount(2)
     await expect(xmin).toHaveValue('1K')
+  })
+
+  test('an item reached with Tab is selected: arrows nudge 1 pt, Ctrl+D and Delete act on it, focus moves on', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await openLayout(page)
+    const items = page.locator('.fs-lay-overlay > .fs-lay-item')
+    const n = await items.count()
+    await page.getByTestId('layout-scroll').focus()
+    await page.keyboard.press('Tab')
+    // the first item (the page title) is focused and selected, as a click would select it
+    await expect(items.first()).toBeFocused()
+    await expect(items.first()).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Tab')
+    await expect(items.nth(1)).toBeFocused()
+    await expect(items.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await expect(items.first()).toHaveAttribute('aria-pressed', 'false')
+    // one arrow press moves the item 1 pt (the Inspector's X is in points), at any zoom
+    const x = page
+      .locator('label.fs-lay-num')
+      .filter({ has: page.locator('span', { hasText: /^X$/ }) })
+      .first()
+      .locator('input')
+    const x0 = Number(await x.inputValue())
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(async () => Number(await x.inputValue()) - x0).toBeCloseTo(1, 2)
+    await page.keyboard.press('Shift+ArrowLeft')
+    await expect.poll(async () => Number(await x.inputValue()) - x0).toBeCloseTo(-9, 2)
+    await page.keyboard.press('Control+d')
+    await expect(items).toHaveCount(n + 1)
+    // the copy is selected; Delete removes it and focus goes to an item left, selected
+    await page.keyboard.press('Delete')
+    await expect(items).toHaveCount(n)
+    await expect(page.locator('.fs-lay-overlay > .fs-lay-item:focus')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(page.getByTestId('layout-announce')).toContainText(/^Deleted \w+ item/)
+    for (let k = n; k > 0; k--) {
+      await page.keyboard.press('Delete')
+      await expect(items).toHaveCount(k - 1)
+    }
+    await expect(page.getByTestId('layout-scroll')).toBeFocused()
+    await expect(page.getByTestId('layout-announce')).toContainText('no items left')
+    await page.keyboard.press('Control+z')
+    await expect(items).toHaveCount(1)
+  })
+
+  test('deleting a gate a layout table uses says so; undo brings the rows back', async ({
+    page,
+  }) => {
+    await loadDemo(page)
+    await drawGate(page)
+    await page.getByRole('button', { name: 'Layout', exact: true }).click()
+    await page.getByTestId('layout-create').click()
+    await page.getByRole('button', { name: 'Table', exact: true }).click()
+    await page.getByTestId('layout-table-all').click()
+    await page.getByRole('button', { name: 'Gating', exact: true }).click()
+    await page.getByTestId('tree-Gate 1').click()
+    await page.keyboard.press('Delete')
+    // a leaf gate in use asks, naming what uses it
+    const dlg = page.getByTestId('confirm-dialog')
+    await expect(dlg).toContainText(
+      /Gate 1 is used by \d+ layout items?; they will show it as missing\./,
+    )
+    await page.getByTestId('confirm-ok').click()
+    await expect(page.getByTestId('tree-Gate 1')).toHaveCount(0)
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('tree-Gate 1')).toBeVisible()
   })
 
   test('impossible axis limits and style values are refused with a message', async ({ page }) => {

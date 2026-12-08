@@ -1,9 +1,11 @@
 import {
   type AutosaveEntry,
+  autosaveFileKey,
   claimedDoc,
   type DamagedEntry,
   discardDamaged,
   docsOpenElsewhere,
+  getStored,
   listAutosaves,
   listDamaged,
   readDamaged,
@@ -24,7 +26,7 @@ import {
   recentOpenAtom,
   unsavedAskAtom,
 } from './dialogs'
-import { projectName, stripExt, useProjectFile } from './fileState'
+import { projectName, stripExt, suggestProjectName, useProjectFile } from './fileState'
 import { forgetRecent, recentKey, useRecent } from './recent'
 import './ui.css'
 import './dialogs.css'
@@ -64,7 +66,10 @@ function UnsavedDialog() {
   if (!ask) return null
   return (
     <Modal title={`Save changes to “${ask.name}”?`} onClose={() => ask.resolve('cancel')}>
-      <p className="fs-modal-body">Your changes will be lost if you don't save them.</p>
+      {/* true either way: closing or replacing the project writes its autosave first */}
+      <p className="fs-modal-body" data-testid="unsaved-note">
+        These changes are not saved to a file. The autosave keeps them in Open recent.
+      </p>
       <div className="fs-modal-actions">
         <button type="button" className="fsx-btn" onClick={() => ask.resolve('discard')}>
           Don't save
@@ -143,19 +148,33 @@ const when = (t: number) =>
     : 'earlier'
 
 /** Autosaved sessions (one per project worked on in this browser), with where each is open. */
+/**
+ * What an autosaved session is called in the list: the file it was saved to or opened from, else
+ * the project's name (its one group or first sample), never "Untitled" when it has a name.
+ */
+async function sessionLabel(e: AutosaveEntry): Promise<string> {
+  const meta = await getStored<{ name?: string; label?: string }>(autosaveFileKey(e.docId)).catch(
+    () => undefined,
+  )
+  if (meta?.name) return stripExt(meta.name)
+  if (meta?.label) return meta.label
+  return e.name && e.name !== 'Untitled' ? e.name : ''
+}
+
 function RecoverableSessions(props: { onOpen: () => void }) {
-  const [list, setList] = useState<{ e: AutosaveEntry; elsewhere: boolean }[] | null>(null)
+  const [list, setList] = useState<
+    { e: AutosaveEntry; elsewhere: boolean; label: string }[] | null
+  >(null)
   const current = useWorkspace((s) => s.doc.id)
   useEffect(() => {
     let live = true
     void Promise.all([listAutosaves(), docsOpenElsewhere()])
-      .then(([index, open]) => {
+      .then(async ([index, open]) => {
+        // an empty project (a new tab's) is nothing to recover
+        const kept = [...index].filter((e) => e.samples > 0).sort((a, b) => b.savedAt - a.savedAt)
+        const labels = await Promise.all(kept.map((e) => sessionLabel(e)))
         if (live)
-          setList(
-            [...index]
-              .sort((a, b) => b.savedAt - a.savedAt)
-              .map((e) => ({ e, elsewhere: open.has(e.docId) })),
-          )
+          setList(kept.map((e, i) => ({ e, elsewhere: open.has(e.docId), label: labels[i] ?? '' })))
       })
       .catch(() => live && setList([]))
     return () => {
@@ -167,14 +186,15 @@ function RecoverableSessions(props: { onOpen: () => void }) {
     <>
       <h3 className="fs-recent-head">Recoverable sessions</h3>
       <ul className="fs-recent" aria-label="Recoverable sessions">
-        {list.map(({ e, elsewhere }) => {
+        {list.map(({ e, elsewhere, label }) => {
           const here = e.docId === current || e.docId === claimedDoc()
           const n = `${e.samples} sample${e.samples === 1 ? '' : 's'}`
+          const name = label || e.name || 'Untitled'
           return (
             <li key={e.docId} data-testid="session-row">
               <History size={14} />
-              <span className="fs-recent-name" title={e.filePath ?? e.name}>
-                {e.name || 'Untitled'}
+              <span className="fs-recent-name" title={e.filePath ?? name}>
+                {name}
                 <span className="fs-recent-path">
                   {n} · saved {when(e.savedAt)}
                   {here ? ' · open in this tab' : elsewhere ? ' · open in another tab' : ''}
@@ -184,7 +204,7 @@ function RecoverableSessions(props: { onOpen: () => void }) {
                 <button
                   type="button"
                   className="fsx-btn"
-                  aria-label={`${elsewhere ? 'Open a copy of' : 'Open'} ${e.name || 'Untitled'} (${n})`}
+                  aria-label={`${elsewhere ? 'Open a copy of' : 'Open'} ${name} (${n})`}
                   data-tip={
                     elsewhere
                       ? 'Open in another tab: this tab gets its own copy (the FCS data is shared)'
@@ -424,8 +444,9 @@ function StartDialog() {
   return (
     <Modal title="Welcome back" onClose={done}>
       <p className="fs-modal-body" data-testid="start-dialog">
-        Your last session, <strong>{projectName(file, doc)}</strong>, is already open behind this
-        window: {n} sample
+        Your last session,{' '}
+        <strong>{file || doc.name ? projectName(file, doc) : suggestProjectName(doc)}</strong>, is
+        already open behind this window: {n} sample
         {n === 1 ? '' : 's'}
         {file?.path
           ? ` and is saved in ${file.path}`

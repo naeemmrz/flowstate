@@ -59,6 +59,8 @@ export interface EmbeddingPlotProps {
   labels?: Record<string, string>
   /** Names of this run's cluster gates, by cluster id. */
   clusterNames?: ReadonlyMap<number, string> | undefined
+  /** Names of other runs' cluster gates, by their cluster column. */
+  namesByColumn?: ReadonlyMap<string, ReadonlyMap<number, string>> | undefined
 }
 
 const NONE = '__none__'
@@ -72,6 +74,7 @@ export function EmbeddingPlot({
   clusterColumns,
   labels = {},
   clusterNames,
+  namesByColumn,
 }: EmbeddingPlotProps) {
   const label = (p: string) => labels[p] ?? p
   const engine = useEngine()
@@ -295,7 +298,8 @@ export function EmbeddingPlot({
   }, [engine, cKey])
   const baseTicks: { value: number; label: string }[] =
     cTicks ?? niceTicks(cRange[0], cRange[1], 4).map((v) => ({ value: v, label: fmt(v) }))
-  const colourTicks = legendTicks(baseTicks, cRange)
+  // about 26 px apart on the 180 px bar, so short labels never touch
+  const colourTicks = legendTicks(baseTicks, cRange, 0.145)
   useEffect(() => {
     const cv = canvas.current
     if (!cv) return
@@ -532,8 +536,8 @@ export function EmbeddingPlot({
     return [...s].sort((a, b) => a - b)
   }, [cloud, categorical])
 
-  // names only for this run's own cluster column
-  const ownNames = colourBy === run.columns?.cluster ? clusterNames : undefined
+  // this run's cluster names, or those of the run whose clusters colour the plot
+  const ownNames = colourBy === run.columns?.cluster ? clusterNames : namesByColumn?.get(colourBy)
 
   const livePath = (pts: Pt[] | null, kind: 'lasso' | 'rect'): string => {
     if (!pts || pts.length === 0) return ''

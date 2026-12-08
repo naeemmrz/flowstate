@@ -4,6 +4,8 @@ import {
   ChevronRight,
   Circle,
   Crosshair,
+  FileDown,
+  Hand,
   Link2Off,
   Magnet,
   Maximize2,
@@ -22,6 +24,7 @@ import { formatShortcut } from '../../commands/registry'
 import { useMenu } from '../../design-system/components'
 import type { GateTool } from './atoms'
 import { parseNumber } from './lib'
+import { SignedName } from './SignedName'
 import type { PlotKindLite } from './usePlotData'
 
 const TOOLS: {
@@ -31,6 +34,12 @@ const TOOLS: {
   Icon: ComponentType<{ size?: number }>
 }[] = [
   { tool: 'select', label: 'Select and edit', key: 'v', Icon: MousePointer2 },
+  {
+    tool: 'pan',
+    label: 'Pan: drag to move the view, scroll to zoom (gates stay put)',
+    key: 'h',
+    Icon: Hand,
+  },
   { tool: 'rect', label: 'Rectangle gate', key: 'r', Icon: Square },
   { tool: 'polygon', label: 'Polygon gate', key: 'p', Icon: Pentagon },
   { tool: 'ellipse', label: 'Ellipse gate', key: 'e', Icon: Circle },
@@ -86,29 +95,31 @@ interface Props {
   /** Whether it can be switched on now (a population is selected). */
   canBackgate: boolean
   onBackgate: () => void
+  /** "Export gates as Gating-ML…" (absent: no menu item). */
+  onExportGatingMl?: () => void
 }
 
 export function Toolbar(p: Props) {
   return (
     <div className="fs-g-toolbar" role="toolbar" aria-label="Gating tools">
       <fieldset className="fs-g-seg" aria-label="Gate tools">
-        {TOOLS.filter((t) => !p.oneDim || t.tool === 'select' || t.tool === 'range').map(
-          ({ tool, label, key, Icon }) => (
-            <button
-              type="button"
-              key={tool}
-              className="fs-g-toolbtn"
-              aria-pressed={p.tool === tool}
-              aria-label={label}
-              title={`${label} (${formatShortcut(key)})`}
-              data-testid={`tool-${tool}`}
-              disabled={p.disabled}
-              onClick={() => p.onTool(tool)}
-            >
-              <Icon size={15} />
-            </button>
-          ),
-        )}
+        {TOOLS.filter(
+          (t) => !p.oneDim || t.tool === 'select' || t.tool === 'pan' || t.tool === 'range',
+        ).map(({ tool, label, key, Icon }) => (
+          <button
+            type="button"
+            key={tool}
+            className="fs-g-toolbtn"
+            aria-pressed={p.tool === tool}
+            aria-label={label}
+            title={`${label} (${formatShortcut(key)})`}
+            data-testid={`tool-${tool}`}
+            disabled={p.disabled}
+            onClick={() => p.onTool(tool)}
+          >
+            <Icon size={15} />
+          </button>
+        ))}
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot type">
         {KINDS.filter((k) => !p.oneDim || k.kind === 'histogram').map(({ kind, label }) => (
@@ -183,7 +194,11 @@ export function Toolbar(p: Props) {
           onClick={p.onBackgate}
         >
           <Crosshair size={13} /> Backgate
-          {p.backgateName !== null && <span className="fs-g-bgname">: {p.backgateName}</span>}
+          {p.backgateName !== null && (
+            <span className="fs-g-bgname">
+              : <SignedName name={p.backgateName} />
+            </span>
+          )}
         </button>
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot layout">
@@ -315,6 +330,20 @@ function MoreMenu(p: Props) {
           >
             <Plus size={13} /> Grow selected gate
           </button>
+          {p.onExportGatingMl && (
+            <button
+              type="button"
+              role="menuitem"
+              title="Save the gates as an ISAC Gating-ML 2.0 file for FlowJo, FlowKit and other programs"
+              data-testid="gating-export-gml"
+              onClick={() => {
+                menu.close()
+                p.onExportGatingMl?.()
+              }}
+            >
+              <FileDown size={13} /> Export gates as Gating-ML…
+            </button>
+          )}
         </div>
       )}
     </div>

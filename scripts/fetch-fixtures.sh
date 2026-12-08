@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch public test fixtures into fixtures/ (login node: needs internet). Idempotent.
+# Fetch public test fixtures into fixtures/ (needs internet). Idempotent.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SMALL="$HERE/fixtures/fcs/small" LARGE="$HERE/fixtures/fcs/large" WSP="$HERE/fixtures/wsp"

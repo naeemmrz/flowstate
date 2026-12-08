@@ -1,4 +1,4 @@
-import { type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
+import { fixedPageSamples, type LayoutSheet, pageDims, sheetSample } from '@flowstate/state'
 import { zipSync } from 'fflate'
 import { ensureLoaded } from '../runtime'
 import { cropSheet, type PngArea } from './crop'
@@ -28,6 +28,8 @@ export interface BatchOptions {
   decorate?: (page: RenderedPage, sampleId: string, pageIndex: number) => Promise<RenderedPage>
   /** Filled with the pages that could not draw a population (the sample's group lacks it). */
   problems?: PageProblem[]
+  /** Leave out a repeating page with nothing of the sample to draw (a batch over samples). */
+  skipEmpty?: boolean
 }
 
 /** A page drawn with a note instead of a population. */
@@ -36,18 +38,36 @@ export interface PageProblem {
   /** 1-based page number of the layout. */
   page: number
   missing: string[]
+  /** A repeating page with nothing to draw for the sample: left out of the file. */
+  skipped?: boolean
 }
 
 /** One line per problem page, for the export summary. */
 export const problemText = (p: PageProblem) =>
-  `${p.sample}, page ${p.page}: ${p.missing.join('; ')}`
+  `${p.sample}, page ${p.page}${p.skipped ? ' (left out)' : ''}: ${p.missing.join('; ')}`
+
+/** What the problem pages have in common, for the summary's heading ("5 pages: ..."). */
+export function problemsHeading(problems: readonly PageProblem[]): string {
+  const n = problems.length
+  const lines = problems.flatMap((p) => p.missing)
+  const noParam = lines.filter((l) => / has no parameter /.test(l)).length
+  const what =
+    noParam === lines.length
+      ? 'samples without the plotted parameters'
+      : noParam === 0
+        ? 'samples without the plotted populations'
+        : 'samples without the plotted parameters or populations'
+  const left = problems.filter((p) => p.skipped).length
+  return `${n} page${n === 1 ? '' : 's'}: ${what}${left ? `; ${left} left out` : ''}`
+}
 
 /** Default resolution of exported rasters (pixels per inch at the printed size). */
 export const DEFAULT_DPI = 300
 /** Largest PNG edge in pixels (the rasteriser's limit). */
 const MAX_PNG_EDGE = 8000
 
-export const safeName = (s: string): string => safeFileName(s, 'page')
+/** A file-name part: safe characters, words joined with underscores. */
+export const safeName = (s: string): string => safeFileName(s, 'page').replace(/ +/g, '_')
 
 /** Render environment for files: raster layers drawn at `dpi` at the printed size (1 pt = 1/72 in). */
 function forFile(env: RenderEnv, dpi = DEFAULT_DPI): RenderEnv {
@@ -83,19 +103,32 @@ interface Rendered {
  */
 export function exportOrder(
   samples: Record<string, unknown>,
-  sheets: Pick<LayoutSheet, 'sample'>[],
+  sheets: (Pick<LayoutSheet, 'sample'> & { items?: LayoutSheet['items'] })[],
   sampleIds: string[],
 ): { pageIndex: number; sampleId: string }[] {
   const pinnedTo = (s: Pick<LayoutSheet, 'sample'>) => sheetSample(samples, s, '')
+  // a page whose items are all fixed to samples (a comparison page) goes once, in its place among
+  // the pages of the first of its samples exported
+  const fixed = sheets.map((s) => (pinnedTo(s) === '' ? fixedPageSamples(samples, s) : []))
+  const done = new Set<number>()
   const out: { pageIndex: number; sampleId: string }[] = []
   for (const iter of sampleIds)
     for (const [p, sheet] of sheets.entries()) {
+      const shows = fixed[p] as string[]
+      if (shows.length > 0) {
+        if (!done.has(p) && shows.includes(iter)) {
+          done.add(p)
+          out.push({ pageIndex: p, sampleId: iter })
+        }
+        continue
+      }
       const pin = pinnedTo(sheet)
       if (pin === '' || pin === iter) out.push({ pageIndex: p, sampleId: pin || iter })
     }
   if (sampleIds.length > 0)
     for (const [p, sheet] of sheets.entries()) {
-      const pin = pinnedTo(sheet)
+      const shows = fixed[p] as string[]
+      const pin = shows.length > 0 ? (done.has(p) ? '' : (shows[0] as string)) : pinnedTo(sheet)
       if (pin !== '' && !sampleIds.includes(pin)) out.push({ pageIndex: p, sampleId: pin })
     }
   return out
@@ -109,7 +142,7 @@ async function* eachPage(
   opts: BatchOptions,
   label: string,
   crop = false,
-): AsyncGenerator<Rendered & { done: number; total: number }> {
+): AsyncGenerator<Rendered & { done: number; total: number; skip: boolean }> {
   const list = asList(sheets)
   const e = forFile(env, opts.dpi)
   const order = exportOrder(e.doc.samples, list, sampleIds)
@@ -124,13 +157,16 @@ async function* eachPage(
       label: `${label}: ${e.doc.samples[sid]?.name ?? sid}${pageLabel}`,
     })
     const page = await renderPage(e, sheet, sid)
+    // a repeating page drawn for several samples, with nothing of this one: left out of the file
+    const skip = !!opts.skipEmpty && !!page.empty && sheetSample(e.doc.samples, sheet, '') === ''
     if (page.missing?.length)
       opts.problems?.push({
         sample: e.doc.samples[sid]?.name ?? sid,
         page: p + 1,
         missing: page.missing,
+        ...(skip ? { skipped: true } : {}),
       })
-    yield { sampleId: sid, pageIndex: p, page, done: n + 1, total: order.length }
+    yield { sampleId: sid, pageIndex: p, page, done: n + 1, total: order.length, skip }
   }
 }
 
@@ -144,8 +180,32 @@ async function pagesFor(
   crop = false,
 ): Promise<Rendered[]> {
   const out: Rendered[] = []
-  for await (const r of eachPage(env, sheets, sampleIds, opts, label, crop)) out.push(r)
+  for await (const r of eachPage(env, sheets, sampleIds, opts, label, crop))
+    if (!r.skip) out.push(r)
   return out
+}
+
+/**
+ * The page SVG sized in points (`width="842pt"`, viewBox unchanged in points), so drawing programs
+ * open it at the page size and its text at its point size.
+ */
+export function svgInPoints(svg: string): string {
+  return svg.replace(/<svg\b[^>]*>/, (tag) =>
+    tag.replace(/ width="([\d.]+)" height="([\d.]+)"/, ' width="$1pt" height="$2pt"'),
+  )
+}
+
+/** A one-page export's problem (what its page could not draw), for the export summary. */
+function noteProblems(
+  env: RenderEnv,
+  page: RenderedPage,
+  sampleId: string,
+  layout: LayoutSheet,
+  problems: PageProblem[] | undefined,
+) {
+  if (!problems || !page.missing?.length) return
+  const sid = sheetSample(env.doc.samples, layout, sampleId)
+  problems.push({ sample: env.doc.samples[sid]?.name ?? sid, page: 1, missing: page.missing })
 }
 
 /** SVG file of a page: fonts embedded (subset), raster layers at `dpi`, identical rasters stored once. */
@@ -154,9 +214,13 @@ export async function exportSvg(
   layout: LayoutSheet,
   sampleId: string,
   dpi = DEFAULT_DPI,
+  problems?: PageProblem[],
 ): Promise<Blob> {
   const page = await renderPage(forFile(env, dpi), layout, sampleId)
-  return new Blob([await embedSvgFonts(dedupeImages(page.svg))], { type: 'image/svg+xml' })
+  noteProblems(env, page, sampleId, layout, problems)
+  return new Blob([svgInPoints(await embedSvgFonts(dedupeImages(page.svg)))], {
+    type: 'image/svg+xml',
+  })
 }
 
 /**
@@ -177,12 +241,14 @@ export async function exportPng(
   sampleId: string,
   dpi = DEFAULT_DPI,
   area: PngArea = 'page',
+  problems?: PageProblem[],
 ): Promise<Blob> {
   if (area === 'content') layout = cropSheet(layout)
   const { width, height } = pageDims(layout.page)
   // Raster layers drawn at the page's own resolution: no upscaling when the page is rasterised.
   const at = pageDpi(width, height, dpi)
   const page = await renderPage(forFile(env, at), layout, sampleId)
+  noteProblems(env, page, sampleId, layout, problems)
   return new Blob([(await pagePng(env, page, at)) as Uint8Array<ArrayBuffer>], {
     type: 'image/png',
   })
@@ -203,6 +269,12 @@ export async function exportPdf(
   try {
     const pdf = await createPdf(opts.meta)
     let total = 0
+    let added = 0
+    let lastSkipped: Rendered | null = null
+    const add = async (r: Rendered) => {
+      await pdf.add(opts.decorate ? await opts.decorate(r.page, r.sampleId, r.pageIndex) : r.page)
+      added++
+    }
     for await (const r of eachPage(
       { ...env, raster: raw.raster },
       layout,
@@ -211,13 +283,19 @@ export async function exportPdf(
       'Rendering',
     )) {
       total = r.total
+      if (r.skip) {
+        lastSkipped = r
+        continue
+      }
       opts.onProgress?.({
         done: r.done - 1,
         total,
         label: `Adding to the PDF: page ${r.done} of ${total}`,
       })
-      await pdf.add(opts.decorate ? await opts.decorate(r.page, r.sampleId, r.pageIndex) : r.page)
+      await add(r)
     }
+    // a file of only left-out pages still opens: it shows why
+    if (added === 0 && lastSkipped) await add(lastSkipped)
     const blob = pdf.finish()
     opts.onProgress?.({ done: total, total, label: 'Done' })
     return blob
@@ -235,12 +313,18 @@ export async function exportPngZip(
 ): Promise<Blob> {
   const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering', opts.area === 'content')
   const files: Record<string, Uint8Array> = {}
-  const multi = asList(layout).length > 1
+  const sheets = asList(layout)
+  const multi = sheets.length > 1
   for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     opts.onProgress?.({ done: i, total: pages.length, label: `Encoding PNG ${i + 1}` })
     const png = await pagePng(env, page, opts.dpi ?? DEFAULT_DPI)
-    const stem = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}${multi ? `_p${pageIndex + 1}` : ''}`
+    // a comparison page shows several samples, none of them the one it was drawn for: it takes the
+    // layout's name, not a sample's
+    const sheet = sheets[pageIndex]
+    const compares = !!sheet && fixedPageSamples(env.doc.samples, sheet).length > 0
+    const who = compares ? sheet.name : (env.doc.samples[sampleId]?.name ?? sampleId)
+    const stem = `${safeName(who)}${multi ? `_p${pageIndex + 1}` : ''}`
     let name = `${stem}.png`
     for (let k = 2; files[name]; k++) name = `${stem}_${k}.png`
     files[name] = png

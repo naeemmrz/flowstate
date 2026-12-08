@@ -23,8 +23,8 @@ fn log_root(b: f64, w: f64) -> f64 {
     let mut d = (x_lo + x_hi) / 2.0;
     let mut dx = ((x_lo - x_hi) as i64).abs() as f64;
     let mut dx_last = dx;
-    let f_b = -2.0 * b.ln() + w * b;
-    let mut f = 2.0 * d.ln() + w * b + f_b;
+    let f_b = -2.0 * libm::log(b) + w * b;
+    let mut f = 2.0 * libm::log(d) + w * b + f_b;
     let mut df = 2.0 / d + w;
     if w == 0.0 {
         return b;
@@ -50,7 +50,7 @@ fn log_root(b: f64, w: f64) -> f64 {
             return d;
         }
         dx_last = dx;
-        f = 2.0 * d.ln() + w * d + f_b;
+        f = 2.0 * libm::log(d) + w * d + f_b;
         df = 2.0 / d + w;
         if f < 0.0 {
             x_lo = d;
@@ -80,9 +80,9 @@ impl Biex {
             return None;
         }
         let channel_range = length as i64;
-        let ln10 = 10f64.ln();
+        let ln10 = libm::log(10.0);
         let mut decades = positive;
-        let mut width = (-width_basis).log10();
+        let mut width = libm::log10(-width_basis);
         if !(0.5..=3.0).contains(&width) {
             width = 0.5;
         }
@@ -96,7 +96,7 @@ impl Biex {
         width /= 2.0 * decades;
 
         let positive_range = ln10 * decades;
-        let minimum = max_value / positive_range.exp();
+        let minimum = max_value / libm::exp(positive_range);
         let negative_range = log_root(positive_range, width);
 
         let n_points = (channel_range + 1) as usize;
@@ -108,10 +108,10 @@ impl Biex {
         let mut neg = vec![0.0f64; n_points];
         for j in 0..n_points {
             let ratio = (j as f32 / n_points as f32) as f64;
-            pos[j] = (ratio * positive_range).exp();
-            neg[j] = (ratio * -negative_range).exp();
+            pos[j] = libm::exp(ratio * positive_range);
+            neg[j] = libm::exp(ratio * -negative_range);
         }
-        let s = ((positive_range + negative_range) * (width + extra / decades)).exp();
+        let s = libm::exp((positive_range + negative_range) * (width + extra / decades));
         for v in &mut neg {
             *v *= s;
         }

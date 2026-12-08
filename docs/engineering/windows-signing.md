@@ -23,7 +23,7 @@ Until then, per-user install (the installer's default: no administrator rights, 
 Build as usual (`scripts/build-windows-local.sh`), then on a machine with internet:
 
 ```bash
-SIGN_PFX=cert.pfx SIGN_PFX_PASSWORD=... scripts/sign-windows.sh target/x86_64-pc-windows-msvc/release/bundle/nsis/FlowState_<version>_x64-setup.exe
+SIGN_PFX=cert.pfx SIGN_PFX_PASSWORD=... scripts/sign-windows.sh target/x86_64-pc-windows-msvc/desktop/bundle/nsis/FlowState_<version>_x64-setup.exe
 ```
 
 or set `AZURE_ENDPOINT`, `AZURE_ACCOUNT`, `AZURE_PROFILE` for Azure Artifact Signing. Upload the signed file to the release.

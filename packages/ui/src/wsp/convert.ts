@@ -35,6 +35,8 @@ export interface ImportPlan {
   verify: VerifyTarget[]
   /** Things that could not be represented; shown to the user, never dropped silently. */
   notes: string[]
+  /** Things done differently from FlowJo with nothing lost (a sample in several FlowJo groups). */
+  info: string[]
   /** Populations that already existed in their target group (by name and parent). */
   duplicates: { groupName: string; path: string }[]
   /** What the plan creates, for the summary screen. */
@@ -42,6 +44,8 @@ export interface ImportPlan {
     groups: string[]
     gates: { groupName: string; path: string; kind: string; params: string[] }[]
     transforms: { sampleId: string; param: string; spec: TransformSpec }[]
+    /** Scales written as the workspace default (every sample reading the parameter shares it). */
+    defaults: { param: string; spec: TransformSpec }[]
     compensations: string[]
   }
 }
@@ -201,6 +205,66 @@ export function describeCheck(c: PairCheck): string | null {
   return `${what} (${parts.filter(Boolean).join('; ')})`
 }
 
+/** `shape` with its x and y coordinates multiplied by `sx` and `sy` (scale space of linear axes). */
+function scaleShape(shape: Shape, sx: number, sy: number): Shape {
+  const m = (v: number | null, f: number) => (v === null ? null : v * f)
+  switch (shape.kind) {
+    case 'rect':
+      return {
+        ...shape,
+        x: [m(shape.x[0], sx), m(shape.x[1], sx)],
+        y: [m(shape.y[0], sy), m(shape.y[1], sy)],
+      }
+    case 'range':
+      return { ...shape, x: [m(shape.x[0], sx), m(shape.x[1], sx)] }
+    case 'polygon':
+      return { ...shape, points: shape.points.map(([x, y]) => [x * sx, y * sy]) }
+    case 'ellipse': {
+      // S·R·diag(a², b²)·Rᵀ·S, then its eigen-decomposition: still an ellipse
+      const c = Math.cos(shape.angle)
+      const s = Math.sin(shape.angle)
+      const [a2, b2] = [shape.a ** 2, shape.b ** 2]
+      const p = (a2 * c * c + b2 * s * s) * sx * sx
+      const r = (a2 * s * s + b2 * c * c) * sy * sy
+      const q = (a2 - b2) * c * s * sx * sy
+      const mid = (p + r) / 2
+      const d = Math.hypot((p - r) / 2, q)
+      return {
+        ...shape,
+        cx: shape.cx * sx,
+        cy: shape.cy * sy,
+        a: Math.sqrt(mid + d),
+        b: Math.sqrt(Math.max(mid - d, 0)),
+        angle: 0.5 * Math.atan2(2 * q, p - r),
+      }
+    }
+    default:
+      return shape
+  }
+}
+
+/**
+ * Gating-ML from other programs (FlowKit, FlowJo) gives linear Time in seconds; the engine keeps
+ * raw ticks. Returns the pair with its Time coordinates divided by the sample's `$TIMESTEP`, and
+ * that time step (null when nothing changed: no `$TIMESTEP`, or no gate on linear Time).
+ */
+export function timeToTicks(p: Pair, sample: SampleDoc | undefined): [Pair, number | null] {
+  const step = Number(kw(sample?.keywords ?? {}, '$TIMESTEP'))
+  if (!sample || !Number.isFinite(step) || step <= 0) return [p, null]
+  const isTime = (param: string) =>
+    /^time$/i.test(param) || sample.params.some((q) => q.name === param && q.kind === 'time')
+  const factor = (d: Gate['dims'][number] | undefined) =>
+    d && d.transform.type === 'linear' && isTime(d.param) ? 1 / step : 1
+  let changed = false
+  const gates = p.imported.gates.map((g) => {
+    const [sx, sy] = [factor(g.gate.dims[0]), factor(g.gate.dims[1])]
+    if (sx === 1 && sy === 1) return g
+    changed = true
+    return { ...g, gate: { ...g.gate, shape: scaleShape(g.gate.shape, sx, sy) } }
+  })
+  return changed ? [{ ...p, imported: { ...p.imported, gates } }, step] : [p, null]
+}
+
 function remapShape(shape: Shape, map: (oldId: string) => string | undefined): Shape | null {
   if (shape.kind !== 'boolean') return shape
   const operands: string[] = []
@@ -224,7 +288,7 @@ function remapShape(shape: Shape, map: (oldId: string) => string | undefined): S
  */
 export function planImport(
   imp: ImportedWorkspace,
-  pairs: Pair[],
+  given: Pair[],
   doc: WorkspaceDoc,
   makeId: () => string = newId,
   opts: PlanOptions = {},
@@ -232,15 +296,29 @@ export function planImport(
   const mode = opts.duplicates ?? 'keep'
   const commands: Command[] = []
   const notes: string[] = []
+  const info: string[] = []
   const verify: VerifyTarget[] = []
   const duplicates: ImportPlan['duplicates'] = []
   const created: ImportPlan['created'] = {
     groups: [],
     gates: [],
     transforms: [],
+    defaults: [],
     compensations: [],
   }
   const template = imp.format === 'gating-ml'
+  // Time in seconds (other writers' Gating-ML) becomes each sample's raw ticks
+  const steps = new Set<number>()
+  const pairs =
+    template && !imp.time_in_ticks
+      ? given.map((p) => {
+          const [q, step] = timeToTicks(p, doc.samples[p.docSampleId])
+          if (step !== null) steps.add(step)
+          return q
+        })
+      : given
+  for (const step of steps)
+    info.push(`Gates on Time were converted from seconds to raw ticks using $TIMESTEP (${step}).`)
   const checks = new Map(pairs.map((p) => [p, checkPair(p, doc.samples[p.docSampleId])]))
   const sampleName = (p: Pair) => doc.samples[p.docSampleId]?.name ?? p.imported.name
 
@@ -285,7 +363,7 @@ export function planImport(
       key: FLOWJO_GROUPS_TAG,
       value: p.imported.groups.join(', '),
     })
-    notes.push(
+    info.push(
       `Sample "${sampleName(p)}" is in FlowJo groups ${p.imported.groups.join(', ')}. A sample is in one group in FlowState: it is in "${kept}"; ${lost.join(', ')} ${lost.length === 1 ? 'is' : 'are'} kept as the tag "${FLOWJO_GROUPS_TAG}".`,
     )
   }
@@ -518,14 +596,64 @@ export function planImport(
         })
       }
     }
-    const have = new Set((doc.samples[p.docSampleId]?.params ?? []).map((q) => q.name))
+  }
+  const defaults = template ? new Map<string, TransformSpec>() : sharedScales(pairs, doc)
+  for (const [param, spec] of defaults) {
+    commands.push({ type: 'setTransformDefault', param, spec })
+    created.defaults.push({ param, spec })
+  }
+  for (const p of pairs) {
+    const own = doc.samples[p.docSampleId]
+    const have = new Set((own?.params ?? []).map((q) => q.name))
     for (const [param, spec] of Object.entries(p.imported.transforms)) {
       if (!have.has(param)) continue
+      const def = defaults.get(param)
+      if (def && stable(def) === stable(spec)) {
+        // the default now carries FlowJo's scale: an older override of this sample would hide it
+        if (own?.transforms[param])
+          commands.push({ type: 'setSampleTransform', sampleId: p.docSampleId, param, spec: null })
+        continue
+      }
       commands.push({ type: 'setSampleTransform', sampleId: p.docSampleId, param, spec })
       created.transforms.push({ sampleId: p.docSampleId, param, spec })
     }
   }
-  return { commands, verify, notes, duplicates, created }
+  return { commands, verify, notes, info, duplicates, created }
+}
+
+/**
+ * FlowJo scales that become the workspace default: the scale most imported samples use for a
+ * parameter, when every sample of the document reading that parameter is either imported with a
+ * scale for it or keeps its own (so files added later get FlowJo's scale, and no other sample's
+ * plots change). Samples whose scale differs keep a per-sample one.
+ */
+export function sharedScales(pairs: Pair[], doc: WorkspaceDoc): Map<string, TransformSpec> {
+  const specs = new Map<string, Map<string, TransformSpec>>()
+  for (const p of pairs) {
+    const have = new Set((doc.samples[p.docSampleId]?.params ?? []).map((q) => q.name))
+    for (const [param, spec] of Object.entries(p.imported.transforms)) {
+      if (!have.has(param)) continue
+      const m = specs.get(param) ?? new Map<string, TransformSpec>()
+      m.set(p.docSampleId, spec)
+      specs.set(param, m)
+    }
+  }
+  const out = new Map<string, TransformSpec>()
+  for (const [param, bySample] of specs) {
+    const covered = doc.sampleOrder.every((id) => {
+      const s = doc.samples[id]
+      return !s?.params.some((q) => q.name === param) || bySample.has(id) || !!s.transforms[param]
+    })
+    if (!covered) continue
+    const votes = new Map<string, { spec: TransformSpec; n: number }>()
+    for (const spec of bySample.values()) {
+      const k = stable(spec)
+      votes.set(k, { spec, n: (votes.get(k)?.n ?? 0) + 1 })
+    }
+    const best = [...votes.values()].sort((a, b) => b.n - a.n)[0]
+    if (best) out.set(param, best.spec)
+  }
+  return out
 }
 
 function pathOf(s: ImportedSample, gateId: string): string {
@@ -635,3 +763,19 @@ export function verificationCsv(rows: VerifyRow[]): string {
 }
 
 export type { Gate }
+
+const rank = (s: VerifyRow['status']) =>
+  ({ fail: 0, skipped: 1, within: 2, unknown: 3, exact: 4 })[s]
+
+/**
+ * Verification rows by sample, each sample's populations in hierarchy order as FlowJo lists them;
+ * or by result (differences first), then sample.
+ */
+export function sortRows(rows: VerifyRow[], byResult: boolean): VerifyRow[] {
+  const bySample = (a: VerifyRow, b: VerifyRow) =>
+    a.sampleName.localeCompare(b.sampleName, undefined, { numeric: true })
+  // Array.prototype.sort is stable: rows of one sample keep the order they were evaluated in
+  return [...rows].sort(
+    byResult ? (a, b) => rank(a.status) - rank(b.status) || bySample(a, b) : bySample,
+  )
+}

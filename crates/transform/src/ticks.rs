@@ -124,7 +124,7 @@ pub fn linear_ticks(lo: f64, hi: f64) -> Vec<Tick> {
         return Vec::new();
     }
     let raw = span / 6.0;
-    let mag = 10f64.powf(raw.log10().floor());
+    let mag = libm::pow(10.0, libm::log10(raw).floor());
     let norm = raw / mag;
     let step = mag
         * if norm < 1.5 {

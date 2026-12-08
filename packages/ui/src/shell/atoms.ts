@@ -48,6 +48,16 @@ export const guideDismissedAtom = atom(
     writeFlag(GUIDE_KEY, v)
   },
 )
+const EXPORTED_KEY = 'fs.gettingStarted.exported'
+const baseGuideExported = atom(readFlag(EXPORTED_KEY, false))
+/** An export from the Layout editor finished at least once (remembered): the card ticks Export. */
+export const guideExportedAtom = atom(
+  (get) => get(baseGuideExported),
+  (_get, set, v: boolean) => {
+    set(baseGuideExported, v)
+    writeFlag(EXPORTED_KEY, v)
+  },
+)
 /** The card was reopened from Help: shown even when the project has samples. */
 export const guideReopenedAtom = atom(false)
 /** When the project was last autosaved (ms since epoch), for the status bar. */
@@ -86,6 +96,16 @@ export const LEFT_DEFAULTS: Partial<Record<View, number>> = {
   tables: 240,
   layout: 240,
   qc: 240,
+}
+/**
+ * Default left panel width of a view in a window `vw` px wide. Gating's population tree nests deep
+ * on real gating strategies (seven levels with quadrants), and its names need the room: a wide
+ * window gives it about a quarter of the width, up to 380 px.
+ */
+export function leftDefault(view: View, vw: number): number | undefined {
+  const d = LEFT_DEFAULTS[view]
+  if (d === undefined || view !== 'gating') return d
+  return Math.max(d, Math.min(380, Math.round(vw * 0.24)))
 }
 const LEFT_KEY = 'fs.panel.left'
 const readLeft = (): Partial<Record<View, number>> => {
@@ -137,6 +157,8 @@ export interface Toast {
   id: number
   text: string
   action?: { label: string; run: () => void }
+  /** How long it stays (ms), when not the usual. */
+  ttl?: number
 }
 export const toastAtom = atom<Toast | null>(null)
 

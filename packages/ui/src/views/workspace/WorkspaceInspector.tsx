@@ -6,7 +6,7 @@ import { useRuntime } from '../../runtime'
 import { selectedGroupAtom, selectedSampleAtom, viewAtom } from '../../shell/atoms'
 import { compGroupAtom, compTabAtom } from '../compensation/state'
 import { describeRule, looksLikeControls } from './groupRules'
-import { groupLabel, measuredParams, ordinal } from './samples'
+import { compLabel, groupLabel, measuredParams, ordinal } from './samples'
 import { wsDialogAtom, wsInspectAtom, wsSelectionAtom } from './state'
 import './workspace.css'
 
@@ -63,7 +63,10 @@ function GroupDetails({ id }: { id: string }) {
         <dt>Populations</dt>
         <dd className="fs-num">{group.gateOrder.length}</dd>
         <dt>Tailored</dt>
-        <dd className="fs-num">{Object.keys(group.tailored).length} samples</dd>
+        <dd className="fs-num">
+          {Object.keys(group.tailored).length}{' '}
+          {Object.keys(group.tailored).length === 1 ? 'sample' : 'samples'}
+        </dd>
       </dl>
       <label className="fsx-ws-controls" style={{ display: 'flex', gap: 6, marginTop: 8 }}>
         <input
@@ -123,20 +126,9 @@ function GroupPicker({ id }: { id: string }) {
   if (!sample) return null
   const ids = selection.includes(id) && selection.length > 1 ? selection : [id]
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '4px 8px',
-        margin: '0 0 8px',
-      }}
-    >
+    <div className="fsx-ws-insp-group" data-testid="ws-insp-group">
       <span className="fsx-muted">Group</span>
-      <strong
-        data-testid="sample-group"
-        style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}
-      >
+      <strong data-testid="sample-group">
         {groupLabel(doc.groups[sample.groupId]?.name ?? '')}
       </strong>
       <button
@@ -255,11 +247,14 @@ function SampleDetails({ id }: { id: string }) {
       >
         Compensation
       </label>
-      <div style={{ display: 'flex', gap: 6, margin: '2px 0 8px' }}>
+      <div className="fsx-ws-insp-comp">
         <select
           id="ws-sample-comp"
           className="fsx-select"
-          style={{ flex: 1, minWidth: 0 }}
+          title={(() => {
+            const c = comps[sample.compensationId ?? '']
+            return c ? compLabel(c) : 'No compensation'
+          })()}
           value={sample.compensationId ?? ''}
           onChange={(e) =>
             dispatch({
@@ -272,7 +267,7 @@ function SampleDetails({ id }: { id: string }) {
           <option value="">None</option>
           {usable.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.name}
+              {compLabel(c)}
             </option>
           ))}
         </select>

@@ -6,7 +6,10 @@ target-dir = "target"
 rustflags = ["-C", "target-feature=+simd128,+bulk-memory", "--cfg", "getrandom_backend=\"wasm_js\""]
 
 [target.x86_64-unknown-linux-gnu]
-# Determinism: no FMA contraction so native == wasm bit-for-bit on f64 reductions.
+# Not what makes native match wasm: Rust never fuses `a * b + c` by itself, with or without this
+# (and the Windows target has no such line). Matching results come from doing every exp/ln/pow/sin...
+# through the pure-Rust `libm` crate instead of the platform's maths library (see the workspace
+# Cargo.toml and crates/core/tests/deterministic_math.rs). Kept only as a guard on this machine.
 rustflags = ["-C", "target-feature=-fma"]
 
 [alias]

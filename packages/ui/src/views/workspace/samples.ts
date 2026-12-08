@@ -186,3 +186,10 @@ export function measuredParams(
   const derived = new Set(Object.values(steps).flatMap((st) => st.columns ?? []))
   return params.filter((p) => !derived.has(p.name)).length
 }
+
+/** A matrix as the Compensation view names it: a file's own is "Spillover matrix from the file (…)". */
+export function compLabel(c: { name: string; origin?: string }): string {
+  return c.origin === 'acquisition'
+    ? `Spillover matrix from the file (${c.name.replace(/ \(acquisition\)$/, '')})`
+    : c.name
+}

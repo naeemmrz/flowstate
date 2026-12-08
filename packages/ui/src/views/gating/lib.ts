@@ -1,4 +1,4 @@
-import { quadSplit } from '@flowstate/plot-engine'
+import { magneticPolygon, quadSplit, stainMarker } from '@flowstate/plot-engine'
 import type { Dim, Gate, ParamInfo, Shape, TransformSpec } from '@flowstate/schemas'
 import {
   type GateDoc,
@@ -11,6 +11,8 @@ import {
 } from '@flowstate/state'
 import { defaultSpecFor } from '../compensation/transforms'
 
+export { stainMarker }
+
 export const ROOT_KEY = 'root'
 export const popKey = (pop: string | null): string => pop ?? ROOT_KEY
 
@@ -18,12 +20,12 @@ export const paramLabel = (p: Pick<ParamInfo, 'name' | 'stain'>): string =>
   p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name
 
 /**
- * Marker name for phenotype labels: the stain ($PnS) when present, else a short channel name
+ * Marker name for phenotype labels: the stain ($PnS, without its fluorochrome) when present, else a short channel name
  * (no "-A"/"-H", no "FLR" detector tail, only the first word of "CD8 PerCP-Cy55 FLR-A").
  */
 export const markerName = (name: string, stain?: string | null): string => {
   const s = stain?.trim()
-  if (s) return s
+  if (s) return stainMarker(s)
   const short = name
     .replace(/-[AHW]$/i, '')
     .replace(/\s+FLR?\d*$/i, '')
@@ -55,6 +57,20 @@ export function quadNames(
 const isFluor = (p: ParamInfo) => p.kind === 'fluor' || p.kind === 'mass'
 
 /** Sensible first axes: scatter for the root population, the first two markers below it. */
+/**
+ * A technical channel of a mass cytometry file (not a marker): time, event length, DNA
+ * intercalators, beads, Gaussian parameters, cisplatin live/dead.
+ */
+export function isTechnical(p: { name: string; stain?: string | null | undefined }): boolean {
+  const TECH =
+    /^(time|event_?length|cell_?length|dna\d*|ir19[13]|ce140|beads?\d*|center|offset|width|residual|pt19[4-8]|cisplatin|live_?dead|viability|barcode)/i
+  return [p.name, p.stain ?? ''].some((t) => {
+    const w = t.trim()
+    // "191Ir_DNA1", "140Ce_Bead", "195Pt_cisplatin": the label part after the mass and metal too
+    return w !== '' && (TECH.test(w) || TECH.test(w.replace(/^\d+[A-Za-z]{1,2}_?/, '')))
+  })
+}
+
 export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | null): PlotView {
   // Time is never a default axis; a file with one other parameter opens on its histogram.
   const plottable = sample.params.filter((p) => p.kind !== 'time')
@@ -62,7 +78,13 @@ export function defaultView(doc: WorkspaceDoc, sample: SampleDoc, pop: string | 
   const byName = (n: string) => ps.find((p) => p.name.toUpperCase() === n)
   let x: ParamInfo | undefined
   let y: ParamInfo | undefined
-  if (pop === null) {
+  const hasScatter = ps.some((p) => /^(FSC|SSC)/i.test(p.name))
+  const masses = hasScatter ? [] : ps.filter((p) => !!p.stain?.trim() && !isTechnical(p))
+  if (pop === null && masses.length >= 2) {
+    // mass cytometry (no FSC / SSC): the first two marker channels, not Cell_length vs a marker
+    x = masses[0]
+    y = masses[1]
+  } else if (pop === null) {
     x = byName('FSC-A') ?? ps.find((p) => p.kind === 'scatter') ?? ps[0]
     y =
       byName('SSC-A') ?? ps.find((p) => p.kind === 'scatter' && p !== x) ?? ps.find((p) => p !== x)
@@ -241,6 +263,34 @@ export function sig4Grouped(v: number): string {
 }
 
 /**
+ * One end of a span (a gate's min or max, an axis limit) for display, in the same style as the
+ * other end: `sig` significant digits of the larger of the two set the decimals both show, with
+ * thousands separators. 959.1 beside 258,612 reads "959" and "258,600"; -110.87 beside 262,144
+ * reads "-111" and "262,100" (or "262,144" with sig 6). Alone, a value keeps `sig` digits of its
+ * own. `parseNumber` and `parseLimit` read the result back.
+ */
+export function fmtSpanValue(v: number | null | undefined, other?: number | null, sig = 4): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return ''
+  const big = Math.max(Math.abs(v), Math.abs(other ?? 0))
+  if (big === 0) return '0'
+  const most = Math.min(8, Math.max(0, sig - (Math.floor(Math.log10(big)) + 1)))
+  // only as many decimals as either end needs: 3 and 9 read "3" and "9", 0.5 and 9 "0.5" and "9.0"
+  const needs = (x: number | null | undefined) => {
+    if (x === null || x === undefined || !Number.isFinite(x)) return 0
+    const t = Number(x.toFixed(most))
+    let d = 0
+    while (d < most && Number(t.toFixed(d)) !== t) d++
+    return d
+  }
+  const decimals = Math.max(needs(v), needs(other))
+  const s = Number(v.toPrecision(sig)).toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })
+  return /^-0(\D|$)/.test(s) && !/[1-9]/.test(s) ? s.slice(1) : s
+}
+
+/**
  * A typed number, with or without thousands separators. `null` for empty, NaN when not a number.
  * Separators must group whole thousands ("221,500"): "221,500200000" is NaN, never 221500200000.
  */
@@ -351,6 +401,86 @@ export function fitToSpread(
   hi = Math.min(Math.max(def[1], max + pad), Math.ceil(hi / step) * step)
   if (!(hi > lo) || hi - lo > 0.85 * (def[1] - def[0])) return null
   return [lo, hi]
+}
+
+/**
+ * Pan: the axis ranges after the pointer moved `dx`, `dy` pixels (y down) over a plot `w` × `h`
+ * pixels that showed `xr`, `yr` (scale units) when the drag began. The data follow the pointer.
+ */
+export function panRange(
+  xr: readonly [number, number],
+  yr: readonly [number, number],
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+): { x: [number, number]; y: [number, number] } {
+  const sx = w > 0 ? (dx * (xr[1] - xr[0])) / w : 0
+  const sy = h > 0 ? (dy * (yr[1] - yr[0])) / h : 0
+  return { x: [xr[0] - sx, xr[1] - sx], y: [yr[0] + sy, yr[1] + sy] }
+}
+
+/** Where a population's events lie on one axis in one sample (scale units). */
+export interface OuterSpread {
+  min: number | null
+  /** 0.1st and 99.9th percentiles. */
+  lo: number | null
+  hi: number | null
+  max: number | null
+}
+
+/**
+ * Fit (F): the range nearly every event of the population lies in, over the given samples, plus a
+ * 4% margin. The 0.1% of events at each end are left off when they lie far out (a few saturated or
+ * stray events would otherwise squash the plot); when they sit close to the rest they are kept.
+ * Null when there is no spread.
+ */
+export function robustFit(list: readonly (OuterSpread | null)[]): [number, number] | null {
+  const ok = list.filter(
+    (s): s is { min: number; lo: number; hi: number; max: number } =>
+      !!s && [s.min, s.lo, s.hi, s.max].every((v) => typeof v === 'number' && Number.isFinite(v)),
+  )
+  if (ok.length === 0) return null
+  const min = Math.min(...ok.map((s) => s.min))
+  const max = Math.max(...ok.map((s) => s.max))
+  let lo = Math.min(...ok.map((s) => s.lo))
+  let hi = Math.max(...ok.map((s) => s.hi))
+  if (!(hi > lo)) {
+    // nearly every event has one value: fall back to the extremes
+    if (!(max > min)) return null
+    lo = min
+    hi = max
+  }
+  const span = hi - lo
+  // stragglers within a tenth of the span are not outliers: keep them on the plot
+  if (min >= lo - span * 0.1) lo = min
+  if (max <= hi + span * 0.1) hi = max
+  const pad = (hi - lo) * 0.04
+  return [lo - pad, hi + pad]
+}
+
+/** Every event of the population over the given samples, plus a 4% margin (Fit pressed again). */
+export function fullFit(list: readonly (OuterSpread | null)[]): [number, number] | null {
+  const ok = list.filter(
+    (s): s is OuterSpread & { min: number; max: number } =>
+      !!s && Number.isFinite(s.min ?? Number.NaN) && Number.isFinite(s.max ?? Number.NaN),
+  )
+  if (ok.length === 0) return null
+  const min = Math.min(...ok.map((s) => s.min))
+  const max = Math.max(...ok.map((s) => s.max))
+  if (!(max > min)) return null
+  const pad = (max - min) * 0.04
+  return [min - pad, max + pad]
+}
+
+/** Two axis windows the same to within a millionth of their width (or both absent). */
+export function sameWindow(
+  a: readonly [number, number] | null | undefined,
+  b: readonly [number, number] | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b
+  const tol = Math.abs(b[1] - b[0]) * 1e-6
+  return Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol
 }
 
 /** Gates needed to evaluate a population: its ancestors plus any boolean operands, transitively. */
@@ -476,7 +606,10 @@ export function fmtPct(n: number | undefined, d: number | undefined): string {
   // rare populations keep two significant digits (0.0047%), never a misleading 0.00%
   if (p > 0 && p < 0.0001) return '<0.0001%'
   if (p > 0 && p < 0.1) return `${Number(p.toPrecision(2))}%`
-  return `${p >= 99.95 || p === 0 ? p.toFixed(0) : p < 10 ? p.toFixed(2) : p.toFixed(1)}%`
+  if (n === d) return '100%'
+  // never rounded up to 100 unless it is all of them
+  if (p >= 99.95) return `${Math.min(99.99, Math.floor(p * 100) / 100).toFixed(2)}%`
+  return `${p === 0 ? p.toFixed(0) : p < 10 ? p.toFixed(2) : p.toFixed(1)}%`
 }
 export function fmtNum(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '–'
@@ -909,6 +1042,40 @@ export function capEdgePiles(
   return out
 }
 
+/**
+ * Events of a 2-D plot that lie beyond the scale's full extent, side by side (left, right, bottom,
+ * top), counted in `points` (x, y pairs in scale units). Such events are never drawn: a biex or
+ * logicle axis does not pile them on the edge, so without a count a population there (a single
+ * stain's spread past the axis) would simply vanish. An edge of the view past the axis moves the
+ * line out with it (what the view shows is not beyond it).
+ */
+export function beyondAxis(
+  points: ArrayLike<number>,
+  full: { x: Span | null; y: Span | null },
+  view: { x: Span; y: Span },
+): { left: number; right: number; bottom: number; top: number; finite: number } {
+  const out = { left: 0, right: 0, bottom: 0, top: 0, finite: 0 }
+  const lim = (f: Span | null, v: Span): [number, number] => {
+    const [vl, vh] = ordered(v)
+    if (!f) return [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
+    const [fl, fh] = ordered(f)
+    return [Math.min(fl, vl), Math.max(fh, vh)]
+  }
+  const [xl, xh] = lim(full.x, view.x)
+  const [yl, yh] = lim(full.y, view.y)
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const x = points[i] as number
+    const y = points[i + 1] as number
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    out.finite++
+    if (x < xl) out.left++
+    else if (x > xh) out.right++
+    if (y < yl) out.bottom++
+    else if (y > yh) out.top++
+  }
+  return out
+}
+
 // ---------- open-ended gates ----------
 
 /** A side of a rectangle or range gate: low / high x (w / e), low / high y (s / n). */
@@ -1001,6 +1168,93 @@ export function openAtEdges(
   }
 }
 
+/** Snap zone (px) inside the frame for gates staying at the axis: a side let go this close to the
+ * frame, where the frame is the end of the scale, ends at the axis limit. */
+export const STAY_SNAP_PX = 4
+
+/**
+ * The upper bound of a side at the top of the scale: the next 32-bit float above the limit. Rect
+ * and range gates are max-exclusive (the FlowJo parity rule) and events are compared as 32-bit
+ * floats, so a bound of exactly the limit would leave out the events stored at it (saturated
+ * values, plotted on the top edge). Events beyond the limit stay out.
+ */
+export function axisTop(hi: number): number {
+  const f = new Float32Array([hi])
+  const v = f[0] ?? hi
+  if (!Number.isFinite(v)) return hi
+  const bits = new Int32Array(f.buffer)
+  if (v === 0) bits[0] = 1
+  else bits[0] = (bits[0] ?? 0) + (v > 0 ? 1 : -1)
+  const up = f[0] ?? hi
+  return up > hi ? up : hi
+}
+
+/** Whether `v` is the axis limit `hi` as a gate's upper side holds it (exactly, or `axisTop`). */
+export const isAxisTop = (v: number, hi: number): boolean => v >= hi && v <= axisTop(hi)
+
+/**
+ * With gates staying at the axis: sides let go within `snapPx` of the frame, where the frame is the
+ * end of the scale, end at the axis limit (a drag to "the corner" covers the whole plot). The low
+ * side takes the limit itself (min-inclusive), the high side `axisTop`. Elsewhere sides are kept.
+ */
+export function snapToAxis(
+  shape: Shape,
+  m: EdgeMapper,
+  full: FullExtent,
+  sides: readonly GateSide[],
+  snapPx = STAY_SNAP_PX,
+): Shape {
+  const snap = (side: GateSide, v: number | null): number | null => {
+    if (v === null || !sides.includes(side)) return v
+    const line = snapLine(side, m, full, snapPx)
+    const ext = side === 'w' || side === 'e' ? full.x : full.y
+    if (line === null || !ext) return v
+    const [lo, hi] = ordered(ext)
+    if (side === 'w' || side === 's') return v <= line ? Math.min(v, lo) : v
+    return v >= line ? Math.max(v, axisTop(hi)) : v
+  }
+  if (shape.kind === 'range')
+    return { kind: 'range', x: [snap('w', shape.x[0]), snap('e', shape.x[1])] }
+  if (shape.kind !== 'rect') return shape
+  return {
+    kind: 'rect',
+    x: [snap('w', shape.x[0]), snap('e', shape.x[1])],
+    y: [snap('s', shape.y[0]), snap('n', shape.y[1])],
+  }
+}
+
+/**
+ * With gates staying at the axis: polygon vertices placed within `snapPx` of the frame, where the
+ * frame is the end of the scale, go to the axis limit, as a rectangle's sides do (`snapToAxis`), so
+ * a polygon drawn "to the edge" ends at the axis and the Inspector offers to include the events
+ * beyond it. Only vertex `only` moves when given (a dragged vertex); far-out vertices stay.
+ */
+export function snapPolygonToAxis(
+  points: readonly P2[],
+  m: EdgeMapper,
+  full: FullExtent,
+  only?: number,
+  snapPx = STAY_SNAP_PX,
+): P2[] {
+  const lines = {
+    w: snapLine('w', m, full, snapPx),
+    e: snapLine('e', m, full, snapPx),
+    s: snapLine('s', m, full, snapPx),
+    n: snapLine('n', m, full, snapPx),
+  }
+  const one = (v: number, ext: Span | null, lo: number | null, hi: number | null): number => {
+    if (!ext || isFar(v)) return v
+    const [a, b] = ordered(ext)
+    if (lo !== null && v <= lo) return a
+    if (hi !== null && v >= hi) return axisTop(b)
+    return v
+  }
+  return points.map((p, i): P2 => {
+    if (only !== undefined && i !== only) return [p[0], p[1]]
+    return [one(p[0], full.x, lines.w, lines.e), one(p[1], full.y, lines.s, lines.n)]
+  })
+}
+
 /**
  * With gates staying at the axis: dragged sides (or the dragged polygon vertex) that went past the
  * end of the scale stop at it, so a gate pulled past the frame ends at the axis limit instead of
@@ -1017,6 +1271,8 @@ export function clampAtAxis(
     const ext = side === 'w' || side === 'e' ? full.x : full.y
     if (!ext) return v
     const [lo, hi] = ordered(ext)
+    // the high side ends just above the limit, so events stored at it stay in (see axisTop)
+    if (side === 'e' || side === 'n') return v >= hi ? axisTop(hi) : Math.max(lo, v)
     return Math.min(hi, Math.max(lo, v))
   }
   if (shape.kind === 'range')
@@ -1330,7 +1586,7 @@ export function ellipseCrossesAxis(s: Shape, full: FullExtent): boolean {
 }
 
 /** Tool shortcut letters (Toolbar / GatingView): typed into a fresh gate's name box they must not rename it. */
-export const TOOL_KEYS = 'vrpeqgm'
+export const TOOL_KEYS = 'vhrpeqgm'
 /** A plain tool key pressed while the default "Gate N" name is still fully selected (nothing typed yet). */
 export function isToolKeyOverAutoName(
   e: {
@@ -1396,11 +1652,13 @@ export function quadPartOfRect(s: Shape): QuadPartId | null {
 }
 
 /**
- * The four quadrants of lines crossing at (`cx`, `cy`), the horizontal one turned `h` degrees and
- * the vertical one `v` degrees (scale units, positive turns anticlockwise for `h` and clockwise for
- * `v`, so a positive `v` leans the top of the line to the right). Straight lines give the usual
- * open rectangles. Tilted wedges are polygons run out to ±FAR, so they take every event beyond the
- * axes like open sides do.
+ * The four gates of a quadrant set whose cross is centred at (cx, cy). The cross has four arms,
+ * each turned on its own: the right arm `h` degrees and the left arm `hl` (both anticlockwise from
+ * the horizontal, so equal values make one straight tilted line), the top arm `v` and the bottom
+ * arm `vb` (positive leans the top of the line to the right). Angles read on the plot: an axis'
+ * full width counts as one unit (`ux`, `uy` scale units). Straight arms give the usual open
+ * rectangles. Tilted wedges are polygons run out to ±FAR, so they take every event beyond the axes
+ * like open sides do.
  */
 export function quadShapes(
   cx: number,
@@ -1409,19 +1667,17 @@ export function quadShapes(
   v: number,
   ux = 1,
   uy = 1,
+  hl = h,
+  vb = v,
 ): Record<QuadPartId, Shape> {
-  if (h === 0 && v === 0)
+  if (h === 0 && v === 0 && hl === 0 && vb === 0)
     return {
       ul: { kind: 'rect', x: [null, cx], y: [cy, null] },
       ur: { kind: 'rect', x: [cx, null], y: [cy, null] },
       ll: { kind: 'rect', x: [null, cx], y: [null, cy] },
       lr: { kind: 'rect', x: [cx, null], y: [null, cy] },
     }
-  const rad = (d: number) => (d * Math.PI) / 180
-  // angles read on the plot: an axis' full width counts as one unit, however different the scales
-  const dh: P2 = [Math.cos(rad(h)) * ux, Math.sin(rad(h)) * uy]
-  const dv: P2 = [Math.sin(rad(v)) * ux, Math.cos(rad(v)) * uy]
-  const neg = (d: P2): P2 => [-d[0], -d[1]]
+  const g = { x: cx, y: cy, h, v, hl, vb, ux, uy }
   /** Where a ray from the centre leaves the ±FAR box. */
   const hit = (d: P2): P2 => {
     const t = Math.min(
@@ -1430,26 +1686,28 @@ export function quadShapes(
     )
     return [cx + t * d[0], cy + t * d[1]]
   }
-  const cross = (a: P2, b: P2) => a[0] * b[1] - a[1] * b[0]
+  const TAU = 2 * Math.PI
+  const ang = (d: P2) => Math.atan2(d[1], d[0])
+  /** Anticlockwise turn from a to b, in [0, 2π). */
+  const turn = (a: number, b: number) => (((b - a) % TAU) + TAU) % TAU
+  // the region swept anticlockwise from arm r1 to arm r2 (it may be wider than half a turn)
   const wedge = (r1: P2, r2: P2): Shape => {
-    const turn = Math.sign(cross(r1, r2))
-    const corners = ([-FAR, FAR] as const).flatMap((x) =>
-      ([-FAR, FAR] as const).flatMap((y): P2[] => {
-        const k: P2 = [x - cx, y - cy]
-        return Math.sign(cross(r1, k)) === turn && Math.sign(cross(k, r2)) === turn ? [[x, y]] : []
-      }),
-    )
-    const angle = (p: P2) =>
-      Math.atan2(cross(r1, [p[0] - cx, p[1] - cy]), r1[0] * (p[0] - cx) + r1[1] * (p[1] - cy)) *
-      turn
-    corners.sort((a, b) => angle(a) - angle(b))
+    const a1 = ang(r1)
+    const span = turn(a1, ang(r2))
+    const corners = ([-FAR, FAR] as const)
+      .flatMap((x) => ([-FAR, FAR] as const).map((y): P2 => [x, y]))
+      .map((p) => ({ p, t: turn(a1, ang([p[0] - cx, p[1] - cy])) }))
+      .filter((c) => c.t > 0 && c.t < span)
+      .sort((a, b) => a.t - b.t)
+      .map((c) => c.p)
     return { kind: 'polygon', points: [[cx, cy], hit(r1), ...corners, hit(r2)] }
   }
+  const d = (end: QuadEnd) => armDir(end, g)
   return {
-    ul: wedge(neg(dh), dv),
-    ur: wedge(dh, dv),
-    ll: wedge(neg(dh), neg(dv)),
-    lr: wedge(dh, neg(dv)),
+    ur: wedge(d('hr'), d('vt')),
+    ul: wedge(d('vt'), d('hl')),
+    ll: wedge(d('hl'), d('vb')),
+    lr: wedge(d('vb'), d('hr')),
   }
 }
 
@@ -1457,36 +1715,126 @@ export function quadShapes(
 export interface QuadGeom {
   x: number
   y: number
+  /** Right and top arms. */
   h: number
   v: number
+  /** Left and bottom arms (each turns on its own). */
+  hl: number
+  vb: number
   ux: number
   uy: number
+}
+
+/** Direction (scale units) of one arm of a quadrant cross, from the centre outwards. */
+export function armDir(
+  end: QuadEnd,
+  g: { h: number; v: number; hl: number; vb: number; ux: number; uy: number },
+): [number, number] {
+  const r = (deg: number) => (deg * Math.PI) / 180
+  switch (end) {
+    case 'hr':
+      return [Math.cos(r(g.h)) * g.ux, Math.sin(r(g.h)) * g.uy]
+    case 'hl':
+      return [-Math.cos(r(g.hl)) * g.ux, -Math.sin(r(g.hl)) * g.uy]
+    case 'vt':
+      return [Math.sin(r(g.v)) * g.ux, Math.cos(r(g.v)) * g.uy]
+    case 'vb':
+      return [-Math.sin(r(g.vb)) * g.ux, -Math.cos(r(g.vb)) * g.uy]
+  }
+}
+
+/** Any arm of the cross turned. */
+export const quadTilted = (g: QuadGeom): boolean =>
+  g.h !== 0 || g.v !== 0 || g.hl !== 0 || g.vb !== 0
+
+/** The angle of each arm (degrees). */
+export const armAngle = (end: QuadEnd, g: QuadGeom): number =>
+  end === 'hr' ? g.h : end === 'hl' ? g.hl : end === 'vt' ? g.v : g.vb
+
+/** The cross with one arm at a new angle. */
+export const withArm = (g: QuadGeom, end: QuadEnd, deg: number): QuadGeom =>
+  end === 'hr'
+    ? { ...g, h: deg }
+    : end === 'hl'
+      ? { ...g, hl: deg }
+      : end === 'vt'
+        ? { ...g, v: deg }
+        : { ...g, vb: deg }
+
+/** Closest two neighbouring arms may come (degrees): each quadrant keeps a wedge of its own. */
+export const ARM_GAP = 5
+
+/**
+ * The angle an arm may take (within ±75°) that keeps the arms in their order round the centre, at
+ * least ARM_GAP apart, so the four wedges never overlap. Angles as read on the plot.
+ */
+export function clampArm(end: QuadEnd, deg: number, g: QuadGeom): number {
+  const lim = (d: number) => Math.max(-75, Math.min(75, d))
+  // anticlockwise from the right: right, top, left, bottom
+  const ORDER: QuadEnd[] = ['hr', 'vt', 'hl', 'vb']
+  const toAbs = (e: QuadEnd, d: number) =>
+    e === 'hr' ? d : e === 'vt' ? 90 - d : e === 'hl' ? 180 + d : 270 - d
+  const fromAbs = (e: QuadEnd, a: number) =>
+    e === 'hr' ? a : e === 'vt' ? 90 - a : e === 'hl' ? a - 180 : 270 - a
+  const i = ORDER.indexOf(end)
+  const prev = ORDER[(i + 3) % 4] as QuadEnd
+  const next = ORDER[(i + 1) % 4] as QuadEnd
+  const mod = (a: number) => ((a % 360) + 360) % 360
+  const lo = toAbs(prev, armAngle(prev, g))
+  const span = mod(toAbs(next, armAngle(next, g)) - lo)
+  // the arm's place measured anticlockwise from its previous neighbour, the far side split evenly
+  let t = mod(toAbs(end, lim(deg)) - lo)
+  if (t > span) t = t - span > (360 - span) / 2 ? 0 : span
+  t = Math.max(ARM_GAP, Math.min(span - ARM_GAP, t))
+  // back to the arm's own angle, near its unclamped value (no jump by a full turn)
+  let a = fromAbs(end, lo + t)
+  while (a - deg > 180) a -= 360
+  while (deg - a > 180) a += 360
+  return Math.round(lim(a) * 10) / 10
 }
 
 /** The cross a quadrant gate belongs to: straight (an open rectangle) or tilted (`quadTilt`). */
 export function quadGeom(g: {
   shape: Shape
-  quadTilt?: { cx: number; cy: number; h: number; v: number; ux?: number; uy?: number } | undefined
+  quadTilt?:
+    | {
+        cx: number
+        cy: number
+        h: number
+        v: number
+        hl?: number
+        vb?: number
+        ux?: number
+        uy?: number
+      }
+    | undefined
 }): QuadGeom | null {
   const t = g.quadTilt
-  if (t) return { x: t.cx, y: t.cy, h: t.h, v: t.v, ux: t.ux ?? 1, uy: t.uy ?? 1 }
+  if (t)
+    return {
+      x: t.cx,
+      y: t.cy,
+      h: t.h,
+      v: t.v,
+      hl: t.hl ?? t.h,
+      vb: t.vb ?? t.v,
+      ux: t.ux ?? 1,
+      uy: t.uy ?? 1,
+    }
   const s = g.shape.kind === 'rect' ? quadSplit(g.shape) : null
-  return s ? { x: s.x, y: s.y, h: 0, v: 0, ux: 1, uy: 1 } : null
+  return s ? { x: s.x, y: s.y, h: 0, v: 0, hl: 0, vb: 0, ux: 1, uy: 1 } : null
 }
 
 export type QuadEnd = 'hl' | 'hr' | 'vt' | 'vb'
 
-/** Update for each gate of a quadrant set with the cross at (cx, cy) and these tilts. */
+/** Update for each gate of a quadrant set with the cross `g` (centre, arm angles, units). */
 export function quadSetUpdates(
   members: readonly { id: string; shape: Shape; quadTilt?: QuadTiltDoc | undefined }[],
-  cx: number,
-  cy: number,
-  h: number,
-  v: number,
-  ux: number,
-  uy: number,
+  g: QuadGeom,
 ): { id: string; shape: Shape; quadTilt: QuadTiltDoc | null }[] {
-  const shapes = quadShapes(cx, cy, h, v, ux, uy)
+  const { x: cx, y: cy, h, v, hl, vb, ux, uy } = g
+  const shapes = quadShapes(cx, cy, h, v, ux, uy, hl, vb)
+  const straight = !quadTilted(g)
   return members.flatMap((g) => {
     const part = g.quadTilt?.part ?? (g.shape.kind === 'rect' ? quadPartOfRect(g.shape) : null)
     if (!part) return []
@@ -1494,13 +1842,28 @@ export function quadSetUpdates(
       {
         id: g.id,
         shape: shapes[part],
-        quadTilt: h === 0 && v === 0 ? null : { part, cx, cy, h, v, ux, uy },
+        quadTilt: straight
+          ? null
+          : {
+              part,
+              cx,
+              cy,
+              h,
+              v,
+              ...(hl !== h ? { hl } : {}),
+              ...(vb !== v ? { vb } : {}),
+              ux,
+              uy,
+            },
       },
     ]
   })
 }
 
-/** The angle (degrees, within ±75) a line end dragged to `val` gives, snapping to straight near 0. */
+/**
+ * The angle (degrees, within ±75) an arm dragged to `val` gives, snapping to straight near 0 and
+ * kept clear of its neighbouring arms.
+ */
 export function tiltAtPoint(end: QuadEnd, g: QuadGeom, val: [number, number]): number {
   const dx = (val[0] - g.x) / g.ux
   const dy = (val[1] - g.y) / g.uy
@@ -1514,7 +1877,7 @@ export function tiltAtPoint(end: QuadEnd, g: QuadGeom, val: [number, number]): n
   if (Math.abs(deg) > 90) deg = deg > 0 ? 75 : -75
   deg = Math.max(-75, Math.min(75, deg))
   if (Math.abs(deg) < 1.5) deg = 0
-  return Math.round(deg * 10) / 10
+  return clampArm(end, Math.round(deg * 10) / 10, g)
 }
 
 /** Where each half of the cross meets the plot frame (null when it does not), in pixels. */
@@ -1529,9 +1892,10 @@ export function quadEnds(
   const c: [number, number] = [m.px(g.x), m.py(g.y)]
   const kx = m.px(g.x + 1) - c[0]
   const ky = m.py(g.y + 1) - c[1]
-  const rad = (d: number) => (d * Math.PI) / 180
-  const dh: [number, number] = [Math.cos(rad(g.h)) * g.ux * kx, Math.sin(rad(g.h)) * g.uy * ky]
-  const dv: [number, number] = [Math.sin(rad(g.v)) * g.ux * kx, Math.cos(rad(g.v)) * g.uy * ky]
+  const px = (end: QuadEnd): [number, number] => {
+    const d = armDir(end, g)
+    return [d[0] * kx, d[1] * ky]
+  }
   const { x, y, w, h } = m.box
   const ray = (d: [number, number]): [number, number] | null => {
     let t = Number.POSITIVE_INFINITY
@@ -1541,6 +1905,186 @@ export function quadEnds(
     else if (d[1] < -1e-9) t = Math.min(t, (y - c[1]) / d[1])
     return Number.isFinite(t) && t >= 0 ? [c[0] + t * d[0], c[1] + t * d[1]] : null
   }
-  const neg = (d: [number, number]): [number, number] => [-d[0], -d[1]]
-  return { hr: ray(dh), hl: ray(neg(dh)), vt: ray(dv), vb: ray(neg(dv)) }
+  return { hr: ray(px('hr')), hl: ray(px('hl')), vt: ray(px('vt')), vb: ray(px('vb')) }
+}
+
+/**
+ * Where to put the round tilt handles: wherever each half of the cross crosses the plot frame, in
+ * pixels. From a centre inside the plot that is one point per half; with the centre zoomed out of
+ * view a half can cross the frame twice (in and out again) or not at all.
+ */
+export function quadFrameHandles(
+  g: QuadGeom,
+  m: {
+    px: (v: number) => number
+    py: (v: number) => number
+    box: { x: number; y: number; w: number; h: number }
+  },
+): { end: QuadEnd; at: [number, number] }[] {
+  const c: [number, number] = [m.px(g.x), m.py(g.y)]
+  const kx = m.px(g.x + 1) - c[0]
+  const ky = m.py(g.y + 1) - c[1]
+  const px = (end: QuadEnd): [number, number] => {
+    const d = armDir(end, g)
+    return [d[0] * kx, d[1] * ky]
+  }
+  const { x, y, w, h } = m.box
+  const out: { end: QuadEnd; at: [number, number] }[] = []
+  const along = (end: QuadEnd, d: [number, number]) => {
+    // the half-line c + t·d (t ≥ 0) clipped to the frame: t0 where it enters, t1 where it leaves
+    let t0 = 0
+    let t1 = Number.POSITIVE_INFINITY
+    const clip = (p: number, dd: number, lo: number, hi: number): boolean => {
+      if (Math.abs(dd) < 1e-9) return p >= lo && p <= hi
+      const ta = (lo - p) / dd
+      const tb = (hi - p) / dd
+      t0 = Math.max(t0, Math.min(ta, tb))
+      t1 = Math.min(t1, Math.max(ta, tb))
+      return true
+    }
+    if (!clip(c[0], d[0], x, x + w) || !clip(c[1], d[1], y, y + h) || t0 > t1) return
+    const ts = t0 > 1e-9 ? [t0] : []
+    if (Number.isFinite(t1) && t1 > t0 + 1e-9) ts.push(t1)
+    for (const t of ts) out.push({ end, at: [c[0] + t * d[0], c[1] + t * d[1]] })
+  }
+  for (const end of ['hr', 'hl', 'vt', 'vb'] as const) along(end, px(end))
+  return out
+}
+
+/**
+ * Median of the events on a density grid (row-major, bottom row = lowest y), per axis, in scale
+ * units: where a quadrant made from the keyboard is centred. Null when the grid is empty.
+ */
+export function gridMedian(g: {
+  data: ArrayLike<number>
+  nx: number
+  ny: number
+  xr: [number, number]
+  yr: [number, number]
+}): [number, number] | null {
+  const mx = new Float64Array(g.nx)
+  const my = new Float64Array(g.ny)
+  let total = 0
+  for (let iy = 0; iy < g.ny; iy++)
+    for (let ix = 0; ix < g.nx; ix++) {
+      const v = g.data[iy * g.nx + ix] ?? 0
+      if (!(v > 0)) continue
+      mx[ix] = (mx[ix] ?? 0) + v
+      my[iy] = (my[iy] ?? 0) + v
+      total += v
+    }
+  if (!(total > 0)) return null
+  const med = (arr: Float64Array, r: [number, number]) => {
+    let acc = 0
+    for (let i = 0; i < arr.length; i++) {
+      acc += arr[i] ?? 0
+      if (acc >= total / 2) return r[0] + ((i + 0.5) / arr.length) * (r[1] - r[0])
+    }
+    return (r[0] + r[1]) / 2
+  }
+  return [med(mx, g.xr), med(my, g.yr)]
+}
+
+type DensityGrid = Parameters<typeof gridMedian>[0]
+
+/**
+ * The deepest dip between two populations in a marginal histogram (lightly smoothed): the lowest
+ * bin between the tallest peak and another peak at least 1/8 of the bins away, chosen where the
+ * lower of the two peaks stands highest above the dip. Null when there is no clear dip (it must
+ * fall below half the lower peak). Returns a bin index.
+ */
+export function histValley(h: ArrayLike<number>): number | null {
+  const n = h.length
+  if (n < 8) return null
+  const w = Math.max(1, Math.round(n / 40))
+  const f = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    let s = 0
+    let c = 0
+    // the outermost bins hold the events piled at the axis limits: not a population
+    for (let j = Math.max(1, i - w); j <= Math.min(n - 2, i + w); j++) {
+      s += h[j] ?? 0
+      c++
+    }
+    f[i] = c > 0 ? s / c : 0
+  }
+  let top = 0
+  for (let i = 1; i < n; i++) if ((f[i] as number) > (f[top] as number)) top = i
+  let best: { at: number; depth: number } | null = null
+  for (let j = 0; j < n; j++) {
+    if (Math.abs(j - top) < n / 8) continue
+    const fj = f[j] as number
+    // only local peaks
+    if (fj <= 0 || fj < (f[j - 1] ?? 0) || fj < (f[j + 1] ?? 0)) continue
+    const [a, b] = j < top ? [j, top] : [top, j]
+    let at = a
+    for (let i = a; i <= b; i++) if ((f[i] as number) < (f[at] as number)) at = i
+    const low = Math.min(fj, f[top] as number)
+    const dip = f[at] as number
+    if (dip > low / 2) continue
+    const depth = low - dip
+    if (!best || depth > best.depth) best = { at, depth }
+  }
+  return best ? best.at : null
+}
+
+/**
+ * Where a quadrant made from the keyboard is centred: on each axis the dip between the two main
+ * populations (as FlowJo users set thresholds between modes), else the median there.
+ */
+export function gridSplit(g: DensityGrid): [number, number] | null {
+  const med = gridMedian(g)
+  if (!med) return null
+  const mx = new Float64Array(g.nx)
+  const my = new Float64Array(g.ny)
+  for (let iy = 0; iy < g.ny; iy++)
+    for (let ix = 0; ix < g.nx; ix++) {
+      const v = g.data[iy * g.nx + ix] ?? 0
+      if (!(v > 0)) continue
+      mx[ix] = (mx[ix] ?? 0) + v
+      my[iy] = (my[iy] ?? 0) + v
+    }
+  const at = (i: number | null, n: number, r: [number, number], fallback: number) =>
+    i === null ? fallback : r[0] + ((i + 0.5) / n) * (r[1] - r[0])
+  return [at(histValley(mx), g.nx, g.xr, med[0]), at(histValley(my), g.ny, g.yr, med[1])]
+}
+
+/**
+ * The magnetic gate Enter makes: around the densest population, as a magnetic click there, its
+ * edge let out step by step until the gate is a usable size (at least 1/12 of the view each way),
+ * never past half the view. Null when the grid is empty.
+ */
+export function keyboardMagnetic(g: DensityGrid): Extract<Shape, { kind: 'polygon' }> | null {
+  let peak = -1
+  let k = -1
+  for (let i = 0; i < g.nx * g.ny; i++) {
+    const v = g.data[i] ?? 0
+    const [cx, cy] = [i % g.nx, Math.floor(i / g.nx)]
+    // not the events piled at an axis limit
+    if (cx === 0 || cy === 0 || cx === g.nx - 1 || cy === g.ny - 1) continue
+    if (v > peak) {
+      peak = v
+      k = i
+    }
+  }
+  if (!(peak > 0)) return null
+  const ix = k % g.nx
+  const iy = (k - ix) / g.nx
+  const seed: [number, number] = [
+    g.xr[0] + ((ix + 0.5) / g.nx) * (g.xr[1] - g.xr[0]),
+    g.yr[0] + ((iy + 0.5) / g.ny) * (g.yr[1] - g.yr[0]),
+  ]
+  const span = (p: [number, number][], i: 0 | 1, r: [number, number]) =>
+    (Math.max(...p.map((q) => q[i])) - Math.min(...p.map((q) => q[i]))) / Math.abs(r[1] - r[0])
+  let shape: Extract<Shape, { kind: 'polygon' }> | null = null
+  for (const fraction of [0.15, 0.08, 0.04, 0.02]) {
+    const s = magneticPolygon(g, seed, { fraction })
+    if (!s) break
+    const pts = s.points as [number, number][]
+    const [w, h] = [span(pts, 0, g.xr), span(pts, 1, g.yr)]
+    if (shape && (w > 0.5 || h > 0.5)) break
+    shape = s
+    if (w >= 1 / 12 && h >= 1 / 12) break
+  }
+  return shape
 }

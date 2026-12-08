@@ -1,14 +1,56 @@
+import type { ParamInfo } from '@flowstate/schemas'
 import { describe, expect, it } from 'vitest'
 import {
   diffMatrices,
   identity,
+  instrumentMatrix,
+  isIdentity,
   isUnstainedName,
   matchControl,
+  matchControls,
   parseMatrixText,
+  rowDeparture,
   serializeMatrixCsv,
   setCell,
+  spilloverFromKeywords,
   validateSpillover,
 } from './spillover'
+
+describe('spillover from the file keywords', () => {
+  it('reads $SPILLOVER as the engine does: n, detectors, then n×n values', () => {
+    const kw = { $SPILLOVER: '2, FITC-A, PE-A, 1, 0.05, 0.02, 1', $TOT: '100' }
+    expect(spilloverFromKeywords(kw, ['FSC-A', 'FITC-A', 'PE-A'])).toEqual({
+      detectors: ['FITC-A', 'PE-A'],
+      values: [1, 0.05, 0.02, 1],
+    })
+    // the other spellings count too, in the engine's order of preference
+    expect(spilloverFromKeywords({ SPILL: '1,APC-A,1' }, [])).toEqual({
+      detectors: ['APC-A'],
+      values: [1],
+    })
+  })
+  it('reads FCS 3.0 $COMP over the first n parameters', () => {
+    expect(spilloverFromKeywords({ $COMP: '2,1,0.1,0,1' }, ['P1', 'P2', 'P3'])).toEqual({
+      detectors: ['P1', 'P2'],
+      values: [1, 0.1, 0, 1],
+    })
+    expect(spilloverFromKeywords({ $COMP: '2,1,0.1,0,1' }, ['P1'])).toBeNull()
+  })
+  it('returns null when there is no matrix or it is malformed', () => {
+    expect(spilloverFromKeywords({}, ['A'])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '2,A,B,1,0' }, [])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '1,A,x' }, [])).toBeNull()
+    expect(spilloverFromKeywords({ $SPILLOVER: '0' }, [])).toBeNull()
+  })
+})
+
+describe('identity matrices', () => {
+  it('are those with every off-diagonal value 0', () => {
+    expect(isIdentity(identity(['A', 'B', 'C']))).toBe(true)
+    expect(isIdentity(setCell(identity(['A', 'B']), 0, 1, 0.001))).toBe(false)
+    expect(isIdentity({ detectors: [], values: [] })).toBe(false)
+  })
+})
 
 describe('spillover matrices', () => {
   it('round-trips through CSV in percent with a units comment', () => {
@@ -165,6 +207,73 @@ describe('control matching', () => {
     expect(isUnstainedName('Unstained 01')).toBe(true)
     expect(isUnstainedName('CD3 FITC')).toBe(false)
   })
+
+  // an Attune NxT run: bead compensation controls, single-stained cells and FMOs in one group
+  const attune = [
+    ['FSC-A', 'FSC-A', 'scatter'],
+    ['BL1-A', 'LINE-EGFP-A', 'fluor'],
+    ['BL2-A', 'CD4-PerCP-Cy5.5-A', 'fluor'],
+    ['YL1-A', 'Helios-PE-A', 'fluor'],
+    ['RL1-A', 'FoxP3-Alexa Fluor™ 647-A', 'fluor'],
+    ['RL3-A', 'LD-Fixable Near IR-A', 'fluor'],
+    ['VL5-A', 'CD8-Brilliant Violet 711-A', 'fluor'],
+  ].map(([name, stain, kind], i) => ({ index: i + 1, name, stain, kind })) as never
+  const run = (names: string[]) =>
+    names.map((n, i) => ({ id: `s${i}`, name: `240611_EXP07_D07_${n}`, params: attune }))
+  const detOf = (m: ReturnType<typeof matchControls>, n: string) =>
+    m.controls.find((c) => c.sampleName.endsWith(n))?.detector ?? null
+
+  it('reads the marker of an Attune stain and leaves FMOs out', () => {
+    expect(matchControl('SinglLabelControls_LD-NIR', attune)).toBe('RL3-A')
+    expect(matchControl('Controls_FoxP3-FMO', attune)).toBeNull()
+    expect(matchControl('FMO_Helios', attune)).toBeNull()
+    expect(matchControl('PBMC12_LINEA2', attune)).toBeNull()
+  })
+
+  it('keeps one control per detector, from the compensation set, with its own negatives', () => {
+    const m = matchControls(
+      run([
+        'Compensation_BL1-A',
+        'Compensation_BL2-A',
+        'Compensation_RL3-A',
+        'Controls_FoxP3-FMO',
+        'Controls_Unstained',
+        'PBMC12_WT',
+        'SinglLabelControls_CD4-PCP5.5',
+        'SinglLabelControls_LD-NIR',
+        'SinglLabelControls_Unstained',
+      ]),
+    )
+    expect(detOf(m, 'Compensation_BL2-A')).toBe('BL2-A')
+    expect(detOf(m, 'Compensation_RL3-A')).toBe('RL3-A')
+    expect(detOf(m, 'SinglLabelControls_CD4-PCP5.5')).toBeNull()
+    expect(detOf(m, 'SinglLabelControls_LD-NIR')).toBeNull()
+    expect(detOf(m, 'Controls_FoxP3-FMO')).toBeNull()
+    // beads have no unstained of their own: each control's own negatives are used
+    expect(m.unstained).toBeNull()
+  })
+
+  it("takes the cell controls' own unstained when they are the set", () => {
+    const m = matchControls(
+      run([
+        'Controls_Unstained',
+        'SinglLabelControls_CD4-PCP5.5',
+        'SinglLabelControls_LD-NIR',
+        'SinglLabelControls_Unstained',
+      ]),
+    )
+    expect(m.controls.find((c) => c.sampleId === m.unstained)).toBeUndefined()
+    expect(m.unstained).toBe('s3')
+    expect(detOf(m, 'SinglLabelControls_LD-NIR')).toBe('RL3-A')
+  })
+
+  it('a plain folder of controls keeps its unstained', () => {
+    const m = matchControls(
+      ['Unstained.fcs', 'CD3.fcs', 'CD19.fcs'].map((name, i) => ({ id: `c${i}`, name, params })),
+    )
+    expect(m.unstained).toBe('c0')
+    expect(m.controls.map((c) => c.detector)).toEqual(['FITC-A', 'PE-A'])
+  })
 })
 
 import { canApply, detectorNames } from './spillover'
@@ -242,5 +351,62 @@ describe('singular guard', () => {
       { name: 'C-A', kind: 'fluor' },
     ] as never
     expect(uncoveredDetectors(identity(['A-A', 'B-A']), params)).toEqual(['C-A'])
+  })
+})
+
+describe('stain names in a pasted matrix', () => {
+  const p = (name: string, stain: string | null, kind: ParamInfo['kind'] = 'fluor'): ParamInfo => ({
+    index: 0,
+    name,
+    stain,
+    range: 1048576,
+    kind,
+    min: 0,
+    max: 1,
+    p01: 0,
+    p99: 1,
+    log_decoded: false,
+  })
+  const params = [
+    p('Time', null, 'time'),
+    p('BL1-A', 'LINE-EGFP-A'),
+    p('BL2-A', 'CD4-PerCP-Cy5.5-A'),
+    p('VL5-A', 'CD8-BV711-A'),
+  ]
+  it('reads stain names, with or without -A, or the marker, as their detectors', () => {
+    const r = parseMatrixText(
+      ',LINE-EGFP-A,CD4-PerCP-Cy5.5,CD8\nLINE-EGFP-A,100,5,0\nCD4-PerCP-Cy5.5,1,100,2\nCD8,0,7,100',
+      { params },
+    )
+    expect(r.ok && r.spec.detectors).toEqual(['BL1-A', 'BL2-A', 'VL5-A'])
+    expect(r.ok && r.renamed).toEqual([
+      ['LINE-EGFP-A', 'BL1-A'],
+      ['CD4-PerCP-Cy5.5', 'BL2-A'],
+      ['CD8', 'VL5-A'],
+    ])
+    expect(r.ok && r.spec.values[1]).toBeCloseTo(0.05)
+  })
+  it('leaves out a Time row that takes part in no spillover', () => {
+    const r = parseMatrixText('Time,BL1-A,BL2-A\n100,0,0\n0,100,5\n0,3,100', { params })
+    expect(r.ok && r.spec.detectors).toEqual(['BL1-A', 'BL2-A'])
+    expect(r.ok && r.dropped).toEqual(['Time'])
+    expect(r.ok && r.spec.values).toEqual([1, 0.05, 0.03, 1])
+  })
+  it('keeps names it cannot place, and ambiguous ones', () => {
+    const r = parseMatrixText('Foo,BL1-A\n100,1\n2,100', { params })
+    expect(r.ok && r.spec.detectors).toEqual(['Foo', 'BL1-A'])
+    expect(r.ok && r.renamed).toEqual([])
+  })
+})
+
+describe('a computed row against the instrument matrix', () => {
+  it('finds the cell that departs most, beyond 3 points', () => {
+    const ref = { detectors: ['A', 'B', 'C'], values: [1, 0.1, 0.02, 0, 1, 0, 0, 0, 1] }
+    const got = { detectors: ['A', 'B', 'C'], values: [1, 0.15, 0.03, 0, 1, 0.01, 0, 0, 1] }
+    expect(rowDeparture(got, ref, 'A')).toEqual({ to: 'B', got: 0.15, ref: 0.1 })
+    expect(rowDeparture(got, ref, 'B')).toBeNull()
+    expect(instrumentMatrix([{ spillover: ref }, { spillover: identity(['A', 'B', 'C']) }])).toBe(
+      ref,
+    )
   })
 })

@@ -29,8 +29,8 @@ fn solve(b: f64, w: f64) -> f64 {
     let (mut d_lo, mut d_hi) = (0.0f64, b);
     let mut d = (d_lo + d_hi) / 2.0;
     let mut last_delta = d_hi - d_lo;
-    let f_b = -2.0 * b.ln() + w * b;
-    let mut f = 2.0 * d.ln() + f_b + w * d;
+    let f_b = -2.0 * libm::log(b) + w * b;
+    let mut f = 2.0 * libm::log(d) + f_b + w * d;
     for _ in 0..200 {
         let df = 2.0 / d + w;
         let delta;
@@ -54,7 +54,7 @@ fn solve(b: f64, w: f64) -> f64 {
             return d;
         }
         last_delta = delta;
-        f = 2.0 * d.ln() + f_b + w * d;
+        f = 2.0 * libm::log(d) + f_b + w * d;
         if f > 0.0 {
             d_hi = d;
         } else {
@@ -76,15 +76,15 @@ impl Logicle {
         let x0 = x2 + 2.0 * w_n;
         let b = (m + a) * std::f64::consts::LN_10;
         let d = solve(b, w_n);
-        let c_a = (x0 * (b + d)).exp();
-        let mf_a = (b * x1).exp() - c_a / (d * x1).exp();
-        let aa = t / (((b).exp() - mf_a) - c_a / d.exp());
+        let c_a = libm::exp(x0 * (b + d));
+        let mf_a = libm::exp(b * x1) - c_a / libm::exp(d * x1);
+        let aa = t / ((libm::exp(b) - mf_a) - c_a / libm::exp(d));
         let c = c_a * aa;
         let f = -mf_a * aa;
         let x_taylor = x1 + w_n / 4.0;
         let mut taylor = [0.0; TAYLOR_LENGTH];
-        let mut pos_coef = aa * (b * x1).exp();
-        let mut neg_coef = -c / (d * x1).exp();
+        let mut pos_coef = aa * libm::exp(b * x1);
+        let mut neg_coef = -c / libm::exp(d * x1);
         for (i, t) in taylor.iter_mut().enumerate() {
             pos_coef *= b / (i as f64 + 1.0);
             neg_coef *= -d / (i as f64 + 1.0);
@@ -125,7 +125,8 @@ impl Logicle {
         for i in 0..=LUT_N {
             let x = self.x1 + h * i as f64;
             self.lut_v.push(if i == 0 { 0.0 } else { self.invert(x) });
-            let dv = self.a * self.b * (self.b * x).exp() + self.c * self.d * (-self.d * x).exp();
+            let dv =
+                self.a * self.b * libm::exp(self.b * x) + self.c * self.d * libm::exp(-self.d * x);
             self.lut_m.push(1.0 / dv);
         }
     }
@@ -187,12 +188,12 @@ impl Logicle {
         let mut x = if v < self.value_taylor {
             self.x1 + v / self.taylor[0]
         } else {
-            (v / self.a).ln() / self.b
+            libm::log(v / self.a) / self.b
         };
         let tolerance = 3.0 * f64::EPSILON;
         for _ in 0..40 {
-            let ae2bx = self.a * (self.b * x).exp();
-            let ce2mdx = self.c / (self.d * x).exp();
+            let ae2bx = self.a * libm::exp(self.b * x);
+            let ce2mdx = self.c / libm::exp(self.d * x);
             let y = if x < self.x_taylor {
                 self.series(x) - v
             } else {
@@ -224,7 +225,7 @@ impl Logicle {
         let inv = if s < self.x_taylor {
             self.series(s)
         } else {
-            (self.a * (self.b * s).exp() - self.c / (self.d * s).exp()) + self.f
+            (self.a * libm::exp(self.b * s) - self.c / libm::exp(self.d * s)) + self.f
         };
         if negative { -inv } else { inv }
     }

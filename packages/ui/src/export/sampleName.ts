@@ -74,6 +74,23 @@ export function layoutSampleName(
   return trimSampleName(name, layoutNameTrim(doc, layout))
 }
 
+/**
+ * The part of a sample's name that sets it apart in the layout: the layout's own trim, then the
+ * prefix all its samples share (always), for plot titles that name their sample unasked.
+ */
+export function layoutShortSampleName(
+  doc: Pick<WorkspaceDoc, 'groups' | 'groupOrder' | 'samples' | 'sampleOrder'>,
+  layout: Pick<LayoutSheet, 'groupId' | 'scope' | 'style'>,
+  sampleId: string,
+): string {
+  const name = doc.samples[sampleId]?.name ?? ''
+  if (!name) return name
+  return trimSampleName(
+    name,
+    layoutNameTrim(doc, { ...layout, style: { ...layout.style, trimSamplePrefix: true } }),
+  )
+}
+
 /** Middle ellipsis: names that differ only at the end (…_D12, …_D7) stay distinguishable. */
 function middle(text: string, max: number): string {
   if (text.length <= max || max < 5) return text

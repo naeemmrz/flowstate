@@ -174,7 +174,11 @@ export function StatusBar() {
       <span className="fs-status-spacer" />
       <ResourceMeter />
       <AutosaveStatus />
-      <span data-testid="engine-status" className="fs-status-engine">
+      <span
+        data-testid="engine-status"
+        className="fs-status-engine"
+        data-tip="The analysis engine: it reads the files and computes plots and statistics on this computer (nothing is uploaded)"
+      >
         {engine ? (
           failure ? (
             <>

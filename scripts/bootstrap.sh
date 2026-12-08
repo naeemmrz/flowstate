@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent project-local toolchain bootstrap for FlowState (Linux).
-# Run on the LOGIN node (needs internet). Steps that compile (cargo install)
-# are skipped unless --with-cargo-tools is passed; run that part inside a
-# Slurm allocation:  salloc -p short -J dev ... ; srun --overlap --jobid $SLURM_JOBID --pty bash
+# Needs internet. Steps that compile (cargo install) are skipped unless
+# --with-cargo-tools is passed.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$HERE/env.sh"
@@ -36,20 +35,20 @@ fi
 export PATH="$CARGO_HOME/bin:$PATH"
 log "installing toolchain from rust-toolchain.toml"
 ( cd "$HERE" && rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install )
-( cd "$HERE" && rustup component add clippy rustfmt rust-src >/dev/null )
+( cd "$HERE" && rustup component add clippy rustfmt >/dev/null )
 ( cd "$HERE" && rustup target add wasm32-unknown-unknown >/dev/null )
 log "rust: $(cd "$HERE" && rustc --version)"
 
-# 3. Cargo tools (compile; do this inside Slurm)
+# 3. Cargo tools (compiled from source)
 if [ "$WITH_CARGO_TOOLS" = 1 ]; then
-  log "installing cargo tools (compiles; run inside a Slurm allocation)"
+  log "installing cargo tools (compiles from source)"
   export RAYON_NUM_THREADS CARGO_BUILD_JOBS="${SLURM_CPUS_PER_TASK:-2}"
   cargo install --locked wasm-pack cargo-nextest cargo-sweep
   # wasm-bindgen-cli must match the wasm-bindgen version in Cargo.lock
   WB_VER="$(cd "$HERE" && grep -A1 'name = "wasm-bindgen"' Cargo.lock 2>/dev/null | grep version | head -1 | sed 's/.*"\(.*\)".*/\1/' || true)"
   if [ -n "$WB_VER" ]; then cargo install --locked "wasm-bindgen-cli@$WB_VER"; fi
 else
-  log "skipping cargo tools (pass --with-cargo-tools inside a Slurm job)"
+  log "skipping cargo tools (pass --with-cargo-tools to install them)"
 fi
 
 # 4. pnpm
@@ -60,12 +59,6 @@ if [ -f "$HERE/pnpm-lock.yaml" ]; then
 elif [ -f "$HERE/package.json" ]; then
   log "pnpm install (no lockfile yet)"
   ( cd "$HERE" && pnpm install )
-fi
-
-# 5. git identity (repo-local)
-if [ -d "$HERE/.git" ]; then
-  ( cd "$HERE" && git config user.name  >/dev/null || git config user.name  "Naeem Abdulghafoor" )
-  ( cd "$HERE" && git config user.email >/dev/null || git config user.email "82546506+naeemmrz@users.noreply.github.com" )
 fi
 
 log "bootstrap complete"

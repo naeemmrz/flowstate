@@ -10,6 +10,7 @@ import { cropSheet } from '../../export/crop'
 import { freeSlot } from './geometry'
 import {
   fitTextItems,
+  focusAfterRemoval,
   itemsFromTemplate,
   pageForSample,
   pageInsertIndex,
@@ -382,7 +383,7 @@ describe('plots across samples', () => {
     ws.sampleOrder = ['a', 'b']
     const plots = plotItemsForSamples(ws, ['a', 'b', 'gone'], null)
     expect(plots.map((p) => p.sample)).toEqual(['a', 'b'])
-    expect(plots.every((p) => p.title === '{sample} · {population}')).toBe(true)
+    expect(plots.every((p) => p.title === null)).toBe(true)
     expect(new Set(plots.map((p) => p.id)).size).toBe(2)
     const ov = overlayItemForSamples(ws, ['a', 'b'], null)
     expect(ov?.series.map((s) => s.sample)).toEqual(['a', 'b'])
@@ -437,5 +438,84 @@ describe('custom grid', () => {
     expect(at('d').x).toBe(at('a').x)
     expect(at('b').x).toBeGreaterThan(at('a').x)
     expect(gridUpItems(all, ['a', 'b', 'c', 'd', 'e'], page, 2, 2, 36)).toBe(all)
+  })
+})
+
+describe('a population across samples', () => {
+  // A4 landscape, as in the round-23 check: 5 samples, two populations
+  const page = { width: 842, height: 595 }
+  const plot = (id: string): LayoutItem =>
+    ({ ...(items[0] as LayoutItem), id, x: 0, y: 0, w: 200, h: 200 }) as LayoutItem
+  it('takes one row per population, never mixing two in a row', async () => {
+    const { gridBlocks } = await import('./items')
+    const a = ['a1', 'a2', 'a3', 'a4', 'a5']
+    const b = ['b1', 'b2', 'b3', 'b4', 'b5']
+    const out = gridBlocks([...a, ...b].map(plot), [a, b], page, 36) as LayoutItem[]
+    const at = (id: string) => out.find((i) => i.id === id) as LayoutItem
+    expect(new Set(a.map((id) => at(id).y)).size).toBe(1)
+    expect(new Set(b.map((id) => at(id).y)).size).toBe(1)
+    expect(at('b1').y).toBeGreaterThan(at('a1').y)
+    expect(at('b1').x).toBe(at('a1').x)
+    const last = at('a5')
+    expect(last.x + last.w).toBeLessThanOrEqual(842 - 36)
+    expect(out.every((i) => !i.placed)).toBe(true)
+  })
+  it('with many samples a population takes several rows, each starting a new one', async () => {
+    const { gridBlocks } = await import('./items')
+    const a = Array.from({ length: 12 }, (_, i) => `a${i}`)
+    const b = Array.from({ length: 12 }, (_, i) => `b${i}`)
+    const out = gridBlocks([...a, ...b].map(plot), [a, b], page, 36) as LayoutItem[]
+    const at = (id: string) => out.find((i) => i.id === id) as LayoutItem
+    const rowsOf = (ids: string[]) => new Set(ids.map((id) => at(id).y))
+    const ra = rowsOf(a)
+    const rb = rowsOf(b)
+    expect(ra.size).toBeGreaterThan(1)
+    expect([...ra].some((y) => rb.has(y))).toBe(false)
+    expect(at('a0').w).toBeGreaterThanOrEqual(90)
+  })
+  it('gives up when the plots would be too small', async () => {
+    const { gridBlocks } = await import('./items')
+    const blocks = Array.from({ length: 8 }, (_, p) =>
+      Array.from({ length: 12 }, (_, i) => `p${p}s${i}`),
+    )
+    expect(gridBlocks(blocks.flat().map(plot), blocks, page, 36)).toBeNull()
+  })
+})
+
+describe('focus after deleting items', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]
+  it('goes to the next item left, else the one before, else nowhere', () => {
+    expect(focusAfterRemoval(items, ['b'])).toBe('c')
+    expect(focusAfterRemoval(items, ['b', 'c'])).toBe('d')
+    expect(focusAfterRemoval(items, ['d'])).toBe('c')
+    expect(focusAfterRemoval(items, ['c', 'd', 'a'])).toBe('b')
+    expect(focusAfterRemoval(items, ['a', 'b', 'c', 'd'])).toBeNull()
+    expect(focusAfterRemoval(items, ['x'])).toBeNull()
+  })
+})
+
+describe('one sample for several items (#65)', () => {
+  const [plot, label, overlay, text] = items as [LayoutItem, LayoutItem, LayoutItem, LayoutItem]
+  const ov = (...samples: (string | null)[]) =>
+    ({
+      ...overlay,
+      series: samples.map((sample) => ({ sample, population: null, color: '#000', label: null })),
+    }) as LayoutItem
+  it('reads the sample of plots, labels and overlays of one sample; not of comparing overlays', async () => {
+    const { oneSampleOf } = await import('./items')
+    expect(oneSampleOf(plot)).toBeNull()
+    expect(oneSampleOf(label)).toBe('a')
+    expect(oneSampleOf(ov('b', 'b', 'b'))).toBe('b')
+    expect(oneSampleOf(ov(null, null))).toBeNull()
+    expect(oneSampleOf(overlay)).toBeUndefined()
+    expect(oneSampleOf(text)).toBeUndefined()
+  })
+  it('switches every series of a one-sample overlay and leaves comparisons alone', async () => {
+    const { sampleSwitch } = await import('./items')
+    expect(sampleSwitch(plot, 's2')).toEqual({ sample: 's2' })
+    const one = sampleSwitch(ov(null, null), 's2') as { series: { sample: string }[] }
+    expect(one.series.map((s) => s.sample)).toEqual(['s2', 's2'])
+    expect(sampleSwitch(overlay, 's2')).toBeNull()
+    expect(sampleSwitch(text, 's2')).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchSampleTable, parseSampleTable } from './sampleTable'
+import { matchSampleTable, nameParts, parseSampleTable, scrollTail } from './sampleTable'
 
 const samples = [
   { id: 'a', name: 'P1_BCR-XL.fcs' },
@@ -73,5 +73,29 @@ describe('matchSampleTable', () => {
   it('a comma inside a tab-separated header does not change the delimiter', () => {
     const t = parseSampleTable('file\tNote, long\tDose\nx.fcs\ta\t1')
     expect(t?.header).toEqual(['file', 'Note, long', 'Dose'])
+  })
+})
+
+describe('scrollTail', () => {
+  it('is zero when the table fits', () => {
+    expect(scrollTail([300, 380], 300, 700, 800)).toBe(0)
+  })
+  it('pads the end so the farthest scroll starts a column at the pinned edge', () => {
+    // max scroll 200 puts x=500 at the pin edge, inside the column at 460: pad to the one at 540
+    expect(scrollTail([300, 380, 460, 540, 640], 300, 1000, 800)).toBe(40)
+  })
+  it('adds nothing when the farthest scroll already lands on a column start', () => {
+    expect(scrollTail([300, 380, 500, 640], 300, 1000, 800)).toBe(0)
+  })
+})
+
+describe('nameParts', () => {
+  it('keeps the distinguishing end whole', () => {
+    expect(nameParts('101_DEN084Y5_15_E01_008_clean')).toEqual([
+      '101_DEN084Y5_15',
+      '_E01_008_clean',
+    ])
+    expect(nameParts('PBMC8_30min_patient1_Reference')[1]).toBe('ient1_Reference')
+    expect(nameParts('demo').join('')).toBe('demo')
   })
 })

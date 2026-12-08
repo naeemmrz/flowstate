@@ -3,6 +3,7 @@ import { transformFor, useWorkspace } from '@flowstate/state'
 import { useEffect, useRef, useState } from 'react'
 import { useRuntime } from '../../runtime'
 import { densityImage } from './colors'
+import { type OffScale, offLabel, pileOffScale } from './offscale'
 import { paramRange } from './transforms'
 
 const fullBox = (size: number) => ({ w: size, h: size, m: { l: 56, b: 36, t: 8, r: 10 } })
@@ -17,6 +18,7 @@ interface Plotted {
   yticks: Tick[]
   xName: string
   yName: string
+  off: OffScale | null
 }
 
 /** Compensation preview of one parameter pair, live as the matrix changes. */
@@ -98,8 +100,21 @@ export function PairPlot({
           population: null,
         })
         if (!live) return
+        // events beyond the scale (an over-compensated stain far below zero) are piled on the edge
+        const pts = await engine.points({
+          sample: eid,
+          x: { param: xParam, transform: tx },
+          y: { param: yParam, transform: ty },
+          gates: [],
+          population: null,
+          max_points: compact ? 20000 : 100000,
+          seed: 7,
+        })
+        if (!live) return
+        const piled = pileOffScale(h, pts.data, pts.total, ax.default_range, ay.default_range)
         setPlotted({
-          h,
+          h: piled.h,
+          off: piled.off,
           xr: ax.default_range,
           yr: ay.default_range,
           xticks: ax.ticks,
@@ -136,6 +151,7 @@ export function PairPlot({
       p.xName,
       p.yName,
       !compact,
+      p.off,
     )
   }, [plotted, side, compact])
 
@@ -179,6 +195,7 @@ function draw(
   xName: string,
   yName: string,
   axes: boolean,
+  offScale: OffScale | null = null,
 ) {
   const dpr = window.devicePixelRatio || 1
   canvas.width = W * dpr
@@ -203,6 +220,24 @@ function draw(
   ctx.strokeStyle = border
   ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph)
   if (!axes) return
+  if (offScale) {
+    // "19% below axis" by the edge the events are piled on, as Gating marks them
+    ctx.font = '10px sans-serif'
+    ctx.fillStyle = fg
+    const o = offScale
+    const label = (n: number, side: 'low' | 'high') => offLabel(n, o.total, side)
+    const l = label(o.left, 'low')
+    const r = label(o.right, 'high')
+    const b = label(o.bottom, 'low')
+    const t = label(o.top, 'high')
+    ctx.textAlign = 'left'
+    if (l) ctx.fillText(`◂ ${l}`, M.l + 4, M.t + ph * 0.25)
+    ctx.textAlign = 'right'
+    if (r) ctx.fillText(`${r} ▸`, M.l + pw - 4, M.t + ph * 0.25)
+    ctx.textAlign = 'center'
+    if (b) ctx.fillText(`▾ ${b}`, M.l + pw / 2, M.t + ph - 4)
+    if (t) ctx.fillText(`▴ ${t}`, M.l + pw / 2, M.t + 12)
+  }
   ctx.fillStyle = fg
   ctx.strokeStyle = fg
   ctx.font = '10px sans-serif'

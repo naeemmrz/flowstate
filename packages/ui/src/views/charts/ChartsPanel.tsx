@@ -14,6 +14,7 @@ import { axisTitle, chartSummary, figureOf, renderChartSvg } from '../../export/
 import { downloadBlob } from '../../export/download'
 import { embedSvgFonts } from '../../export/fonts'
 import { pagesToPdf } from '../../export/pdf'
+import { withPngDpi } from '../../export/png'
 import { domRaster } from '../../export/raster'
 import { safeFileName } from '../../project'
 import { type ParamLabels, rankKeywords, type TableRow } from '../tables/compute'
@@ -25,6 +26,7 @@ import {
   chartsOf,
   dataTsv,
   followValues,
+  groupByKeywords,
   groupMembers,
   keyTitle,
   orderedGroups,
@@ -68,6 +70,9 @@ function NameField({ chart }: { chart: ChartDoc }) {
     <input
       className="fsx-input"
       aria-label="Chart name"
+      title={draft}
+      // as wide as the name (16 to 40 characters), so "Lines by well" is not cut to "ines by well"
+      style={{ width: `${Math.min(40, Math.max(16, draft.length + 2))}ch`, maxWidth: '100%' }}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -179,25 +184,17 @@ export function ChartsPanel(p: ChartsPanelProps) {
     () => [...new Set(p.samples.flatMap((s) => Object.keys(s.tags)))].sort(),
     [p.samples],
   )
-  // Keywords worth grouping by first: ones the user added (no "$") and ones with 2-20 distinct
-  // values; the rest (instrument and per-parameter keywords) sit under "All keywords…".
+  // Tags and groups first, then the samples' own keywords and the well-known file keywords; the
+  // rest (instrument, system and per-parameter keywords) sit under "All keywords…".
   const allKw = useMemo(() => [...keywords.common, ...keywords.other], [keywords])
-  const usefulKw = useMemo(() => {
-    const distinct = (k: string) =>
-      new Set(p.samples.map((s) => s.keywords[k]).filter((v) => v !== undefined)).size
-    return allKw.filter((k) => {
-      const n = distinct(k)
-      // per-parameter keywords ($P3R ...) are not sample properties
-      return !/^\$P\d+[A-Z]+$/.test(k) && (!k.startsWith('$') || (n >= 2 && n <= 20))
-    })
-  }, [allKw, p.samples])
+  const kw = useMemo(() => groupByKeywords(p.samples, allKw), [p.samples, allKw])
   const keyOptions: [string, string][] = [
     ['none', keyTitle('none')],
     ...(p.multiGroup ? ([['group', keyTitle('group')]] as [string, string][]) : []),
-    ...usefulKw.map((k): [string, string] => [`kw:${k}`, keyTitle(`kw:${k}`)]),
     ...tags.map((t): [string, string] => [`tag:${t}`, keyTitle(`tag:${t}`)]),
+    ...kw.short.map((k): [string, string] => [`kw:${k}`, keyTitle(`kw:${k}`)]),
   ]
-  const moreKeys = allKw.filter((k) => !usefulKw.includes(k))
+  const moreKeys = kw.more
   const data = useMemo(
     () => (chart ? buildChartData(chart, table, rows, p.gates, p.pl, p.groupName) : null),
     [chart, table, rows, p.gates, p.pl, p.groupName],
@@ -239,7 +236,7 @@ export function ChartsPanel(p: ChartsPanelProps) {
   const columns = table.columns.filter(plottable)
   const nGroups = data.series[0]?.groups.length ?? 0
   const statsOn = !!chart.stats
-  const base = safeFileName(chart.name || 'chart')
+  const base = safeFileName(chart.name || 'chart').replace(/ +/g, '_')
   const fig = figureOf(chart)
   const dpi = chart.dpi ?? 300
 
@@ -254,25 +251,24 @@ export function ChartsPanel(p: ChartsPanelProps) {
   /** The figure for PDF: the same drawing with its size in points (the page is the figure). */
   const pdfSvg = (s: string) =>
     s.replace(/width="[^"]*mm" height="[^"]*mm"/, `width="${fig.width}" height="${fig.height}"`)
+  /** The figure as PNG at `dpi`, the resolution recorded (pHYs) so it imports at its size. */
+  const figurePng = async () => {
+    const blob = await domRaster.svgToPng(
+      pdfSvg(await fileSvg(svg)),
+      fig.width,
+      fig.height,
+      dpi / 72,
+    )
+    const bytes = withPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi)
+    return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' })
+  }
   const copyPng = () =>
     run(`Copied the chart as PNG (${dpi} dpi, ${fig.widthMm} × ${fig.heightMm} mm)`, async () => {
-      const blob = await domRaster.svgToPng(
-        pdfSvg(await fileSvg(svg)),
-        fig.width,
-        fig.height,
-        dpi / 72,
-      )
-      await copyImageOrSave(blob, { fileName: `${base}.png` })
+      await copyImageOrSave(await figurePng(), { fileName: `${base}.png` })
     })
   const savePng = () =>
     run(`Saved the chart as PNG (${dpi} dpi)`, async () => {
-      const blob = await domRaster.svgToPng(
-        pdfSvg(await fileSvg(svg)),
-        fig.width,
-        fig.height,
-        dpi / 72,
-      )
-      downloadBlob(`${base}.png`, blob)
+      downloadBlob(`${base}.png`, await figurePng())
     })
   const saveSvg = () =>
     run('Saved the chart as SVG', async () => {

@@ -1,4 +1,5 @@
 import type { CompSpec, ParamInfo } from '@flowstate/schemas'
+import { stainMarker } from '../gating/lib'
 
 /** How the numbers of a pasted/imported matrix are written: percent (diagonal 100) or fraction (diagonal 1). */
 export type Units = 'percent' | 'fraction'
@@ -13,6 +14,10 @@ export type ParseResult =
       guessed: Units
       /** No detector names in the text: `spec.detectors` came from `opts.detectors`. */
       headerless: boolean
+      /** Names in the text that were stain names ($PnS), read as these detectors. */
+      renamed: [string, string][]
+      /** Time or scatter rows and columns (nothing spills into or out of them) that were left out. */
+      dropped: string[]
     }
   | { ok: false; error: string }
 
@@ -214,7 +219,12 @@ function parseTable(text: string): RawMatrix | string {
  */
 export function parseMatrixText(
   text: string,
-  opts: { units?: Units | undefined; detectors?: string[] | undefined } = {},
+  opts: {
+    units?: Units | undefined
+    detectors?: string[] | undefined
+    /** The samples' parameters: stain names in the text are read as their detectors. */
+    params?: ParamInfo[] | undefined
+  } = {},
 ): ParseResult {
   const raw = /<\?xml|<(?:[\w.-]+:)?(spillover|spectrumMatrix|gatingML)\b/i.test(text)
     ? parseXml(text)
@@ -242,7 +252,73 @@ export function parseMatrixText(
   const guessed = raw.declared ?? guessUnits(raw.values, n)
   const units = opts.units ?? guessed
   const values = units === 'percent' ? raw.values.map((v) => v / 100) : raw.values
-  return { ok: true, spec: { detectors, values }, units, guessed, headerless }
+  const fit = opts.params
+    ? toDetectors({ detectors, values }, opts.params)
+    : { spec: { detectors, values }, renamed: [], dropped: [] }
+  return { ok: true, ...fit, units, guessed, headerless }
+}
+
+const norm = (s: string) => s.trim().toLowerCase()
+const noArea = (s: string) => s.replace(/[-_ ]?a$/i, '')
+
+/** The one parameter a name in a pasted matrix means: the detector itself, its stain ($PnS),
+ *  either without the area suffix, or the marker of the stain. Null when none or several do. */
+function paramFor(name: string, params: ParamInfo[]): ParamInfo | null {
+  const exact = params.find((p) => p.name === name)
+  if (exact) return exact
+  const n = norm(name)
+  const tests: ((p: ParamInfo) => boolean)[] = [
+    (p) => norm(p.name) === n,
+    (p) => !!p.stain && norm(p.stain) === n,
+    (p) => norm(noArea(p.name)) === norm(noArea(name)),
+    (p) => !!p.stain && norm(noArea(p.stain)) === norm(noArea(name)),
+    (p) => !!p.stain && norm(stainMarker(p.stain)) === norm(stainMarker(name)),
+  ]
+  for (const t of tests) {
+    const hit = params.filter(t)
+    if (hit.length === 1) return hit[0] as ParamInfo
+    if (hit.length > 1) return null
+  }
+  return null
+}
+
+/**
+ * A pasted matrix in the samples' terms: names that are stain names (as spreadsheets often carry
+ * them) become their detectors, and Time or scatter rows that take part in no spillover are left
+ * out. Anything ambiguous stays as it was, so the usual "no matching detectors" check still speaks.
+ */
+export function toDetectors(
+  spec: CompSpec,
+  params: ParamInfo[],
+): { spec: CompSpec; renamed: [string, string][]; dropped: string[] } {
+  const n = spec.detectors.length
+  const found = spec.detectors.map((d) => paramFor(d, params))
+  const names = found.map((p, i) => p?.name ?? (spec.detectors[i] as string))
+  const unique = new Set(names).size === n
+  const detectors = unique ? names : spec.detectors
+  const renamed: [string, string][] = unique
+    ? spec.detectors.flatMap((d, i) =>
+        d !== names[i] ? [[d, names[i] as string] as [string, string]] : [],
+      )
+    : []
+  const inert = (i: number) => {
+    for (let j = 0; j < n; j++)
+      if (j !== i && (spec.values[i * n + j] !== 0 || spec.values[j * n + i] !== 0)) return false
+    return true
+  }
+  const drop = found.map(
+    (p, i) => unique && !!p && (p.kind === 'time' || p.kind === 'scatter') && inert(i),
+  )
+  if (!drop.some(Boolean) || drop.every(Boolean))
+    return { spec: { detectors, values: spec.values }, renamed, dropped: [] }
+  const keep = detectors.map((_, i) => i).filter((i) => !drop[i])
+  const values: number[] = []
+  for (const r of keep) for (const c of keep) values.push(spec.values[r * n + c] as number)
+  return {
+    spec: { detectors: keep.map((i) => detectors[i] as string), values },
+    renamed: renamed.filter(([, to]) => keep.some((i) => detectors[i] === to)),
+    dropped: detectors.filter((_, i) => drop[i]),
+  }
 }
 
 /** CSV in the units the editor shows (percent), with a comment saying so; `parseMatrixText` reads it back. */
@@ -269,6 +345,46 @@ export function serializeMatrixCsv(spec: CompSpec): string {
 export function identity(detectors: string[]): CompSpec {
   const n = detectors.length
   return { detectors, values: Array.from({ length: n * n }, (_, k) => (k % (n + 1) === 0 ? 1 : 0)) }
+}
+
+/** Every off-diagonal value is 0: applying the matrix changes nothing. */
+export function isIdentity(spec: CompSpec): boolean {
+  const n = spec.detectors.length
+  return n > 0 && spec.values.every((v, k) => k % (n + 1) === 0 || v === 0)
+}
+
+const SPILL_KEYS = ['$SPILLOVER', '$SPILL', 'SPILL', 'SPILLOVER']
+
+/**
+ * The spillover matrix stored in a file's keywords, read the way the engine reads it at import:
+ * `$SPILLOVER` (or `$SPILL`, `SPILL`, `SPILLOVER`) as `n, detectors…, n×n values`, else FCS 3.0
+ * `$COMP` (`n, n×n values`) over the first n parameters. Null when there is none or it is malformed.
+ */
+export function spilloverFromKeywords(
+  keywords: Record<string, string>,
+  paramNames: string[],
+): CompSpec | null {
+  const nums = (parts: string[]): number[] | null => {
+    const out = parts.map((p) => (NUM.test(p) ? Number(p) : Number.NaN))
+    return out.every((v) => Number.isFinite(v)) ? out : null
+  }
+  for (const key of SPILL_KEYS) {
+    const raw = keywords[key]
+    if (raw === undefined) continue
+    const parts = raw.split(',').map((p) => p.trim())
+    const n = Number(parts[0])
+    if (!Number.isInteger(n) || n <= 0 || parts.length !== 1 + n + n * n) return null
+    const values = nums(parts.slice(n + 1))
+    return values ? { detectors: parts.slice(1, n + 1), values } : null
+  }
+  const comp = keywords.$COMP
+  if (comp === undefined) return null
+  const parts = comp.split(',').map((p) => p.trim())
+  const n = Number(parts[0])
+  if (!Number.isInteger(n) || n <= 0 || parts.length !== 1 + n * n || paramNames.length < n)
+    return null
+  const values = nums(parts.slice(1))
+  return values ? { detectors: paramNames.slice(0, n), values } : null
 }
 
 export const cellIndex = (n: number, row: number, col: number) => row * n + col
@@ -393,6 +509,8 @@ export const isUnstainedName = (name: string) =>
 
 /** Guess which detector a single-stain control stains by matching its name to $PnS / $PnN (longest match wins). */
 export function matchControl(sampleName: string, params: ParamInfo[]): string | null {
+  // an FMO (fluorescence minus one) control lacks a stain: it is not a single-stain control
+  if (/(^|[^a-z])fmo([^a-z]|$)/i.test(sampleName)) return null
   const toks = new Set(tokens(sampleName))
   const lower = sampleName.toLowerCase()
   let best: { name: string; len: number } | null = null
@@ -406,24 +524,67 @@ export function matchControl(sampleName: string, params: ParamInfo[]): string | 
         (toks.has(c) || tokens(c).some((t) => t.length >= 3 && toks.has(t)) || lower.includes(c))
       if (hit && (!best || c.length > best.len)) best = { name: p.name, len: c.length }
     }
+    // the marker of an Attune-style stain ("LD-Fixable Near IR-A" → "LD"): a whole word only
+    const m = p.stain ? stainMarker(p.stain).toLowerCase() : ''
+    if (m.length >= 2 && toks.has(m) && (!best || m.length > best.len))
+      best = { name: p.name, len: m.length }
   }
   return best?.name ?? null
 }
 
+/** A control's set: its name without the last word ("…_Compensation_BL1-A" → "…_Compensation"). */
+const setOf = (name: string) => name.replace(/\.fcs$/i, '').replace(/[_\s][^_\s]*$/, '')
+
+/**
+ * Unstained and single-stain controls among `samples`, guessed from their names. When two sets
+ * of controls cover the same detectors (bead compensation controls and single-stained cells, say),
+ * one control per detector is kept: from the compensation set ("comp" in the name), else from the
+ * set covering most detectors. The unstained is the one of that set; a set without one (beads
+ * carry their own negatives) uses each control's own negative events.
+ */
 export function matchControls(samples: { id: string; name: string; params: ParamInfo[] }[]): {
   unstained: string | null
   controls: ControlMatch[]
 } {
-  const unstained = samples.find((s) => isUnstainedName(s.name))?.id ?? null
+  const unstainedAll = samples.filter((s) => isUnstainedName(s.name))
+  const matched = samples
+    .filter((s) => !unstainedAll.includes(s))
+    .map((s) => ({ sampleId: s.id, sampleName: s.name, detector: matchControl(s.name, s.params) }))
+  const byDet = new Map<string, ControlMatch[]>()
+  for (const c of matched)
+    if (c.detector) byDet.set(c.detector, [...(byDet.get(c.detector) ?? []), c])
+  const dup = [...byDet.values()].some((cs) => cs.length > 1)
+  let chosenSet: string | null = null
+  if (dup) {
+    const sizes = new Map<string, number>()
+    for (const c of matched)
+      if (c.detector) sizes.set(setOf(c.sampleName), (sizes.get(setOf(c.sampleName)) ?? 0) + 1)
+    const score = (set: string) => (/comp/i.test(set) ? 1e6 : 0) + (sizes.get(set) ?? 0)
+    chosenSet = [...sizes.keys()].sort((a, b) => score(b) - score(a))[0] ?? null
+    for (const cs of byDet.values()) {
+      if (cs.length < 2) continue
+      const keep = cs.find((c) => setOf(c.sampleName) === chosenSet) ?? cs[0]
+      for (const c of cs) if (c !== keep) c.detector = null
+    }
+  }
+  const sets = new Set(matched.filter((c) => c.detector).map((c) => setOf(c.sampleName)))
+  const unstained =
+    unstainedAll.length === 0
+      ? null
+      : sets.size === 0
+        ? (unstainedAll[0]?.id ?? null)
+        : (unstainedAll.find((u) => sets.has(setOf(u.name)))?.id ??
+          // one set and an unstained beside it with no common set name: the classic folder of
+          // "Unstained.fcs", "FITC.fcs", … (no shared prefix at all)
+          (dup ? null : (unstainedAll[0]?.id ?? null)))
   return {
     unstained,
-    controls: samples
-      .filter((s) => s.id !== unstained)
-      .map((s) => ({
-        sampleId: s.id,
-        sampleName: s.name,
-        detector: matchControl(s.name, s.params),
-      })),
+    controls: [
+      ...matched,
+      ...unstainedAll
+        .filter((u) => u.id !== unstained)
+        .map((u) => ({ sampleId: u.id, sampleName: u.name, detector: null })),
+    ],
   }
 }
 
@@ -519,4 +680,52 @@ export function inParamOrder(spec: CompSpec, order: string[]): CompSpec {
     detectors: perm.map((i) => spec.detectors[i] as string),
     values: perm.flatMap((r) => perm.map((c) => spec.values[r * n + c] ?? 0)),
   }
+}
+
+/**
+ * The spillover matrix the instrument wrote into most of the samples (identity matrices, as bead
+ * controls often carry, do not count). Null when no sample has one.
+ */
+export function instrumentMatrix(samples: { spillover: CompSpec | null }[]): CompSpec | null {
+  const n = new Map<string, { spec: CompSpec; k: number }>()
+  for (const s of samples) {
+    if (!s.spillover || isIdentity(s.spillover)) continue
+    const key = JSON.stringify(s.spillover)
+    const e = n.get(key)
+    if (e) e.k++
+    else n.set(key, { spec: s.spillover, k: 1 })
+  }
+  let best: { spec: CompSpec; k: number } | null = null
+  for (const e of n.values()) if (!best || e.k > best.k) best = e
+  return best?.spec ?? null
+}
+
+/**
+ * Where row `detector` of a computed matrix differs most from the instrument's matrix (fractions),
+ * when that is more than `limit` (0.03 = 3 percentage points). Off-diagonal cells only.
+ */
+export function rowDeparture(
+  spec: CompSpec,
+  ref: CompSpec,
+  detector: string,
+  limit = 0.03,
+): { to: string; got: number; ref: number } | null {
+  const r = spec.detectors.indexOf(detector)
+  const rr = ref.detectors.indexOf(detector)
+  if (r < 0 || rr < 0) return null
+  const n = spec.detectors.length
+  const m = ref.detectors.length
+  let worst: { to: string; got: number; ref: number } | null = null
+  for (const [c, to] of spec.detectors.entries()) {
+    const rc = ref.detectors.indexOf(to)
+    if (c === r || rc < 0 || rc === rr) continue
+    const got = spec.values[r * n + c] ?? 0
+    const want = ref.values[rr * m + rc] ?? 0
+    if (
+      Math.abs(got - want) > limit &&
+      (!worst || Math.abs(got - want) > Math.abs(worst.got - worst.ref))
+    )
+      worst = { to, got, ref: want }
+  }
+  return worst
 }

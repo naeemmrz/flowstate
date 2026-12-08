@@ -122,3 +122,24 @@ export function matchSampleTable(
     unmatched,
   }
 }
+
+/**
+ * Space to add after the last column so the table's farthest scroll puts a column start at the
+ * edge of the pinned columns (none is then half covered, a number such as 290,172 read as "72").
+ * `starts` are the scrolling columns' left edges in table coordinates, `pin` the pinned width.
+ */
+export function scrollTail(starts: number[], pin: number, width: number, view: number): number {
+  const max = width - view
+  if (max <= 0) return 0
+  const next = starts.filter((s) => s >= max + pin - 0.5).sort((a, b) => a - b)[0]
+  return next === undefined ? 0 : Math.max(0, Math.round(next - max - pin))
+}
+
+/**
+ * A sample name as a shrinking head and a tail that always shows: a narrow Name column cuts it in
+ * the middle ("101_DEN…_E01_008_clean"), keeping the end that tells files of a run apart.
+ */
+export function nameParts(name: string): [string, string] {
+  const n = Math.min(16, Math.floor(name.length / 2))
+  return [name.slice(0, name.length - n), name.slice(name.length - n)]
+}

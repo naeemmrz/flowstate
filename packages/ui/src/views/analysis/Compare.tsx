@@ -2,9 +2,10 @@ import { useWorkspace } from '@flowstate/state'
 import { Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { downloadBlob } from '../../export/download'
+import { sharedNamePrefix, trimSampleName } from '../../export/sampleName'
 import { useRuntime } from '../../runtime'
 import { useEngine } from '../../shell/EngineProvider'
-import { categoricalColor, frequencies, middleEllipsis } from './lib'
+import { categoricalColor, frequencies, startEllipsis } from './lib'
 import { abundanceCsv } from './results'
 
 const NAME_CHARS = 22
@@ -81,6 +82,8 @@ export function Compare({
 
   const freq = counts ? frequencies(counts) : null
   const names = sampleIds.map((id) => doc.samples[id]?.name ?? id)
+  // the part every name shares goes (as in Layout), what is left is cut at the start if need be
+  const trim = { remove: '', prefix: sharedNamePrefix(names) }
   const exportCsv = () => {
     if (!counts) return
     const csv = abundanceCsv(names, counts, full)
@@ -121,7 +124,7 @@ export function Compare({
           {sampleIds.map((id, si) => (
             <li key={id} className="fs-an-stackrow">
               <span className="fs-an-stacklabel" title={names[si]}>
-                {middleEllipsis(names[si] ?? '', NAME_CHARS)}
+                {startEllipsis(trimSampleName(names[si] ?? '', trim), NAME_CHARS)}
               </span>
               <span
                 className="fs-an-stack"

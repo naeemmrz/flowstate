@@ -131,6 +131,10 @@ pub struct WspImport {
     pub samples: Vec<ImportedSample>,
     pub groups: Vec<ImportedGroup>,
     pub warnings: Vec<String>,
+    /// Gates on Time are already in raw ticks: a FlowJo workspace (converted with `$TIMESTEP`) or
+    /// FlowState's own Gating-ML. Other Gating-ML writers (FlowKit, FlowJo) give Time in seconds.
+    #[serde(default)]
+    pub time_in_ticks: bool,
 }
 
 /// Collects warnings, deduplicating by key so a workspace with 200 samples does not repeat itself.

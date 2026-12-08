@@ -9,15 +9,8 @@ import { QcView } from '../views/qc/QcView'
 import { TablesView } from '../views/tables/TablesView'
 import { WorkspaceView } from '../views/workspace/WorkspaceView'
 import { AboutView } from './AboutView'
-import {
-  LEFT_DEFAULTS,
-  leftWidthsAtom,
-  narrowAtom,
-  overlayAtom,
-  type View,
-  viewAtom,
-} from './atoms'
-import { GettingStarted } from './GettingStarted'
+import { leftDefault, leftWidthsAtom, narrowAtom, overlayAtom, type View, viewAtom } from './atoms'
+import { ExportWatcher } from './GettingStarted'
 import { useInspectorAvailable } from './Inspector'
 import { PanelResizer } from './PanelResizer'
 import { SettingsView } from './SettingsView'
@@ -70,7 +63,7 @@ function Body({ view }: { view: View }) {
 export function Stage() {
   const view = useAtomValue(viewAtom)
   const [lefts, setLefts] = useAtom(leftWidthsAtom)
-  const dflt = LEFT_DEFAULTS[view]
+  const dflt = leftDefault(view, typeof window === 'undefined' ? 0 : window.innerWidth)
   const narrow = useAtomValue(narrowAtom)
   const [overlay, setOverlay] = useAtom(overlayAtom)
   const inspector = useInspectorAvailable()
@@ -135,7 +128,7 @@ export function Stage() {
         }
       >
         <Body view={view} />
-        <GettingStarted />
+        <ExportWatcher />
         {!narrow && leftW !== undefined && dflt !== undefined && (
           <PanelResizer
             side="left"

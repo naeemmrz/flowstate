@@ -49,6 +49,9 @@ struct Ctx {
     fcs_comp: bool,
     /// Scale each parameter is gated on, from explicit `transformation-ref`s (first use wins).
     transforms: BTreeMap<String, TransformSpec>,
+    /// `$TIMESTEP` of time parameters whose flin gates are in seconds (FlowState's export says so
+    /// in custom_info); the engine keeps time in ticks.
+    timesteps: HashMap<String, f64>,
 }
 
 fn dim_name(n: Node<'_, '_>) -> Result<String, String> {
@@ -100,7 +103,7 @@ impl Ctx {
             ),
             Xform::Fasinh { t, m, a } => (
                 TransformSpec::Asinh {
-                    cofactor: t / (m * ln10).sinh(),
+                    cofactor: t / libm::sinh(m * ln10),
                 },
                 Affine {
                     a: (m + a) * ln10,
@@ -148,7 +151,20 @@ impl Ctx {
             }
         }
         let tref = attr(d, "transformation-ref");
-        let axis = self.axis(tref, w)?;
+        let mut axis = self.axis(tref, w)?;
+        let flin = matches!(
+            tref.and_then(|t| self.xforms.get(t)),
+            Some(Xform::Flin { .. })
+        );
+        if let Some(ts) = self.timesteps.get(&param)
+            && flin
+        {
+            // seconds back to ticks
+            axis.aff = Affine {
+                a: axis.aff.a / ts,
+                b: axis.aff.b / ts,
+            };
+        }
         if tref.is_some() {
             match self.transforms.get(&param) {
                 None => {
@@ -281,6 +297,54 @@ fn resolve_dims(ctx: &mut Ctx, g: Node<'_, '_>, w: &mut Warnings) -> Result<Vec<
         .collect()
 }
 
+/// Namespace of `<fs:name ref="id">Population name</fs:name>` in a gate's `custom_info`, which
+/// FlowState's export writes because Gating-ML ids must be XML names ("CD4+" is not one).
+const FS_NS: &str = "urn:flowstate:gating-ml";
+
+/// Population names kept in a gate's custom_info, by id (empty for other writers' files).
+fn custom_names(g: Node<'_, '_>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(ci) = child(g, "custom_info") else {
+        return out;
+    };
+    for n in elements(ci) {
+        if local(n) != "name" || n.tag_name().namespace() != Some(FS_NS) {
+            continue;
+        }
+        let text: String = n
+            .children()
+            .filter(|t| t.is_text())
+            .filter_map(|t| t.text())
+            .collect();
+        let name = text.trim();
+        if let Some(r) = attr(n, "ref")
+            && !name.is_empty()
+        {
+            out.insert(r.to_string(), name.to_string());
+        }
+    }
+    out
+}
+
+/// `<fs:timestep param="Time" value="0.01"/>` in top-level custom_info: that parameter's flin
+/// coordinates are in seconds, as FlowJo and FlowKit read time.
+fn timesteps(root: Node<'_, '_>) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for ci in children(root, "custom_info") {
+        for n in elements(ci) {
+            if local(n) != "timestep" || n.tag_name().namespace() != Some(FS_NS) {
+                continue;
+            }
+            if let (Some(p), Some(v)) = (attr(n, "param"), attr_f64(n, "value"))
+                && v > 0.0
+            {
+                out.insert(p.to_string(), v);
+            }
+        }
+    }
+    out
+}
+
 fn convert_gate(
     ctx: &mut Ctx,
     g: Node<'_, '_>,
@@ -290,6 +354,9 @@ fn convert_gate(
     let id = attr(g, "id")
         .ok_or_else(|| "gate without an id".to_string())?
         .to_string();
+    let names = custom_names(g);
+    let name_of = |i: &str| names.get(i).cloned().unwrap_or_else(|| i.to_string());
+    let name = name_of(&id);
     let parent = attr(g, "parent_id").map(str::to_string);
     let deps_parent = || parent.iter().cloned().collect::<Vec<_>>();
     match local(g) {
@@ -299,7 +366,7 @@ fn convert_gate(
             out.push(Pending {
                 gate: Gate {
                     id: id.clone(),
-                    name: id,
+                    name,
                     parent: parent.clone(),
                     dims: dims_of(&rs),
                     shape,
@@ -326,7 +393,7 @@ fn convert_gate(
             out.push(Pending {
                 gate: Gate {
                     id: id.clone(),
-                    name: id,
+                    name,
                     parent: parent.clone(),
                     dims: dims_of(&rs),
                     shape: Shape::Polygon { points: pts },
@@ -369,7 +436,7 @@ fn convert_gate(
             out.push(Pending {
                 gate: Gate {
                     id: id.clone(),
-                    name: id,
+                    name,
                     parent: parent.clone(),
                     dims: dims_of(&rs),
                     shape,
@@ -461,8 +528,8 @@ fn convert_gate(
                     .collect();
                 out.push(Pending {
                     gate: Gate {
-                        id: qid.clone(),
-                        name: qid,
+                        name: name_of(&qid),
+                        id: qid,
                         parent: parent.clone(),
                         dims,
                         shape,
@@ -505,7 +572,7 @@ fn convert_gate(
             out.push(Pending {
                 gate: Gate {
                     id: id.clone(),
-                    name: id,
+                    name,
                     parent,
                     dims: Vec::new(),
                     shape: Shape::Boolean {
@@ -540,6 +607,7 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         used_matrix: None,
         fcs_comp: false,
         transforms: BTreeMap::new(),
+        timesteps: timesteps(root),
     };
 
     const GATE_TAGS: &[&str] = &[
@@ -654,5 +722,9 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
         samples: vec![sample],
         groups: Vec::new(),
         warnings: w.list,
+        // FlowState's export (it names every gate in fs:name, and marks seconds with fs:timestep)
+        time_in_ticks: root
+            .descendants()
+            .any(|n| n.tag_name().namespace() == Some(FS_NS)),
     })
 }

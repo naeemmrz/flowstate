@@ -26,6 +26,9 @@ pub struct Summary {
     pub p90: Option<f64>,
     pub p95: Option<f64>,
     pub p99: Option<f64>,
+    /// 0.1st and 99.9th percentiles: the range nearly every event lies in (axis fitting).
+    pub p0_1: Option<f64>,
+    pub p99_9: Option<f64>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -133,11 +136,11 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         lo = lo.min(x);
         hi = hi.max(x);
         if x > 0.0 {
-            ln_sum += (x as f64).ln();
+            ln_sum += libm::log(x as f64);
             n_pos += 1;
         }
     }
-    let geomean = (n_pos > 0).then(|| (ln_sum / n_pos as f64).exp());
+    let geomean = (n_pos > 0).then(|| libm::exp(ln_sum / n_pos as f64));
 
     let mode = if hi > lo {
         let (l, h) = (lo as f64, hi as f64);
@@ -171,6 +174,8 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         0.90,
         0.95,
         0.99,
+        0.001,
+        0.999,
     ];
     let q = quantiles(&mut v, &ps);
     let rcv = match (q[2], q[6], q[4]) {
@@ -196,5 +201,7 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         p90: q[7],
         p95: q[8],
         p99: q[9],
+        p0_1: q[10],
+        p99_9: q[11],
     }
 }

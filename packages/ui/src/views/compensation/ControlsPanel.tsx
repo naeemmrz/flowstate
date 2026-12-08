@@ -82,8 +82,24 @@ export function ControlsPanel({
         controls,
         unstained: unstained ? (engineIds[unstained] ?? null) : null,
       })
+      const { controls: report, ...rawSpec } = raw
       // Rows and columns in acquisition order, not in the order of the control files.
-      const spec = inParamOrder(raw, samples[0]?.params.map((p) => p.name) ?? [])
+      const spec = inParamOrder(rawSpec, samples[0]?.params.map((p) => p.name) ?? [])
+      const fromControls = report
+        ? {
+            unstained: unstained ? nameOf(unstained) : null,
+            controls: report.map((r, i) => ({
+              sample: nameOf(used[i]?.[0] ?? ''),
+              detector: r.detector,
+              events: r.events,
+              saturated: r.saturated,
+              positive: r.positive,
+              negative: r.negative,
+              posMedian: r.pos_median,
+              negMedian: r.neg_median,
+            })),
+          }
+        : undefined
       const id = newId()
       const key = `controls:${id}`
       dispatch(
@@ -95,6 +111,7 @@ export function ControlsPanel({
             spec,
             origin: 'controls',
             groupId: source,
+            ...(fromControls ? { fromControls } : {}),
           },
         },
         key,
@@ -212,6 +229,9 @@ export function ControlsPanel({
         )}
         <span className="fsx-faint">
           Needs at least two single-stain controls; detectors are matched by name automatically.
+          Each control is split into negative and positive events on its own detector (saturated
+          events left out); with an unstained control, its medians are the negatives. The Inspector
+          lists the events each control gave.
         </span>
       </div>
     </section>

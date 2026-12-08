@@ -81,8 +81,9 @@ describe('per-sample PDF header', () => {
       qc: 'pass',
       today: new Date('2026-01-02T00:00:00Z'),
     })
+    // the sample's own file name; $FIL (the instrument's, possibly shared) follows when it differs
     expect(h).toMatchObject({
-      file: 'P1_final.fcs',
+      file: 'p1.fcs ($FIL P1_final.fcs)',
       operator: 'Sam',
       exported: '2026-01-02',
       qc: 'pass',

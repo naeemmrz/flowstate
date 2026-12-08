@@ -11,11 +11,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            args: ""
+            args: "-- --profile desktop"
           - os: macos-latest
-            args: "--target universal-apple-darwin"
+            args: "--target universal-apple-darwin -- --profile desktop"
           - os: ubuntu-22.04
-            args: ""
+            args: "-- --profile desktop"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

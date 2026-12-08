@@ -1,7 +1,7 @@
 import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RotateCcw, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal } from '../../design-system/components'
 import { loadedEventBytes, useRuntime } from '../../runtime'
 import { runMemoryProblem, shapeOfRequest } from '../../runtime/runMemory'
@@ -47,6 +47,7 @@ export function History({ runs }: { runs: Run[] }) {
   const restarted = useSteps((s) => s.restarted)
   const setToast = useSetAtom(toastAtom)
   const [confirm, setConfirm] = useState<{ run: Run; rerun: boolean } | null>(null)
+  useRestartTimes(runs)
 
   const remove = (run: Run) => {
     if (selected === run.step.id) setSelected(null)
@@ -342,4 +343,37 @@ function ConfirmDelete({
       </div>
     </Modal>
   )
+}
+
+/**
+ * A run restarted after a reload is computed by the runtime without a start time of its own: its
+ * progress gives one, and the time it took is stored on the run when it is done (no undo step), so
+ * the Time column reads like that of any other run.
+ */
+function useRestartTimes(runs: Run[]) {
+  const progress = useSteps((s) => s.progress)
+  const restarted = useSteps((s) => s.restarted)
+  const started = useRef(new Map<string, number>())
+  for (const [id, p] of Object.entries(progress))
+    if (restarted[id] && p && !started.current.has(id)) started.current.set(id, p.startedAt)
+  const doneKey = runs
+    .filter((r) => r.status === 'ready' && started.current.has(r.step.id))
+    .map((r) => r.step.id)
+    .join(',')
+  useEffect(() => {
+    const ws = useWorkspace.getState()
+    for (const id of doneKey ? doneKey.split(',') : []) {
+      const at = started.current.get(id)
+      started.current.delete(id)
+      const step = ws.doc.steps[id]
+      if (at === undefined || !step || stepDuration(step) !== undefined) continue
+      const summary = (step.summary ?? {}) as Record<string, unknown>
+      // amend of a key with no history entry: the document changes, undo does not see it
+      ws.dispatch(
+        { type: 'updateStep', id, summary: { ...summary, durationMs: Date.now() - at } },
+        `run-time:${id}`,
+        { amend: true },
+      )
+    }
+  }, [doneKey])
 }

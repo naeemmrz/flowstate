@@ -229,12 +229,15 @@ export function useAxis(
   paramRange: number,
   override: [number, number] | null,
 ): AxisState | null {
-  const [state, setState] = useState<{ key: string; axis: AxisState } | null>(null)
+  const [state, setState] = useState<{ key: string; base: string; axis: AxisState } | null>(null)
   const key = dim ? JSON.stringify([dim.transform, paramRange, override]) : ''
-  const latest = useRef({ dim, paramRange, override })
-  latest.current = { dim, paramRange, override }
+  // Same scale, another window (zoom, pan): the axis shown keeps its place until the new one is
+  // ready, so the plot is never taken down mid-drag.
+  const base = dim ? JSON.stringify([dim.transform, paramRange]) : ''
+  const latest = useRef({ dim, paramRange, override, base })
+  latest.current = { dim, paramRange, override, base }
   useEffect(() => {
-    const { dim: d, paramRange: pr, override: ov } = latest.current
+    const { dim: d, paramRange: pr, override: ov, base: b } = latest.current
     if (!engine || !d || key === '') return
     let live = true
     const p = ov
@@ -242,12 +245,15 @@ export function useAxis(
       : engine
           .axisInfo(d.transform, pr)
           .then((i): AxisState => ({ range: i.default_range, ticks: i.ticks }))
-    void p.then((axis) => live && setState({ key, axis })).catch(() => undefined)
+    // a window passed over during a drag still shows while the next one loads (answers come in order)
+    void p
+      .then((axis) => (live || latest.current.base === b) && setState({ key, base: b, axis }))
+      .catch(() => undefined)
     return () => {
       live = false
     }
   }, [engine, key])
-  return state && state.key === key ? state.axis : null
+  return state && (state.key === key || (base !== '' && state.base === base)) ? state.axis : null
 }
 
 /**
