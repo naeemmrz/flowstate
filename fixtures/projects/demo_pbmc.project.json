@@ -1,0 +1,282 @@
+{
+ "schemaVersion": 2,
+ "id": "01a15d50-3a0d-70b9-804b-7958bef60ae7",
+ "name": "Untitled",
+ "rev": 2,
+ "samples": {
+  "01a15d50-3aa5-71ca-92f7-ea359a75475d": {
+   "id": "01a15d50-3aa5-71ca-92f7-ea359a75475d",
+   "name": "demo_pbmc",
+   "nEvents": 50000,
+   "params": [
+    {
+     "index": 1,
+     "name": "FSC-A",
+     "stain": "FSC-A",
+     "range": 262144,
+     "kind": "scatter",
+     "min": 23980.42578125,
+     "max": 193379.609375,
+     "p01": 39042.3158828125,
+     "p99": 181966.04499999993,
+     "log_decoded": false
+    },
+    {
+     "index": 2,
+     "name": "SSC-A",
+     "stain": "SSC-A",
+     "range": 262144,
+     "kind": "scatter",
+     "min": 0,
+     "max": 172440.75,
+     "p01": 8886.123030273438,
+     "p99": 166000.85173437465,
+     "log_decoded": false
+    },
+    {
+     "index": 3,
+     "name": "CD3",
+     "stain": "CD3",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 1.0104875564575195,
+     "max": 190946.75,
+     "p01": 2.0269513120651244,
+     "p99": 62171.513292968266,
+     "log_decoded": false
+    },
+    {
+     "index": 4,
+     "name": "CD4",
+     "stain": "CD4",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 1.0873688459396362,
+     "max": 191387.171875,
+     "p01": 1.9049861562252044,
+     "p99": 60383.713164062414,
+     "log_decoded": false
+    },
+    {
+     "index": 5,
+     "name": "CD8",
+     "stain": "CD8",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 1.010072112083435,
+     "max": 194796.125,
+     "p01": 1.7311375349760054,
+     "p99": 46351.16232812463,
+     "log_decoded": false
+    },
+    {
+     "index": 6,
+     "name": "CD19",
+     "stain": "CD19",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 1.0149379968643188,
+     "max": 138715.328125,
+     "p01": 1.730650351047516,
+     "p99": 46170.95959374876,
+     "log_decoded": false
+    },
+    {
+     "index": 7,
+     "name": "CD14",
+     "stain": "CD14",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 0.9724332094192505,
+     "max": 135937.015625,
+     "p01": 1.680044050335884,
+     "p99": 40919.827703124814,
+     "log_decoded": false
+    },
+    {
+     "index": 8,
+     "name": "Live",
+     "stain": "Live",
+     "range": 262144,
+     "kind": "fluor",
+     "min": 0.8530043363571167,
+     "max": 112.69850158691406,
+     "p01": 1.6362215077877045,
+     "p99": 59.244365493773785,
+     "log_decoded": false
+    }
+   ],
+   "keywords": {
+    "$P2R": "262144",
+    "$P3N": "CD3",
+    "$P6S": "CD19",
+    "$ENDSTEXT": "0",
+    "$P6R": "262144",
+    "$P6B": "32",
+    "$P7N": "CD14",
+    "$P1S": "FSC-A",
+    "$P3S": "CD3",
+    "$P7E": "0,0",
+    "$FIL": "demo_pbmc.fcs",
+    "$P8N": "Live",
+    "$P8S": "Live",
+    "$P1R": "262144",
+    "$CYT": "Synthetic",
+    "$P7R": "262144",
+    "$P3R": "262144",
+    "$P1E": "0,0",
+    "$ENDDATA": "   1600649",
+    "$P8B": "32",
+    "$P5B": "32",
+    "$P6E": "0,0",
+    "$P8E": "0,0",
+    "$P8R": "262144",
+    "$P2S": "SSC-A",
+    "$BEGINDATA": "       650",
+    "$P3E": "0,0",
+    "$P1B": "32",
+    "$P4R": "262144",
+    "$P7S": "CD14",
+    "FCSVERSION": "FCS3.1",
+    "$BEGINSTEXT": "0",
+    "$BYTEORD": "1,2,3,4",
+    "$P4S": "CD4",
+    "$MODE": "L",
+    "$P1N": "FSC-A",
+    "$P2N": "SSC-A",
+    "$P3B": "32",
+    "$P4E": "0,0",
+    "$TOT": "50000",
+    "$P4N": "CD4",
+    "$P5S": "CD8",
+    "$P2E": "0,0",
+    "$P5E": "0,0",
+    "$P5N": "CD8",
+    "$ENDANALYSIS": "0",
+    "$P4B": "32",
+    "$P5R": "262144",
+    "$P6N": "CD19",
+    "$P7B": "32",
+    "$BEGINANALYSIS": "0",
+    "$DATATYPE": "F",
+    "$NEXTDATA": "0",
+    "$PAR": "8",
+    "$P2B": "32"
+   },
+   "spillover": null,
+   "fcsKey": "01a15d50-3aa5-71ca-92f7-ea359a75475d",
+   "groupId": "all-samples",
+   "compensationId": null,
+   "transforms": {},
+   "tags": {}
+  }
+ },
+ "sampleOrder": [
+  "01a15d50-3aa5-71ca-92f7-ea359a75475d"
+ ],
+ "groups": {
+  "all-samples": {
+   "id": "all-samples",
+   "name": "All samples",
+   "gates": {
+    "01a15d50-3d1c-76d4-99b2-afcb095707ac": {
+     "id": "01a15d50-3d1c-76d4-99b2-afcb095707ac",
+     "name": "Gate 1",
+     "parent": null,
+     "dims": [
+      {
+       "param": "FSC-A",
+       "transform": {
+        "type": "linear"
+       }
+      },
+      {
+       "param": "SSC-A",
+       "transform": {
+        "type": "linear"
+       }
+      }
+     ],
+     "shape": {
+      "kind": "rect",
+      "x": [
+       52428.8,
+       131072
+      ],
+      "y": [
+       104857.6,
+       183500.8
+      ]
+     },
+     "color": "#E69F00"
+    }
+   },
+   "gateOrder": [
+    "01a15d50-3d1c-76d4-99b2-afcb095707ac"
+   ],
+   "views": {
+    "root": {
+     "x": {
+      "param": "FSC-A",
+      "transform": {
+       "type": "linear"
+      }
+     },
+     "y": {
+      "param": "SSC-A",
+      "transform": {
+       "type": "linear"
+      }
+     },
+     "kind": "density",
+     "xRange": null,
+     "yRange": null
+    }
+   },
+   "tailored": {}
+  }
+ },
+ "groupOrder": [
+  "all-samples"
+ ],
+ "compensations": {},
+ "compensationOrder": [],
+ "transformDefaults": {
+  "CD3": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  },
+  "CD4": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  },
+  "CD8": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  },
+  "CD19": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  },
+  "CD14": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  },
+  "Live": {
+   "type": "log",
+   "decades": 4.5,
+   "top": 262144
+  }
+ },
+ "tables": {},
+ "tableOrder": [],
+ "layouts": {},
+ "layoutOrder": [],
+ "steps": {},
+ "stepOrder": []
+}

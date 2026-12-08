@@ -1,11 +1,12 @@
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { brokenProjects } from './brokenProjects'
 
 const root = path.resolve(import.meta.dirname, '../../..')
 const DIAMOND = `${root}/fixtures/fcs/small/test_data_diamond_01.fcs`
 const DEMO = `${root}/demo/demo_pbmc.fcs`
-const FUZZ = `${root}/demo/beta/b4-chaos`
+const BROKEN = `${root}/fixtures/fcs/broken`
+const projects = brokenProjects()
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -26,7 +27,7 @@ async function importFcs(page: Page, file: string, row: RegExp) {
   await expect(page.getByRole('row', { name: row })).toBeVisible({ timeout: 30_000 })
 }
 
-async function dropFile(page: Page, name: string, bytes: Buffer) {
+async function dropFile(page: Page, name: string, bytes: Uint8Array) {
   await page.evaluate(
     ({ name, data }) => {
       const dt = new DataTransfer()
@@ -69,7 +70,7 @@ test.describe('malformed projects never brick the app', () => {
       const errors: string[] = []
       await start(page, errors)
       await importFcs(page, DIAMOND, /^Select test_data_diamond_01/)
-      await dropFile(page, name, readFileSync(`${FUZZ}/fuzz_proj/${name}`))
+      await dropFile(page, name, projects[name])
       await expect(page.getByTestId('toast')).toContainText(msg, { timeout: 15_000 })
       await expect(page.getByTestId('toast')).toContainText('Your current project is unchanged')
       // refused before any question about unsaved changes
@@ -90,7 +91,7 @@ test.describe('malformed projects never brick the app', () => {
       const errors: string[] = []
       await start(page, errors)
       await importFcs(page, DIAMOND, /^Select test_data_diamond_01/)
-      await dropFile(page, name, readFileSync(`${FUZZ}/fuzz_proj/${name}`))
+      await dropFile(page, name, projects[name])
       const ask = page.getByRole('dialog', { name: /Save changes to/ })
       await ask.getByRole('button', { name: "Don't save" }).click()
       const report = page.getByRole('dialog', { name: /with repairs/ })
@@ -214,7 +215,7 @@ test.describe('FCS files that disagree with themselves', () => {
   }) => {
     const errors: string[] = []
     await start(page, errors)
-    const f = (n: string) => `${FUZZ}/fuzz/${n}`
+    const f = (n: string) => `${BROKEN}/${n}`
     await page
       .getByTestId('fcs-input')
       .setInputFiles([

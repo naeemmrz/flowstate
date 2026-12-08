@@ -51,3 +51,14 @@ not committed (paths like `file:/V:/flowkit/...`); the importer never opens them
 | `gml/*.xml` (13 files) | `gate_ref/gml/` and `8_color_data_set/8_color_ICS.xml` | ISAC Gating-ML 2.0 compliance gates: all kinds, spectrum matrix, transformations, complements, parents, ratio/hyperlog (skipped) |
 
 | `data_set_simple_line_100.fcs`, `test_data_diamond_01.fcs` | whitews/FlowKit `data/simple_line_example`, `data/simple_diamond_example` (BSD-3-Clause) | FCS files referenced by the FlowJo workspaces in `wsp/`; used by the e2e FlowJo-parity check |
+
+## Malformed files for the e2e robustness checks
+
+`fcs/broken/` holds synthetic FCS files (seeded lognormal values, 5,000 events, 8 channels) that
+are broken on purpose: a `$PAR` that disagrees with the data, an implausible `$PAR`, a file cut in
+its DATA segment, a file that is only a HEADER, a non-numeric `$PAR`, and NaN/infinite values.
+
+`projects/demo_pbmc.project.json` is the `project.json` of a saved project holding
+`demo/demo_pbmc.fcs` and one rectangle gate. `packages/e2e/tests/brokenProjects.ts` zips it with
+that FCS file and damages the result: cut short, invalid JSON, no schema version, a newer schema,
+unreadable samples or gates.
