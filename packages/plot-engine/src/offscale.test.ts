@@ -6,6 +6,7 @@ import {
   nudgeLabels,
   onScaleMax,
   pileLabel,
+  spreadLabels,
 } from './index'
 
 describe('off-scale piles', () => {
@@ -62,6 +63,57 @@ describe('off-scale piles', () => {
       100,
     )
     expect(up.b).toBeLessThan(0)
+  })
+  it('moves a label above its gate up, off its own outline, and down only at the top', () => {
+    const a = { id: 'a', x: 100, y: 50, w: 60, h: 12 }
+    const off = nudgeLabels([a, { id: 'b', x: 110, y: 52, w: 60, h: 12, up: true }], 0, 100)
+    expect(off.b ?? 0).toBeLessThanOrEqual(-12)
+    const top = nudgeLabels(
+      [
+        { ...a, y: 8 },
+        { id: 'b', x: 110, y: 8, w: 60, h: 12, up: true },
+      ],
+      0,
+      100,
+    )
+    expect(top.b ?? 0).toBeGreaterThan(0)
+  })
+  it('never leaves labels overlapping when one is stacked between two others', () => {
+    // a above and c below leave no room between them: b goes past one of them, not onto either
+    const boxes = [
+      { id: 'a', x: 100, y: 30, w: 80, h: 12 },
+      { id: 'c', x: 100, y: 52, w: 80, h: 12 },
+      { id: 'b', x: 105, y: 40, w: 80, h: 30, up: true },
+      { id: 'd', x: 95, y: 41, w: 60, h: 12, up: true },
+    ]
+    const off = spreadLabels(boxes, { top: 6, bottom: 200 })
+    const at = boxes.map((b) => ({ ...b, y: b.y + (off[b.id]?.dy ?? 0) }))
+    for (const [i, p] of at.entries())
+      for (const q of at.slice(i + 1)) {
+        const clear =
+          Math.abs(p.y - q.y) >= (p.h + q.h) / 2 || Math.abs(p.x - q.x) >= (p.w + q.w) / 2
+        expect(clear, `${p.id}/${q.id}`).toBe(true)
+      }
+    for (const p of at) expect(p.y).toBeGreaterThanOrEqual(6)
+  })
+  it('slides a label sideways when that is shorter than going past its neighbours', () => {
+    // b overlaps a's right end by 10; above is c, so up is far and down lands on its own gate
+    const boxes = [
+      { id: 'a', x: 100, y: 50, w: 80, h: 12 },
+      { id: 'c', x: 150, y: 36, w: 80, h: 12 },
+      { id: 'b', x: 170, y: 50, w: 80, h: 12, up: true, slide: 40 },
+    ]
+    const off = spreadLabels(boxes, { top: 0, bottom: 200, left: 0, right: 400 })
+    expect(off.b?.dy).toBe(0)
+    expect(off.b?.dx).toBeGreaterThan(9)
+    expect(off.b?.dx).toBeLessThan(13)
+    // no slide allowed: it moves up or down instead
+    const fixed = spreadLabels(
+      boxes.map((b) => ({ ...b, slide: 0 })),
+      { top: 0, bottom: 200 },
+    )
+    expect(fixed.b?.dx).toBe(0)
+    expect(fixed.b?.dy).not.toBe(0)
   })
 })
 

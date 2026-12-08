@@ -2,94 +2,101 @@
 
 # FlowState
 
-**Fast, lightweight cytometry analysis for the desktop and the browser.**
+FlowState is a cytometry analysis program for fluorescence and mass cytometry data. It reads FCS
+files and covers compensation, transforms, gating, clustering, statistics and figure layout. It runs
+as a Windows desktop app or in a web browser; both are built from the same code and give the same
+results.
 
-FlowState takes you from FCS files to figures in one window. Load data from fluorescence or mass
-cytometers, compensate, transform, gate, cluster and compare groups, then lay out publication
-figures and export the numbers. It is small to install, stays responsive on large files,
-and keeps every step visible, undoable and reproducible.
+> **For research use only.** FlowState is not a medical device and must not be used for diagnosis,
+> treatment decisions or other clinical purposes.
 
-> **For research use only (RUO).** FlowState is not a medical device and is not intended for diagnosis, treatment decisions or any other clinical use.
-
-- **Quick.** The analysis engine is written in Rust. Plots, gates and statistics update as you drag.
-- **Dependable.** Every action is an undoable command, projects autosave, and results are checked
-  against independent tools (flowCore and FlowKit) on public data.
-- **One tool for both worlds.** Conventional fluorescence with compensation, and CyTOF with arcsinh
-  scales, bead normalisation and debarcoding, side by side in the same project.
-- **From gates to groups.** Tag samples, group them, run FlowSOM, UMAP, t-SNE or PhenoGraph, and
-  test differences between conditions with paired and unpaired statistics.
-- **Open and portable.** A Windows installer, a desktop build for macOS and Linux from source, or any
-  modern browser from a static folder. Projects are single `.flowstate` files.
+The analysis engine is written in Rust. The desktop app runs it as native code; the browser build
+runs it as WebAssembly. Gate counts, transforms and compensation are tested against FlowKit and
+flowCore on public data sets, and FlowJo workspaces can be imported with a per-population count
+comparison.
 
 ## Your data stay on your computer
 
-FlowState has no server and no account. In the browser the files are read by WebAssembly inside the
-page; in the desktop app they are read by native code. Nothing is uploaded and nothing is collected.
-The only network request the app can make is the version check you start yourself on the About page.
+There is no server and no account. Files are read locally, by native code in the desktop app or by
+WebAssembly in the browser. Nothing is uploaded. The only network request the app makes is the
+update check on the About page, and only when you click it.
 
-## What it does
+## Features
 
-| Area | Features |
+| Area | |
 |---|---|
-| Files | FCS 2.0/3.0/3.1 (int, float, double, all byte orders, `$PnE`/`$PnG`), spillover keywords, drag-drop of files and folders (a folder becomes a group), sample tables (CSV) that tag samples by file name, FCS/CSV export of any population |
-| Projects | `.flowstate` project files that carry the data with them, save in place, autosave, recent projects |
-| Transforms | linear, log, logicle, biexponential, arcsinh; per parameter and per sample, with live histograms |
-| Compensation | spillover matrices from the files, per group; editable copies with live pair plots, CSV import/export, compensation from single-stain controls |
-| Gating | rectangle, polygon, ellipse, quadrant, range, magnetic and boolean gates; population tree with live counts; group gates with per-sample adjustments; undo/redo; density, contour, dot and histogram plots; overlays |
-| Statistics | count, %parent, %total, mean, median, geometric mean, SD, CV, robust CV, percentiles, mode; tables exported as CSV, TSV, CSV for Excel or LIMS, and Prism; charts with paired and unpaired tests |
-| Figures | multi-page layout editor with plots, overlays, charts, text and tables; gating-strategy pages; one page per sample in a click; SVG, PNG and PDF export |
-| Analysis | PCA, t-SNE (standard and opt-SNE), UMAP, k-means, FlowSOM with metaclustering, PhenoGraph; heat maps, MEM scores, MST view, merging tables, clusters to gates; differential abundance and state between conditions |
-| QC | flow-rate, signal-stability, margin and doublet checks with one-click exclusion |
-| Mass cytometry | bead normalisation, single-cell debarcoding, Gaussian-parameter filtering |
-| Interoperability | import of FlowJo `.wsp` workspaces and Gating-ML 2.0, with a per-population count check; export of gates as Gating-ML 2.0 (counts identical in FlowKit) and tables as Excel workbooks |
+| Files | FCS 2.0, 3.0 and 3.1 (integer, float and double data, either byte order, `$PnE`/`$PnG`); spillover keywords; folders dropped in become groups; sample tables (CSV) tag samples by file name; FCS and CSV export of any population |
+| Projects | A single `.flowstate` file holds the data and the analysis; save in place, autosave, recent projects |
+| Transforms | Linear, log, logicle, biexponential and arcsinh, per parameter and per sample |
+| Compensation | Matrices from the FCS files, per group; editable copies with live pair plots; CSV import and export; matrices computed from single-stain controls |
+| Gating | Rectangle, polygon, ellipse, quadrant, range, magnetic and Boolean gates; population tree with counts; group gates with per-sample adjustments; density, contour, dot and histogram plots; overlays; undo and redo |
+| Statistics | Count, % of parent, % of total, mean, median, geometric mean, SD, CV, robust CV, percentiles, mode; export to CSV, TSV, Excel and Prism; charts with paired and unpaired tests |
+| Figures | Multi-page layout editor with plots, overlays, charts, text and tables; gating-strategy pages; one page per sample; SVG, PNG and PDF export |
+| Analysis | PCA, t-SNE (including opt-SNE), UMAP, k-means, FlowSOM with metaclustering, PhenoGraph; heat maps, MEM scores, minimum spanning trees; clusters to gates; differential abundance and differential state between conditions |
+| Quality control | Flow rate, signal stability, margin events and doublets, with exclusion gates |
+| Mass cytometry | Bead normalisation, single-cell debarcoding, Gaussian parameter filtering |
+| Exchange | Import of FlowJo `.wsp` workspaces and Gating-ML 2.0; export of gates as Gating-ML 2.0 and of tables as Excel workbooks |
 
-## Start in two minutes
+## Getting started
 
-Open the app and press **Try with sample data**. It loads two public data sets in two groups:
-`conventional_facs` (8-colour intracellular cytokine staining) and `cytof` (BCR-XL stimulation of
-PBMCs, mass cytometry). Or drop your own `.fcs` files. Press Ctrl/Cmd+K for the command palette,
-F1 for Help (what the words mean) and `?` for the keyboard shortcuts; number keys 1 to 7 switch screens.
+Open the app and choose **Try with sample data**. This loads two public data sets:
+`conventional_facs`, an 8-colour intracellular cytokine stain, and `cytof`, PBMCs stimulated with
+BCR-XL and measured by mass cytometry. You can also drop your own `.fcs` files onto the window.
 
-Two step-by-step tutorials use those data, from the FCS files to the results:
+Ctrl/Cmd+K opens the command palette, F1 opens the help, `?` lists the keyboard shortcuts, and the
+number keys 1 to 7 switch between screens.
 
-- [Conventional flow cytometry: intracellular cytokine staining](docs/guide/tutorial-facs-ics.md)
-- [Mass cytometry: B-cell receptor signalling](docs/guide/tutorial-cytof-bcrxl.md)
+Two tutorials work through the sample data:
+
+- [Intracellular cytokine staining (flow cytometry)](docs/guide/tutorial-facs-ics.md)
+- [B-cell receptor signalling (mass cytometry)](docs/guide/tutorial-cytof-bcrxl.md)
+
+The [user guide](docs/user-guide.md) describes each screen.
 
 ## Install
 
-- **Windows:** download `FlowState_<version>_x64-setup.exe` from the Releases page. It installs for
-  your user only, with no administrator rights. The installer is not code-signed yet, so Windows may
-  show "Windows protected your PC": choose "More info", then "Run anyway"
-  ([details](docs/engineering/windows-signing.md)).
-- **Browser limit:** the browser build holds up to about 3.6 GB of event data per tab (less on computers with under 8 GB of memory; a WebAssembly limit) and asks before loading more; the desktop app has no such limit.
-- **Any system, in the browser:** download `flowstate-web-<version>.zip` from the Releases page and
-  serve the folder with any static web server.
-- **macOS and Linux desktop app:** build it from source on that system: set up the toolchain as
-  below, `cargo install tauri-cli --version "^2"`, then run `cargo tauri build` in
-  `apps/desktop/src-tauri`. On macOS, an unsigned build needs
-  `xattr -dr com.apple.quarantine /Applications/FlowState.app` before the first launch.
+- **Windows:** download `FlowState_<version>_x64-setup.exe` from the
+  [Releases](../../releases) page. It installs for the current user and does not need
+  administrator rights. The installer is not code-signed yet, so Windows SmartScreen may warn
+  before it runs ([details](docs/engineering/windows-signing.md)).
+- **Browser (any operating system):** download `flowstate-web-<version>.zip` from the Releases page
+  and serve the folder with any static web server. A browser tab can hold about 3.6 GB of event
+  data (less on computers with under 8 GB of memory), a WebAssembly limit; the app asks before
+  loading more. The desktop app has no such limit.
+- **macOS and Linux desktop app:** build from source. Set up the toolchain as described under
+  *Development*, run `cargo install tauri-cli --version "^2"`, then `cargo tauri build` in
+  `apps/desktop/src-tauri`. On macOS an unsigned build needs
+  `xattr -dr com.apple.quarantine /Applications/FlowState.app` before it first opens.
 
-## Develop
+## Development
 
 ```bash
-source env.sh && scripts/bootstrap.sh   # once (project-local toolchain)
-pnpm build:wasm                         # Rust to wasm
+source env.sh && scripts/bootstrap.sh   # once: project-local toolchain
+pnpm build:wasm                         # build the engine as WebAssembly
 pnpm dev                                # http://localhost:5173
 cargo nextest run && pnpm test          # unit tests
-pnpm --filter @flowstate/e2e test       # Playwright (build the web app first)
-scripts/verify-local.sh                 # lint, type-check, all unit tests, web build
+pnpm --filter @flowstate/e2e test       # Playwright tests (build the web app first)
+scripts/verify-local.sh                 # lint, type checks, unit tests and the web build
 scripts/build-windows-local.sh          # Windows installer, cross-compiled from Linux
 ```
 
-The compute engine is written in Rust and runs natively in the desktop app and as WebAssembly in
-the browser, from one codebase. Architecture notes are in `docs/engineering/` (engine API,
-correctness notes, algorithm notes, workspace import coverage).
+`env.sh` and `scripts/bootstrap.sh` set up a self-contained toolchain inside the repository; they
+were written for a Linux cluster without root access and work on any Linux machine.
+
+Engineering notes are in [`docs/engineering/`](docs/engineering/): the engine API, the
+architecture, algorithm notes, known correctness pitfalls and the FlowJo workspace format.
+
+### Branches
+
+- `main`: released versions.
+- `dev`: the next release, integrated and tested.
+- `improvements`: work in progress, merged into `dev` when it passes the tests.
 
 ## Licence
 
-FlowState is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License, version 3 ([LICENSE](LICENSE)). It comes with no warranty.
+FlowState is free software, released under the GNU General Public License, version 3
+([LICENSE](LICENSE)). It comes with no warranty.
 
-## Credits
+## Author
 
-Created by Naeem Abdul Ghafoor (TRIG lab, University of Oxford).
+Naeem Abdul Ghafoor, TRIG lab, University of Oxford.

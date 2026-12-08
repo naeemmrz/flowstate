@@ -17,6 +17,7 @@ import {
   quadShapes,
   sidesAtAxis,
   signParts,
+  snapPolygonToAxis,
   snapToAxis,
   tiltAtPoint,
   withArm,
@@ -370,5 +371,42 @@ describe('four arms of a quadrant turn one at a time', () => {
       quadTilt: { cx: 1, cy: 2, h: 12, v: -8 },
     })
     expect(old).toMatchObject({ h: 12, hl: 12, v: -8, vb: -8 })
+  })
+})
+
+describe('a polygon drawn to the edge ends at the axis, as a rectangle does', () => {
+  // vertices 3 px inside the left and top frame: both within the snap zone
+  const pts: [number, number][] = [
+    [6, 200],
+    [400, 200],
+    [400, 994],
+    [6, 994],
+  ]
+  it('vertices let go next to the frame go to the axis limit', () => {
+    expect(snapPolygonToAxis(pts, mapper, full)).toEqual([
+      [0, 200],
+      [400, 200],
+      [400, axisTop(1000)],
+      [0, axisTop(1000)],
+    ])
+  })
+  it('the Inspector then offers to include the events beyond the axis', () => {
+    expect(sidesAtAxis({ kind: 'polygon', points: pts }, full)).toEqual([])
+    const snapped = snapPolygonToAxis(pts, mapper, full)
+    expect(sidesAtAxis({ kind: 'polygon', points: snapped }, full)).toEqual(['w', 'n'])
+  })
+  it('only the dragged vertex moves, and vertices well inside stay', () => {
+    expect(snapPolygonToAxis(pts, mapper, full, 1)).toEqual(pts)
+    expect(snapPolygonToAxis(pts, mapper, full, 3)).toEqual([
+      [6, 200],
+      [400, 200],
+      [400, 994],
+      [0, axisTop(1000)],
+    ])
+  })
+  it('no snapping on a zoomed view, and far-out vertices stay far', () => {
+    const zoomed = { ...mapper, xr: [4, 600] as [number, number] }
+    expect(snapPolygonToAxis([[6, 500]], zoomed, full)).toEqual([[6, 500]])
+    expect(snapPolygonToAxis([[-FAR, 500]], mapper, full)).toEqual([[-FAR, 500]])
   })
 })

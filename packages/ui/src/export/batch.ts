@@ -313,12 +313,18 @@ export async function exportPngZip(
 ): Promise<Blob> {
   const pages = await pagesFor(env, layout, sampleIds, opts, 'Rendering', opts.area === 'content')
   const files: Record<string, Uint8Array> = {}
-  const multi = asList(layout).length > 1
+  const sheets = asList(layout)
+  const multi = sheets.length > 1
   for (const [i, { sampleId, pageIndex, page }] of pages.entries()) {
     if (opts.signal?.aborted) throw new ExportCancelled()
     opts.onProgress?.({ done: i, total: pages.length, label: `Encoding PNG ${i + 1}` })
     const png = await pagePng(env, page, opts.dpi ?? DEFAULT_DPI)
-    const stem = `${safeName(env.doc.samples[sampleId]?.name ?? sampleId)}${multi ? `_p${pageIndex + 1}` : ''}`
+    // a comparison page shows several samples, none of them the one it was drawn for: it takes the
+    // layout's name, not a sample's
+    const sheet = sheets[pageIndex]
+    const compares = !!sheet && fixedPageSamples(env.doc.samples, sheet).length > 0
+    const who = compares ? sheet.name : (env.doc.samples[sampleId]?.name ?? sampleId)
+    const stem = `${safeName(who)}${multi ? `_p${pageIndex + 1}` : ''}`
     let name = `${stem}.png`
     for (let k = 2; files[name]; k++) name = `${stem}_${k}.png`
     files[name] = png

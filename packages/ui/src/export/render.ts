@@ -87,8 +87,11 @@ import {
   placeholderSvg,
   plotBoxOf,
   plotTileSvg,
+  type TitleFit,
   tableSvg,
   textSvg,
+  titleFit,
+  titleSizeAt,
 } from './tile'
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -290,13 +293,9 @@ async function renderPlot(
   const name = popName(env, sampleId, it.population)
   const { counts, total } = await loadCounts(env, c)
   const popCount = it.population ? (counts[it.population] ?? 0) : total
-  const titleText =
-    style.showTitle === false
-      ? ''
-      : it.title === null
-        ? `${pageMixesSamples(layout, iter) ? `${layoutShortSampleName(env.doc, layout, sampleId)} · ` : ''}${name} · n=${fmtCount(popCount)}`
-        : expandTokens(env, layout, sampleId, it.title.replaceAll('{population}', name))
-  const box = plotBoxOf(it.w, it.h, style, titleText !== '')
+  const titleText = plotTitle(env, layout, it, iter, `n=${fmtCount(popCount)}`)
+  const fit = gridTitle(env, layout, it, iter, titleText)
+  const box = plotBoxOf(it.w, it.h, style, titleText !== '', fit?.lines)
   const rangeOf = (param: string) => sample.params.find((p) => p.name === param)?.range ?? 262144
   const labelOf = (param: string) => {
     const p = sample.params.find((q) => q.name === param)
@@ -374,6 +373,8 @@ async function renderPlot(
       h: it.h,
       style,
       title: titleText || null,
+      titleSize: fit?.size,
+      titleLines: fit?.lines,
       kind: 'histogram',
       x: xAxis,
       y: { range: [0, 1], ticks: [], label: '' },
@@ -571,6 +572,8 @@ async function renderPlot(
     h: it.h,
     style,
     title: titleText || null,
+    titleSize: fit?.size,
+    titleLines: fit?.lines,
     kind: it.plotKind,
     x: xAxis,
     y: yAxis,
@@ -629,6 +632,91 @@ function overlayPopulation(env: RenderEnv, it: LayoutOverlayItem, iter: string):
   return `${popName(env, first.sample ?? iter, first.population)} · `
 }
 
+/** An overlay's title as drawn ('' when titles are off). */
+function overlayTitle(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  it: LayoutOverlayItem,
+  iter: string,
+): string {
+  if (plotStyle(layout.style, it).showTitle === false) return ''
+  if (it.title !== null) return expandTokens(env, layout, iter, it.title)
+  const firstSample = env.doc.samples[it.series[0]?.sample ?? iter]
+  const xDim = (firstSample && stainDim(env.doc, firstSample, it.x_dim)) ?? it.x_dim
+  const p0 = firstSample?.params.find((p) => p.name === xDim.param)
+  const sampleIds = new Set(it.series.map((s) => s.sample ?? iter))
+  // what the compared samples share goes in the default title ("PBMC14 · CD25+ CD127- · …"), so
+  // overlays of different donors never read alike
+  const shared =
+    sampleIds.size > 1
+      ? sharedNamePrefix(
+          [...sampleIds]
+            .filter((sid) => env.doc.samples[sid])
+            .map((sid) => layoutShortSampleName(env.doc, layout, sid)),
+        ).replace(/[_\-. ]+$/, '')
+      : ''
+  return `${shared ? `${shared} · ` : ''}${overlayPopulation(env, it, iter)}${p0 ? paramLabel(p0) : it.x_dim.param}`
+}
+
+/** A plot's title as drawn ('' when titles are off), its count given (or a stand-in for its width). */
+function plotTitle(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  it: LayoutPlotItem,
+  iter: string,
+  count = 'n=000,000',
+): string {
+  if (plotStyle(layout.style, it).showTitle === false) return ''
+  const sampleId = it.sample ?? iter
+  const name = popName(env, sampleId, it.population)
+  if (it.title !== null)
+    return expandTokens(env, layout, sampleId, it.title.replaceAll('{population}', name))
+  return `${pageMixesSamples(layout, iter) ? `${layoutShortSampleName(env.doc, layout, sampleId)} · ` : ''}${name} · ${count}`
+}
+
+/**
+ * How the titles of `it`'s grid are set (the plots and overlays of the page drawn at its size, with
+ * its font): on two lines when any of them needs that, at the smallest size any of them needs, so
+ * titles side by side read alike and the plots line up. A plot alone takes its own title's fit
+ * (`own`, the title as drawn, when known).
+ */
+export function gridTitle(
+  env: RenderEnv,
+  layout: LayoutSheet,
+  it: LayoutItem,
+  iter: string,
+  own?: string,
+): TitleFit | undefined {
+  if (it.kind !== 'plot' && it.kind !== 'overlay') return undefined
+  const font = plotStyle(layout.style, it).axisFont
+  const grid = layout.items.filter(
+    (o): o is LayoutPlotItem | LayoutOverlayItem =>
+      (o.kind === 'plot' || o.kind === 'overlay') &&
+      Math.abs(o.w - it.w) < 1 &&
+      Math.abs(o.h - it.h) < 1 &&
+      (o.rotation ?? 0) === (it.rotation ?? 0) &&
+      plotStyle(layout.style, o).axisFont === font,
+  )
+  const titles = grid.flatMap((o) => {
+    const t =
+      grid.length === 1 && own !== undefined
+        ? own
+        : o.kind === 'plot'
+          ? plotTitle(env, layout, o, iter)
+          : overlayTitle(env, layout, o, iter)
+    if (!t) return []
+    const box = plotBoxOf(o.w, o.h, plotStyle(layout.style, o), true)
+    return [{ t, maxW: o.w - box.x - 2, y: o.y }]
+  })
+  if (titles.length === 0) return undefined
+  // two lines for a row whose titles need them (the plots in a row stay level); one size for the
+  // whole grid
+  const rowLines = (y: number): 1 | 2 =>
+    titles.some((o) => Math.abs(o.y - y) < 1 && titleFit(o.t, font, o.maxW).lines === 2) ? 2 : 1
+  const size = Math.min(...titles.map((o) => titleSizeAt(o.t, font, o.maxW, rowLines(o.y))))
+  return { size, lines: rowLines(it.y) }
+}
+
 async function renderOverlay(
   env: RenderEnv,
   layout: LayoutSheet,
@@ -660,21 +748,9 @@ async function renderOverlay(
   const legendPrefix = sharedNamePrefix([...shownNames.values()])
   // what the compared samples share goes in the default title ("PBMC14 · CD25+ CD127- · …"), so
   // overlays of different donors never read alike
-  const shared =
-    sampleIds.size > 1
-      ? sharedNamePrefix(
-          [...sampleIds]
-            .filter((sid) => env.doc.samples[sid])
-            .map((sid) => layoutShortSampleName(env.doc, layout, sid)),
-        ).replace(/[_\-. ]+$/, '')
-      : ''
-  const titleText =
-    style.showTitle === false
-      ? ''
-      : it.title === null
-        ? `${shared ? `${shared} · ` : ''}${overlayPopulation(env, it, iter)}${p0 ? paramLabel(p0) : it.x_dim.param}`
-        : expandTokens(env, layout, iter, it.title)
-  const box = plotBoxOf(it.w, it.h, style, titleText !== '')
+  const titleText = overlayTitle(env, layout, it, iter)
+  const fit = gridTitle(env, layout, it, iter, titleText)
+  const box = plotBoxOf(it.w, it.h, style, titleText !== '', fit?.lines)
   const bins = clamp(Math.round(box.w * env.scale * 0.6), 64, 512)
   const [lo, hi] = await loadClamp(env, xDim)
   const edge = edgeClampOf(lo, hi, xInfo.range, bins)
@@ -710,6 +786,8 @@ async function renderOverlay(
     h: it.h,
     style,
     title: titleText || null,
+    titleSize: fit?.size,
+    titleLines: fit?.lines,
     x: { ...xInfo, label: p0 ? paramLabel(p0) : it.x_dim.param },
     series,
     legend: it.legend ?? 'inside',
@@ -1064,6 +1142,8 @@ export function itemRenderKey(
   return JSON.stringify([
     rest,
     near,
+    // titles side by side share a size, which their neighbours' titles set
+    gridTitle(env, layout, it, iter),
     it.kind === 'plot' &&
       pageMixesSamples(layout, iter) &&
       layoutShortSampleName(env.doc, layout, it.sample ?? iter),

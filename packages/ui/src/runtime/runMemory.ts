@@ -8,7 +8,7 @@ import { budget, engineBytes } from './runtime'
  * holding the samples gathers the features of every event of the population, the fitted rows and
  * their MEM copy, and packs them into one buffer for the analysis worker; the worker holds them
  * twice (the payload and its decoded copy) plus what the method needs per fitted event.
- * Measured (round 15, Chromium): FlowSOM, 18 markers, 8.2M events of 6 samples (1.36 GB of event
+ * Measured in Chromium: FlowSOM, 18 markers, 8.2M events of 6 samples (1.36 GB of event
  * data loaded), 3.2M fitted: the samples' engine went from 1.42 GB to 3.88 GB (3x the features
  * and fitted rows on top of the samples) and the worker reached 2.62 GB. That run finished, 0.4 GB
  * short of the 4 GiB trap, so the check now refuses it and offers a size that fits.

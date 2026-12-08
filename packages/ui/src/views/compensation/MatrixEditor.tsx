@@ -1,6 +1,6 @@
 import type { CompSpec } from '@flowstate/schemas'
 import { useAtom } from 'jotai'
-import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { type ChannelFilter, visibleDetectors } from './groups'
 import {
   diffMatrices,
@@ -116,6 +116,7 @@ function DetectorHeader({
 export function MatrixEditor({
   spec,
   reference,
+  referenceName = "the file's matrix",
   filter,
   labels,
   readOnly,
@@ -123,8 +124,10 @@ export function MatrixEditor({
   onChange,
 }: {
   spec: CompSpec
-  /** Spillover matrix from the file to highlight differences against. */
+  /** The matrix to highlight differences against (an edited copy's source). */
   reference: CompSpec | null
+  /** What `reference` is, as the toolbar names it ("the file's matrix", "“From controls …”"). */
+  referenceName?: string
   filter: ChannelFilter
   /** Marker/fluorophore per detector, shown under the detector name. */
   labels: Record<string, string>
@@ -147,6 +150,13 @@ export function MatrixEditor({
   const ident = useMemo(() => isIdentity(spec), [spec])
   const diffs = useMemo(() => (reference ? diffMatrices(spec, reference) : []), [spec, reference])
   const diffSet = useMemo(() => new Set(diffs.map((d) => `${d.row}-${d.col}`)), [diffs])
+  // cells are as wide as the longest value shown ("-15.089"), and never narrower than six characters
+  const cellCh = useMemo(() => {
+    let w = 6
+    for (const r of shown)
+      for (const c of shown) w = Math.max(w, fmtCell(spec.values[r * n + c] ?? 0).length)
+    return w
+  }, [shown, spec.values, n])
   const unusual = useMemo(
     () => spec.values.filter((v, k) => k % (n + 1) !== 0 && isUnusual(v)).length,
     [spec.values, n],
@@ -216,7 +226,7 @@ export function MatrixEditor({
         {unusual > 0 && (
           <span
             className="fsx-chip fsx-chip-warn"
-            title="Spillover below -0.1 % or above 100 % is possible but usually a typo"
+            title="Spillover below -0.1 % or above 100 %: a matrix computed from controls can come out slightly negative from noise in a control; in a typed value it is usually a typo. Worth a check either way."
           >
             {unusual} unusual value{unusual === 1 ? '' : 's'}
           </span>
@@ -229,7 +239,7 @@ export function MatrixEditor({
                 checked={showDiff}
                 onChange={(e) => setShowDiff(e.target.checked)}
               />{' '}
-              highlight changes vs the file
+              highlight changes vs {referenceName}
             </label>
             <span className="fsx-chip">{diffs.length} changed</span>
             {diffs.length > 0 && (
@@ -238,7 +248,7 @@ export function MatrixEditor({
                 className="fsx-btn"
                 onClick={() => onChange(reference, 'reset')}
               >
-                Reset to the file's matrix
+                Reset to {referenceName}
               </button>
             )}
           </>
@@ -259,7 +269,12 @@ export function MatrixEditor({
       </span>
       <div className="fsx-matrix-box" data-more-right={more.right} data-more-down={more.down}>
         <div className="fsx-scroll fsx-matrix-scroll" ref={setScroller}>
-          <table className="fsx-matrix" aria-label="Spillover matrix" data-readonly={!!readOnly}>
+          <table
+            className="fsx-matrix"
+            aria-label="Spillover matrix"
+            data-readonly={!!readOnly}
+            style={{ '--fsx-cell-ch': cellCh } as CSSProperties}
+          >
             <thead>
               <tr>
                 <th className="fsx-matrix-corner" aria-label="Fluorochrome \ detector">

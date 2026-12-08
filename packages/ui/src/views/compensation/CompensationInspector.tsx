@@ -64,7 +64,11 @@ export function CompensationInspector() {
         <dt>Name</dt>
         <dd className="fsx-comp-insp-name">{summary.name}</dd>
         <dt>Origin</dt>
-        <dd>{ORIGIN[summary.origin] ?? summary.origin}</dd>
+        <dd>
+          {comp?.editedFrom
+            ? `Edited from “${comp.editedFrom.name}”`
+            : (ORIGIN[summary.origin] ?? summary.origin)}
+        </dd>
         <dt>Detectors</dt>
         <dd className="fs-num">{summary.detectors}</dd>
       </dl>

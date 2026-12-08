@@ -544,7 +544,10 @@ mod tests {
                 let s = 30_000.0 * (1.0 + 0.2 * gauss(&mut rng));
                 (s as f32, (0.1 * s + 50.0 * gauss(&mut rng)) as f32)
             } else {
-                ((100.0 * gauss(&mut rng)) as f32, (100.0 * gauss(&mut rng)) as f32)
+                (
+                    (100.0 * gauss(&mut rng)) as f32,
+                    (100.0 * gauss(&mut rng)) as f32,
+                )
             };
             d0.push(a);
             d1.push(b);
@@ -584,7 +587,11 @@ mod tests {
             },
         ];
         let est = auto_comp_report(&two, None).unwrap();
-        assert!((est.spec.get(0, 1) - 0.1).abs() < 0.01, "{}", est.spec.get(0, 1));
+        assert!(
+            (est.spec.get(0, 1) - 0.1).abs() < 0.01,
+            "{}",
+            est.spec.get(0, 1)
+        );
     }
 
     #[test]

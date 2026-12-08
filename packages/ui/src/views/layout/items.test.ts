@@ -441,6 +441,47 @@ describe('custom grid', () => {
   })
 })
 
+describe('a population across samples', () => {
+  // A4 landscape, as in the round-23 check: 5 samples, two populations
+  const page = { width: 842, height: 595 }
+  const plot = (id: string): LayoutItem =>
+    ({ ...(items[0] as LayoutItem), id, x: 0, y: 0, w: 200, h: 200 }) as LayoutItem
+  it('takes one row per population, never mixing two in a row', async () => {
+    const { gridBlocks } = await import('./items')
+    const a = ['a1', 'a2', 'a3', 'a4', 'a5']
+    const b = ['b1', 'b2', 'b3', 'b4', 'b5']
+    const out = gridBlocks([...a, ...b].map(plot), [a, b], page, 36) as LayoutItem[]
+    const at = (id: string) => out.find((i) => i.id === id) as LayoutItem
+    expect(new Set(a.map((id) => at(id).y)).size).toBe(1)
+    expect(new Set(b.map((id) => at(id).y)).size).toBe(1)
+    expect(at('b1').y).toBeGreaterThan(at('a1').y)
+    expect(at('b1').x).toBe(at('a1').x)
+    const last = at('a5')
+    expect(last.x + last.w).toBeLessThanOrEqual(842 - 36)
+    expect(out.every((i) => !i.placed)).toBe(true)
+  })
+  it('with many samples a population takes several rows, each starting a new one', async () => {
+    const { gridBlocks } = await import('./items')
+    const a = Array.from({ length: 12 }, (_, i) => `a${i}`)
+    const b = Array.from({ length: 12 }, (_, i) => `b${i}`)
+    const out = gridBlocks([...a, ...b].map(plot), [a, b], page, 36) as LayoutItem[]
+    const at = (id: string) => out.find((i) => i.id === id) as LayoutItem
+    const rowsOf = (ids: string[]) => new Set(ids.map((id) => at(id).y))
+    const ra = rowsOf(a)
+    const rb = rowsOf(b)
+    expect(ra.size).toBeGreaterThan(1)
+    expect([...ra].some((y) => rb.has(y))).toBe(false)
+    expect(at('a0').w).toBeGreaterThanOrEqual(90)
+  })
+  it('gives up when the plots would be too small', async () => {
+    const { gridBlocks } = await import('./items')
+    const blocks = Array.from({ length: 8 }, (_, p) =>
+      Array.from({ length: 12 }, (_, i) => `p${p}s${i}`),
+    )
+    expect(gridBlocks(blocks.flat().map(plot), blocks, page, 36)).toBeNull()
+  })
+})
+
 describe('focus after deleting items', () => {
   const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]
   it('goes to the next item left, else the one before, else nowhere', () => {

@@ -121,7 +121,7 @@ const patch = (id: string, status: SampleStatus, error?: string) =>
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /*
- * What limits the browser build (measured in Chromium, round 15: demo/beta/fix15/mem15.notes.md).
+ * What limits the browser build (measured in Chromium).
  * The engine is wasm32 code in a worker; the build sets no maximum, so its memory can grow to the
  * whole wasm32 address space, 4 GiB, and never shrinks. Each engine instance has a memory of its
  * own: the one in the "flowstate-engine" worker holds the samples, analysis fits run in a second

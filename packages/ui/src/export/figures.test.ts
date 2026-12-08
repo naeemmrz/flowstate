@@ -1,10 +1,21 @@
-import type { LayoutItem, SampleDoc } from '@flowstate/state'
+import { makeMapper } from '@flowstate/plot-engine'
+import { DEFAULT_LAYOUT_STYLE, type LayoutItem, type SampleDoc } from '@flowstate/state'
 import { describe, expect, it } from 'vitest'
 import { problemsHeading, safeName, svgInPoints } from './batch'
 import { defaultWidthMm, figureOf } from './charts'
 import { populationItemFor, TEXT_TOKENS, unknownTokens } from './render'
 import { mapItemParams, stainParam } from './resolve'
-import { fitGateText, fitTitle, middleEllipsis, textWidth } from './tile'
+import {
+  axesSvg,
+  fitAxisLabel,
+  fitGateText,
+  fitTitle,
+  middleEllipsis,
+  plotBoxOf,
+  textWidth,
+  titleFit,
+  titleFontSize,
+} from './tile'
 
 describe('layout SVG in physical units', () => {
   it('sizes the page in points and keeps the viewBox', () => {
@@ -161,6 +172,58 @@ describe('plot titles that name their sample', () => {
     expect(q1).toMatch(/Hel\S*\+/)
     expect(q2).toMatch(/Hel\S*−/)
   })
+  it('cut the sample between words, never inside one', () => {
+    const shownAt = (t: string, w: number) => /<\/title>([^<]*)/.exec(fitTitle(0, 0, t, 10, w))?.[1]
+    const t = 'PBMC12_LINEB025 · CD25+ CD127- · n=592'
+    for (let w = 80; w < textWidth(t, 10, true) * 0.65; w += 4) {
+      const s = shownAt(t, w)
+      if (!s) continue
+      const sample = s.split(' · ')[0] as string
+      expect(['PBMC12_LINEB025', '…LINEB025']).toContain(sample)
+    }
+    // a name of one long word is still cut inside it, as it has nowhere else to be cut
+    const one = shownAt('AVeryLongSampleNameWithoutBreaks · Live · n=10', 120) ?? ''
+    expect(one).toMatch(/^…\S+ · Live · n=10$/)
+  })
+  it('in a row share one size: the smallest any title of the row needs', () => {
+    const short = 'PBMC12_WT · Live · n=10'
+    const long = 'PBMC14_LINEA2 · CD25+ CD127- · n=1,147'
+    const w = textWidth(long, 10, true) * 0.9
+    const row = Math.min(titleFontSize(short, 10, w), titleFontSize(long, 10, w))
+    expect(titleFontSize(short, 10, w)).toBe(10)
+    expect(row).toBeLessThan(10)
+    const size = (svg: string) => Number(/font-size="([\d.]+)"/.exec(svg)?.[1])
+    expect(size(fitTitle(0, 0, short, 10, w, row))).toBe(size(fitTitle(0, 0, long, 10, w, row)))
+    // never larger than its own fit, should the row's guess fall short
+    expect(size(fitTitle(0, 0, long, 10, w, 10))).toBeLessThan(10)
+  })
+  it('stay on one line when they fit whole there, a little smaller', () => {
+    // the owner's 183 pt layout plots: 135 pt of title room at 10 pt
+    const fit = titleFit('PBMC15_WT · Lymphocyte · n=155,248', 10, 135)
+    expect(fit.lines).toBe(1)
+    expect(fit.size).toBeGreaterThanOrEqual(6.5)
+  })
+  it('on a small plot go on two lines, keeping the donor and the count', () => {
+    // a 113 pt plot of a 5-sample comparison page (round 24): 75 pt of title room
+    const t = 'PBMC12_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293'
+    const fit = titleFit(t, 10, 75)
+    expect(fit.lines).toBe(2)
+    const svg = fitTitle(0, 0, t, 10, 75, fit.size, fit.lines)
+    const lines = [...svg.matchAll(/<text[^>]*>(?:<title>[^<]*<\/title>)?([^<]*)/g)].map(
+      (m) => m[1],
+    )
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toBe('PBMC12_LINEB025')
+    expect(lines[1]).toMatch(/· n=293$/)
+    expect(lines[1]).toMatch(/^Hel\S*\+ Fox\S*−/)
+  })
+  it('never cut the count, even on one line', () => {
+    const t = 'PBMC12_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293'
+    for (const w of [60, 80, 100, 140]) {
+      const shown = /<\/title>([^<]*)/.exec(fitTitle(0, 0, t, 10, w))?.[1] ?? ''
+      expect(shown).toMatch(/n=293$/)
+    }
+  })
   it('keep the donor and condition: the population gives way before the sample', () => {
     const t = 'PBMC13_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293'
     const svg = fitTitle(0, 0, t, 10, textWidth('PBMC13_LINEB025 · Helios+ Fo… · n=293', 8.5, true))
@@ -168,5 +231,32 @@ describe('plot titles that name their sample', () => {
     expect(shown).toContain('13_LINEB025')
     expect(shown).toContain('n=293')
     expect(shown).toMatch(/Hel/)
+  })
+})
+
+describe('axis titles', () => {
+  it('shorten to the marker, never running past their plot', () => {
+    const label = 'RL1-A · FoxP3-Alexa Fluor™ 647-A'
+    expect(fitAxisLabel(label, 8, 400)).toBe(label)
+    const mid = fitAxisLabel(label, 8, textWidth('RL1-A · FoxP3', 8) + 1)
+    expect(mid).toBe('RL1-A · FoxP3')
+    expect(fitAxisLabel(label, 8, textWidth('FoxP3', 8) + 1)).toBe('FoxP3')
+    for (const w of [20, 40, 60, 90])
+      expect(textWidth(fitAxisLabel(label, 8, w), 8)).toBeLessThanOrEqual(w)
+  })
+  it('read the same on tiles of one size, whatever their plot titles take', () => {
+    const y = {
+      range: [0, 1] as [number, number],
+      ticks: [],
+      label: 'RL1-A · FoxP3-Alexa Fluor™ 647-A',
+    }
+    const x = { range: [0, 1] as [number, number], ticks: [], label: 'YL1-A · Helios-PE-A' }
+    const shown = (lines: 1 | 2) => {
+      const m = makeMapper(plotBoxOf(183, 166, DEFAULT_LAYOUT_STYLE, true, lines), [0, 1], [0, 1])
+      const svg = axesSvg(m, x, y, DEFAULT_LAYOUT_STYLE, { w: 183, h: 166 })
+      return [...svg.matchAll(/<text[^>]*>(?:<title>[^<]*<\/title>)?([^<]*)/g)].map((t) => t[1])
+    }
+    expect(shown(1)).toEqual(shown(2))
+    expect(shown(1)).toContain('RL1-A · FoxP3-Alexa Fluor™ 647-A')
   })
 })

@@ -4,7 +4,14 @@ import { TauriEngine } from './tauri-engine'
 import type { Engine, EngineCapabilities, Transport } from './types'
 import { WasmEngine } from './wasm-engine'
 
-export { isWasmTrap, OUT_OF_MEMORY, OUT_OF_MEMORY_RUN } from './trap'
+export {
+  ENGINE_CRASHED,
+  ENGINE_CRASHED_RUN,
+  ENGINE_RESTARTED,
+  isWasmTrap,
+  OUT_OF_MEMORY,
+  OUT_OF_MEMORY_RUN,
+} from './trap'
 export type {
   AnalysisInput,
   AnalysisKind,
@@ -46,13 +53,24 @@ export function detectCapabilities(): EngineCapabilities {
   }
 }
 
+/** Said when the desktop app could not reach its native engine and uses the built-in one. */
+export const NATIVE_ENGINE_FALLBACK =
+  'The desktop engine did not answer, so this tab uses the built-in (browser) engine: runs are slower and its memory is limited to about 4 GB. Restart FlowState to use the desktop engine.'
+
 /**
  * Pick the transport for this runtime: Tauri when embedded in the desktop app, else WASM in a
  * worker. `session` (desktop) keeps this page's native engine state apart from other tabs'.
+ * `onFallback` is told when the desktop's native engine did not answer and the built-in
+ * WebAssembly engine does the work instead (with `NATIVE_ENGINE_FALLBACK` and the reason).
  */
-export async function createEngine(opts: { session?: string } = {}): Promise<Engine> {
-  // the desktop's native engine; should it not answer (a tab that can't reach it), the built-in
-  // WebAssembly engine does the work instead
-  if (isTauri()) return TauriEngine.create(opts.session).catch(() => new WasmEngine())
+export async function createEngine(
+  opts: { session?: string; onFallback?: (message: string, reason: unknown) => void } = {},
+): Promise<Engine> {
+  if (isTauri())
+    return TauriEngine.create(opts.session).catch((reason: unknown) => {
+      console.warn('native engine unavailable, using the built-in engine:', reason)
+      opts.onFallback?.(NATIVE_ENGINE_FALLBACK, reason)
+      return new WasmEngine()
+    })
   return new WasmEngine()
 }

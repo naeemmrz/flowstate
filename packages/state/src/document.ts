@@ -128,6 +128,9 @@ export interface CompDoc {
   groupId?: string
   /** For a matrix computed from controls: the events each control contributed (shown, not used). */
   fromControls?: FromControls
+  /** For an edited copy: the matrix it was copied from (its name and values then), so the copy's
+   * changes are shown against it and can be undone in one step. */
+  editedFrom?: { name: string; spec: CompSpec }
 }
 
 /** How a matrix was computed from single-stain controls, kept so the choice can be checked. */

@@ -1224,6 +1224,38 @@ export function snapToAxis(
 }
 
 /**
+ * With gates staying at the axis: polygon vertices placed within `snapPx` of the frame, where the
+ * frame is the end of the scale, go to the axis limit, as a rectangle's sides do (`snapToAxis`), so
+ * a polygon drawn "to the edge" ends at the axis and the Inspector offers to include the events
+ * beyond it. Only vertex `only` moves when given (a dragged vertex); far-out vertices stay.
+ */
+export function snapPolygonToAxis(
+  points: readonly P2[],
+  m: EdgeMapper,
+  full: FullExtent,
+  only?: number,
+  snapPx = STAY_SNAP_PX,
+): P2[] {
+  const lines = {
+    w: snapLine('w', m, full, snapPx),
+    e: snapLine('e', m, full, snapPx),
+    s: snapLine('s', m, full, snapPx),
+    n: snapLine('n', m, full, snapPx),
+  }
+  const one = (v: number, ext: Span | null, lo: number | null, hi: number | null): number => {
+    if (!ext || isFar(v)) return v
+    const [a, b] = ordered(ext)
+    if (lo !== null && v <= lo) return a
+    if (hi !== null && v >= hi) return axisTop(b)
+    return v
+  }
+  return points.map((p, i): P2 => {
+    if (only !== undefined && i !== only) return [p[0], p[1]]
+    return [one(p[0], full.x, lines.w, lines.e), one(p[1], full.y, lines.s, lines.n)]
+  })
+}
+
+/**
  * With gates staying at the axis: dragged sides (or the dragged polygon vertex) that went past the
  * end of the scale stop at it, so a gate pulled past the frame ends at the axis limit instead of
  * wherever the pointer was let go. Open sides and far-out vertices are left alone.

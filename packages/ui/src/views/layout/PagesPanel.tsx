@@ -1,4 +1,5 @@
 import {
+  fixedPageSamples,
   type LayoutDoc,
   type LayoutPageDoc,
   type LayoutSheet,
@@ -421,12 +422,21 @@ export function PagesPanel({
             .join(' ')
           const pinned = pinnedTo(p.sample)
           const shown = pinned ?? iter
-          const name = layoutListName(doc, full, shown, 48)
-          const where = pinned
-            ? `shows ${name}`
-            : sampleIds.length > 1
-              ? `repeats for every sample (showing ${name})`
-              : `shows ${name}`
+          // a comparison page (every item fixed to a sample) shows its own samples, whichever is current
+          const compared = pinned ? [] : fixedPageSamples(doc.samples, layoutSheet(full, p.id))
+          const name =
+            compared.length > 1
+              ? `${compared.length} samples compared`
+              : layoutListName(doc, full, compared[0] ?? shown, 48)
+          const where =
+            compared.length > 1
+              ? `compares ${compared.map((sid) => doc.samples[sid]?.name ?? sid).join(', ')}`
+              : pinned || compared.length === 1
+                ? `shows ${name}`
+                : sampleIds.length > 1
+                  ? `repeats for every sample (showing ${name})`
+                  : `shows ${name}`
+          const repeats = !pinned && compared.length === 0 && sampleIds.length > 1
           return (
             <li
               key={p.id}
@@ -474,10 +484,10 @@ export function PagesPanel({
               >
                 <Thumb env={env} full={full} page={p} sampleId={iter} />
                 <span
-                  className={`fs-lay-pname${pinned || sampleIds.length < 2 ? '' : ' is-repeat'}`}
+                  className={`fs-lay-pname${repeats ? ' is-repeat' : ''}`}
                   data-testid="layout-page-sample"
                 >
-                  {!pinned && sampleIds.length > 1 && <Repeat size={11} aria-hidden="true" />}
+                  {repeats && <Repeat size={11} aria-hidden="true" />}
                   {name}
                 </span>
               </button>

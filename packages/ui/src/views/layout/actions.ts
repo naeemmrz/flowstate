@@ -1,8 +1,10 @@
+import { stainMarker } from '@flowstate/plot-engine'
 import {
   fixedPageSamples,
   type LayoutDoc,
   type LayoutItem,
   type LayoutPageDoc,
+  type LayoutPlotItem,
   type LayoutSheet,
   layoutSheet,
   layoutSheets,
@@ -60,6 +62,7 @@ import {
   DEFAULT_TILE,
   dimFor,
   fitTextItems,
+  gridBlocks,
   gridUpItems,
   itemsFromTemplate,
   lineUpItems,
@@ -333,6 +336,38 @@ function placeTiles(layout: LayoutSheet, made: LayoutItem[]) {
 }
 
 /**
+ * A comparison page (every plot fixed to a sample, still arranged automatically) with `made`, a
+ * population across samples, added: one population per row, or per few rows when the samples are
+ * many, so a row never mixes two populations. Null on other pages, or when the plots would be too
+ * small (they are then tiled as usual).
+ */
+function comparisonGrid(layout: LayoutSheet, made: LayoutItem[]): LayoutItem[] | null {
+  const tiles = layout.items.filter((i) => i.kind === 'plot' || i.kind === 'overlay')
+  if (tiles.length > 0 && !isAutoTiled(layout.items)) return null
+  if (tiles.some((t) => t.kind !== 'plot' || !t.sample)) return null
+  // the plots already there, in reading order, in runs of one population on the same axes
+  const ordered = [...tiles].sort(
+    (a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x,
+  ) as LayoutPlotItem[]
+  const keyOf = (p: LayoutPlotItem) =>
+    JSON.stringify([p.population, p.x_dim.param, p.y_dim?.param ?? null, p.plotKind])
+  const blocks: string[][] = []
+  let last: string | null = null
+  for (const p of ordered) {
+    const k = keyOf(p)
+    if (
+      k !== last ||
+      blocks.at(-1)?.some((id) => ordered.find((t) => t.id === id)?.sample === p.sample)
+    )
+      blocks.push([])
+    blocks.at(-1)?.push(p.id)
+    last = k
+  }
+  blocks.push(made.map((m) => m.id))
+  return gridBlocks([...layout.items, ...made], blocks, pageDims(layout.page), MARGIN)
+}
+
+/**
  * One plot of a population per sample, side by side: each tile is bound to its own sample and
  * titled with its name. Returns the new item ids.
  */
@@ -344,7 +379,9 @@ export function addPlotsAcrossSamples(
 ): string[] {
   const made = plotItemsForSamples(doc, sampleIds, population)
   if (made.length === 0) return []
-  placeTiles(layout, made)
+  const grid = comparisonGrid(layout, made)
+  if (grid) setItems(layout, grid)
+  else placeTiles(layout, made)
   return made.map((m) => m.id)
 }
 
@@ -645,10 +682,12 @@ export function addStrategyPage(
   const { doc } = useWorkspace.getState()
   const group = doc.groups[sample.groupId]
   if (!group) return null
-  // Titles name a parameter by its marker (stain) when it has one.
+  // Titles name a parameter by its marker when it has one ("Helios" for the stain "Helios-PE-A"),
+  // so "CD25+ CD127- → Helios/FoxP3 quadrants" fits above its plot.
   const marker = (param: string) => {
     const p = sample.params.find((q) => q.name === param)
-    return p?.stain?.trim() || param
+    const stain = p?.stain?.trim()
+    return stain ? stainMarker(stain) || stain : param
   }
   let layoutId: string
   let pageId: string

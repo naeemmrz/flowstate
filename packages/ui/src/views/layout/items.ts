@@ -355,6 +355,78 @@ export function gridUpItems(
   })
 }
 
+/**
+ * Arrange plots in blocks, each starting on a new row (a population across the compared samples):
+ * every block fills `cols` columns, all plots the same size, as large as fits, in the first one's
+ * proportions. The column count is the one giving the largest plots, from one row per block (as
+ * many columns as the longest block) to more rows per block. Null when even that leaves plots below
+ * `minSize` (the page has too many). Items stay auto-tiled, so the next block arranges them again.
+ */
+export function gridBlocks(
+  items: LayoutItem[],
+  blocks: readonly (readonly string[])[],
+  page: { width: number; height: number },
+  margin = 36,
+  gap = 12,
+  minSize = 90,
+): LayoutItem[] | null {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const first = byId.get(blocks[0]?.[0] ?? '')
+  const longest = Math.max(0, ...blocks.map((b) => b.length))
+  if (!first || longest === 0) return null
+  const inGrid = new Set(blocks.flat())
+  const others = items.filter((i) => !inGrid.has(i.id))
+  const headers = others.filter((i) => i.y < page.height * 0.25 && !isTile(i))
+  const rest = others.filter((i) => !headers.includes(i) && !isTile(i))
+  const top = Math.max(margin, ...headers.map((i) => i.y + i.h + 12))
+  const reserve = rest.length > 0 ? Math.max(...rest.map((i) => i.h)) + 12 : 0
+  const area: Box = {
+    x: margin,
+    y: top,
+    w: page.width - 2 * margin,
+    h: Math.max(MIN_SIZE * 2, page.height - margin - top - reserve),
+  }
+  const ratio = first.w / first.h
+  let best: { cols: number; rows: number; w: number; h: number } | null = null
+  for (let per = 1; per <= longest; per++) {
+    const cols = Math.ceil(longest / per)
+    if (best && cols === best.cols) continue
+    const rows = blocks.reduce((n, b) => n + Math.ceil(b.length / cols), 0)
+    const cellW: number = (area.w - gap * (cols - 1)) / cols
+    const cellH: number = (area.h - gap * (rows - 1)) / rows
+    let w: number = cellW
+    let h: number = w / ratio
+    if (h > cellH) {
+      h = cellH
+      w = h * ratio
+    }
+    if (!best || w > best.w) best = { cols, rows, w: Math.floor(w), h: Math.floor(h) }
+  }
+  if (!best || best.w < minSize || best.h < minSize) return null
+  const { cols, rows, w, h } = best
+  const gridW = cols * w + gap * (cols - 1)
+  const gridH = rows * h + gap * (rows - 1)
+  const x0 = Math.max(0, area.x + (area.w - gridW) / 2)
+  const y0 = rows === 1 ? area.y : area.y + Math.max(0, (area.h - gridH) / 2)
+  const box = new Map<string, Box>()
+  let row = 0
+  for (const b of blocks) {
+    b.forEach((id, i) => {
+      box.set(id, {
+        x: Math.round(x0 + (i % cols) * (w + gap)),
+        y: Math.round(y0 + (row + Math.floor(i / cols)) * (h + gap)),
+        w,
+        h,
+      })
+    })
+    row += Math.ceil(b.length / cols)
+  }
+  return items.map((i) => {
+    const bx = box.get(i.id)
+    return bx ? ({ ...i, ...bx } as LayoutItem) : i
+  })
+}
+
 /** One row or one column: `gridUpItems` with a single row or column. */
 export function lineUpItems(
   items: LayoutItem[],

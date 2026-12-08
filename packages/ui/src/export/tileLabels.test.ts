@@ -15,16 +15,31 @@ describe('gate labels on layout pages', () => {
     text: `${names[q]}  12.5%`,
   }))
 
-  it('keeps every quadrant sign however narrow the plot', () => {
+  it('keeps every quadrant sign, or in a quadrant too narrow for any name the percentage alone', () => {
     for (const w of [200, 120, 90, 70, 50]) {
       const m = makeMapper({ x: 40, y: 20, w, h: 120 }, [0, 100], [0, 100])
       const placed = placeGateLabels(m, quads, 10)
-      const shown = placed.map((l) => l.lines[0] as string)
-      for (const [i, l] of placed.entries())
+      // the name, on however many lines it takes (one marker a line in a narrow quadrant)
+      const shown = placed.map((l) =>
+        l.lines
+          .map((x) => x.replace(/\s*[\d.]+%$/, ''))
+          .filter(Boolean)
+          .join(' '),
+      )
+      const named = shown.filter(Boolean)
+      for (const [i, l] of placed.entries()) {
+        if (!shown[i]) {
+          // never over the split line, the full name as its tooltip
+          expect(l.lines).toHaveLength(1)
+          expect(l.title).toBe(quads.find((q) => q.id === l.id)?.text)
+          continue
+        }
         expect(nameSigns(shown[i] as string).map((s) => s.sign)).toEqual(
           nameSigns(names[l.id as keyof typeof names]).map((s) => s.sign),
         )
-      expect(new Set(shown).size).toBe(4)
+      }
+      expect(new Set(named).size).toBe(named.length)
+      if (w >= 90) expect(named).toHaveLength(4)
     }
   })
 

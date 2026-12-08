@@ -136,6 +136,9 @@ function useWide(): boolean {
   return wide
 }
 
+/** The name an edited copy of the spillover matrix from the file records as its source. */
+const FILE_MATRIX = 'Spillover matrix from the file'
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** ArrowUp/Down move between the tree's groups and matrices, selecting as they go. */
@@ -260,14 +263,18 @@ export function CompensationView() {
     previewPick,
     selectedSample,
   )
-  // Edited copies are diffed against the spillover matrix from the file they were copied from (computed and
-  // imported matrices are not copies, so every cell would differ).
+  // Edited copies are diffed against the matrix they were copied from (older copies, which did not
+  // record it, against the spillover matrix from the file); computed and imported matrices are not
+  // copies, so every cell would differ.
   const reference =
     entry?.kind === 'doc' && entryDoc?.origin === 'manual'
-      ? (samples.find((s) => s.id === previewSample?.id && s.spillover)?.spillover ??
+      ? (entryDoc.editedFrom?.spec ??
+        samples.find((s) => s.id === previewSample?.id && s.spillover)?.spillover ??
         samples.find((s) => s.spillover)?.spillover ??
         null)
       : null
+  const fromName = entryDoc?.editedFrom?.name
+  const referenceName = fromName && fromName !== FILE_MATRIX ? `“${fromName}”` : "the file's matrix"
 
   // The plots preview the matrix on screen, applied or not, so edits show up as they are typed.
   const preview = useCompPreview(previewSample?.id, previewSample ? (entry?.spec ?? null) : null)
@@ -421,10 +428,18 @@ export function CompensationView() {
   const allNames = () => Object.values(doc.compensations).map((c) => c.name)
 
   /** Add a matrix to this group without applying it (the override switch applies it). */
-  const addToGroup = (name: string, spec: CompSpec, origin: CompDoc['origin']) => {
+  const addToGroup = (
+    name: string,
+    spec: CompSpec,
+    origin: CompDoc['origin'],
+    editedFrom?: CompDoc['editedFrom'],
+  ) => {
     if (!gid) return null
     const id = newId()
-    dispatch({ type: 'addCompensation', comp: { id, name, spec, origin, groupId: gid } })
+    dispatch({
+      type: 'addCompensation',
+      comp: { id, name, spec, origin, groupId: gid, ...(editedFrom ? { editedFrom } : {}) },
+    })
     pickEntry(gid, `doc:${id}`)
     return id
   }
@@ -463,12 +478,20 @@ export function CompensationView() {
    * Copy-on-write: the first change to the spillover matrix from the file, or to one computed from
    * controls or imported, creates an edited copy; the original keeps its values and its origin.
    */
-  const editCopy = (spec: CompSpec, key: string, from: string) => {
+  const editCopy = (
+    spec: CompSpec,
+    key: string,
+    from: string,
+    editedFrom: NonNullable<CompDoc['editedFrom']>,
+  ) => {
     if (!gid) return
     const id = newId()
     const name = editedName(allNames())
     dispatch(
-      { type: 'addCompensation', comp: { id, name, spec, origin: 'manual', groupId: gid } },
+      {
+        type: 'addCompensation',
+        comp: { id, name, spec, origin: 'manual', groupId: gid, editedFrom },
+      },
       `comp:${id}:${key}`,
       { label: 'Edit matrix' },
     )
@@ -612,10 +635,14 @@ export function CompensationView() {
 
   const onEdit = (spec: CompSpec, key: string) => {
     if (entryDoc && (entryDoc.origin === 'controls' || entryDoc.origin === 'import'))
-      editCopy(spec, key, `“${entryDoc.name}”`)
+      editCopy(spec, key, `“${entryDoc.name}”`, { name: entryDoc.name, spec: entryDoc.spec })
     else if (entry?.docId)
       dispatch({ type: 'updateCompensation', id: entry.docId, spec }, `comp:${entry.docId}:${key}`)
-    else if (entry?.kind === 'acq') editCopy(spec, key, 'the spillover matrix from the file')
+    else if (entry?.kind === 'acq')
+      editCopy(spec, key, 'the spillover matrix from the file', {
+        name: FILE_MATRIX,
+        spec: entry.spec,
+      })
   }
 
   const fluorDetectors = useMemo(
@@ -925,7 +952,11 @@ export function CompensationView() {
               icon: <Copy size={14} />,
               onSelect: () => {
                 const c = doc.compensations[menu.id]
-                if (c) addToGroup(editedName(allNames()), c.spec, 'manual')
+                if (c)
+                  addToGroup(editedName(allNames()), c.spec, 'manual', {
+                    name: c.name,
+                    spec: c.spec,
+                  })
               },
             },
             null,
@@ -1064,8 +1095,11 @@ export function CompensationView() {
                     `On: every sample in ${groupName}${use.eligible < samples.length ? ' that has its detectors' : ''} uses “${entryDoc.name}”. Untick to go back.`
                   ) : use.state === 'some' ? (
                     `Partly on: ${use.using} of ${plural(samples.length, 'sample')} in ${groupName} use “${entryDoc.name}”. Tick to apply it to all of them.`
+                  ) : // say what the data use now: the files' matrices, none, or another matrix
+                  applied === 'acquisition' || (applied === 'none' && !mixed) || !usageLabel ? (
+                    `Off: the data still use ${applied === 'acquisition' && variants.length ? `the spillover ${variants.length > 1 ? 'matrices' : 'matrix'} from the file` : 'no compensation'}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')}${applied === 'acquisition' && variants.length > 1 ? `, replacing ${variants.length} different spillover matrices from the files` : ''}.`
                   ) : (
-                    `Off: the data still use ${variants.length ? `the spillover ${variants.length > 1 ? 'matrices' : 'matrix'} from the file` : 'no compensation'}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')}${variants.length > 1 ? `, replacing ${variants.length} different spillover matrices from the files` : ''}.`
+                    `Off: the data use ${mixed ? usageLabel : `“${usageLabel}”`}. Tick to apply “${entryDoc.name}” to all ${plural(samples.length, 'sample')} instead.`
                   )}
                 </span>
               </label>
@@ -1142,7 +1176,12 @@ export function CompensationView() {
                       className="fsx-btn"
                       aria-label="Duplicate matrix"
                       title="Make another editable copy of this matrix"
-                      onClick={() => addToGroup(editedName(allNames()), entryDoc.spec, 'manual')}
+                      onClick={() =>
+                        addToGroup(editedName(allNames()), entryDoc.spec, 'manual', {
+                          name: entryDoc.name,
+                          spec: entryDoc.spec,
+                        })
+                      }
                     >
                       <Copy size={14} />
                     </button>
@@ -1300,6 +1339,7 @@ export function CompensationView() {
                   <MatrixEditor
                     spec={entry.spec}
                     reference={reference}
+                    referenceName={referenceName}
                     filter={channels}
                     labels={labels}
                     readOnly={entry.kind === 'acq' && !editingAcq}

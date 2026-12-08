@@ -75,7 +75,7 @@ fn affinities(
     let g = knn_with_progress(data, n, d, k, seed, &mut |f| progress(0.8 * f))
         .ok_or(DrError::Cancelled)?;
     let k = g.k;
-    let target = perplexity.ln();
+    let target = libm::log(perplexity);
     let mut trip: Vec<(u32, u32, f64)> = Vec::with_capacity(n * k * 2);
     let mut p = vec![0.0f64; k];
     for i in 0..n {
@@ -93,11 +93,11 @@ fn affinities(
         for _ in 0..200 {
             let mut sum = 0.0;
             for (pj, &dd) in p.iter_mut().zip(&d2) {
-                *pj = (-beta * (dd - shift)).exp();
+                *pj = libm::exp(-beta * (dd - shift));
                 sum += *pj;
             }
             let sum = sum.max(1e-300);
-            let mut h = sum.ln();
+            let mut h = libm::log(sum);
             let mut dp = 0.0;
             for (pj, &dd) in p.iter().zip(&d2) {
                 dp += (dd - shift) * pj;
@@ -428,7 +428,7 @@ pub fn tsne(
                 gx += pv * q * dx;
                 gy += pv * q * dy;
                 if want_kl && pv > 0.0 {
-                    kl += pv * (pv / (q / z).max(1e-300)).ln();
+                    kl += pv * libm::log(pv / (q / z).max(1e-300));
                 }
             }
             grad[2 * i] = exag * gx - neg[2 * i] / z;

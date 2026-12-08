@@ -280,7 +280,7 @@ fn approx(
     let row = |i: usize| &data[i * d..(i + 1) * d];
 
     // 1. forest seeding
-    let trees = 8 + (n as f64).log2() as usize / 3;
+    let trees = 8 + libm::log2(n as f64) as usize / 3;
     let leaf = (2 * k).max(24);
     for t in 0..trees {
         if !progress(0.3 * t as f32 / trees as f32) {
@@ -385,7 +385,7 @@ fn approx(
         }
         let u = (updates as f64).max(stop);
         let u0 = *first.get_or_insert(u.max(stop * 10.0));
-        let conv = ((u0 / u).ln() / (u0 / stop).ln()).clamp(0.0, 0.95) as f32;
+        let conv = (libm::log(u0 / u) / libm::log(u0 / stop)).clamp(0.0, 0.95) as f32;
         frac = ((iter + 1) as f32 / 14.0).max(conv).max(frac);
     }
     Some(finish(n, k, lists.ids, lists.d2))

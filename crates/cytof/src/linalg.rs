@@ -190,7 +190,7 @@ pub fn norm_ppf(p: f64) -> f64 {
     ];
     let p = p.clamp(1e-12, 1.0 - 1e-12);
     if p < 0.02425 {
-        let q = (-2.0 * p.ln()).sqrt();
+        let q = (-2.0 * libm::log(p)).sqrt();
         (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     } else if p <= 1.0 - 0.02425 {

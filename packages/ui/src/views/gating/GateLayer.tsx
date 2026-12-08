@@ -85,6 +85,7 @@ import {
   quadTilted,
   sidesOfHit,
   snapLine,
+  snapPolygonToAxis,
   snapToAxis,
   tiltAtPoint,
   viewIncluding,
@@ -388,7 +389,10 @@ export function GateLayer(props: GateLayerProps) {
       P.current.onCreate(
         {
           kind: 'polygon',
-          points: settings().edgeGates === 'open' ? extendPolygon(pts, mm, f ?? NO_EXTENT) : pts,
+          points:
+            settings().edgeGates === 'open'
+              ? extendPolygon(pts, mm, f ?? NO_EXTENT)
+              : snapPolygonToAxis(pts, mm, f ?? NO_EXTENT),
         },
         sticky,
       )
@@ -875,6 +879,9 @@ export function GateLayer(props: GateLayerProps) {
       } else {
         const vertex = g.hit.part === 'vertex' && moved.kind === 'polygon' ? g.hit.index : undefined
         shape = clampAtAxis(snapToAxis(moved, m, full, sides), full, sides, vertex)
+        // a vertex let go next to the frame ends at the axis limit, like a rectangle's side
+        if (shape.kind === 'polygon' && vertex !== undefined)
+          shape = { kind: 'polygon', points: snapPolygonToAxis(shape.points, m, full, vertex) }
         // a gate already run on beyond the axis keeps its open stretch straight
         if (shape.kind === 'polygon' && vertex !== undefined)
           shape = { kind: 'polygon', points: alignOpenStretch(shape.points, vertex) }
@@ -1867,6 +1874,15 @@ export function GateLayer(props: GateLayerProps) {
     return { left, top, transform: 'none' }
   })()
 
+  // a quadrant's box names that one quadrant: say which
+  const renamePart = renamingGate?.quadId
+    ? (renamingGate.quadTilt?.part ?? quadPartOfRect(renamingGate.shape))
+    : null
+  const renameWhere = renamePart
+    ? `${renamePart[0] === 'u' ? 'upper' : 'lower'}-${renamePart[1] === 'l' ? 'left' : 'right'} quadrant`
+    : null
+  const renameLabel = renameWhere ? `Gate name: ${renameWhere}` : 'Gate name'
+
   /** Dashed accent outline over every gate of a multi-selection (no labels or handles). */
   const ring = () => {
     ringPass = true
@@ -2048,7 +2064,8 @@ export function GateLayer(props: GateLayerProps) {
             className="fs-g-rename"
             // biome-ignore lint/a11y/noAutofocus: inline rename starts focused by design
             autoFocus
-            aria-label="Gate name"
+            aria-label={renameLabel}
+            title={renameWhere ? `Names the ${renameWhere}; Tab moves to the next` : undefined}
             key={renamingGate.id}
             maxLength={NAME_MAX}
             defaultValue={renamingGate.name}

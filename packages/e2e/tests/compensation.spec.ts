@@ -757,6 +757,11 @@ test('editing an imported matrix makes an edited copy; Escape leaves the cell', 
   await expect(cell).toHaveValue('20')
   await expect(page.getByTestId('comp-applied')).toContainText(/\d{8}_pasted/)
   await expect(page.locator('.fsx-comp-notice')).toContainText(/still use “\d{8}_pasted”/)
+  // the copy keeps its source: it says so, and its one change shows against it, not the file
+  await expect(page.getByText(/^Edited from “\d{8}_pasted”$/)).toBeVisible()
+  await expect(page.getByText(/highlight changes vs “\d{8}_pasted”/)).toBeVisible()
+  await expect(page.locator('.fsx-chip', { hasText: /^1 changed$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Reset to “\d{8}_pasted”$/ })).toBeVisible()
   await page
     .getByRole('list', { name: 'Compensation by group' })
     .getByRole('button', { name: /^\d{8}_pasted/ })

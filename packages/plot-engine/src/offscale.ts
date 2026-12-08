@@ -128,6 +128,8 @@ export interface LabelBox {
   y: number
   w: number
   h: number
+  /** Step upward first (a label above its gate, which stepping down would put on the outline). */
+  up?: boolean
 }
 
 /**
@@ -149,13 +151,83 @@ export function nudgeLabels(
       const cand = { ...b, y: b.y + dy }
       const other = placed.find((p) => hits(cand, p))
       if (!other) break
-      // Step past the box we hit, downward first, upward when that leaves the plot.
+      // Step past the box we hit, downward first (upward for `up` boxes), the other way when that
+      // leaves the plot.
       const down = other.y + (other.h + b.h) / 2 + 1 - b.y
       const up = other.y - (other.h + b.h) / 2 - 1 - b.y
-      dy = b.y + down <= bottom ? down : b.y + up >= top ? up : down
+      if (b.up) dy = b.y + up >= top ? up : b.y + down <= bottom ? down : up
+      else dy = b.y + down <= bottom ? down : b.y + up >= top ? up : down
     }
     out[b.id] = dy
     placed.push({ ...b, y: b.y + dy })
+  }
+  return out
+}
+
+/**
+ * Spread label boxes (centred on x, baseline-ish y) apart so none overlap, as `nudgeLabels` but
+ * searching every spot next to a placed box, so a box between two others never ends on either,
+ * and moving a box sideways up to its `slide` when that is the shorter way; earlier boxes keep
+ * their place. Returns the offset per id. Boxes stay within [top, bottom] (centres) and
+ * [left, right] (edges) when a clear spot is there; else the clear spot nearest them; else the one
+ * overlapping least.
+ */
+export function spreadLabels(
+  boxes: (LabelBox & { slide?: number })[],
+  bounds: { top?: number; bottom?: number; left?: number; right?: number } = {},
+): Record<string, { dx: number; dy: number }> {
+  const top = bounds.top ?? Number.NEGATIVE_INFINITY
+  const bottom = bounds.bottom ?? Number.POSITIVE_INFINITY
+  const left = bounds.left ?? Number.NEGATIVE_INFINITY
+  const right = bounds.right ?? Number.POSITIVE_INFINITY
+  const placed: LabelBox[] = []
+  const out: Record<string, { dx: number; dy: number }> = {}
+  const overlap = (a: LabelBox, b: LabelBox) => {
+    const ox = (a.w + b.w) / 2 - Math.abs(a.x - b.x)
+    const oy = (a.h + b.h) / 2 - Math.abs(a.y - b.y)
+    return ox > 0 && oy > 0 ? ox * oy : 0
+  }
+  const less = (a: number[], c: number[]) => {
+    for (const [i, v] of a.entries()) if (v !== c[i]) return v < (c[i] as number)
+    return false
+  }
+  for (const b of boxes) {
+    // Where it is, or just above, below or beside a box already placed. A step the other way
+    // (down for `up` boxes) counts triple.
+    const dys = [0]
+    const dxs = [0]
+    for (const p of placed) {
+      dys.push(p.y - (p.h + b.h) / 2 - 1 - b.y, p.y + (p.h + b.h) / 2 + 1 - b.y)
+      for (const d of [p.x - (p.w + b.w) / 2 - 1 - b.x, p.x + (p.w + b.w) / 2 + 1 - b.x])
+        if (Math.abs(d) <= (b.slide ?? 0)) dxs.push(d)
+    }
+    const cost = (dx: number, dy: number) =>
+      Math.abs(dx) + Math.abs(dy) * (dy > 0 === !!b.up && dy !== 0 ? 3 : 1)
+    // clear and inside the bounds; else clear and least far outside them; else overlapping least
+    const rank = (dx: number, dy: number) => {
+      const c = { ...b, x: b.x + dx, y: b.y + dy }
+      const bad = placed.reduce((s, p) => s + overlap(c, p), 0)
+      const outside = Math.max(
+        0,
+        top - c.y,
+        c.y - bottom,
+        left - (c.x - c.w / 2),
+        c.x + c.w / 2 - right,
+      )
+      return [bad > 0 ? 1 : 0, outside, bad, cost(dx, dy)]
+    }
+    let at = { dx: 0, dy: 0 }
+    let best = rank(0, 0)
+    for (const dx of dxs)
+      for (const dy of dys) {
+        const r = rank(dx, dy)
+        if (less(r, best)) {
+          at = { dx, dy }
+          best = r
+        }
+      }
+    out[b.id] = at
+    placed.push({ ...b, x: b.x + at.dx, y: b.y + at.dy })
   }
   return out
 }

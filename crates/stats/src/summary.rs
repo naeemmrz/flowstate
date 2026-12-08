@@ -136,11 +136,11 @@ pub fn summary(values: &[f32], mask: Option<&[u64]>) -> Summary {
         lo = lo.min(x);
         hi = hi.max(x);
         if x > 0.0 {
-            ln_sum += (x as f64).ln();
+            ln_sum += libm::log(x as f64);
             n_pos += 1;
         }
     }
-    let geomean = (n_pos > 0).then(|| (ln_sum / n_pos as f64).exp());
+    let geomean = (n_pos > 0).then(|| libm::exp(ln_sum / n_pos as f64));
 
     let mode = if hi > lo {
         let (l, h) = (lo as f64, hi as f64);

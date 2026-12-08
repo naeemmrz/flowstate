@@ -50,7 +50,7 @@ pub fn fit_ab(spread: f64, min_dist: f64) -> (f64, f64) {
             if x <= min_dist {
                 1.0
             } else {
-                (-(x - min_dist) / spread).exp()
+                libm::exp(-(x - min_dist) / spread)
             }
         })
         .collect();
@@ -58,7 +58,7 @@ pub fn fit_ab(spread: f64, min_dist: f64) -> (f64, f64) {
         xs.iter()
             .zip(&ys)
             .map(|(&x, &y)| {
-                let f = 1.0 / (1.0 + a * x.powf(2.0 * b));
+                let f = 1.0 / (1.0 + a * libm::pow(x, 2.0 * b));
                 (f - y) * (f - y)
             })
             .sum()
@@ -69,12 +69,12 @@ pub fn fit_ab(spread: f64, min_dist: f64) -> (f64, f64) {
     for _ in 0..300 {
         let (mut jtj, mut jtr) = ([0.0f64; 3], [0.0f64; 2]);
         for (&x, &y) in xs.iter().zip(&ys) {
-            let p = x.powf(2.0 * b);
+            let p = libm::pow(x, 2.0 * b);
             let den = 1.0 + a * p;
             let f = 1.0 / den;
             let r = f - y;
             let da = -p / (den * den);
-            let db = -a * p * 2.0 * x.ln() / (den * den);
+            let db = -a * p * 2.0 * libm::log(x) / (den * den);
             jtj[0] += da * da;
             jtj[1] += da * db;
             jtj[2] += db * db;
@@ -133,7 +133,7 @@ fn fuzzy_graph(
     let k = (n_neighbors - 1).clamp(1, n - 1);
     let g = knn_with_progress(data, n, d, k, seed, progress).ok_or(DrError::Cancelled)?;
     let k = g.k;
-    let target = (n_neighbors as f64).log2();
+    let target = libm::log2(n_neighbors as f64);
     let mean_all: f64 = g.dist.iter().map(|&v| v as f64).sum::<f64>() / g.dist.len().max(1) as f64;
     let mut directed: Vec<(u32, u32, f64)> = Vec::with_capacity(n * k);
     for i in 0..n {
@@ -145,7 +145,7 @@ fn fuzzy_graph(
                 .iter()
                 .map(|&v| {
                     if v - rho > 0.0 {
-                        (-(v - rho) / mid).exp()
+                        libm::exp(-(v - rho) / mid)
                     } else {
                         1.0
                     }
@@ -173,7 +173,7 @@ fn fuzzy_graph(
             let w = if dists[s] - rho <= 0.0 {
                 1.0
             } else {
-                (-(dists[s] - rho) / sigma).exp()
+                libm::exp(-(dists[s] - rho) / sigma)
             };
             directed.push((i as u32, j, w));
         }
@@ -467,7 +467,7 @@ pub fn umap(
             let (dx, dy) = (y[2 * j] - y[2 * k], y[2 * j + 1] - y[2 * k + 1]);
             let d2 = dx * dx + dy * dy;
             let gc = if d2 > 0.0 {
-                -2.0 * a * b * d2.powf(b - 1.0) / (a * d2.powf(b) + 1.0)
+                -2.0 * a * b * libm::pow(d2, b - 1.0) / (a * libm::pow(d2, b) + 1.0)
             } else {
                 0.0
             };
@@ -487,7 +487,7 @@ pub fn umap(
                 let (dx, dy) = (y[2 * j] - y[2 * r], y[2 * j + 1] - y[2 * r + 1]);
                 let d2 = dx * dx + dy * dy;
                 let (gx, gy) = if d2 > 0.0 {
-                    let gc = 2.0 * gamma * b / ((0.001 + d2) * (a * d2.powf(b) + 1.0));
+                    let gc = 2.0 * gamma * b / ((0.001 + d2) * (a * libm::pow(d2, b) + 1.0));
                     (clip(gc * dx), clip(gc * dy))
                 } else {
                     (4.0, 4.0)

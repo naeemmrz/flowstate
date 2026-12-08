@@ -94,8 +94,9 @@
   border: 1px solid var(--fs-border);
 }
 .fsx-matrix input {
-  /* six characters ("-0.059", "15.089") show whole in the monospace font */
-  width: calc(6ch + 5px);
+  /* the longest value shows whole in the monospace font ("-15.089"): the table sets the count,
+     six characters at least ("-0.059", "15.089") */
+  width: calc(var(--fsx-cell-ch, 6) * 1ch + 5px);
   height: 22px;
   box-sizing: border-box;
   border: 0;

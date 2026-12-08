@@ -11,7 +11,13 @@ import type {
   TransformSpec,
 } from '@flowstate/schemas'
 import { SampleInfo } from '@flowstate/schemas'
-import { isWasmTrap, OUT_OF_MEMORY, OUT_OF_MEMORY_RUN } from './trap'
+import {
+  ENGINE_CRASHED,
+  ENGINE_CRASHED_RUN,
+  isWasmTrap,
+  OUT_OF_MEMORY,
+  OUT_OF_MEMORY_RUN,
+} from './trap'
 import type {
   AnalysisRequest,
   AnalysisResult,
@@ -146,6 +152,8 @@ export class RpcEngine implements Engine {
       // a trap or a refused allocation reads as "unreachable": say what happened and what to do
       if (isWasmTrap(e) || (e instanceof Error && e.message === OUT_OF_MEMORY))
         throw new Error(OUT_OF_MEMORY_RUN)
+      // the desktop engine panicked in a call of this run (prepare or commit)
+      if (e instanceof Error && e.message === ENGINE_CRASHED) throw new Error(ENGINE_CRASHED_RUN)
       throw e
     }
   }

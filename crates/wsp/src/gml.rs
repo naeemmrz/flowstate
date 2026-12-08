@@ -103,7 +103,7 @@ impl Ctx {
             ),
             Xform::Fasinh { t, m, a } => (
                 TransformSpec::Asinh {
-                    cofactor: t / (m * ln10).sinh(),
+                    cofactor: t / libm::sinh(m * ln10),
                 },
                 Affine {
                     a: (m + a) * ln10,

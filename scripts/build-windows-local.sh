@@ -9,4 +9,7 @@ export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8} CARGO_BUILD_JOBS=${SLURM_CPUS_P
 pnpm run build:wasm
 scripts/stage-samples.sh
 cd apps/desktop/src-tauri
-../../../.tools/tauri-cli/node_modules/.bin/tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+# `desktop` profile = release with panic = "unwind" (an engine panic fails one call, not the app);
+# output: target/x86_64-pc-windows-msvc/desktop/ (bundle/nsis/ holds the installer)
+../../../.tools/tauri-cli/node_modules/.bin/tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis \
+  -- --profile desktop

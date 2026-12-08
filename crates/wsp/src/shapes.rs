@@ -25,7 +25,7 @@ fn ellipse_from_sym(c: [f64; 2], p: f64, q: f64, r: f64) -> Option<Shape> {
     if !(l1.is_finite() && l1 > 0.0 && l2.is_finite()) {
         return None;
     }
-    let angle = 0.5 * (2.0 * q).atan2(p - r);
+    let angle = 0.5 * libm::atan2(2.0 * q, p - r);
     Some(Shape::Ellipse {
         cx: c[0],
         cy: c[1],
@@ -45,7 +45,7 @@ pub fn ellipse_from_axes(
     ax: Affine,
     ay: Affine,
 ) -> Option<Shape> {
-    let (s, co) = theta.sin_cos();
+    let (s, co) = libm::sincos(theta);
     // M = D * R(theta) * diag(a, b); S = M M^T
     let m = [
         [ax.a * a_len * co, -ax.a * b_len * s],

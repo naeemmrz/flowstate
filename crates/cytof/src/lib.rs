@@ -42,7 +42,7 @@ pub enum CytofError {
 /// `asinh(x / cofactor)`; a cofactor of 0 (or less) means "already transformed".
 pub fn asinh_cofactor(x: f32, cofactor: f64) -> f64 {
     if cofactor > 0.0 {
-        (x as f64 / cofactor).asinh()
+        libm::asinh(x as f64 / cofactor)
     } else {
         x as f64
     }
