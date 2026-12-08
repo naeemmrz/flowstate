@@ -186,3 +186,15 @@ export async function loadPatientHeader(
     qc: qcFlags(env.doc, useSteps.getState().results, [sampleId])[sampleId] ?? '',
   })
 }
+
+/**
+ * The page with its sample named in a small grey line at its foot (in the bottom margin), for
+ * files that hold pages of many samples when the page itself does not say which sample it shows.
+ */
+export function withSampleFooter(page: RenderedPage, sample: string): RenderedPage {
+  const m = /^([\s\S]*)<\/svg>\s*$/.exec(page.svg)
+  if (!m) return page
+  const y = page.height - Math.min(10, page.height * 0.02)
+  const foot = `<text x="${PAD}" y="${y.toFixed(1)}" font-size="7" fill="#666666" data-fs-footer="">${esc(`Sample: ${sample}`)}</text>`
+  return { ...page, svg: `${m[1]}${foot}</svg>` }
+}

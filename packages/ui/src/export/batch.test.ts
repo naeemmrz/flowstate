@@ -151,6 +151,10 @@ describe('multi-page export', () => {
     expect(
       exportOrder(samples, sheets, ['a', 'b', 'c']).map((o) => `${o.sampleId}${o.pageIndex + 1}`),
     ).toEqual(['a1', 'b1', 'b2', 'c1'])
+    // one sample's own file keeps the layout's page order, also for the second sample shown
+    expect(
+      exportOrder(samples, sheets, ['c']).map((o) => `${o.sampleId}${o.pageIndex + 1}`),
+    ).toEqual(['c1', 'c2'])
     expect(fixedPageSamples(samples, sheets[1] as never)).toEqual(['b', 'c'])
     expect(fixedPageSamples(samples, sheets[0] as never)).toEqual([])
   })

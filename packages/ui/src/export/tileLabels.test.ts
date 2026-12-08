@@ -44,8 +44,12 @@ describe('gate labels on layout pages', () => {
     const next = { id: 'h', name: 'B', shape: rect([75, 95]), text: 'B  2.0%' }
     const placed = placeGateLabels(m, [gate, next], 8)
     const l = placed.find((p) => p.id === 'g')
-    expect(l?.text).toContain('…')
-    expect(l?.text.endsWith('  16.1%')).toBe(true)
+    // the whole name above its percentage when that fits, else shortened on one line
+    if (l?.lines.length === 2) expect(l.lines).toEqual([name, '16.1%'])
+    else {
+      expect(l?.text).toContain('…')
+      expect(l?.text.endsWith('  16.1%')).toBe(true)
+    }
     const right = (l?.x ?? 0) + (l?.w ?? 0) / 2
     expect(right).toBeLessThanOrEqual(m.px(75))
   })

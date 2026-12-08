@@ -158,11 +158,13 @@ test.describe('export quality', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByTestId(`tree-${long}`)).toBeVisible()
     await openLayout(page)
+    // shortened on one line, or whole above its percentage: never whole on one line into "Next"
     await expect
-      .poll(async () => (await pageSvg(page).innerHTML()).includes('…'), { timeout: 20_000 })
+      .poll(async () => (await pageSvg(page).innerHTML()).includes('Next'), { timeout: 20_000 })
       .toBe(true)
     const html = await pageSvg(page).innerHTML()
-    expect(html).not.toContain('activated memory')
+    // (the tooltip keeps the whole name)
+    expect(html.replace(/<title>[^<]*<\/title>/g, '')).not.toMatch(/memory subset\s+[\d.]+%/)
     await page.screenshot({ path: '../../demo/beta/fix17/labels17/layout-label.png' })
   })
 })

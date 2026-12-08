@@ -106,18 +106,29 @@ export function exportOrder(
   sheets: (Pick<LayoutSheet, 'sample'> & { items?: LayoutSheet['items'] })[],
   sampleIds: string[],
 ): { pageIndex: number; sampleId: string }[] {
-  // a page whose items are all fixed to samples (a comparison page) goes once, with its first sample
-  const pinnedTo = (s: Pick<LayoutSheet, 'sample'> & { items?: LayoutSheet['items'] }) =>
-    sheetSample(samples, s, '') || (fixedPageSamples(samples, s)[0] ?? '')
+  const pinnedTo = (s: Pick<LayoutSheet, 'sample'>) => sheetSample(samples, s, '')
+  // a page whose items are all fixed to samples (a comparison page) goes once, in its place among
+  // the pages of the first of its samples exported
+  const fixed = sheets.map((s) => (pinnedTo(s) === '' ? fixedPageSamples(samples, s) : []))
+  const done = new Set<number>()
   const out: { pageIndex: number; sampleId: string }[] = []
   for (const iter of sampleIds)
     for (const [p, sheet] of sheets.entries()) {
+      const shows = fixed[p] as string[]
+      if (shows.length > 0) {
+        if (!done.has(p) && shows.includes(iter)) {
+          done.add(p)
+          out.push({ pageIndex: p, sampleId: iter })
+        }
+        continue
+      }
       const pin = pinnedTo(sheet)
       if (pin === '' || pin === iter) out.push({ pageIndex: p, sampleId: pin || iter })
     }
   if (sampleIds.length > 0)
     for (const [p, sheet] of sheets.entries()) {
-      const pin = pinnedTo(sheet)
+      const shows = fixed[p] as string[]
+      const pin = shows.length > 0 ? (done.has(p) ? '' : (shows[0] as string)) : pinnedTo(sheet)
       if (pin !== '' && !sampleIds.includes(pin)) out.push({ pageIndex: p, sampleId: pin })
     }
   return out

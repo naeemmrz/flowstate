@@ -148,6 +148,19 @@ describe('plot titles that name their sample', () => {
     expect(shown).toContain('Lymphocyte')
     expect(shown).toMatch(/^…\S*_WT · /)
   })
+  it('never cut a short population or a quadrant to a stub', () => {
+    const shown = (t: string, w: number) =>
+      /<\/title>([^<]*)/.exec(fitTitle(0, 0, t, 10, w))?.[1] ?? fitTitle(0, 0, t, 10, w)
+    const w = textWidth('PBMC13_LINEA2 · Live · n=3,776', 10, true) * 0.75
+    const live = shown('PBMC13_LINEA2 · Live · n=3,776', w)
+    expect(live).toContain('Live')
+    // two quadrants of one sample never read alike
+    const q1 = shown('PBMC12_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293', 150)
+    const q2 = shown('PBMC12_LINEB025 · Helios-PE-A− FoxP3-Alexa Fluor™ 647-A− · n=123', 150)
+    expect(q1).not.toBe(q2)
+    expect(q1).toMatch(/Hel\S*\+/)
+    expect(q2).toMatch(/Hel\S*−/)
+  })
   it('keep the donor and condition: the population gives way before the sample', () => {
     const t = 'PBMC13_LINEB025 · Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A− · n=293'
     const svg = fitTitle(0, 0, t, 10, textWidth('PBMC13_LINEB025 · Helios+ Fo… · n=293', 8.5, true))

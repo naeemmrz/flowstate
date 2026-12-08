@@ -85,56 +85,59 @@ export function plotBoxOf(w: number, h: number, style: LayoutStyle, hasTitle: bo
   }
 }
 
-/** A title that fits `maxW`: a little smaller first, then cut with an ellipsis (the full text stays as a tooltip). */
+/**
+ * A title that fits `maxW`: smaller first (down to two thirds of its size), then shortened with an
+ * ellipsis (the full text stays as a tooltip). In "sample · population · n=…" titles (plots side
+ * by side differ by their sample; the count is what a reader checks) the population shows by its
+ * markers ("Helios+ FoxP3−" for "Helios-PE-A+ FoxP3-Alexa Fluor™ 647-A−"), the sample loses its
+ * start down to its last 12 characters (donor and condition: "…12_LINEB025"), and only then is the
+ * population shortened, never to a stub ("Li…e" for "Live"): signed names keep their start and
+ * signs ("Hel+ Fox−"), other names at least 8 characters.
+ */
 export function fitTitle(x: number, y: number, title: string, size: number, maxW: number): string {
   if (textWidth(title, size, true) <= maxW) return text(x, y, title, size, { bold: true })
-  const small = Math.max(size * 0.85, 5)
-  let t = title
-  // "sample · population · n=…": the count is what a reader checks, so the sample and then the
-  // population lose their middle before the end is cut
   const parts = title.split(' · ')
-  if (parts.length >= 3 && textWidth(t, small, true) > maxW) {
-    const fitsAll = () => textWidth(parts.join(' · '), small, true) <= maxW
-    // cut part i (bold widths, as drawn) until the whole title fits: the sample keeps its end
-    // ("…12_LINEA2": names of one experiment differ there), the population its middle
-    const fit = (i: number, keepEnd: boolean) => {
-      const chars = [...(parts[i] as string)]
-      for (let k = chars.length - 1; k >= 3; k--) {
-        const head = keepEnd ? 0 : Math.ceil(k / 2)
-        parts[i] =
-          `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
-        if (fitsAll()) return
+  const tri = parts.length >= 3
+  if (tri) parts[1] = markerSigned(parts[1] as string)
+  const least = Math.max(5, size * 0.65)
+  let fs = Math.max(size * 0.85, 5)
+  const joined = () => parts.join(' · ')
+  const fitsAll = () => textWidth(joined(), fs, true) <= maxW
+  while (!fitsAll() && fs > least) fs = Math.max(least, fs - 0.25)
+  const done = (t: string) =>
+    text(x, y, t, fs, { bold: true }).replace('>', `><title>${esc(title)}</title>`)
+  if (fitsAll()) return done(joined())
+  // the sample keeps its end, down to `min` characters
+  const trimSample = (min: number) => {
+    const sample = [...(parts[0] as string)].filter((c, i) => i > 0 || c !== '…')
+    for (let k = sample.length - 1; k >= min && !fitsAll(); k--)
+      parts[0] = `…${sample.slice(sample.length - k).join('')}`
+  }
+  if (tri) {
+    trimSample(12)
+    if (!fitsAll()) {
+      const pop = parts[1] as string
+      const others = () => textWidth(parts.filter((_, i) => i !== 1).join(' ·  · '), fs, true)
+      if (nameSigns(pop).length > 0) {
+        const signed = shortenSigned(pop, (t) => others() + textWidth(t, fs, true) <= maxW, 3)
+        if (keepsStart(signed, pop)) parts[1] = signed
+      } else if ([...pop].length > 10) {
+        const chars = [...pop]
+        for (let k = chars.length - 1; k >= 8 && !fitsAll(); k--) {
+          const head = Math.ceil(k / 2)
+          parts[1] = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (k - head)).join('')}`
+        }
       }
     }
-    // "sample · population · n=…": plots side by side differ by their sample and the count is what
-    // a reader checks. Stain labels in the population become their markers ("Helios-PE-A+
-    // FoxP3-Alexa Fluor™ 647-A−" → "Helios+ FoxP3−"); a long sample loses its start down to its
-    // last 12 characters (donor and condition: "…12_LINEB025"); then the population is
-    // shortened keeping its signs, and only then the sample further
-    parts[1] = markerSigned(parts[1] as string)
-    const sample = [...(parts[0] as string)]
-    for (let k = sample.length - 1; k >= 12 && !fitsAll(); k--)
-      parts[0] = `…${sample.slice(sample.length - k).join('')}`
-    if (!fitsAll()) {
-      const others = textWidth(parts.filter((_, i) => i !== 1).join(' ·  · '), small, true)
-      const signed = shortenSigned(
-        parts[1] as string,
-        (x) => others + textWidth(x, small, true) <= maxW,
-        3,
-      )
-      if (others + textWidth(signed, small, true) <= maxW && keepsStart(signed, parts[1] as string))
-        parts[1] = signed
-      else fit(1, false)
-    }
-    if (!fitsAll()) fit(0, true)
-    t = parts.join(' · ')
+    if (!fitsAll()) trimSample(6)
   }
-  if (textWidth(t, small, true) > maxW) {
+  let t = joined()
+  if (textWidth(t, fs, true) > maxW) {
     let k = t.length
-    while (k > 1 && textWidth(`${t.slice(0, k)}…`, small, true) > maxW) k--
+    while (k > 1 && textWidth(`${t.slice(0, k)}…`, fs, true) > maxW) k--
     t = `${t.slice(0, k)}…`
   }
-  return text(x, y, t, small, { bold: true }).replace('>', `><title>${esc(title)}</title>`)
+  return done(t)
 }
 
 const text = (
@@ -499,18 +502,35 @@ export function placeGateLabels(
     )
     const rest = splitLabel(g).pct
     const least = textWidth(`Wwww  ${rest}`, font)
-    const text = fitGateText(
-      g.text,
-      g.name,
-      font,
-      Math.min(bw - 2 * pad, Math.max(least, gateWidthPx(g.shape, m), (hi - lo) / LABEL_SLACK)),
+    const room = Math.min(
+      bw - 2 * pad,
+      Math.max(least, gateWidthPx(g.shape, m), (hi - lo) / LABEL_SLACK),
     )
-    const w = textWidth(text, font)
+    let text = fitGateText(g.text, g.name, font, room)
+    let lines = [text]
+    // a name that would be cut on one line goes whole above its percentage when that fits
+    const { name: whole, pct: share } = splitLabel(g)
+    const named = markerSigned(whole)
+    if (text !== g.text && share && textWidth(named, font) <= room) {
+      lines = [named, share]
+      text = `${named} ${share}`
+    }
+    const w = Math.max(...lines.map((l) => textWidth(l, font)))
     // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
     const half = Math.min((w * LABEL_SLACK) / 2, bw / 2 - pad)
     const inSpan = 2 * half <= hi - lo ? Math.min(hi - half, Math.max(lo + half, at[0])) : at[0]
     const cx = Math.min(bx + bw - pad - half, Math.max(bx + pad + half, inSpan))
-    out.push({ id: g.id, x: cx, y, anchor: 'middle', text, lines: [text], font, w })
+    out.push({
+      id: g.id,
+      x: cx,
+      y,
+      anchor: 'middle',
+      text,
+      lines,
+      font,
+      w,
+      ...(lines.length > 1 || text === g.text ? {} : { title: g.text }),
+    })
   }
   // Quadrant labels come first, so they keep their corners and the others move.
   const boxes = out.map((l) => {

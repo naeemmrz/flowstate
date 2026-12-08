@@ -71,7 +71,7 @@ import {
   tableMinHeight,
   tidyItems,
 } from './items'
-import { headerSubject, loadPatientHeader, withHeader } from './patientPdf'
+import { headerSubject, loadPatientHeader, withHeader, withSampleFooter } from './patientPdf'
 import { DEFAULT_STRATEGY, excludeOutside, type StrategyOptions, strategyItems } from './strategy'
 
 const dispatch = (...a: Parameters<ReturnType<typeof useWorkspace.getState>['dispatch']>) =>
@@ -761,6 +761,9 @@ export async function runExport(
       (!onlyShown || fixed.length === 0 || fixed.includes(sid))
     )
   }
+  // a page names its sample in a {sample} text, or in default plot titles when plots are fixed
+  const namesSample = (sheet: LayoutSheet) =>
+    sheet.items.some((i) => i.kind === 'text' && i.text.includes('{sample}'))
   const named = (id: string, sheets: LayoutSheet[]) =>
     sheets.some(showsIter) ? `${base}_${sampleName(id)}` : base
   // One page of a multi-page layout carries its page number, so pages do not overwrite each other.
@@ -793,8 +796,10 @@ export async function runExport(
         },
       })
     } else if (kind === 'pdf') {
-      // This sample's pages: repeating ones and those pinned to it, not other samples' pages.
-      const sheets = layoutSheets(full).filter((s) => forSample(s, iter))
+      // This sample's pages: repeating ones, those pinned to it and comparison pages that show it,
+      // not other samples' pages (all of them when none is this sample's)
+      const own = layoutSheets(full).filter((s) => forSample(s, iter, true))
+      const sheets = own.length > 0 ? own : layoutSheets(full).filter((s) => forSample(s, iter))
       downloadBlob(
         `${named(iter, sheets)}.pdf`,
         await exportPdf(env, sheets, [iter], {
@@ -816,26 +821,32 @@ export async function runExport(
           done: n,
           total: sampleIds.length,
         })
+        // a sample no page shows (a layout of comparison pages of other samples) gets no file
+        const sheets = layoutSheets(full).filter((s) => forSample(s, sid, true))
+        if (sheets.length === 0) continue
         await ensureLoaded(sid)
         const head = await loadPatientHeader(env, sid, full.name, operator)
-        const blob = await exportPdf(
-          env,
-          layoutSheets(full).filter((s) => forSample(s, sid, true)),
-          [sid],
-          {
+        let blob: Blob
+        try {
+          blob = await exportPdf(env, sheets, [sid], {
             signal: controller.signal,
             meta: { ...meta([sid]), subject: headerSubject(head) },
             dpi: rasterDpi,
             problems,
             skipEmpty: true,
             decorate: async (page) => withHeader(page, head),
-          },
-        )
+          })
+        } catch (e) {
+          // every page of this sample was empty and skipped: no file for it, the others go on
+          if (e instanceof Error && e.message === 'Nothing to export') continue
+          throw e
+        }
         const stem = `${base}_${sampleName(sid)}`
         let name = `${stem}.pdf`
         for (let k = 2; files[name]; k++) name = `${stem}_${k}.pdf`
         files[name] = new Uint8Array(await blob.arrayBuffer())
       }
+      if (Object.keys(files).length === 0) throw new Error('Nothing to export')
       downloadBlob(
         `${base}_per_sample.zip`,
         new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {
@@ -852,6 +863,13 @@ export async function runExport(
           dpi: rasterDpi,
           problems,
           skipEmpty: true,
+          // pages of many samples in one file: a page that does not name its sample gets a footer
+          decorate: async (page, sid, p) => {
+            const sheet = layoutSheets(full)[p]
+            return sampleIds.length > 1 && sheet && showsIter(sheet) && !namesSample(sheet)
+              ? withSampleFooter(page, env.doc.samples[sid]?.name ?? sid)
+              : page
+          },
         }),
       )
     else
