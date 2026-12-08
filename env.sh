@@ -28,6 +28,12 @@ export PNPM_HOME="$FS_TOOLS/pnpm"
 export PATH="$PNPM_HOME:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$FS_TOOLS/pw-browsers"
 
+# Compiled code records source paths (panic messages, debug info). Record them under /flowstate
+# instead of this machine's absolute path; on Windows the binary names its .pdb by file name only.
+# (Per-target variables add to the rustflags in .cargo/config.toml; RUSTFLAGS would replace them.)
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$FLOWSTATE_ROOT=/flowstate"
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="--remap-path-prefix=$FLOWSTATE_ROOT=/flowstate -Clink-arg=/PDBALTPATH:%_PDB%"
+
 # Python / misc caches
 export PIP_CACHE_DIR="$FS_TOOLS/pip-cache"
 export MPLCONFIGDIR="$FS_TOOLS/mpl"

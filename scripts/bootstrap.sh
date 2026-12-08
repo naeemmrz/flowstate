@@ -35,7 +35,7 @@ fi
 export PATH="$CARGO_HOME/bin:$PATH"
 log "installing toolchain from rust-toolchain.toml"
 ( cd "$HERE" && rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install )
-( cd "$HERE" && rustup component add clippy rustfmt rust-src >/dev/null )
+( cd "$HERE" && rustup component add clippy rustfmt >/dev/null )
 ( cd "$HERE" && rustup target add wasm32-unknown-unknown >/dev/null )
 log "rust: $(cd "$HERE" && rustc --version)"
 
