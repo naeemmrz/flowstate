@@ -54,6 +54,21 @@ describe('gate labels on layout pages', () => {
     expect(right).toBeLessThanOrEqual(m.px(75))
   })
 
+  it('a cut label by a narrow gate at the edge goes whole, word by word, above its percentage', () => {
+    const m = makeMapper({ x: 40, y: 20, w: 120, h: 100 }, [0, 100], [0, 100])
+    const rect = (x: [number, number]) => ({
+      kind: 'rect' as const,
+      x,
+      y: [40, 90] as [number, number],
+    })
+    const gates = [
+      { id: 'a', name: 'CD25+ CD127-', shape: rect([5, 70]), text: 'CD25+ CD127-  90.8%' },
+      { id: 'b', name: 'CD25+ CD127int', shape: rect([72, 78]), text: 'CD25+ CD127int  1.97%' },
+    ]
+    const l = placeGateLabels(m, gates, 8).find((p) => p.id === 'b')
+    expect(l?.lines.join(' ')).toMatch(/^CD25\+ CD127int( | .* )?1\.97%$|^CD25\+ CD127int 1\.97%$/)
+  })
+
   it('keeps a short signed name whole on a narrow gate when there is room', () => {
     const m = makeMapper({ x: 40, y: 20, w: 300, h: 200 }, [0, 100], [0, 100])
     const gate = {

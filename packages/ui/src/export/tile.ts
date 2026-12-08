@@ -509,11 +509,23 @@ export function placeGateLabels(
     let text = fitGateText(g.text, g.name, font, room)
     let lines = [text]
     // a name that would be cut on one line goes whole above its percentage when that fits
+    // ("CD25+ CD127int" / "1.97%", or "CD25+" / "CD127int" / "1.97%" by a narrow gate)
     const { name: whole, pct: share } = splitLabel(g)
     const named = markerSigned(whole)
-    if (text !== g.text && share && textWidth(named, font) <= room) {
-      lines = [named, share]
-      text = `${named} ${share}`
+    if (text !== g.text && share) {
+      // whole on one line above the percentage, else its words on up to three lines
+      const words = named.split(' ')
+      const wrapped: string[] = []
+      for (const word of words) {
+        const last = wrapped[wrapped.length - 1]
+        if (last !== undefined && textWidth(`${last} ${word}`, font) <= room)
+          wrapped[wrapped.length - 1] = `${last} ${word}`
+        else wrapped.push(word)
+      }
+      if (wrapped.length <= 3 && wrapped.every((l) => textWidth(l, font) <= room)) {
+        lines = [...wrapped, share]
+        text = `${named} ${share}`
+      }
     }
     const w = Math.max(...lines.map((l) => textWidth(l, font)))
     // room for a screen font wider than the width table (an on-screen fallback for Helvetica)
