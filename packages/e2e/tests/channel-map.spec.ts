@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 
@@ -24,6 +25,7 @@ const selectSample = async (page: Page, name: RegExp) => {
 test('map a gate channel onto another panel: counts appear, table cell fills, undo removes it', async ({
   page,
 }) => {
+  test.skip(!existsSync(PANEL), 'demo/beta/data/panel_donor1.fcs is not generated')
   test.setTimeout(240_000)
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -147,6 +149,7 @@ test('map a gate channel onto another panel: counts appear, table cell fills, un
 test('a mapped sample is drawn in Layout, listed with the dialog from the plot, and joins an analysis', async ({
   page,
 }) => {
+  test.skip(!existsSync(PANEL), 'demo/beta/data/panel_donor1.fcs is not generated')
   test.setTimeout(300_000)
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(String(e)))
