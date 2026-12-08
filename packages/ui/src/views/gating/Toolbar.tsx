@@ -5,6 +5,7 @@ import {
   Circle,
   Crosshair,
   FileDown,
+  Hand,
   Link2Off,
   Magnet,
   Maximize2,
@@ -33,6 +34,12 @@ const TOOLS: {
   Icon: ComponentType<{ size?: number }>
 }[] = [
   { tool: 'select', label: 'Select and edit', key: 'v', Icon: MousePointer2 },
+  {
+    tool: 'pan',
+    label: 'Pan: drag to move the view, scroll to zoom (gates stay put)',
+    key: 'h',
+    Icon: Hand,
+  },
   { tool: 'rect', label: 'Rectangle gate', key: 'r', Icon: Square },
   { tool: 'polygon', label: 'Polygon gate', key: 'p', Icon: Pentagon },
   { tool: 'ellipse', label: 'Ellipse gate', key: 'e', Icon: Circle },
@@ -96,23 +103,23 @@ export function Toolbar(p: Props) {
   return (
     <div className="fs-g-toolbar" role="toolbar" aria-label="Gating tools">
       <fieldset className="fs-g-seg" aria-label="Gate tools">
-        {TOOLS.filter((t) => !p.oneDim || t.tool === 'select' || t.tool === 'range').map(
-          ({ tool, label, key, Icon }) => (
-            <button
-              type="button"
-              key={tool}
-              className="fs-g-toolbtn"
-              aria-pressed={p.tool === tool}
-              aria-label={label}
-              title={`${label} (${formatShortcut(key)})`}
-              data-testid={`tool-${tool}`}
-              disabled={p.disabled}
-              onClick={() => p.onTool(tool)}
-            >
-              <Icon size={15} />
-            </button>
-          ),
-        )}
+        {TOOLS.filter(
+          (t) => !p.oneDim || t.tool === 'select' || t.tool === 'pan' || t.tool === 'range',
+        ).map(({ tool, label, key, Icon }) => (
+          <button
+            type="button"
+            key={tool}
+            className="fs-g-toolbtn"
+            aria-pressed={p.tool === tool}
+            aria-label={label}
+            title={`${label} (${formatShortcut(key)})`}
+            data-testid={`tool-${tool}`}
+            disabled={p.disabled}
+            onClick={() => p.onTool(tool)}
+          >
+            <Icon size={15} />
+          </button>
+        ))}
       </fieldset>
       <fieldset className="fs-g-seg" aria-label="Plot type">
         {KINDS.filter((k) => !p.oneDim || k.kind === 'histogram').map(({ kind, label }) => (

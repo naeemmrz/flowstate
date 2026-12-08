@@ -987,3 +987,47 @@ describe('keyboard gates', () => {
     expect(parseVertices('1, 2, 3')).toBeNull()
   })
 })
+
+describe('Fit and Pan', () => {
+  it('Fit leaves far outliers off and keeps stragglers close to the rest', async () => {
+    const { robustFit } = await import('./lib')
+    // bulk 0..1000, one event at 1e6: the plot is not squashed to hold it
+    const far = robustFit([{ min: -2, lo: 0, hi: 1000, max: 1e6 }]) as [number, number]
+    expect(far[1]).toBeCloseTo(1000 + 1002 * 0.04)
+    expect(far[0]).toBeCloseTo(-2 - 1002 * 0.04)
+    // the highest event just past the 99.9th percentile stays on
+    const near = robustFit([{ min: 0, lo: 1, hi: 1000, max: 1050 }]) as [number, number]
+    expect(near[1]).toBeCloseTo(1050 + 1050 * 0.04)
+    // several samples: the widest bulk, each one's own outliers judged against it
+    const two = robustFit([
+      { min: 0, lo: 0, hi: 500, max: 520 },
+      { min: 0, lo: 0, hi: 1000, max: 5e5 },
+    ]) as [number, number]
+    expect(two[1]).toBeCloseTo(1000 + 1000 * 0.04)
+    // one value nearly everywhere: the extremes decide
+    expect(robustFit([{ min: 0, lo: 5, hi: 5, max: 10 }])).toEqual([-0.4, 10.4])
+    expect(robustFit([{ min: 5, lo: 5, hi: 5, max: 5 }])).toBeNull()
+    expect(robustFit([null, { min: null, lo: 1, hi: 2, max: 3 }])).toBeNull()
+  })
+
+  it('Fit pressed again covers every event', async () => {
+    const { fullFit, sameWindow } = await import('./lib')
+    expect(fullFit([{ min: 0, lo: 1, hi: 9, max: 100 }, null])).toEqual([-4, 104])
+    expect(fullFit([{ min: 3, lo: 3, hi: 3, max: 3 }])).toBeNull()
+    expect(sameWindow([0, 100], [0, 100.00001])).toBe(true)
+    expect(sameWindow([0, 100], [0, 101])).toBe(false)
+    expect(sameWindow(null, undefined)).toBe(true)
+    expect(sameWindow(null, [0, 1])).toBe(false)
+  })
+
+  it('Pan moves the view with the pointer', async () => {
+    const { panRange } = await import('./lib')
+    // dragging 100 px right on a 400 px plot of 0..1000 shows 250 less: -250..750
+    const r = panRange([0, 1000], [0, 100], 100, 0, 400, 300)
+    expect(r.x).toEqual([-250, 750])
+    expect(r.y).toEqual([0, 100])
+    // dragging down shows higher values (y grows upwards)
+    expect(panRange([0, 1000], [0, 300], 0, 30, 400, 300).y).toEqual([30, 330])
+    expect(panRange([0, 10], [0, 10], 5, 5, 0, 0)).toEqual({ x: [0, 10], y: [0, 10] })
+  })
+})

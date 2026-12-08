@@ -188,8 +188,11 @@ export interface StatsRequest {
   gates: Gate[]
   populations: (string | null)[]
   params: Dim[]
-  /** `geomean_n`: events > 0 (what the geometric mean is taken over); `n_finite`: finite events. */
-  stats: (StatName | 'geomean_n' | 'n_finite')[]
+  /**
+   * `geomean_n`: events > 0 (what the geometric mean is taken over); `n_finite`: finite events;
+   * `p0.1` and `p99.9`: the range nearly every event lies in (axis fitting).
+   */
+  stats: (StatName | 'geomean_n' | 'n_finite' | 'p0.1' | 'p99.9')[]
   space: 'raw' | 'scale'
 }
 

@@ -94,6 +94,7 @@ import {
   derivedRange,
   fittedRange,
   fmtCount,
+  fullFit,
   gatesMissingParams,
   gatesOnPlot,
   gridPops,
@@ -101,14 +102,17 @@ import {
   isFlatParam,
   keyboardMagnetic,
   nextGateName,
+  type OuterSpread,
   paramLabel,
   pasteInto,
   plotLacking,
   popKey,
   quadNames,
   resolveView,
+  robustFit,
   sameDim,
   sameTransform,
+  sameWindow,
   unmapCommand,
   zoomKey,
 } from './lib'
@@ -120,10 +124,10 @@ import { PlotSurface } from './PlotSurface'
 import { PopulationTree } from './PopulationTree'
 import { ApplyPresetDialog, SavePresetDialog } from './PresetDialogs'
 import {
+  type FitSample,
   fitSamplesOf,
   fitsAxis,
   type PopFitRequest,
-  rememberPopFit,
   useFitSamples,
   usePopFit,
 } from './popFit'
@@ -1262,70 +1266,46 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   const fitAxes = useCallback(async () => {
     const s = S.current
     /**
-     * Fit means every event is on the plot: the exact smallest and largest value (scale units) of
-     * the plotted events over the group's samples, plus a small margin. Null when it can't be told.
+     * Fit: the range nearly every plotted event lies in over the group's loaded samples (see
+     * `robustFit`: far outliers are left off). Pressed again on a plot so fitted: every event
+     * (`fullFit`). Not remembered as the plot's opening range, so Reset still returns to that.
      */
-    const exact = async (d: Dim): Promise<[number, number] | null> => {
-      const rt = useRuntime.getState()
-      let lo = Number.POSITIVE_INFINITY
-      let hi = Number.NEGATIVE_INFINITY
-      const take = (a: unknown, b: unknown) => {
-        if (typeof a === 'number' && Number.isFinite(a)) lo = Math.min(lo, a)
-        if (typeof b === 'number' && Number.isFinite(b)) hi = Math.max(hi, b)
-      }
-      if (s.pop) {
-        for (const smp of fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion)) {
+    const rt = useRuntime.getState()
+    const samples: FitSample[] = s.pop
+      ? fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion)
+      : s.doc.sampleOrder.flatMap((id) => {
+          const eid = rt.engineIds[id]
+          return s.doc.samples[id]?.groupId === s.group.id && eid
+            ? [{ engineId: eid, compVersion: rt.compVersion[id] ?? 0, chain: [] }]
+            : []
+        })
+    type Fits = { bulk: [number, number] | null; all: [number, number] | null }
+    const spreads = async (d: Dim): Promise<(OuterSpread | null)[]> =>
+      Promise.all(
+        samples.map(async (smp): Promise<OuterSpread | null> => {
           const res = await engine
             .stats({
               sample: smp.engineId,
               gates: smp.chain,
               populations: [s.pop],
               params: [d],
-              stats: ['min', 'max'],
+              stats: ['min', 'p0.1', 'p99.9', 'max'],
               space: 'scale',
             })
             .catch(() => null)
-          const st = res?.results[s.pop]
-          if (st && st.count > 0) take(st.params[d.param]?.min, st.params[d.param]?.max)
-        }
-      } else {
-        for (const id of s.doc.sampleOrder) {
-          const smp = s.doc.samples[id]
-          const info =
-            smp?.groupId === s.group.id ? smp.params.find((q) => q.name === d.param) : null
-          if (!info) continue
-          // a log scale cannot place a value at or below zero: that end falls back to the 1st/99th percentile
-          const c = await engine
-            .convert(d.transform, [info.min, info.p01, info.p99, info.max], false)
-            .catch(() => [] as number[])
-          take(c[0] ?? c[1], c[3] ?? c[2])
-          if (!Number.isFinite(c[0] ?? Number.NaN)) take(c[1], null)
-          if (!Number.isFinite(c[3] ?? Number.NaN)) take(null, c[2])
-        }
-      }
-      if (!(hi > lo)) return null
-      const pad = (hi - lo) * 0.04
-      return [lo - pad, hi + pad]
-    }
-    const range = async (d: Dim): Promise<[number, number] | null> => {
-      const eid = useRuntime.getState().engineIds[s.sample.id]
-      const all = await exact(d)
-      // Remember the fit for a gated population, for when the plot reopens.
-      if (s.pop && eid && all) {
-        const rt = useRuntime.getState()
-        rememberPopFit(
-          {
-            engine,
-            samples: fitSamplesOf(s.doc, s.group, s.pop, rt.engineIds, rt.compVersion),
-            pop: s.pop,
-            dim: d,
-            paramRange: s.sample.params.find((p) => p.name === d.param)?.range ?? 262144,
-            derived: derivedRange(s.sample, d),
-          },
-          all,
-        )
-      }
-      if (all) return all
+          const st = res?.results[s.pop ?? '__all__']
+          const v = st && st.count > 0 ? st.params[d.param] : undefined
+          return v
+            ? {
+                min: v.min ?? null,
+                lo: v['p0.1'] ?? null,
+                hi: v['p99.9'] ?? null,
+                max: v.max ?? null,
+              }
+            : null
+        }),
+      )
+    const fallback = async (d: Dim): Promise<[number, number] | null> => {
       // Derived axes (embeddings, PCs): every event, negatives included.
       const der = derivedRange(s.sample, d)
       if (der) return der
@@ -1343,10 +1323,30 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
       const pad = (hi - lo) * 0.1
       return [lo - pad, hi + pad]
     }
-    const xr = await range(s.view.x)
-    const yr = s.isHist ? null : await range(s.yDim)
+    const fits = async (d: Dim): Promise<Fits> => {
+      const sp = await spreads(d)
+      const bulk = robustFit(sp)
+      if (bulk) return { bulk, all: fullFit(sp) ?? bulk }
+      const f = await fallback(d)
+      return { bulk: f, all: f }
+    }
+    const x = await fits(s.view.x)
+    const y: Fits | null = s.isHist ? null : await fits(s.yDim)
+    const leftOut = !sameWindow(x.bulk, x.all) || (!!y && !sameWindow(y.bulk, y.all))
+    const atBulk =
+      sameWindow(s.bounds.xAxis?.range, x.bulk) && (!y || sameWindow(s.bounds.yAxis?.range, y.bulk))
+    const every = leftOut && atBulk
+    const xr = every ? x.all : x.bulk
+    const yr = y ? (every ? y.all : y.bulk) : null
     setZooms((z) => ({ ...z, [s.zk]: { xRange: xr, yRange: yr ?? s.yRange } }))
-  }, [engine, setZooms])
+    if (every)
+      setToast({ id: Date.now(), text: 'Every event is on the plot, far outliers included' })
+    else if (leftOut)
+      setToast({
+        id: Date.now(),
+        text: 'Fitted to the events; a few far outliers are off the plot. Fit (F) again shows every event',
+      })
+  }, [engine, setZooms, setToast])
 
   // ---------- zoom ----------
   /**
@@ -1397,13 +1397,15 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onZoom])
-  // Ctrl/Cmd + wheel (and trackpad pinch) over a plot zooms around the pointer.
+  // Ctrl/Cmd + wheel (and trackpad pinch) over a plot zooms around the pointer; with the Pan tool,
+  // the wheel alone does.
   const [mainEl, setMainEl] = useState<HTMLElement | null>(null)
   useEffect(() => {
     const el = mainEl
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return
+      // with the Pan tool the wheel zooms without Ctrl
+      if (!(e.ctrlKey || e.metaKey) && S.current.tool !== 'pan') return
       const fig = (e.target as Element | null)?.closest('.fs-g-plot')
       if (!fig) return
       e.preventDefault()
@@ -1477,6 +1479,7 @@ function GatingBody({ engine, sample }: { engine: Engine; sample: SampleDoc }) {
   useEffect(() => {
     const tools: [GateTool, string, string][] = [
       ['select', 'Select and edit gates', 'v'],
+      ['pan', 'Pan the plot (gates stay put)', 'h'],
       ['rect', 'Rectangle gate tool', 'r'],
       ['polygon', 'Polygon gate tool', 'p'],
       ['ellipse', 'Ellipse gate tool', 'e'],

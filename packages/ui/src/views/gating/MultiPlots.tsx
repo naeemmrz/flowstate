@@ -293,7 +293,8 @@ function MiniPlot({ s, pop }: { s: Shared; pop: string | null }) {
             counts={s.counts}
             total={s.total}
             parentCount={pop ? s.counts?.[pop] : s.total}
-            tool={active ? s.tool : 'select'}
+            // Pan moves any plot of the grid; the other tools act on the active one
+            tool={active || s.tool === 'pan' ? s.tool : 'select'}
             selectedId={s.selectedGate}
             selectedIds={s.selectedGates}
             renamingId={s.renamingGate}

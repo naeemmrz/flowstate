@@ -954,6 +954,8 @@ fn stat_value(sm: &flowstate_stats::Summary, name: &str, count: usize) -> Option
         "p90" => sm.p90,
         "p95" => sm.p95,
         "p99" => sm.p99,
+        "p0.1" => sm.p0_1,
+        "p99.9" => sm.p99_9,
         _ => None,
     }
 }

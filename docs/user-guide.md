@@ -27,7 +27,7 @@ Get the data with `scripts/fetch-demo-data.sh`, or download `flowstate-demo-data
 ## Starting and saving
 
 - **When FlowState starts** (Settings): with "Ask me", every start and every reload that finds a session from last time asks **Welcome back**: Continue, New project, Open file… or Recent…. The session is already open behind the question. With "Continue where I left off" it comes back without asking, with a short "Last session restored" note.
-- **Save project…** (Ctrl+S) writes a `.flowstate` file that holds the FCS data, compensation, gates, tables, charts, layouts and analysis results. Browsers that cannot write to a chosen file download a copy to your Downloads folder instead, and say so.
+- **Save project…** (Ctrl+S) writes a `.flowstate` file that holds the FCS data, compensation, gates, tables, charts, layouts and analysis results. Browsers that cannot write to a chosen file download a copy to your Downloads folder instead, and say so. If the project's file was moved, renamed or deleted since it was opened, Save asks where to save it (Save as) instead of failing.
 - The first save of a project without a name suggests one: the project's own name; else its group, when it has just one named group; else the first sample's file name; else "FlowState <date>".
 - **Open project…** (Ctrl+O) always opens a file chooser. **Open recent…** lists projects and recoverable sessions under the name of their file (or group or first sample).
 - The project is also autosaved in the browser; the status bar shows when.
@@ -49,7 +49,7 @@ Messages appear at the bottom right, above the status bar. They go by themselves
 
 ## Gating tools worth knowing
 
-- **Fit** (F) shows every event of the plotted population. To set the window yourself, click the scale tag of an axis (Lin, Logicle, Asinh) and type Min and Max (`500K`, `-2k`). A scale chosen there applies at once.
+- **Fit** (F) shows the plotted population: every event except the few far outliers at either end (at most 0.1% each side), so a handful of saturated or stray events cannot squash the plot. When it leaves some off it says so, and **Fit again** shows every event. **Reset** (Ctrl+0) returns to the window the plot opened with, also after Fit. The **Pan** tool (H, the hand next to Select) drags the view and zooms with the scroll wheel; gates stay put and cannot be selected or moved while it is on. To set the window yourself, click the scale tag of an axis (Lin, Logicle, Asinh) and type Min and Max (`500K`, `-2k`). A scale chosen there applies at once.
 - **From the keyboard**: F6 focuses the plot; Enter then makes a gate with the current tool (a polygon over the middle of the view, a quadrant centred in the dip between the populations on each axis, a magnetic gate around the densest population), with the name box open. Arrow keys move the selected gate.
 - **New gate from coordinates…** (Ctrl+K) makes a rectangle, ellipse, range or polygon from typed values in the parameters' own units; a polygon takes one `x, y` pair per line. In the Inspector a typed value outside the accepted range is refused with a red outline and the range; a value that is accepted but lies beyond the axis is marked with a dashed outline.
 - **Backgating** (B): select a population, switch Backgate on, then look at the plots of the populations above it: its events are drawn over them in its colour.

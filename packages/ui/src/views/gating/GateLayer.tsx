@@ -65,6 +65,7 @@ import {
   opensAt,
   ordered,
   outsideView,
+  panRange,
   polygonOpenStretches,
   type QuadEnd,
   type QuadGeom,
@@ -145,6 +146,8 @@ type Gesture =
   | { kind: 'label'; gateId: string; start: [number, number]; fromPx: Pt }
   /** Magnetic and quadrant gates are made on release, so the name box opened after it keeps focus. */
   | { kind: 'click'; tool: 'magnetic' | 'quadrant'; at: Pt }
+  /** Pan: the pointer's start (pixels) and the axis ranges then. */
+  | { kind: 'pan'; fromPx: Pt; xr: [number, number]; yr: [number, number] }
 
 export interface GateLayerProps {
   m: Mapper
@@ -279,6 +282,9 @@ export function GateLayer(props: GateLayerProps) {
   const [magnet, setMagnet] = useState<Extract<Shape, { kind: 'polygon' }> | null>(null)
   /** Sides in the open-ended snap zone during a drag (drives the hint and the zone highlight). */
   const [snapping, setSnapping] = useState<GateSide[] | null>(null)
+  /** A pan drag is under way (grabbing cursor). */
+  const [panning, setPanning] = useState(false)
+  const panRaf = useRef(0)
   const magnetRaf = useRef(0)
   const clipId = `fs-gclip-${useId().replace(/[^\w-]/g, '')}`
   const descId = `${clipId}-desc`
@@ -623,12 +629,27 @@ export function GateLayer(props: GateLayerProps) {
     Math.min(m.box.y + m.box.h, Math.max(m.box.y, py)),
   ]
 
+  const panTo = (g: Extract<Gesture, { kind: 'pan' }>, [px, py]: Pt) =>
+    panRange(g.xr, g.yr, px - g.fromPx[0], py - g.fromPx[1], m.box.w, m.box.h)
+
   const onPointerDown = (e: RP) => {
     if (e.button !== 0) return
     before.current = new Map(gates.map((g) => [g.id, g]))
     const [px, py] = local(e)
     const val = m.toVal([px, py])
     const target = e.currentTarget
+    if (tool === 'pan') {
+      if (!props.onShowRange) return
+      target.setPointerCapture(e.pointerId)
+      gesture.current = {
+        kind: 'pan',
+        fromPx: [px, py],
+        xr: [m.xr[0], m.xr[1]],
+        yr: [m.yr[0], m.yr[1]],
+      }
+      setPanning(true)
+      return
+    }
     if (tool === 'select') {
       const pinned = pickPinned(px, py)
       if (pinned) {
@@ -761,6 +782,15 @@ export function GateLayer(props: GateLayerProps) {
     const [px, py] = local(e)
     const val = m.toVal([px, py])
     const g = gesture.current
+    if (g?.kind === 'pan') {
+      // at most one view change per frame
+      cancelAnimationFrame(panRaf.current)
+      panRaf.current = requestAnimationFrame(() => {
+        const r = panTo(g, [px, py])
+        P.current.onShowRange?.(r.x, P.current.histogram ? null : r.y)
+      })
+      return
+    }
     if (!g) {
       if (tool === 'polygon' && poly.pts.length > 0) {
         const hv = m.toVal(clampToBox(px, py))
@@ -874,6 +904,13 @@ export function GateLayer(props: GateLayerProps) {
     gesture.current = null
     setSnapping(null)
     if (!g) return
+    if (g.kind === 'pan') {
+      setPanning(false)
+      cancelAnimationFrame(panRaf.current)
+      const r = panTo(g, local(e))
+      props.onShowRange?.(r.x, props.histogram ? null : r.y)
+      return
+    }
     if (raf.current) {
       cancelAnimationFrame(raf.current)
       flush()
@@ -916,7 +953,12 @@ export function GateLayer(props: GateLayerProps) {
   // Keyboard: Enter makes a default gate in the middle of the view; arrows move the selected gate.
   const onKeyDown = (e: ReactKeyboardEvent<SVGRectElement>) => {
     // a half-drawn polygon closes on Enter (the window listener)
-    if (e.key === 'Enter' && tool !== 'select' && !(tool === 'polygon' && poly.pts.length > 0)) {
+    if (
+      e.key === 'Enter' &&
+      tool !== 'select' &&
+      tool !== 'pan' &&
+      !(tool === 'polygon' && poly.pts.length > 0)
+    ) {
       e.preventDefault()
       if (props.histogram && tool !== 'range') {
         props.onSay?.('On a histogram only the Range tool makes a gate')
@@ -1845,12 +1887,24 @@ export function GateLayer(props: GateLayerProps) {
         fill="transparent"
         className="fs-g-hitarea"
         data-testid={props.testId ?? 'gate-hitarea'}
-        style={{ cursor: tool === 'select' ? hoverCursor : 'crosshair', touchAction: 'none' }}
+        style={{
+          cursor:
+            tool === 'select'
+              ? hoverCursor
+              : tool === 'pan'
+                ? panning
+                  ? 'grabbing'
+                  : 'grab'
+                : 'crosshair',
+          touchAction: 'none',
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
           gesture.current = null
+          cancelAnimationFrame(panRaf.current)
+          setPanning(false)
           setDraw(null)
           setSnapping(null)
         }}

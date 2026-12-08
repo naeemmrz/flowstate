@@ -401,6 +401,86 @@ export function fitToSpread(
   return [lo, hi]
 }
 
+/**
+ * Pan: the axis ranges after the pointer moved `dx`, `dy` pixels (y down) over a plot `w` × `h`
+ * pixels that showed `xr`, `yr` (scale units) when the drag began. The data follow the pointer.
+ */
+export function panRange(
+  xr: readonly [number, number],
+  yr: readonly [number, number],
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+): { x: [number, number]; y: [number, number] } {
+  const sx = w > 0 ? (dx * (xr[1] - xr[0])) / w : 0
+  const sy = h > 0 ? (dy * (yr[1] - yr[0])) / h : 0
+  return { x: [xr[0] - sx, xr[1] - sx], y: [yr[0] + sy, yr[1] + sy] }
+}
+
+/** Where a population's events lie on one axis in one sample (scale units). */
+export interface OuterSpread {
+  min: number | null
+  /** 0.1st and 99.9th percentiles. */
+  lo: number | null
+  hi: number | null
+  max: number | null
+}
+
+/**
+ * Fit (F): the range nearly every event of the population lies in, over the given samples, plus a
+ * 4% margin. The 0.1% of events at each end are left off when they lie far out (a few saturated or
+ * stray events would otherwise squash the plot); when they sit close to the rest they are kept.
+ * Null when there is no spread.
+ */
+export function robustFit(list: readonly (OuterSpread | null)[]): [number, number] | null {
+  const ok = list.filter(
+    (s): s is { min: number; lo: number; hi: number; max: number } =>
+      !!s && [s.min, s.lo, s.hi, s.max].every((v) => typeof v === 'number' && Number.isFinite(v)),
+  )
+  if (ok.length === 0) return null
+  const min = Math.min(...ok.map((s) => s.min))
+  const max = Math.max(...ok.map((s) => s.max))
+  let lo = Math.min(...ok.map((s) => s.lo))
+  let hi = Math.max(...ok.map((s) => s.hi))
+  if (!(hi > lo)) {
+    // nearly every event has one value: fall back to the extremes
+    if (!(max > min)) return null
+    lo = min
+    hi = max
+  }
+  const span = hi - lo
+  // stragglers within a tenth of the span are not outliers: keep them on the plot
+  if (min >= lo - span * 0.1) lo = min
+  if (max <= hi + span * 0.1) hi = max
+  const pad = (hi - lo) * 0.04
+  return [lo - pad, hi + pad]
+}
+
+/** Every event of the population over the given samples, plus a 4% margin (Fit pressed again). */
+export function fullFit(list: readonly (OuterSpread | null)[]): [number, number] | null {
+  const ok = list.filter(
+    (s): s is OuterSpread & { min: number; max: number } =>
+      !!s && Number.isFinite(s.min ?? Number.NaN) && Number.isFinite(s.max ?? Number.NaN),
+  )
+  if (ok.length === 0) return null
+  const min = Math.min(...ok.map((s) => s.min))
+  const max = Math.max(...ok.map((s) => s.max))
+  if (!(max > min)) return null
+  const pad = (max - min) * 0.04
+  return [min - pad, max + pad]
+}
+
+/** Two axis windows the same to within a millionth of their width (or both absent). */
+export function sameWindow(
+  a: readonly [number, number] | null | undefined,
+  b: readonly [number, number] | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b
+  const tol = Math.abs(b[1] - b[0]) * 1e-6
+  return Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol
+}
+
 /** Gates needed to evaluate a population: its ancestors plus any boolean operands, transitively. */
 export function chainGates<G extends Gate>(all: G[], pop: string | null): G[] {
   if (pop === null) return []
@@ -1438,7 +1518,7 @@ export function ellipseCrossesAxis(s: Shape, full: FullExtent): boolean {
 }
 
 /** Tool shortcut letters (Toolbar / GatingView): typed into a fresh gate's name box they must not rename it. */
-export const TOOL_KEYS = 'vrpeqgm'
+export const TOOL_KEYS = 'vhrpeqgm'
 /** A plain tool key pressed while the default "Gate N" name is still fully selected (nothing typed yet). */
 export function isToolKeyOverAutoName(
   e: {
