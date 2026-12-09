@@ -1,52 +1,47 @@
 name: Release
+# Builds the Windows installer and the web zip and attaches them to the draft release for a tag.
+# Run by hand (Actions > Release > Run workflow) with the tag name; publishing a draft release does
+# not start it, so files uploaded to the draft by hand stay as they are.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (v1.2.3); the draft release for it is created if missing"
+        required: true
 permissions:
   contents: write
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            args: "-- --profile desktop"
-          - os: macos-latest
-            args: "--target universal-apple-darwin -- --profile desktop"
-          - os: ubuntu-22.04
-            args: "-- --profile desktop"
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       - uses: ./.github/actions/setup-toolchain
-      - if: matrix.os == 'macos-latest'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - if: matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm build:wasm
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: FlowState ${{ github.ref_name }}
+          tagName: ${{ inputs.tag }}
+          releaseName: FlowState ${{ inputs.tag }}
           releaseBody: See CHANGELOG.md
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          args: ${{ matrix.args }}
+          prerelease: ${{ contains(inputs.tag, '-') }}
+          args: "-- --profile desktop"
   web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       - uses: ./.github/actions/setup-toolchain
       - run: pnpm build:wasm
       - run: pnpm --filter @flowstate/web build
-      - run: (cd apps/web/dist && zip -r ../../../flowstate-web-${{ github.ref_name }}.zip .)
+      - run: (cd apps/web/dist && zip -r ../../../flowstate-web-${{ inputs.tag }}.zip .)
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           draft: true
-          files: flowstate-web-${{ github.ref_name }}.zip
+          files: flowstate-web-${{ inputs.tag }}.zip
