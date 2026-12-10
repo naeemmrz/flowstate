@@ -67,10 +67,12 @@ The [user guide](docs/user-guide.md) describes each screen.
   Chromium. Firefox is not tested yet, and Safari does not yet work reliably. A browser tab can
   hold about 3.6 GB of event data (less on computers with under 8 GB of memory), a WebAssembly
   limit; the app asks before loading more. The desktop app has no such limit.
-- **macOS and Linux desktop app:** build from source. Set up the toolchain as described under
+- **macOS:** download `FlowState_<version>_universal.dmg` (Intel and Apple Silicon), open it
+  and drag FlowState to Applications. The app is not notarised yet, so macOS refuses it at first;
+  run `xattr -dr com.apple.quarantine /Applications/FlowState.app` once in Terminal, then open it.
+- **Linux desktop app:** build from source. Set up the toolchain as described under
   *Development*, run `cargo install tauri-cli --version "^2"`, then `cargo tauri build` in
-  `apps/desktop/src-tauri`. On macOS an unsigned build needs
-  `xattr -dr com.apple.quarantine /Applications/FlowState.app` before it first opens.
+  `apps/desktop/src-tauri`.
 
 ## Development
 
