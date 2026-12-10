@@ -1,0 +1,40 @@
+name: macOS build (one-off)
+# Run by hand once: builds the universal macOS app and attaches the .dmg to the release of the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (v1.0.0)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98"
+          targets: wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:wasm
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ inputs.tag }}
+          releaseName: FlowState ${{ inputs.tag }}
+          releaseDraft: false
+          args: "--target universal-apple-darwin -- --profile desktop"
