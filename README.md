@@ -60,7 +60,10 @@ The [user guide](docs/user-guide.md) describes each screen.
   administrator rights. The installer is not code-signed yet, so Windows SmartScreen may warn
   before it runs ([details](docs/engineering/windows-signing.md)).
 - **Browser (Windows, macOS, Linux):** download `flowstate-web-<version>.zip` from the Releases
-  page and serve the folder with any static web server. Use Chrome or Edge: the test suite runs in
+  page, unzip it and double-click `start.bat` (Windows) or `start.command` (macOS), or run
+  `./start.sh` (Linux): it serves the folder on http://localhost:8765 and opens it (Python 3 is
+  needed). Any static web server works too; the page does not run when opened as a file.
+  Use Chrome or Edge: the test suite runs in
   Chromium. Firefox is not tested yet, and Safari does not yet work reliably. A browser tab can
   hold about 3.6 GB of event data (less on computers with under 8 GB of memory), a WebAssembly
   limit; the app asks before loading more. The desktop app has no such limit.
