@@ -15,7 +15,7 @@ a deterministic Rust raster path for export.
 - `packages/state` — document, commands, undo/redo, store.
 - `packages/ui` — design tokens, shell, command registry, views.
 - `packages/plot-engine` — rendering backends.
-- `apps/web` — Vite entry. `apps/desktop` — Tauri (CI-only build).
+- `apps/web` — Vite entry. `apps/desktop` — Tauri (built by `scripts/build-windows-local.sh`).
 
 ## Invariants
 

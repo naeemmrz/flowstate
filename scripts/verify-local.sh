@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local stand-in for CI: Rust fmt/clippy/tests, web lint/typecheck/unit tests/build. Takes several cores for a few minutes.
+# The checks run before a release: Rust fmt/clippy/tests, web lint/typecheck/unit tests/build. Takes several cores for a few minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source env.sh >/dev/null 2>&1; unset GH_CONFIG_DIR

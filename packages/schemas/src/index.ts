@@ -1,5 +1,5 @@
 /**
- * zod schemas mirroring the Rust serde structs in `crates/core`. A CI test asserts the
+ * zod schemas mirroring the Rust serde structs in `crates/core`. A unit test asserts the
  * JSON Schema exported from Rust (schemars) matches these, so the document model cannot
  * drift between languages.
  */
