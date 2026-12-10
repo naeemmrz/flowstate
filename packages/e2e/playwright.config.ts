@@ -9,8 +9,8 @@ export default defineConfig({
   // The default (half the machine's cores) overruns a Slurm allocation, which sees every core of
   // the node but owns a few: tests then time out under load. FS_E2E_WORKERS raises or lowers it.
   workers: Number(process.env.FS_E2E_WORKERS) || 4,
-  retries: process.env.CI ? 2 : 0,
-  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
+  retries: 0,
+  reporter: 'list',
   use: {
     baseURL: `http://localhost:${port}`,
     trace: 'retain-on-failure',
@@ -41,7 +41,7 @@ export default defineConfig({
   webServer: {
     command: `pnpm --filter @flowstate/web preview --port ${port} --strictPort${dist}`,
     port,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: true,
     cwd: '../..',
   },
   projects: [

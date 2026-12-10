@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri"]
-# The Tauri app needs webkit2gtk headers and is built only in CI.
+# The Tauri app needs the Windows target (see scripts/build-windows-local.sh); it is left out
+# of the default build.
 default-members = ["crates/*"]
 
 [workspace.package]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile the Windows NSIS installer from Linux (no CI). Needs `cargo xwin cache xwin`, nsis
+# Cross-compile the Windows NSIS installer from Linux. Needs `cargo xwin cache xwin`, nsis
 # and @tauri-apps/cli prepared first (these need internet; the build itself does not).
 set -euo pipefail
 cd "$(dirname "$0")/.."

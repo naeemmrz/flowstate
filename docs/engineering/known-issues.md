@@ -3,8 +3,8 @@
 - **Safari/WebKit:** the browser build is tested in Chromium (Chrome, Edge, the desktop app's
   WebView2). Under Playwright's WebKit many end-to-end checks fail or time out, among them gating
   interactions and dragging a plot item in the Layout editor; WebKit also reports "ResizeObserver
-  loop completed with undelivered notifications", which the checks count as page errors. CI runs
-  WebKit only on manual runs (`workflow_dispatch`) until this is fixed. Firefox is not tested.
+  loop completed with undelivered notifications", which the checks count as page errors. The
+  end-to-end suite is run against Chromium only until this is fixed. Firefox is not tested.
 - Workspace import counts match FlowJo's exactly on three public workspaces (biexponential, arcsinh, ellipse). CurlyQuad and tethered
   gates, FlowJo v9/v11 workspaces, layouts and tables are not imported yet (see `wsp-format.md`).
 - Bead normalisation and debarcoding are tested on synthetic data only.
