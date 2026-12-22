@@ -185,3 +185,41 @@ test('with two projects in tabs, the call names one', async ({ page }) => {
   const project = await c.json('get_project', { project: full.project })
   expect(project.groups[0].samples[0].name).toBe('demo_pbmc')
 })
+
+test('desktop app: Connect adds FlowState to a Claude program', async ({ page }) => {
+  // the desktop shell's side, played by the test; the engine falls back to the built-in one
+  await page.addInitScript(() => {
+    const clients = {
+      desktop: { found: true, added: false },
+      code: { found: false, added: false },
+    }
+    let failOnce = true
+    const invoke = async (cmd: string, args: any) => {
+      if (cmd === 'claude_setup')
+        return { code: 'ABCDEF-GHJKMN-PQRSTU-VWXYZ2', exe: '/x/flowstate', clients }
+      if (cmd === 'claude_add') {
+        if (failOnce) {
+          failOnce = false
+          throw 'The settings file is not valid JSON'
+        }
+        clients.desktop = { found: true, added: args.add }
+        return { ...clients }
+      }
+      throw new Error(`not in this test: ${cmd}`)
+    }
+    Object.assign(window, { __TAURI_INTERNALS__: { invoke, transformCallback: () => 0 } })
+  })
+  await page.goto('/')
+  await turnOn(page, 'Read only')
+  await expect(page.getByLabel('Connection code')).toHaveCount(0)
+  const row = page.getByTestId('claude-desktop')
+  await page.getByRole('button', { name: 'Connect Claude Desktop' }).click()
+  await expect(row).toContainText('not valid JSON')
+  await page.getByRole('button', { name: 'Connect Claude Desktop' }).click()
+  await expect(row).toContainText('Quit Claude Desktop completely')
+  await expect(page.getByRole('button', { name: 'Remove from Claude Desktop' })).toBeVisible()
+  await expect(page.getByTestId('claude-code')).toContainText('Not found')
+  await expect(page.getByRole('button', { name: 'Connect Claude Code' })).toBeDisabled()
+  await row.scrollIntoViewIfNeeded()
+  if (process.env.FS_SHOT) await page.screenshot({ path: process.env.FS_SHOT })
+})

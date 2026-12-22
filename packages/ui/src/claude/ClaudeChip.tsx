@@ -17,7 +17,7 @@ export function ClaudeChip() {
       type="button"
       className="fs-status-btn fs-status-claude"
       data-testid="claude-chip"
-      data-tip={`Claude Code can ${access === 'edit' ? 'read and change' : 'read'} this project. Click for its settings`}
+      data-tip={`Claude can ${access === 'edit' ? 'read and change' : 'read'} this project. Click for its settings`}
       onClick={() => setView('settings')}
     >
       <span className={`fs-dot ${now ? 'fs-dot-busy' : 'fs-dot-ok'}`} />

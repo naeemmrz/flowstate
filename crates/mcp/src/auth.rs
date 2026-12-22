@@ -25,7 +25,8 @@ fn home() -> Result<PathBuf, String> {
         return Ok(p);
     }
     let base = if cfg!(windows) {
-        var("APPDATA").map(|p| p.join("FlowState"))
+        // not AppData: the packaged Claude Desktop gives the programs it starts its own copy of that
+        var("USERPROFILE").map(|p| p.join(".flowstate"))
     } else if cfg!(target_os = "macos") {
         var("HOME").map(|p| p.join("Library/Application Support/FlowState"))
     } else {

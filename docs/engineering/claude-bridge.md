@@ -1,10 +1,10 @@
-# The Claude Code bridge
+# The Claude bridge
 
 ```
-Claude Code  --MCP over stdio-->  flowstate-mcp  <--WebSocket on 127.0.0.1--  FlowState window(s)
+Claude  --MCP over stdio-->  flowstate-mcp  <--WebSocket on 127.0.0.1--  FlowState window(s)
 ```
 
-Claude Code starts the bridge (`crates/mcp`; the desktop app is the same program with `--mcp`). The
+Claude Desktop or Claude Code starts the bridge (`crates/mcp`; the desktop app is the same program with `--mcp`). The
 bridge listens on the first free port of 47615 to 47620. Windows with access turned on try these
 ports every 4 seconds. The bridge passes tool calls on and does the file reading and writing that a
 page cannot; everything else happens in `packages/ui/src/claude`, through the same commands as the
@@ -15,6 +15,7 @@ user's clicks.
 | `crates/mcp/tools.json`, `instructions.md` | What Claude is told. Arguments are checked against the schemas in the bridge |
 | `crates/mcp/src/mcp.rs` | MCP: revision 2026-07-28 and the earlier ones that start with `initialize` |
 | `crates/mcp/src/hub.rs` | Listener, handshake, windows, calls |
+| `crates/mcp/src/clients.rs` | Adding FlowState to Claude Desktop and Claude Code (Connect, `setup`) |
 | `crates/mcp/src/files.rs` | Reading and writing files, by a list of extensions |
 | `packages/ui/src/claude/link.ts` | The window's side of the connection |
 | `packages/ui/src/claude/tools.ts` | One handler per tool |
@@ -39,6 +40,13 @@ said. The code is 24 random characters in a file only the user can read. Neither
 nonce>:<bridge nonce>`. The port is in it so that a program in the middle on another port cannot
 pass proofs on. The bridge also refuses origins other than the desktop app and pages served from
 this computer.
+
+## Windows and packaged Claude Desktop
+
+The packaged Claude Desktop has its own copy of `%APPDATA%`
+(`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming`), and so do the programs it starts. Connect
+therefore writes the settings file in every Claude folder that exists, and the connection code is in
+`%USERPROFILE%\.flowstate`, which both sides see alike.
 
 ## Messages after that
 

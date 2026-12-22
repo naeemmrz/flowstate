@@ -4,7 +4,7 @@ import { inTauri } from '../project/download'
 import { safeStorage } from '../shell/settings'
 import { normalCode } from './hmac'
 
-/** What the user can let Claude Code do. */
+/** What the user can let Claude do. */
 export type ClaudeAccess = 'off' | 'read' | 'edit'
 
 const CODE_KEY = 'flowstate.claudeCode'
@@ -32,13 +32,30 @@ export interface DesktopSetup {
   code: string
   /** Full path of the running app, which is also the bridge. */
   exe: string
+  clients: ClaudeClients
 }
+
+/** A Claude program: is it on this computer, and does it have FlowState? */
+export interface ClaudeClient {
+  found: boolean
+  added: boolean
+}
+export type ClaudeClients = Record<'desktop' | 'code', ClaudeClient>
 
 /** The desktop app reads the code itself (it is on the same computer as the bridge). */
 export async function desktopSetup(): Promise<DesktopSetup | null> {
   if (!inTauri()) return null
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<DesktopSetup>('claude_setup')
+}
+
+/** Add FlowState to a Claude program, or take it out. Rejects with a sentence for the user. */
+export async function addToClaude(
+  client: keyof ClaudeClients,
+  add: boolean,
+): Promise<ClaudeClients> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<ClaudeClients>('claude_add', { client, add })
 }
 
 /** The line that registers the bridge with Claude Code. */

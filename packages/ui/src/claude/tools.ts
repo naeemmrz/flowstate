@@ -1454,7 +1454,7 @@ const undoTool: Handler = async (a, ctx) => {
           ctx.progress(0, 'Waiting for the user to answer in FlowState')
           return askConfirm({
             title: 'Undo the import?',
-            message: `Claude Code asks to undo an import. ${message}`,
+            message: `Claude asks to undo an import. ${message}`,
             confirmLabel: 'Undo import',
             danger: true,
           })
@@ -1505,7 +1505,7 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   if (!h) throw new Error(`This version of FlowState has no tool ${name}: update FlowState`)
   if (h.edits && settings().claude !== 'edit')
     throw new Error(
-      'FlowState is open to Claude Code for reading only. The user can allow changes in Settings > Claude Code > Read and edit.',
+      'FlowState is open to Claude for reading only. The user can allow changes in Settings > Claude > Read and edit.',
     )
   const go = () => {
     ctx.signal.throwIfAborted()

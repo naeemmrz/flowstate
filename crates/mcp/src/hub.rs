@@ -201,7 +201,7 @@ impl Hub {
 }
 
 const NOT_CONNECTED: &str = "No FlowState window is connected. Ask the user to open FlowState and \
-turn on Settings > Claude Code (Read only, or Read and edit). The browser version also asks for the \
+turn on Settings > Claude (Read only, or Read and edit). The browser version also asks for the \
 connection code there; the user gets it by running this bridge's `code` command in a terminal of \
 their own. FlowState connects within a few seconds; then try again.";
 const GONE: &str = "The FlowState window was closed, reloaded or disconnected before it answered. \
@@ -267,7 +267,7 @@ pub fn listen(hub: &Arc<Hub>) -> Result<u16, String> {
         .find_map(|p| Some((p, TcpListener::bind((Ipv4Addr::LOCALHOST, p)).ok()?)))
         .ok_or_else(|| {
             format!(
-                "Ports {} to {} are all in use; close another Claude Code session that uses FlowState",
+                "Ports {} to {} are all in use; close another Claude session that uses FlowState",
                 PORTS.start(),
                 PORTS.end()
             )

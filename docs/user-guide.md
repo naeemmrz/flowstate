@@ -103,10 +103,10 @@ Messages appear at the bottom right, above the status bar. They go by themselves
 - **Merge metaclusters** takes a merging table (`cluster,population`, pasted or loaded from a file, as in CATALYST): one re-run makes every merge, and the cluster gates take the population names. **Export merging table** saves the current one.
 - A second run of the same kind starts with the previous run's seed and settings; runs are saved in the project and come back without recomputing.
 
-## Claude Code
+## Claude
 
-Claude Code can work in the open project alongside you. See [Working with Claude
-Code](guide/claude-code.md) for the setup and for what it sends to Anthropic.
+Claude Desktop or Claude Code can work in the open project alongside you. See [Working with
+Claude](guide/claude.md) for the setup and for what it sends to Anthropic.
 
 ## Memory
 

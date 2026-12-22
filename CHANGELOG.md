@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Claude Code can work in the open project.** Turned on in Settings › Claude Code (off by default), it gives Claude Code tools to look at plots and statistics, draw and adjust gates, set scales and compensation, run analyses, make tables, charts and strategy pages, and save files, in the window you are looking at. Every change is one undo step marked "Claude:". "Read only" lets it look without changing anything. See the [guide](docs/guide/claude-code.md), also for what is sent to Anthropic.
+- **Claude can work in the open project,** from Claude Desktop or Claude Code. Turned on in Settings › Claude (off by default), where one click connects either program, it gives Claude tools to look at plots and statistics, draw and adjust gates, set scales and compensation, run analyses, make tables, charts and strategy pages, and save files, in the window you are looking at. Every change is one undo step marked "Claude:". "Read only" lets it look without changing anything. See the [guide](docs/guide/claude.md), also for what is sent to Anthropic.
+- The macOS app carries a (local, not Apple-issued) signature over the whole bundle, which it lacked; macOS still asks before it opens until the app is notarised.
 - The update check on the About page says what went wrong when GitHub does not answer, instead of calling the repository private.
 
 ## 1.0.0

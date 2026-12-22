@@ -282,17 +282,31 @@ fn analysis_cancel(fits: tauri::State<'_, Fits>, run: String) {
     fits.flag(&run).store(true, Ordering::Relaxed);
 }
 
-/// What the settings page needs to connect Claude Code: the connection code, and the path of this
-/// program, which is also the bridge (`--mcp`).
-#[tauri::command]
-fn claude_setup() -> Result<serde_json::Value, String> {
+/// This program, which is also the bridge (`--mcp`).
+fn own_path() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // an AppImage runs from a temporary mount; its own file is what stays
-    let exe = std::env::var_os("APPIMAGE").map_or(exe, Into::into);
+    Ok(std::env::var_os("APPIMAGE").map_or(exe, Into::into))
+}
+
+/// What the settings page needs to connect Claude: the connection code, the path of this program,
+/// and which Claude programs are here and have FlowState already.
+#[tauri::command(async)]
+fn claude_setup() -> Result<serde_json::Value, String> {
+    let exe = own_path()?;
     Ok(serde_json::json!({
         "code": flowstate_mcp::auth::connection_code()?,
         "exe": exe.to_string_lossy(),
+        "clients": flowstate_mcp::clients::status(&exe),
     }))
+}
+
+/// Add FlowState to Claude Desktop or Claude Code, or take it out again.
+#[tauri::command(async)]
+fn claude_add(client: String, add: bool) -> Result<serde_json::Value, String> {
+    let exe = own_path()?;
+    flowstate_mcp::clients::set(&client, add, &exe, &["--mcp"])?;
+    Ok(flowstate_mcp::clients::status(&exe))
 }
 
 pub fn run() {
@@ -316,6 +330,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             analysis_cancel,
             analysis_fit,
+            claude_add,
             claude_setup,
             close_session,
             engine_version,

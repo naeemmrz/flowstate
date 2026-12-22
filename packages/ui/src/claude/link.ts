@@ -152,7 +152,7 @@ export class Link {
     }
     const file = (req: Record<string, unknown>, data?: Uint8Array): Promise<FileReply> =>
       new Promise((ok, fail) => {
-        if (ws.readyState !== WebSocket.OPEN) return fail(new Error('Claude Code has disconnected'))
+        if (ws.readyState !== WebSocket.OPEN) return fail(new Error('Claude has disconnected'))
         const id = ++fileId
         files.set(id, { ok, fail })
         const m = { t: 'file', id, ...req }
@@ -252,7 +252,7 @@ export class Link {
       if (this.conns.get(port) === conn) this.conns.delete(port)
       // Claude Code has quit: what it asked for stops
       for (const c of calls.values()) c.abort()
-      for (const f of files.values()) f.fail(new Error('Claude Code has disconnected'))
+      for (const f of files.values()) f.fail(new Error('Claude has disconnected'))
       files.clear()
       this.count()
     }

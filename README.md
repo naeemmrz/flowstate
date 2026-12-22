@@ -22,7 +22,7 @@ WebAssembly in the browser. Nothing is uploaded. The only network request the ap
 update check on the About page, and only when you click it.
 
 The one exception is a feature you turn on yourself: with
-[Claude Code](docs/guide/claude-code.md) connected, whatever it reads from the open project (sample
+[Claude](docs/guide/claude.md) connected, whatever it reads from the open project (sample
 names, statistics, pictures of plots) goes to Anthropic. It is off unless you switch it on.
 
 ## Features
@@ -57,12 +57,12 @@ Two tutorials work through the sample data:
 
 The [user guide](docs/user-guide.md) describes each screen.
 
-## Working with Claude Code
+## Working with Claude
 
-[Claude Code](https://code.claude.com/docs) can work in the open FlowState window: look at plots,
+[Claude Desktop](https://claude.com/download) or [Claude Code](https://code.claude.com/docs) can work in the open FlowState window: look at plots,
 draw and adjust gates, read statistics, run clustering, make tables, charts and layout pages, and
 save files. You see each change as it happens, and each is one step to undo. Switch it on in
-Settings › Claude Code; the [guide](docs/guide/claude-code.md) has the setup, the list of tools and
+Settings › Claude and press Connect; the [guide](docs/guide/claude.md) has the setup, the list of tools and
 what is sent where.
 
 ## Install
@@ -80,8 +80,11 @@ what is sent where.
   hold about 3.6 GB of event data (less on computers with under 8 GB of memory), a WebAssembly
   limit; the app asks before loading more. The desktop app has no such limit.
 - **macOS:** download `FlowState_<version>_universal.dmg` (Intel and Apple Silicon), open it
-  and drag FlowState to Applications. The app is not notarised yet, so macOS refuses it at first;
-  run `xattr -dr com.apple.quarantine /Applications/FlowState.app` once in Terminal, then open it.
+  and drag FlowState to Applications. The app is not notarised by Apple yet, so macOS refuses it at
+  first and may call it damaged. To allow it, open Terminal, paste
+  `xattr -dr com.apple.quarantine /Applications/FlowState.app`, press Return, then open the app.
+  The browser version in Chrome or Edge is the alternative
+  ([details](docs/engineering/macos-signing.md)).
 - **Linux desktop app:** build from source. Set up the toolchain as described under
   *Development*, run `cargo install tauri-cli --version "^2"`, then `cargo tauri build` in
   `apps/desktop/src-tauri`.
