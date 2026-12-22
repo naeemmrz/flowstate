@@ -1,0 +1,1164 @@
+[
+ {
+  "name": "list_projects",
+  "title": "List open projects",
+  "description": "The FlowState projects open now (one per tab), with their file, number of samples and whether they may be changed. Explains how to connect when none is.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_project",
+  "title": "Describe the project",
+  "description": "Overview of the project: groups with their samples and population trees, tables, charts, layouts and analysis runs.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_sample",
+  "title": "Describe a sample",
+  "description": "A sample's parameters (channel, marker, kind, axis scale, range of the data), compensation, tags and, on request, FCS keywords.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "sample": {
+     "type": "string",
+     "description": "Sample name or id."
+    },
+    "keywords": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "FCS keywords to return, such as $DATE; [\"*\"] lists all."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "sample"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_statistics",
+  "title": "Population statistics",
+  "description": "Statistics of populations for one or more samples, as a table (tab separated). Without `statistics`: count, % of parent and % of total. Without `populations`: every population of the group.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Sample names or ids. Default: every sample of the group."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "populations": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Population paths; \"/\" is all events."
+    },
+    "statistics": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "count",
+       "percent_parent",
+       "percent_total",
+       "mean",
+       "median",
+       "geomean",
+       "sd",
+       "cv",
+       "rcv",
+       "min",
+       "max",
+       "mode",
+       "p5",
+       "p10",
+       "p25",
+       "p75",
+       "p90",
+       "p95",
+       "p99"
+      ]
+     },
+     "description": "Which statistics."
+    },
+    "parameters": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Channels or markers for mean, median and other value statistics."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_gates",
+  "title": "Gates with their geometry",
+  "description": "The gates of a group with geometry in data units and the parameters they are drawn on. With `sample`, the geometry and counts of that sample.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "sample": {
+     "type": "string",
+     "description": "Sample name or id."
+    },
+    "population": {
+     "type": "string",
+     "description": "Only this population and those below it."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_histogram",
+  "title": "Histogram as numbers",
+  "description": "One parameter's distribution in a population: counts per bin (evenly spaced on the axis scale, edges in data units), its peaks and the dips between them. Useful to place a gate.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "sample": {
+     "type": "string",
+     "description": "Sample name or id."
+    },
+    "parameter": {
+     "type": "string",
+     "description": "Channel or marker."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "bins": {
+     "type": "integer",
+     "minimum": 16,
+     "maximum": 256,
+     "description": "Default 64."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "sample",
+    "parameter"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "show_plot",
+  "title": "See a plot",
+  "description": "A plot as a picture, drawn as FlowState draws it, with the gates on those axes. Several samples give a grid (up to 12) on the same axes. Without `x` and `y`: the axes the Gating view shows for the population. With `overlay`, the samples' histograms are drawn over each other.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "maxItems": 12,
+     "description": "One or more sample names or ids."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "x": {
+     "type": "string",
+     "description": "Channel or marker of the x axis."
+    },
+    "y": {
+     "type": "string",
+     "description": "Channel or marker of the y axis; leave out with x given for a histogram."
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "density",
+      "dot",
+      "contour",
+      "histogram"
+     ],
+     "description": "Default density, or histogram without y."
+    },
+    "x_range": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Axis limits in data units."
+    },
+    "y_range": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Axis limits in data units."
+    },
+    "overlay": {
+     "type": "boolean",
+     "description": "Histograms of the samples on one plot."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "samples"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "show_figure",
+  "title": "See a chart or layout page",
+  "description": "A chart, or one page of a layout, as a picture. A chart also comes with the results of its tests.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "chart": {
+     "type": "string",
+     "description": "Chart name or id."
+    },
+    "layout": {
+     "type": "string",
+     "description": "Layout name or id."
+    },
+    "page": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "Page of the layout, from 1."
+    },
+    "sample": {
+     "type": "string",
+     "description": "Sample a repeating page is drawn for. Default: the first."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_table",
+  "title": "Read a table",
+  "description": "The values of a saved table, one row per sample (tab separated).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "table": {
+     "type": "string",
+     "description": "Table name or id."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "table"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "show_in_app",
+  "title": "Show something to the user",
+  "description": "Bring a view of FlowState to the front in the user's window, on a sample and population. Changes nothing in the project.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "view": {
+     "type": "string",
+     "enum": [
+      "workspace",
+      "gating",
+      "compensation",
+      "tables",
+      "layout",
+      "analysis",
+      "qc"
+     ],
+     "description": "Which view."
+    },
+    "sample": {
+     "type": "string",
+     "description": "Sample name or id."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "view"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "import_files",
+  "title": "Import files",
+  "description": "Import FCS files by path; a folder stands for the FCS files directly in it. They are copied into the project; the originals are not changed. Samples can go to a group, which is made when missing.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "paths": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "description": "Files or folders. Relative paths start at the current project folder."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group for the samples. Default: All Samples."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "paths"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "open_project",
+  "title": "Open a project file",
+  "description": "Open a .flowstate project in the window. If the open project has unsaved changes, FlowState asks the user first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true
+  }
+ },
+ {
+  "name": "update_samples",
+  "title": "Organise samples",
+  "description": "Rename a sample, move samples to a group (made when missing), or set tags such as {\"condition\": \"stimulated\"}, which tables and charts can group by.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "description": "Sample names or ids."
+    },
+    "name": {
+     "type": "string",
+     "description": "New name; one sample only."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group to move them to. The samples then use that group's gates."
+    },
+    "tags": {
+     "type": "object",
+     "additionalProperties": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "description": "Tags to set; null removes one."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "samples"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "create_gate",
+  "title": "Create a gate",
+  "description": "Add a gate under a population, for all samples of the group. A quadrant makes four gates. A boolean gate combines existing populations: `operator` and `operands`. The answer gives its count and percentages in `sample`.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Name of the population; a quadrant names its four itself, by marker."
+    },
+    "shape": {
+     "type": "string",
+     "enum": [
+      "rectangle",
+      "range",
+      "polygon",
+      "ellipse",
+      "quadrant",
+      "boolean"
+     ],
+     "description": "Kind of gate."
+    },
+    "parent": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "sample": {
+     "type": "string",
+     "description": "Sample whose group gets the gate, whose channels are meant and which is counted. Default: the group's first."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "x": {
+     "type": "string",
+     "description": "Channel or marker of the x axis."
+    },
+    "y": {
+     "type": "string",
+     "description": "Channel or marker of the y axis (not for a range)."
+    },
+    "geometry": {
+     "type": "object",
+     "description": "Geometry in data units. rectangle: x and y as [min, max]; range: x as [min, max]; null leaves a side open. polygon: points as [[x, y], ...]. ellipse: x and y as [min, max] of the box around it. quadrant: x and y as the crossing point.",
+     "properties": {
+      "x": {
+       "description": "[min, max], or one number for a quadrant."
+      },
+      "y": {
+       "description": "[min, max], or one number for a quadrant."
+      },
+      "points": {
+       "type": "array",
+       "items": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+       },
+       "minItems": 3,
+       "description": "Corners of a polygon, in order."
+      }
+     },
+     "additionalProperties": false
+    },
+    "operator": {
+     "type": "string",
+     "enum": [
+      "and",
+      "or",
+      "not"
+     ],
+     "description": "Boolean gates."
+    },
+    "operands": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Populations a boolean gate combines."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "shape"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "update_gate",
+  "title": "Change a gate",
+  "description": "Rename, recolour, move or reshape a gate. New geometry keeps the kind of gate and applies to every sample, or with `only_for_sample` to that sample alone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "gate": {
+     "type": "string",
+     "description": "Population path or gate id."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "name": {
+     "type": "string",
+     "description": "New name."
+    },
+    "color": {
+     "type": "string",
+     "description": "Colour as #rrggbb."
+    },
+    "parent": {
+     "type": "string",
+     "description": "Population to move it under, with everything below it; \"/\" is the top."
+    },
+    "geometry": {
+     "type": "object",
+     "description": "Geometry in data units. rectangle: x and y as [min, max]; range: x as [min, max]; null leaves a side open. polygon: points as [[x, y], ...]. ellipse: x and y as [min, max] of the box around it. quadrant: x and y as the crossing point.",
+     "properties": {
+      "x": {
+       "description": "[min, max], or one number for a quadrant."
+      },
+      "y": {
+       "description": "[min, max], or one number for a quadrant."
+      },
+      "points": {
+       "type": "array",
+       "items": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+       },
+       "minItems": 3,
+       "description": "Corners of a polygon, in order."
+      }
+     },
+     "additionalProperties": false
+    },
+    "only_for_sample": {
+     "type": "string",
+     "description": "Reshape the gate for this sample only."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "gate"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "delete_gate",
+  "title": "Delete a gate",
+  "description": "Delete a gate and every gate below it. Tables and layouts that use them show them as missing.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "gate": {
+     "type": "string",
+     "description": "Population path or gate id."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "gate"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true
+  }
+ },
+ {
+  "name": "set_scale",
+  "title": "Set an axis scale",
+  "description": "Set how a parameter is displayed, for all samples or one. Gates drawn on another scale keep it. arcsinh needs `cofactor` (150 is usual for fluorescence, 5 for mass cytometry).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "parameter": {
+     "type": "string",
+     "description": "Channel or marker."
+    },
+    "scale": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "log",
+      "logicle",
+      "biexponential",
+      "arcsinh"
+     ],
+     "description": "Kind of scale."
+    },
+    "cofactor": {
+     "type": "number"
+    },
+    "width": {
+     "type": "number",
+     "description": "Logicle W: decades of the linear part around zero, usually 0.5 to 1.5."
+    },
+    "sample": {
+     "type": "string",
+     "description": "Only for this sample. Also tells which panel a marker is looked up in."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "parameter",
+    "scale"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "set_compensation",
+  "title": "Choose a compensation matrix",
+  "description": "Assign a compensation matrix to samples: \"acquisition\" (from each file), \"none\", or the name of a matrix in the project.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "description": "Sample names or ids."
+    },
+    "matrix": {
+     "type": "string"
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "samples",
+    "matrix"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "run_analysis",
+  "title": "Run an analysis",
+  "description": "Dimension reduction (pca, tsne, umap) or clustering (kmeans, flowsom, phenograph) on chosen markers. The results become parameters to plot and gate on. May take minutes; progress is reported and the user sees it too.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "method": {
+     "type": "string",
+     "enum": [
+      "pca",
+      "tsne",
+      "umap",
+      "kmeans",
+      "flowsom",
+      "phenograph"
+     ],
+     "description": "Method."
+    },
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Sample names or ids. Default: every sample of the group."
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "parameters": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "description": "Channels or markers to use. Choose lineage or functional markers, not scatter, time or viability."
+    },
+    "name": {
+     "type": "string",
+     "description": "Name of the run."
+    },
+    "max_events": {
+     "type": "integer",
+     "minimum": 100,
+     "description": "Events used per sample (in total for tsne, umap and phenograph). Default: the method's usual number."
+    },
+    "seed": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Default 42."
+    },
+    "options": {
+     "type": "object",
+     "description": "Settings of the method, such as {\"k\": 20}; a wrong name is answered with the list of settings."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "method",
+    "parameters"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "create_table",
+  "title": "Create a table",
+  "description": "Save a table of statistics, one row per sample, which stays up to date with the gates.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "group": {
+     "type": "string",
+     "description": "Group name or id. Default: the sample's group, or the only group with samples."
+    },
+    "all_groups": {
+     "type": "boolean",
+     "description": "Rows for the samples of every group, not only this one."
+    },
+    "columns": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "population": {
+        "type": "string",
+        "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+       },
+       "statistic": {
+        "type": "string",
+        "enum": [
+         "count",
+         "percent_parent",
+         "percent_total",
+         "mean",
+         "median",
+         "geomean",
+         "sd",
+         "cv",
+         "rcv",
+         "min",
+         "max",
+         "mode",
+         "p5",
+         "p10",
+         "p25",
+         "p75",
+         "p90",
+         "p95",
+         "p99"
+        ]
+       },
+       "parameter": {
+        "type": "string",
+        "description": "Channel or marker, for mean, median and so on."
+       },
+       "label": {
+        "type": "string",
+        "description": "Column title."
+       }
+      },
+      "required": [
+       "statistic"
+      ],
+      "additionalProperties": false
+     },
+     "minItems": 1,
+     "description": "One entry per column."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "columns"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "create_chart",
+  "title": "Create a chart",
+  "description": "A chart of columns of a table, grouped by the samples' group, a tag or a keyword, optionally with tests between the groups. The answer includes the picture and the results.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "table": {
+     "type": "string",
+     "description": "Table name or id."
+    },
+    "columns": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "description": "Numbers of the table's statistic columns to draw, from 1. Default: the first."
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "box",
+      "bar",
+      "strip",
+      "violin",
+      "paired"
+     ],
+     "description": "Default box."
+    },
+    "group_by": {
+     "type": "string",
+     "description": "group, tag:<name> or keyword:<name>. Default group."
+    },
+    "test": {
+     "type": "string",
+     "enum": [
+      "none",
+      "parametric",
+      "nonparametric"
+     ],
+     "description": "Default none."
+    },
+    "pair_by": {
+     "type": "string",
+     "description": "tag:<name> or keyword:<name> that matches samples between groups, for paired tests."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "table"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "create_strategy_page",
+  "title": "Create a gating strategy page",
+  "description": "A layout page that shows the whole gating of a sample step by step, or the path to one population and what is below it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "sample": {
+     "type": "string",
+     "description": "Sample name or id."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population path such as /Cells/CD3+, or a gate id. Default \"/\", all events."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "sample"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "export_file",
+  "title": "Export to a file",
+  "description": "Save a table (csv, tsv, xlsx), chart (png, svg), layout (pdf; png and svg for one page) or population's events (fcs, csv) to a path. Give one of table, chart, layout or population; the ending of the path chooses the format. An existing file is kept unless overwrite is set.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Where to save it. Relative paths start at the current project folder."
+    },
+    "overwrite": {
+     "type": "boolean"
+    },
+    "table": {
+     "type": "string"
+    },
+    "chart": {
+     "type": "string"
+    },
+    "layout": {
+     "type": "string"
+    },
+    "page": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "samples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Layouts: samples the pages repeat for. Population: the one sample. Default for layouts: all of the group."
+    },
+    "population": {
+     "type": "string",
+     "description": "Population whose events are saved."
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "save_project",
+  "title": "Save the project",
+  "description": "Save the project to its file, or to `path` (.flowstate). The browser version needs a path, and saves a copy there.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "overwrite": {
+     "type": "boolean"
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false
+  }
+ },
+ {
+  "name": "undo",
+  "title": "Undo or redo",
+  "description": "Undo the latest changes, or redo them. Stops at a change the user made, unless include_user_changes is set because they asked for it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "steps": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50,
+     "description": "Default 1."
+    },
+    "redo": {
+     "type": "boolean"
+    },
+    "include_user_changes": {
+     "type": "boolean"
+    },
+    "project": {
+     "type": "string",
+     "description": "Which open project, when several are (id or name from list_projects)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true
+  }
+ }
+]

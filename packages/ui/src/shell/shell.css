@@ -720,6 +720,33 @@ body:has(dialog[open]) .fs-toast {
   width: 16px;
   height: 16px;
 }
+.fs-set-row-wrap {
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.fs-set-row-wrap .fs-set-control {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.fs-set-code {
+  padding: 5px 8px;
+  border-radius: var(--fs-radius);
+  background: var(--fs-bg-sunken);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.fs-set-codefield {
+  width: 270px;
+  font-family: var(--fs-font-mono, monospace);
+}
+.fs-status-claude {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+  white-space: nowrap;
+}
 .fs-set-footer {
   margin-top: 20px;
 }

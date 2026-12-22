@@ -1,6 +1,7 @@
 import { useWorkspace } from '@flowstate/state'
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { type CSSProperties, useEffect } from 'react'
+import { useClaudeLink } from '../claude/useClaudeLink'
 import { commands } from '../commands/registry'
 import { askConfirm, ConfirmHost } from '../design-system/confirm'
 import { applyTheme, THEMES } from '../design-system/themes'
@@ -77,6 +78,7 @@ export function AppShell() {
   usePrefsSync()
   useRuntimeSync()
   useStepSync()
+  useClaudeLink()
 
   // The browser's own menu (Save, Print, More tools…) has no place in the app; text fields keep theirs.
   useEffect(() => {

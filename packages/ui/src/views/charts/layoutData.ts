@@ -2,7 +2,9 @@ import {
   type ChartDoc,
   gatesForSample,
   mappedParam,
+  type SampleDoc,
   scopeSamples,
+  type TableDoc,
   toEngineGates,
   type WorkspaceDoc,
 } from '@flowstate/state'
@@ -16,6 +18,7 @@ import {
   paramLabelsOf,
   type SampleStats,
   SCALE_SUFFIX,
+  type TableRow,
 } from '../tables/compute'
 import { applyAlias, engineDims } from '../tables/useTableStats'
 import { groupLabel } from '../workspace/samples'
@@ -33,6 +36,18 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
   const { doc } = env
   const table = doc.tables[chart.tableId]
   if (!table) return null
+  const { rows, samples } = await loadTableRows(env, table)
+  const home = doc.groups[table.groupId]
+  const groupName = (id: string) => groupLabel(doc.groups[id]?.name ?? id)
+  return buildChartData(chart, table, rows, home?.gates ?? {}, paramLabelsOf(samples), groupName)
+}
+
+/** The rows of a table, one per sample that its groups hold, computed on demand. */
+export async function loadTableRows(
+  env: RenderEnv,
+  table: TableDoc,
+): Promise<{ rows: TableRow[]; samples: SampleDoc[] }> {
+  const { doc } = env
   const ids = scopeSamples(doc, table.groupId, table.scope)
   const samples = ids.flatMap((id) => (doc.samples[id] ? [doc.samples[id]] : []))
   const views = groupViews(doc, table)
@@ -78,8 +93,7 @@ export async function loadChartData(env: RenderEnv, chart: ChartDoc): Promise<Ch
     data[s.id] = r
   }
   const rows = buildRows(table, samples, data, home?.gates ?? {}, home?.tailored, views)
-  const groupName = (id: string) => groupLabel(doc.groups[id]?.name ?? id)
-  return buildChartData(chart, table, rows, home?.gates ?? {}, paramLabelsOf(samples), groupName)
+  return { rows, samples }
 }
 
 /** One sample's engine statistics for a chart (raw, plus the columns on the displayed scale). */

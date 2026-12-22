@@ -4,8 +4,8 @@
 
 FlowState is a cytometry analysis program for fluorescence and mass cytometry data. It reads FCS
 files and covers compensation, transforms, gating, clustering, statistics and figure layout. It runs
-as a Windows desktop app or in a web browser; both are built from the same code and give the same
-results.
+as a desktop app (Windows, macOS) or in a web browser; both are built from the same code and give
+the same results.
 
 > **For research use only.** FlowState is not a medical device and must not be used for diagnosis,
 > treatment decisions or other clinical purposes.
@@ -20,6 +20,10 @@ comparison.
 There is no server and no account. Files are read locally, by native code in the desktop app or by
 WebAssembly in the browser. Nothing is uploaded. The only network request the app makes is the
 update check on the About page, and only when you click it.
+
+The one exception is a feature you turn on yourself: with
+[Claude Code](docs/guide/claude-code.md) connected, whatever it reads from the open project (sample
+names, statistics, pictures of plots) goes to Anthropic. It is off unless you switch it on.
 
 ## Features
 
@@ -52,6 +56,14 @@ Two tutorials work through the sample data:
 - [B-cell receptor signalling (mass cytometry)](docs/guide/tutorial-cytof-bcrxl.md)
 
 The [user guide](docs/user-guide.md) describes each screen.
+
+## Working with Claude Code
+
+[Claude Code](https://code.claude.com/docs) can work in the open FlowState window: look at plots,
+draw and adjust gates, read statistics, run clustering, make tables, charts and layout pages, and
+save files. You see each change as it happens, and each is one step to undo. Switch it on in
+Settings › Claude Code; the [guide](docs/guide/claude-code.md) has the setup, the list of tools and
+what is sent where.
 
 ## Install
 
