@@ -646,6 +646,12 @@ export function WspImportPanel() {
             A Gating-ML file holds a gate template. Choose the samples it applies to; the gates are
             added to each sample's current group.
           </p>
+          {docSamples.length === 0 && (
+            <p role="status">
+              There are no samples yet. Cancel, import the FCS files first, then import this file
+              again.
+            </p>
+          )}
           <ul className="fsx-wsp-list">
             {docSamples.map((s) => (
               <li key={s.id}>

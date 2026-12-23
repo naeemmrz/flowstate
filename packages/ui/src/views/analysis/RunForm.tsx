@@ -516,7 +516,7 @@ export function RunForm({ kind }: { kind: AnalysisKind }) {
             <p className="fs-hint">
               {noParams.length > 0
                 ? `No parameters shared by the chosen samples. ${noParams.length === 1 ? 'This sample has' : 'These samples have'} none that the others share: ${noParams.join(', ')}. Untick ${noParams.length === 1 ? 'it' : 'them'}, or import the right files.`
-                : 'No parameters shared by the chosen samples.'}
+                : 'No parameters shared by the chosen samples: an analysis runs on channels that every chosen sample has. Untick the samples from another panel above.'}
             </p>
           )}
           <ul className="fs-an-list">

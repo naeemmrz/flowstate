@@ -5,6 +5,8 @@
 export interface CommandDef {
   id: string
   title: string
+  /** Other words people type for this in the palette ("umap" for the Analysis screen). */
+  keywords?: string | undefined
   group:
     | 'Navigate'
     | 'Workspace'

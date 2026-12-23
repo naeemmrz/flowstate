@@ -50,6 +50,17 @@ const views: [View, string, string][] = [
   ['qc', 'Go to QC & CyTOF', '7'],
 ]
 
+/** Words people type for a screen that are not in its name. */
+const VIEW_WORDS: Partial<Record<View, string>> = {
+  workspace: 'samples files import groups keywords',
+  gating: 'gates plots populations',
+  compensation: 'spillover matrix unmixing scales logicle biexponential arcsinh',
+  tables: 'statistics stats counts percentages export csv excel prism charts',
+  layout: 'figures pages pdf svg png export',
+  analysis: 'umap tsne t-sne pca flowsom phenograph kmeans clustering dimensionality reduction',
+  qc: 'quality control flow rate drift doublets margin beads normalisation debarcoding',
+}
+
 /** The view's left column (see `.fs-left-open` in shell.css). */
 const LEFT_PANEL =
   '.fs-left-open > :is(.fsq, .fsx-comp, .fsx-tbl, .fs-lay, .fsx-ws, .fs-g-root) > :first-child'
@@ -166,6 +177,7 @@ export function AppShell() {
       ...views.map(([v, title, key]) => ({
         id: `view.${v}`,
         title,
+        keywords: VIEW_WORDS[v],
         group: 'Navigate' as const,
         shortcut: key,
         run: () => setView(v),
@@ -206,12 +218,14 @@ export function AppShell() {
       ...THEMES.map((t) => ({
         id: `view.theme.${t.id}`,
         title: `Theme: ${t.label}`,
+        keywords: `${t.id.replace(/[^a-z]+/g, ' ')} appearance colours mode`,
         group: 'View' as const,
         run: () => setTheme(t.id),
       })),
       {
         id: 'view.theme.system',
         title: 'Theme: Match system',
+        keywords: 'dark light appearance colours mode auto',
         group: 'View',
         run: () => setTheme('system'),
       },

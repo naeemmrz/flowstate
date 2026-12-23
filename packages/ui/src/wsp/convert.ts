@@ -1,4 +1,3 @@
-import { plainCell } from '../export/svgText'
 import { quadSplit } from '@flowstate/plot-engine'
 import type { Gate, Shape, TransformSpec } from '@flowstate/schemas'
 import {
@@ -12,6 +11,7 @@ import {
   type SampleDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { plainCell } from '../export/svgText'
 import type { ImportedSample, ImportedWorkspace } from './types'
 
 /** A workspace sample paired with the document sample that holds its events. */

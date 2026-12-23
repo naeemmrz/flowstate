@@ -15,6 +15,10 @@
 - An FCS file that keeps keywords in a supplemental TEXT segment now says that the segment is not read, so a missing spillover matrix is explained.
 - With Claude set to **Read only**, `export_file` can no longer replace a file that exists.
 - The Windows start script of the browser version serves only this computer also when it falls back to `python` (it listened on the local network in that case).
+- **Renaming a gate is one undo step.** Pressing Enter in the name box committed the name twice, so the first Ctrl+Z appeared to do nothing. The step is now called "Rename gate" in the undo message.
+- **QC says when a check could not run.** On a sample without a Time channel or without FSC-H, the Flow rate, Signal drift and Doublets tiles read "0 · 0.0%", as if the sample had passed; they now read "not checked", and the reason is given once.
+- The command palette finds screens and themes by everyday words ("umap", "flowsom", "statistics", "pdf", "dark", "light").
+- Smaller things: the analysis form says what to do when the chosen samples share no channels; a Gating-ML file opened before any FCS file says to import the files first; a parameter's range in the Workspace inspector is rounded (it could read 4.5450434684753); the "Welcome back" sentence reads as a sentence.
 - The About page has a link for reporting problems and the reference to cite; the repository has a citation file, contribution notes and a security policy.
 - The update check on the About page says what went wrong when GitHub does not answer, instead of calling the repository private.
 
