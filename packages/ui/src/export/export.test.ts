@@ -171,6 +171,20 @@ describe('colour maps', () => {
     expect(lut.length).toBe(768)
     expect((lut[0] ?? 0) > (lut[765] ?? 0)).toBe(true)
   })
+  it('every offered map has its own colours, and an unknown name reads as viridis', () => {
+    const mids = Object.keys(COLOR_MAP_LABELS).map((k) =>
+      colorMapFn(k as keyof typeof COLOR_MAP_LABELS)(0.5).join(),
+    )
+    expect(new Set(mids).size).toBe(mids.length)
+    expect(Object.keys(COLOR_MAP_LABELS)).toEqual(
+      expect.arrayContaining(['pseudocolor', 'inferno', 'magma', 'plasma', 'turbo']),
+    )
+    // the pseudocolour scale runs from blue to red
+    const [lo, hi] = [colorMapFn('pseudocolor')(0), colorMapFn('pseudocolor')(1)]
+    expect(lo[2]).toBeGreaterThan(lo[0])
+    expect(hi[0]).toBeGreaterThan(hi[2])
+    expect(normalizeColorMap('from-a-newer-version' as never)).toBe('viridis')
+  })
   it('the retired rainbow map reads as FlowState and is not offered', () => {
     expect(Object.keys(COLOR_MAP_LABELS)).not.toContain('rainbow')
     expect(Object.values(COLOR_MAP_LABELS).join()).not.toMatch(/rainbow/i)

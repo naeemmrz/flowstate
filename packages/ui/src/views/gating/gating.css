@@ -1921,3 +1921,103 @@ fieldset.fs-g-range-row {
   margin: 0;
   min-width: 0;
 }
+
+/* ---- surfaces and controls ----
+   These rules change colour and shape only. Sizes stay as above: gate labels are laid out to
+   the plot's size, and the toolbar has to stay within two rows in a narrow window. */
+
+/* The plot is a card on a gutter, flush with the statistics strip below, so the data sits on
+   the brightest (Slate) or darkest (Graphite) surface. */
+.fs-g-plotwrap {
+  background: var(--fs-bg-sunken);
+}
+.fs-g-plotwrap > .fs-g-plot {
+  background: var(--fs-bg-elev);
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 0 0 1px var(--fs-border);
+}
+.fs-g-multiwrap {
+  background: var(--fs-bg-sunken);
+}
+.fs-g-cell {
+  background: var(--fs-bg-elev);
+  border-radius: 10px;
+}
+.fs-g-cell[data-active] {
+  box-shadow: 0 0 0 0.5px var(--fs-accent);
+}
+.fs-g-cell-empty {
+  background: transparent;
+  border: 1px dashed var(--fs-border-strong);
+}
+.fs-g-multi .fs-g-cellname {
+  font-weight: 500;
+}
+.fs-g-frame {
+  stroke: var(--fs-border);
+}
+.fs-g-grid {
+  opacity: 0.4;
+}
+
+/* toolbar: each group is one control on a sunken track; the chosen item is raised */
+.fs-g-toolbar .fs-g-seg {
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--fs-bg-sunken);
+}
+.fs-g-toolbar .fs-g-seg .fs-g-toolbtn,
+.fs-g-toolbar .fs-g-seg .fs-g-textbtn {
+  border-radius: 7px;
+}
+.fs-g-toolbar .fs-g-seg .fs-g-toolbtn:hover:not(:disabled),
+.fs-g-toolbar .fs-g-seg .fs-g-textbtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fs-fg) 8%, transparent);
+}
+.fs-g-toolbar .fs-g-seg .fs-g-toolbtn[aria-pressed="true"],
+.fs-g-toolbar .fs-g-seg .fs-g-textbtn[aria-pressed="true"] {
+  background: var(--fs-bg-elev);
+  color: var(--fs-accent);
+  box-shadow: inset 0 0 0 1px var(--fs-border-strong);
+}
+.fs-g-toolbar > .fs-g-textbtn,
+.fs-g-toolbar .fs-g-morebtn {
+  border-radius: 8px;
+}
+
+/* gate labels: text on a chip, so it reads over dense events */
+.fs-g-labelchip {
+  fill: color-mix(in srgb, var(--fs-plot-bg) 86%, transparent);
+  stroke: var(--fs-border-strong);
+  stroke-width: 0.75;
+  pointer-events: none;
+}
+.fs-g-labelchip[data-selected] {
+  fill: var(--fs-plot-bg);
+  stroke: var(--fs-accent);
+  stroke-width: 1;
+}
+.fs-g-ring .fs-g-labelchip {
+  display: none;
+}
+.fs-g-gatelabel {
+  stroke: none;
+}
+.fs-g-handle {
+  stroke-width: 1.5;
+}
+
+/* population tree: the share of parent is the figure to read; the count is secondary */
+.fs-g-tree .fs-g-row {
+  border-radius: 6px;
+}
+.fs-g-tree .fs-g-rowpct {
+  color: var(--fs-fg);
+}
+.fs-g-tree .fs-g-rowcount {
+  color: var(--fs-fg-faint);
+}
+.fs-g-dot {
+  width: 8px;
+  height: 8px;
+}

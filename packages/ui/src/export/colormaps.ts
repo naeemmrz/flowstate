@@ -15,6 +15,53 @@ const INFERNO: Stops = [
   '#fca50a',
   '#fcffa4',
 ]
+const MAGMA: Stops = [
+  '#000004',
+  '#140e36',
+  '#3b0f70',
+  '#641a80',
+  '#8c2981',
+  '#b73779',
+  '#de4968',
+  '#f7705c',
+  '#fe9f6d',
+  '#fecf92',
+  '#fcfdbf',
+]
+const PLASMA: Stops = [
+  '#0d0887',
+  '#46039f',
+  '#7201a8',
+  '#9c179e',
+  '#bd3786',
+  '#d8576b',
+  '#ed7953',
+  '#fb9f3a',
+  '#fdca26',
+  '#f0f921',
+]
+const TURBO: Stops = [
+  '#30123b',
+  '#4662d7',
+  '#36aaf9',
+  '#1ae4b6',
+  '#72fe5e',
+  '#c7ef34',
+  '#faba39',
+  '#f66b19',
+  '#cb2a04',
+  '#7a0403',
+]
+/** The blue, green, yellow, red scale that cytometry programs such as FlowJo use for pseudocolour plots. */
+const PSEUDOCOLOR: Stops = [
+  '#1b2fd0',
+  '#1e8cf0',
+  '#17c9c2',
+  '#3fd94e',
+  '#f2e21d',
+  '#ff9c1a',
+  '#e6261f',
+]
 const CIVIDIS: Stops = [
   '#00204d',
   '#00336f',
@@ -66,15 +113,22 @@ function ramp(stops: Stops): (t: number) => [number, number, number] {
 /** Colour maps offered in pickers (the retired `rainbow` is not among them). */
 export const COLOR_MAP_LABELS: Record<Exclude<ColorMapName, 'rainbow'>, string> = {
   viridis: 'Viridis',
+  pseudocolor: 'Pseudocolour (blue to red)',
   inferno: 'Inferno',
+  magma: 'Magma',
+  plasma: 'Plasma',
+  turbo: 'Turbo',
   cividis: 'Cividis',
   grayscale: 'Greyscale (print)',
   flowstate: 'FlowState',
 }
 
-/** The retired `rainbow` (old projects and settings) reads as `flowstate`. */
+/**
+ * The retired `rainbow` (old projects and settings) reads as `flowstate`; a name this version does
+ * not know (a project from a newer one) reads as `viridis`.
+ */
 export const normalizeColorMap = (name: ColorMapName): Exclude<ColorMapName, 'rainbow'> =>
-  name === 'rainbow' ? 'flowstate' : name
+  name === 'rainbow' ? 'flowstate' : Object.hasOwn(COLOR_MAP_LABELS, name) ? name : 'viridis'
 
 /** Picker label of a colour map. */
 export const colorMapLabel = (name: ColorMapName): string =>
@@ -87,6 +141,14 @@ export function colorMapFn(map: ColorMapName): (t: number) => [number, number, n
       return viridis
     case 'inferno':
       return ramp(INFERNO)
+    case 'magma':
+      return ramp(MAGMA)
+    case 'plasma':
+      return ramp(PLASMA)
+    case 'turbo':
+      return ramp(TURBO)
+    case 'pseudocolor':
+      return ramp(PSEUDOCOLOR)
     case 'cividis':
       return ramp(CIVIDIS)
     case 'grayscale':

@@ -3,6 +3,8 @@
 ## 1.1.0
 
 - **Claude can work in the open project,** from Claude Desktop or Claude Code. Turned on in Settings › Claude (off by default), where one click connects either program, it gives Claude tools to look at plots and statistics, draw and adjust gates, set scales and compensation, run analyses, make tables, charts and strategy pages, and save files, in the window you are looking at. Every change is one undo step marked "Claude:". "Read only" lets it look without changing anything. See the [guide](docs/guide/claude.md), also for what is sent to Anthropic.
+- **More colour scales for density plots, chosen beside the plot.** Pseudocolour (the blue to red scale of FlowJo and similar programs), Magma, Plasma and Turbo join Viridis, Inferno, Cividis, Greyscale and FlowState. The choice is under Plot style in the Gating inspector as well as in Settings, and the same scales are offered for layout pages.
+- **The Gating view is tidier.** The plot sits on its own card, gate labels are drawn on a chip so they read over dense events, gate outlines are lighter, and each toolbar group is one control with the chosen item raised.
 - The macOS app carries a (local, not Apple-issued) signature over the whole bundle, which it lacked; macOS still asks before it opens until the app is notarised.
 - **FCS 3.2 files with a data type per parameter are read correctly.** Newer instruments write, for example, an integer Time beside floating-point signals (`$PnDATATYPE`); such a file was read with every column in the file's default type, which gives wrong values without a message. Exported FCS files no longer carry those keywords.
 - **A project, workspace or FCS file from someone else is treated with more suspicion.**

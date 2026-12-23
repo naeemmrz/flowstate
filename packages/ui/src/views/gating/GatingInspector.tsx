@@ -3,6 +3,7 @@ import { gateColor, OKABE_ITO, quadSplit } from '@flowstate/plot-engine'
 import type { Dim, Shape } from '@flowstate/schemas'
 import {
   CONTOUR_LIMITS,
+  type ColorMapName,
   type ContourOptions,
   descendants,
   type GateDoc,
@@ -17,9 +18,11 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Trash2, Undo2, Users } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { commands } from '../../commands/registry'
+import { COLOR_MAP_LABELS, normalizeColorMap } from '../../export/colormaps'
 import { useGateCounts, useRuntime } from '../../runtime'
 import { selectedGateAtom, selectedPopAtom, selectedSampleAtom, toastAtom } from '../../shell/atoms'
 import { useEngine } from '../../shell/EngineProvider'
+import { useSettings } from '../../shell/settings'
 import {
   DOT_SIZE_RANGE,
   dotSizeAtom,
@@ -1001,6 +1004,8 @@ function PlotStyle() {
   const [size, setSize] = useAtom(dotSizeAtom)
   const [maxPoints, setMaxPoints] = useAtom(maxPointsAtom)
   const setToast = useSetAtom(toastAtom)
+  const cmap = useSettings((st) => st.colorMap)
+  const setCmap = useSettings((st) => st.set)
   return (
     <section className="fs-g-insp" aria-label="Plot style">
       <h3 className="fs-g-insp-h">Plot style</h3>
@@ -1040,6 +1045,23 @@ function PlotStyle() {
           />
           <span className="fs-num">{size.toFixed(1)}</span>
         </span>
+      </label>
+      <label className="fs-g-field fs-g-field-wide">
+        <span>Density colours</span>
+        <select
+          className="fsx-select"
+          aria-label="Density colours"
+          title="Colour scale of density plots, here and as the default in Settings"
+          value={cmap === 'auto' ? 'auto' : normalizeColorMap(cmap)}
+          onChange={(e) => setCmap({ colorMap: e.target.value as 'auto' | ColorMapName })}
+        >
+          <option value="auto">Automatic (theme)</option>
+          {Object.entries(COLOR_MAP_LABELS).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
       </label>
       {/* biome-ignore lint/a11y/noLabelWithoutControl: MaxPointsInput renders the input */}
       <label className="fs-g-field">

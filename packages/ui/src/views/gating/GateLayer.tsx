@@ -1374,41 +1374,52 @@ export function GateLayer(props: GateLayerProps) {
     const off = offsets[g.id] ?? [0, shift.get(g.id) ?? 0]
     const y = p.y + off[1]
     return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven label nudge on a canvas overlay; keyboard rename is F2
-      <text
-        key={`l-${g.id}`}
-        x={p.x}
-        y={y}
-        textAnchor="middle"
-        className="fs-g-gatelabel"
-        data-gate-label={g.id}
-        // Drawing tools go through labels to the plot.
-        style={{ cursor: 'grab', pointerEvents: tool === 'select' ? 'auto' : 'none' }}
-        onPointerDown={(e) => {
-          if (tool !== 'select' || e.button !== 0) return
-          e.stopPropagation()
-          props.onSelect(g.id, e.shiftKey)
-          if (e.shiftKey) return
-          rectRef.current?.setPointerCapture(e.pointerId)
-          const [px, py] = local(e)
-          gesture.current = { kind: 'label', gateId: g.id, start: off, fromPx: [px, py] }
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation()
-          props.onStartRename(g.id)
-        }}
-      >
-        {p.text !== p.full && <title>{p.full}</title>}
-        <SignedSvg text={p.text} />
-      </text>
+      <g key={`l-${g.id}`}>
+        {/* a chip behind the text, so the label reads over dense events */}
+        <rect
+          className="fs-g-labelchip"
+          data-selected={selected(g) || undefined}
+          x={p.x - p.w / 2 - 4}
+          y={y - 13.5}
+          width={p.w + 8}
+          height={17}
+          rx={4}
+        />
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-driven label nudge on a canvas overlay; keyboard rename is F2 */}
+        <text
+          x={p.x}
+          y={y}
+          textAnchor="middle"
+          className="fs-g-gatelabel"
+          data-gate-label={g.id}
+          // Drawing tools go through labels to the plot.
+          style={{ cursor: 'grab', pointerEvents: tool === 'select' ? 'auto' : 'none' }}
+          onPointerDown={(e) => {
+            if (tool !== 'select' || e.button !== 0) return
+            e.stopPropagation()
+            props.onSelect(g.id, e.shiftKey)
+            if (e.shiftKey) return
+            rectRef.current?.setPointerCapture(e.pointerId)
+            const [px, py] = local(e)
+            gesture.current = { kind: 'label', gateId: g.id, start: off, fromPx: [px, py] }
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            props.onStartRename(g.id)
+          }}
+        >
+          {p.text !== p.full && <title>{p.full}</title>}
+          <SignedSvg text={p.text} />
+        </text>
+      </g>
     )
   }
   const common = (g: GateDoc) => ({
     stroke: stroke(g),
-    strokeWidth: selected(g) ? 3.2 : 2.4,
+    strokeWidth: selected(g) ? 2.5 : 1.75,
     strokeDasharray: props.tailored.has(g.id) ? '5 3' : undefined,
     fill: stroke(g),
-    fillOpacity: selected(g) ? 0.14 : 0.07,
+    fillOpacity: selected(g) ? 0.14 : 0.05,
     className: ringPass ? 'fs-g-ringshape' : 'fs-g-gate',
   })
   /** Outlines are clipped to the plot; handles are not (off-plot ones are pinned to the border). */
@@ -1481,7 +1492,7 @@ export function GateLayer(props: GateLayerProps) {
                 y2={by}
                 className="fs-g-openside"
                 stroke={stroke(g)}
-                strokeWidth={selected(g) ? 3.2 : 2.4}
+                strokeWidth={selected(g) ? 2.5 : 1.75}
               />
             )
           })}
@@ -1545,7 +1556,7 @@ export function GateLayer(props: GateLayerProps) {
                 y1={y}
                 y2={y + h}
                 stroke={stroke(g)}
-                strokeWidth={sel ? 3.2 : 2.4}
+                strokeWidth={sel ? 2.5 : 1.75}
                 className={s.x[0] === null ? 'fs-g-openside' : undefined}
               />
               <line
@@ -1554,7 +1565,7 @@ export function GateLayer(props: GateLayerProps) {
                 y1={y}
                 y2={y + h}
                 stroke={stroke(g)}
-                strokeWidth={sel ? 3.2 : 2.4}
+                strokeWidth={sel ? 2.5 : 1.75}
                 className={s.x[1] === null ? 'fs-g-openside' : undefined}
               />
             </g>
@@ -1595,7 +1606,7 @@ export function GateLayer(props: GateLayerProps) {
                       clipPath={clip}
                       className="fs-g-openside"
                       stroke={stroke(g)}
-                      strokeWidth={sel ? 3.2 : 2.4}
+                      strokeWidth={sel ? 2.5 : 1.75}
                     />
                     {Math.abs(horiz ? ay - by : ax - bx) >= 14 &&
                       along > lo + 8 &&
@@ -1618,7 +1629,7 @@ export function GateLayer(props: GateLayerProps) {
                       x2={q[0]}
                       y2={q[1]}
                       stroke={stroke(g)}
-                      strokeWidth={sel ? 3.2 : 2.4}
+                      strokeWidth={sel ? 2.5 : 1.75}
                       className={far ? 'fs-g-openside' : undefined}
                       strokeDasharray={!far && props.tailored.has(g.id) ? '5 3' : undefined}
                     />
@@ -1683,14 +1694,14 @@ export function GateLayer(props: GateLayerProps) {
                   x2={q[0]}
                   y2={q[1]}
                   stroke={col}
-                  strokeWidth={sel ? 3.2 : 2.4}
+                  strokeWidth={sel ? 2.5 : 1.75}
                 />
               ) : null
             })
           ) : (
             <>
-              <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
-              <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 3.2 : 2.4} />
+              <line x1={cx} x2={cx} y1={y} y2={y + h} stroke={col} strokeWidth={sel ? 2.5 : 1.75} />
+              <line x1={x} x2={x + w} y1={cy} y2={cy} stroke={col} strokeWidth={sel ? 2.5 : 1.75} />
             </>
           )}
         </g>
