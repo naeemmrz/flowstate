@@ -294,7 +294,17 @@ export interface ChartDoc {
 
 export type PageSizeName = 'a4' | 'letter' | '16:9' | 'custom'
 /** `'rainbow'` is a retired name still accepted from old files and settings; it is read as `'flowstate'`. */
-export type ColorMapName = 'viridis' | 'inferno' | 'cividis' | 'rainbow' | 'grayscale' | 'flowstate'
+export type ColorMapName =
+  | 'viridis'
+  | 'inferno'
+  | 'magma'
+  | 'plasma'
+  | 'cividis'
+  | 'turbo'
+  | 'pseudocolor'
+  | 'rainbow'
+  | 'grayscale'
+  | 'flowstate'
 
 /** Contour plot options; unset fields take `DEFAULT_CONTOUR`. */
 export interface ContourOptions {
