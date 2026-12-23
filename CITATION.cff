@@ -7,8 +7,8 @@ authors:
   - given-names: Naeem
     family-names: Abdul Ghafoor
     affiliation: "TRIG lab, University of Oxford"
-version: 1.0.0
-date-released: "2026-12-10"
+version: 1.1.0
+date-released: "2026-12-23"
 license: GPL-3.0-only
 repository-code: "https://github.com/naeemmrz/flowstate"
 url: "https://github.com/naeemmrz/flowstate"

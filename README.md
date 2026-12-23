@@ -130,7 +130,7 @@ problem privately. Leave out anything that could identify a patient or donor.
 If FlowState contributes to published work, please cite the version you used. GitHub's "Cite this
 repository" button gives the reference in APA and BibTeX form (from [CITATION.cff](CITATION.cff)):
 
-> Abdul Ghafoor, N. *FlowState: flow and mass cytometry analysis* (version 1.0.0). University of
+> Abdul Ghafoor, N. *FlowState: flow and mass cytometry analysis* (version 1.1.0). University of
 > Oxford. https://github.com/naeemmrz/flowstate
 
 The About page of the app shows the version.
