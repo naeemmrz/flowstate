@@ -290,6 +290,9 @@ fn parse_transforms(el: Node<'_, '_>, w: &mut Warnings) -> Vec<(String, RawTrans
     out
 }
 
+/// More detectors than this is not a spillover matrix (and n × n values would not fit in memory).
+const MAX_DETECTORS: usize = 4096;
+
 fn parse_comp(m: Node<'_, '_>, w: &mut Warnings) -> Option<RawComp> {
     let name = attr(m, "name").unwrap_or("compensation").to_string();
     if attr(m, "spectral").is_some_and(|s| s.trim() == "1") {
@@ -308,6 +311,15 @@ fn parse_comp(m: Node<'_, '_>, w: &mut Warnings) -> Option<RawComp> {
         .unwrap_or_default();
     let n = detectors.len();
     if n == 0 {
+        return None;
+    }
+    if n > MAX_DETECTORS {
+        w.once(
+            format!("compsize:{name}"),
+            format!(
+                "matrix '{name}' names {n} detectors, more than any instrument has; matrix skipped"
+            ),
+        );
         return None;
     }
     let mut values = vec![0.0f64; n * n];
@@ -553,6 +565,7 @@ fn flatten<'a>(
     parent: Option<usize>,
     prefix: &str,
     used: &mut HashSet<String>,
+    next_k: &mut HashMap<String, usize>,
     out: &mut Vec<Flat<'a>>,
 ) {
     for p in pops {
@@ -565,11 +578,13 @@ fn flatten<'a>(
             RawNode::Gate(g) => g.id.clone().unwrap_or_else(|| format!("pop:{path}")),
             _ => format!("bool:{path}"),
         };
+        // a repeated id gets #2, #3 ...; the next number to try is remembered per id, so a file
+        // that repeats one id thousands of times is not probed from 2 each time
         let mut id = base.clone();
-        let mut k = 2;
         while !used.insert(id.clone()) {
+            let k = next_k.entry(base.clone()).or_insert(2);
             id = format!("{base}#{k}");
-            k += 1;
+            *k += 1;
         }
         let idx = out.len();
         out.push(Flat {
@@ -578,7 +593,7 @@ fn flatten<'a>(
             path: path.clone(),
             parent,
         });
-        flatten(&p.children, Some(idx), &path, used, out);
+        flatten(&p.children, Some(idx), &path, used, next_k, out);
     }
 }
 
@@ -753,7 +768,14 @@ fn convert_sample(raw: &RawSample, groups: Vec<String>, w: &mut Warnings) -> Imp
 
     let mut used = HashSet::new();
     let mut flat = Vec::new();
-    flatten(&raw.pops, None, "", &mut used, &mut flat);
+    flatten(
+        &raw.pops,
+        None,
+        "",
+        &mut used,
+        &mut HashMap::new(),
+        &mut flat,
+    );
     let path_to_id: HashMap<&str, &str> = flat
         .iter()
         .map(|f| (f.path.as_str(), f.id.as_str()))

@@ -380,11 +380,14 @@ function Report({
 }) {
   const pct = pctRemoved(report)
   const sev = severity(pct)
+  // a check that could not run (no Time channel, no FSC-H) reports 0 flagged events, which would
+  // read as "passed": the engine says which were skipped in its warnings
+  const skipped = (what: RegExp) => report.warnings.some((w) => what.test(w))
   const reasons = [
-    ['Flow rate', report.by_reason.flow_rate ?? 0],
-    ['Signal drift', report.by_reason.signal ?? 0],
-    ['Margin events', report.by_reason.margin ?? 0],
-    ['Doublets', report.by_reason.doublet ?? 0],
+    ['Flow rate', report.by_reason.flow_rate ?? 0, skipped(/flow-rate.*skipped/)],
+    ['Signal drift', report.by_reason.signal ?? 0, skipped(/signal-stability.*skipped/)],
+    ['Margin events', report.by_reason.margin ?? 0, skipped(/no channels to margin-check/)],
+    ['Doublets', report.by_reason.doublet ?? 0, skipped(/doublet check; it was skipped/)],
   ] as const
   const flowBands = bands(report, 'flow_rate')
   const drifted = driftChannels(report)
@@ -409,13 +412,27 @@ function Report({
           <span className="fsq-card-v fs-num">{report.n_removed.toLocaleString()}</span>
           <SeverityChip pct={pct} />
         </div>
-        {reasons.map(([label, n]) => (
-          <div className="fsq-card" key={label}>
+        {reasons.map(([label, n, notRun]) => (
+          <div className="fsq-card" key={label} data-skipped={notRun || undefined}>
             <span className="fsq-card-k">{label}</span>
-            <span className="fsq-card-v fs-num">{n.toLocaleString()}</span>
-            <span className="fsx-muted fs-num">
-              {report.n_events ? ((100 * n) / report.n_events).toFixed(1) : '0.0'}%
-            </span>
+            {notRun ? (
+              <>
+                <span className="fsq-card-v fsx-muted">–</span>
+                <span
+                  className="fsx-muted"
+                  title="This check could not run on this sample; see below"
+                >
+                  not checked
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="fsq-card-v fs-num">{n.toLocaleString()}</span>
+                <span className="fsx-muted fs-num">
+                  {report.n_events ? ((100 * n) / report.n_events).toFixed(1) : '0.0'}%
+                </span>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -478,7 +495,10 @@ function Report({
           />
         </figure>
       ) : (
-        <p className="fsx-muted">No Time channel, so flow-rate and drift checks were skipped.</p>
+        // said once: the warnings above already name a missing Time channel
+        !skipped(/Time channel/) && (
+          <p className="fsx-muted">No Time channel, so flow-rate and drift checks were skipped.</p>
+        )
       )}
       {channels.length > 0 && (
         <figure className="fsq-fig">

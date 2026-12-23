@@ -14,7 +14,7 @@ import {
   stars,
   summarize,
 } from '../views/charts/stats'
-import { esc, labelTspans, n2 } from './svgText'
+import { esc, labelTspans, n2, safeColor } from './svgText'
 
 /**
  * SVG renderer of statistics charts, shared by the Charts view and layout pages:
@@ -387,7 +387,7 @@ function mark(
     title?: string
   },
 ): string {
-  const common = `${o.attrs} fill="${o.fill}" stroke="${o.stroke}" stroke-width="${n2(o.sw)}"${o.strokeOpacity !== undefined ? ` stroke-opacity="${o.strokeOpacity}"` : ''}`
+  const common = `${o.attrs} fill="${esc(o.fill)}" stroke="${esc(o.stroke)}" stroke-width="${n2(o.sw)}"${o.strokeOpacity !== undefined ? ` stroke-opacity="${o.strokeOpacity}"` : ''}`
   const body = (tag: string, geometry: string) =>
     o.title === undefined
       ? `<${tag} ${geometry} ${common}/>`
@@ -451,9 +451,10 @@ function panelSvg(
 
   const shown: Shown[] = []
   const seriesColor = (si: number) =>
-    spec.palette?.length
-      ? (spec.palette[si % spec.palette.length] as string)
-      : (SERIES_COLORS[si % SERIES_COLORS.length] as string)
+    safeColor(
+      spec.palette?.length ? spec.palette[si % spec.palette.length] : undefined,
+      SERIES_COLORS[si % SERIES_COLORS.length] as string,
+    )
   for (const [si, s] of sers.entries())
     for (const [gi, group] of s.groups.entries()) {
       const points = log ? group.points.filter((p) => p.value > 0) : group.points
@@ -1008,9 +1009,10 @@ export function renderChartSvg(
   const maxW = width - 12 * k
   const legendOn = spec.legend ?? grouped
   const palette = (si: number) =>
-    spec.palette?.length
-      ? (spec.palette[si % spec.palette.length] as string)
-      : (SERIES_COLORS[si % SERIES_COLORS.length] as string)
+    safeColor(
+      spec.palette?.length ? spec.palette[si % spec.palette.length] : undefined,
+      SERIES_COLORS[si % SERIES_COLORS.length] as string,
+    )
   const legendItems: { name: string; color: string; marker: ChartMarker }[] = !legendOn
     ? []
     : grouped

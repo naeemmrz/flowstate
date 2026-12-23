@@ -61,6 +61,9 @@ fn log_root(b: f64, w: f64) -> f64 {
     d
 }
 
+/// Largest channel count a biexponential scale may ask for: a file can name any number.
+pub const MAX_LENGTH: u32 = 65_536;
+
 impl Biex {
     pub fn new(
         length: u32,
@@ -69,7 +72,8 @@ impl Biex {
         width_basis: f64,
         max_value: f64,
     ) -> Option<Self> {
-        if length < 4
+        // the tables below hold `length + 1` values each; FlowJo writes 256 or 4096
+        if !(4..=MAX_LENGTH).contains(&length)
             || positive.is_nan()
             || positive <= 0.0
             || max_value.is_nan()

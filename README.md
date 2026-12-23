@@ -4,8 +4,10 @@
 
 FlowState is a cytometry analysis program for fluorescence and mass cytometry data. It reads FCS
 files and covers compensation, transforms, gating, clustering, statistics and figure layout. It runs
-as a Windows desktop app or in a web browser; both are built from the same code and give the same
-results.
+as a desktop app (Windows, macOS) or in a web browser; both are built from the same code and give
+the same results.
+
+<p align="center"><img src="docs/guide/img/screenshot.png" alt="Gating in FlowState: samples, population tree, a density plot with gates, and the inspector" width="900"></p>
 
 > **For research use only.** FlowState is not a medical device and must not be used for diagnosis,
 > treatment decisions or other clinical purposes.
@@ -21,11 +23,15 @@ There is no server and no account. Files are read locally, by native code in the
 WebAssembly in the browser. Nothing is uploaded. The only network request the app makes is the
 update check on the About page, and only when you click it.
 
+The one exception is a feature you turn on yourself: with
+[Claude](docs/guide/claude.md) connected, whatever it reads from the open project (sample
+names, statistics, pictures of plots) goes to Anthropic. It is off unless you switch it on.
+
 ## Features
 
 | Area | |
 |---|---|
-| Files | FCS 2.0, 3.0 and 3.1 (integer, float and double data, either byte order, `$PnE`/`$PnG`); spillover keywords; folders dropped in become groups; sample tables (CSV) tag samples by file name; FCS and CSV export of any population |
+| Files | FCS 2.0, 3.0, 3.1 and 3.2 (integer, float and double data, also mixed per parameter, either byte order, `$PnE`/`$PnG`); spillover keywords; folders dropped in become groups; sample tables (CSV) tag samples by file name; FCS and CSV export of any population |
 | Projects | A single `.flowstate` file holds the data and the analysis; save in place, autosave, recent projects |
 | Transforms | Linear, log, logicle, biexponential and arcsinh, per parameter and per sample |
 | Compensation | Matrices from the FCS files, per group; editable copies with live pair plots; CSV import and export; matrices computed from single-stain controls |
@@ -53,7 +59,19 @@ Two tutorials work through the sample data:
 
 The [user guide](docs/user-guide.md) describes each screen.
 
+## Working with Claude
+
+[Claude Desktop](https://claude.com/download) or [Claude Code](https://code.claude.com/docs) can work in the open FlowState window: look at plots,
+draw and adjust gates, read statistics, run clustering, make tables, charts and layout pages, and
+save files. You see each change as it happens, and each is one step to undo. Switch it on in
+Settings › Claude and press Connect; the [guide](docs/guide/claude.md) has the setup, the list of tools and
+what is sent where.
+
 ## Install
+
+What you need: Windows 10 or 11 (64-bit) for the Windows app; a recent macOS (Intel or Apple
+Silicon) for the Mac app; a current Chrome or Edge for the browser version. 8 GB of memory is enough for most
+experiments; large mass-cytometry sets are more comfortable with 16 GB.
 
 - **Windows:** download `FlowState_<version>_x64-setup.exe` from the
   [Releases](../../releases) page. It installs for the current user and does not need
@@ -68,8 +86,11 @@ The [user guide](docs/user-guide.md) describes each screen.
   hold about 3.6 GB of event data (less on computers with under 8 GB of memory), a WebAssembly
   limit; the app asks before loading more. The desktop app has no such limit.
 - **macOS:** download `FlowState_<version>_universal.dmg` (Intel and Apple Silicon), open it
-  and drag FlowState to Applications. The app is not notarised yet, so macOS refuses it at first;
-  run `xattr -dr com.apple.quarantine /Applications/FlowState.app` once in Terminal, then open it.
+  and drag FlowState to Applications. The app is not notarised by Apple yet, so macOS refuses it at
+  first and may call it damaged. To allow it, open Terminal, paste
+  `xattr -dr com.apple.quarantine /Applications/FlowState.app`, press Return, then open the app.
+  The browser version in Chrome or Edge is the alternative
+  ([details](docs/engineering/macos-signing.md)).
 - **Linux desktop app:** build from source. Set up the toolchain as described under
   *Development*, run `cargo install tauri-cli --version "^2"`, then `cargo tauri build` in
   `apps/desktop/src-tauri`.
@@ -96,7 +117,23 @@ architecture, algorithm notes, known correctness pitfalls and the FlowJo workspa
 
 - `main`: released versions.
 - `dev`: the next release, integrated and tested.
-- `improvements`: work in progress, merged into `dev` when it passes the tests.
+
+## Help, problems and ideas
+
+Help inside the app is on F1. If something does not work, a file does not open or a number differs
+from another program, please [open an issue](../../issues); [CONTRIBUTING.md](CONTRIBUTING.md)
+says what makes a report easy to act on, and [SECURITY.md](SECURITY.md) how to report a security
+problem privately. Leave out anything that could identify a patient or donor.
+
+## Citing
+
+If FlowState contributes to published work, please cite the version you used. GitHub's "Cite this
+repository" button gives the reference in APA and BibTeX form (from [CITATION.cff](CITATION.cff)):
+
+> Abdul Ghafoor, N. *FlowState: flow and mass cytometry analysis* (version 1.1.0). University of
+> Oxford. https://github.com/naeemmrz/flowstate
+
+The About page of the app shows the version.
 
 ## Licence
 

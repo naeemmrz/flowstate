@@ -475,17 +475,22 @@ export function PopulationTree(p: Props) {
                   onKeyDown={(e) => {
                     e.stopPropagation()
                     if (e.key === 'Enter') {
+                      // the box loses focus as it closes: without this mark its blur would
+                      // commit the same name a second time, an undo step that changes nothing
+                      e.currentTarget.dataset.done = '1'
                       p.onRename(g.id, e.currentTarget.value)
                       setEditing(null)
                       refs.current.get(g.id)?.focus()
                     }
                     if (e.key === 'Escape') {
+                      e.currentTarget.dataset.done = '1'
                       setEditing(null)
                       refs.current.get(g.id)?.focus()
                     }
                   }}
                   onBlur={(e) => {
-                    if (editing === g.id) p.onRename(g.id, e.currentTarget.value)
+                    if (editing === g.id && e.currentTarget.dataset.done !== '1')
+                      p.onRename(g.id, e.currentTarget.value)
                     setEditing(null)
                   }}
                 />

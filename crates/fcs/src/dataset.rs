@@ -10,6 +10,7 @@
 use crate::{FcsError, FcsMeta, Keywords, Version};
 use flowstate_frame::{ColumnMeta, EventFrame};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// Largest parameter count we accept; guards allocation on corrupt `$PAR`.
 const MAX_PARAMS: usize = 4096;
@@ -312,7 +313,8 @@ fn parse_spillover(
         let Some(raw) = kw.get(key) else { continue };
         let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
         let n = parts.first().and_then(|p| p.parse::<usize>().ok())?;
-        if n == 0 || parts.len() != 1 + n + n * n {
+        // n is the file's word: bounded before it is squared (n × n wraps in a 32-bit engine)
+        if n == 0 || n > MAX_PARAMS || parts.len() != 1 + n + n * n {
             warnings.push(format!("{key} malformed (n={n}, tokens={})", parts.len()));
             return None;
         }
@@ -330,7 +332,7 @@ fn parse_spillover(
         // FCS 3.0: n, then n*n values; applies to the first n parameters in file order.
         let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
         let n = parts.first().and_then(|p| p.parse::<usize>().ok())?;
-        if n == 0 || parts.len() != 1 + n * n || names.len() < n {
+        if n == 0 || n > MAX_PARAMS || parts.len() != 1 + n * n || names.len() < n {
             warnings.push("$COMP malformed".to_string());
             return None;
         }
@@ -525,6 +527,15 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
     {
         return Err(FcsError::UnsupportedMode(mode.trim().to_string()));
     }
+    // Supplemental TEXT is not read: say so, since a spillover matrix or stain names kept there
+    // would otherwise go missing without a word.
+    let stext = |k: &str| kw.get(k).and_then(parse_usize_lenient).unwrap_or(0);
+    let (sb, se) = (stext("$BEGINSTEXT"), stext("$ENDSTEXT"));
+    if se > sb && (sb, se) != (meta.header.text_begin, meta.header.text_end) {
+        warnings.push(
+            "the file has a supplemental TEXT segment, which is not read: keywords stored only there (a spillover matrix, for one) are missing".to_string(),
+        );
+    }
     let n_params = meta.n_params()?;
     if n_params == 0 || n_params > MAX_PARAMS {
         return Err(FcsError::BadKeyword {
@@ -542,7 +553,8 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
     // Per-parameter descriptors.
     let mut params = Vec::with_capacity(n_params);
     let mut channels = Vec::with_capacity(n_params);
-    let mut seen_names: Vec<String> = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
     let mut stride = 0usize;
     for n in 1..=n_params {
         let raw_name = kw
@@ -551,26 +563,34 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
             .filter(|s| !s.is_empty());
         let mut name = raw_name.map_or_else(|| format!("P{n}"), str::to_string);
         if seen_names.contains(&name) {
-            let mut k = 2;
+            // the next suffix to try is remembered per name: thousands of parameters with one
+            // name are then renamed in one pass, not probed from _2 each time
+            let k = next_suffix.entry(name.clone()).or_insert(2);
             while seen_names.contains(&format!("{name}_{k}")) {
-                k += 1;
+                *k += 1;
             }
+            let k = *k;
             warnings.push(format!(
                 "two parameters are named {name:?}: parameter {n} was renamed {name}_{k} (gates and templates that use the name refer to the first)"
             ));
             name = format!("{name}_{k}");
         }
-        seen_names.push(name.clone());
+        seen_names.insert(name.clone());
         let range = kw
             .get(&format!("$P{n}R"))
             .and_then(parse_f64)
             .unwrap_or(0.0);
         let bits_kw = kw.get(&format!("$P{n}B")).and_then(parse_usize_lenient);
-        let (codec, width) = match datatype.as_str() {
+        // FCS 3.2 lets one parameter differ from $DATATYPE (an integer Time beside float signals).
+        let own_type = kw
+            .get(&format!("$P{n}DATATYPE"))
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty());
+        let (codec, width) = match own_type.as_deref().unwrap_or(datatype.as_str()) {
             "F" => {
                 if let Some(b) = bits_kw.filter(|b| *b != 32) {
                     warnings.push(format!(
-                        "{name}: $P{n}B={b} disagrees with 32-bit float data ($DATATYPE=F); read as 32-bit"
+                        "{name}: $P{n}B={b} disagrees with 32-bit float data (datatype F); read as 32-bit"
                     ));
                 }
                 (Codec::F32, 4)
@@ -578,7 +598,7 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
             "D" => {
                 if let Some(b) = bits_kw.filter(|b| *b != 64) {
                     warnings.push(format!(
-                        "{name}: $P{n}B={b} disagrees with 64-bit float data ($DATATYPE=D); read as 64-bit"
+                        "{name}: $P{n}B={b} disagrees with 64-bit float data (datatype D); read as 64-bit"
                     ));
                 }
                 (Codec::F64, 8)
@@ -592,7 +612,9 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
                     return Err(FcsError::UnsupportedBits { param: n, bits });
                 }
                 let mask = (range >= 2.0 && range < 2f64.powi(bits as i32))
-                    .then(|| (range.ceil() as u64).next_power_of_two() - 1)
+                    .then(|| (range.ceil() as u64).checked_next_power_of_two())
+                    .flatten()
+                    .map(|p| p - 1)
                     .filter(|m| *m != 0);
                 (
                     Codec::Uint {
@@ -679,10 +701,15 @@ fn begin(head: &[u8], file_len: usize) -> Result<Decoder, FcsError> {
             .into_iter()
             .max()
             .unwrap_or(0);
-            if end < begin {
+            // without $TOT the events are counted from the data segment, which must lie in the file
+            let Some(len) = end
+                .checked_sub(begin)
+                .and_then(|d| d.checked_add(1))
+                .filter(|_| end < file_len)
+            else {
                 return Err(FcsError::MissingKeyword("$TOT"));
-            }
-            let n = (end - begin + 1) / stride;
+            };
+            let n = len / stride;
             if let Some(raw) = kw.get("$TOT") {
                 warnings.push(format!(
                     "$TOT is unreadable ({:?}); counted {} events from the data segment",

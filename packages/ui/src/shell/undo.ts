@@ -52,6 +52,11 @@ const LABELS: Partial<Record<Command['type'], string>> = {
 
 /** Human label of a document command, for "Undid: …" feedback. */
 export function commandLabel(cmd: Command): string {
+  if (cmd.type === 'updateGate') {
+    const keys = Object.keys(cmd.patch)
+    if (keys.length === 1 && keys[0] === 'name') return 'Rename gate'
+    if (keys.length === 1 && keys[0] === 'color') return 'Change gate colour'
+  }
   return LABELS[cmd.type] ?? 'Last change'
 }
 

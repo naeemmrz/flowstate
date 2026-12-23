@@ -446,13 +446,13 @@ function StartDialog() {
       <p className="fs-modal-body" data-testid="start-dialog">
         Your last session,{' '}
         <strong>{file || doc.name ? projectName(file, doc) : suggestProjectName(doc)}</strong>, is
-        already open behind this window: {n} sample
-        {n === 1 ? '' : 's'}
+        already open behind this window, with {n} sample
+        {n === 1 ? '' : 's'}.{' '}
         {file?.path
-          ? ` and is saved in ${file.path}`
+          ? `It is saved in ${file.path}`
           : file?.name
-            ? ` (${file.name})`
-            : ' and is not saved to a file yet'}
+            ? `Its file is ${file.name}`
+            : 'It is not saved to a file yet'}
         . Continue keeps it as it is, or start something else.
       </p>
       <label className="fs-modal-check">

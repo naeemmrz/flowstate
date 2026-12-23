@@ -103,6 +103,11 @@ Messages appear at the bottom right, above the status bar. They go by themselves
 - **Merge metaclusters** takes a merging table (`cluster,population`, pasted or loaded from a file, as in CATALYST): one re-run makes every merge, and the cluster gates take the population names. **Export merging table** saves the current one.
 - A second run of the same kind starts with the previous run's seed and settings; runs are saved in the project and come back without recomputing.
 
+## Claude
+
+Claude Desktop or Claude Code can work in the open project alongside you. See [Working with
+Claude](guide/claude.md) for the setup and for what it sends to Anthropic.
+
 ## Memory
 
 - **Browser**: the samples live in the browser engine, which can use about 3.6 GB on a computer with 8 GB of memory or more (about 45 % of the computer's memory below that, for example about 1.8 GB on a 4 GB machine). Loaded samples take about 1.1 times their event data (events x parameters x 4 bytes). The status bar shows the estimate against that budget ("Memory ~1.51 GB of 3.60 GB"); its tooltip says what it counts. Analyses run in a second engine with its own memory.

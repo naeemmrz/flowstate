@@ -39,6 +39,8 @@ export interface Settings {
   edgeGates: EdgeGates
   /** Population names show their + and − signs raised ("CD3⁺ CD4⁻"). */
   superscriptSigns: boolean
+  /** What Claude Code may do in the open project (see claude/). */
+  claude: 'off' | 'read' | 'edit'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   startup: 'ask',
   edgeGates: 'stay',
   superscriptSigns: true,
+  claude: 'off',
 }
 
 interface SettingsStore extends Settings {

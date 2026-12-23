@@ -1,3 +1,4 @@
+import { plainCell } from '../../export/svgText'
 import { adjustBH, mannWhitney, pairedT, type TestResult, welch, wilcoxon } from '../charts/stats'
 import { fitBinomialGlmm } from './glmm'
 
@@ -236,7 +237,10 @@ export function diffCsv(
   withMarker: boolean,
   sampleNames: string[] = [],
 ): string {
-  const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
+  const q = (raw: string) => {
+    const s = plainCell(raw)
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
   const num = (v: number | undefined) =>
     v === undefined || !Number.isFinite(v)
       ? ''

@@ -383,7 +383,10 @@ function SampleDetails({ id }: { id: string }) {
               <td>
                 {p.stain && p.stain !== p.name ? p.stain : ''}{' '}
                 <span className="fsx-faint">
-                  {p.kind} · {p.range}
+                  {p.kind} ·{' '}
+                  {Number.isFinite(p.range)
+                    ? Number(p.range.toPrecision(6)).toLocaleString()
+                    : p.range}
                 </span>
               </td>
             </tr>

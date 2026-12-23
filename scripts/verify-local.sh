@@ -11,5 +11,6 @@ pnpm run build:wasm
 pnpm exec biome check packages apps
 pnpm exec tsc -b
 pnpm --filter "./packages/**" --filter "!@flowstate/e2e" -r --if-present test
+cargo build --release -p flowstate-mcp   # used by packages/e2e/tests/claude.spec.ts
 scripts/stage-samples.sh
 pnpm --filter @flowstate/web build

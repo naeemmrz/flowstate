@@ -933,7 +933,7 @@ async function renderChart(
   // nested as a group (not an inner <svg>) so PDF and PNG conversion treat it like any item
   const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
   const head = showTitle
-    ? `<text x="${n2(it.w / 2)}" y="${n2(CHART_TITLE_PT - 4)}" font-size="${style.axisFont + 1}" font-weight="bold" text-anchor="middle" fill="${INK}">${esc(chart.name)}</text>`
+    ? `<text x="${n2(it.w / 2)}" y="${n2(CHART_TITLE_PT - 4)}" font-size="${n2(Number(style.axisFont) + 1)}" font-weight="bold" text-anchor="middle" fill="${INK}">${esc(chart.name)}</text>`
     : ''
   return `<g font-family="${esc(style.fontFamily)}">${head}<g transform="translate(0 ${titleH})">${inner}</g></g>`
 }

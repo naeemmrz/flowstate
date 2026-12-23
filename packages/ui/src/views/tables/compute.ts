@@ -16,7 +16,7 @@ import {
   type TableDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
-import { asciiSuperscripts, tightSuperscripts } from '../../export/svgText'
+import { asciiSuperscripts, plainCell, tightSuperscripts } from '../../export/svgText'
 import { gatesMissingParams, lackText, paramLabel } from '../gating/lib'
 
 export const ALL_KEY = '__all__'
@@ -969,7 +969,7 @@ export function sortRows(rows: TableRow[], col: number | null, dir: 'asc' | 'des
 
 const csvCell = (v: string | number | null): string => {
   if (v === null) return ''
-  const s = tightSuperscripts(String(v))
+  const s = plainCell(tightSuperscripts(String(v)))
   return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

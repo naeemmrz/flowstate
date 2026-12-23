@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0
+
+- **Claude can work in the open project,** from Claude Desktop or Claude Code. Turned on in Settings › Claude (off by default), where one click connects either program, it gives Claude tools to look at plots and statistics, draw and adjust gates, set scales and compensation, run analyses, make tables, charts and strategy pages, and save files, in the window you are looking at. Every change is one undo step marked "Claude:". "Read only" lets it look without changing anything. See the [guide](docs/guide/claude.md), also for what is sent to Anthropic.
+- The macOS app carries a (local, not Apple-issued) signature over the whole bundle, which it lacked; macOS still asks before it opens until the app is notarised.
+- **FCS 3.2 files with a data type per parameter are read correctly.** Newer instruments write, for example, an integer Time beside floating-point signals (`$PnDATATYPE`); such a file was read with every column in the file's default type, which gives wrong values without a message. Exported FCS files no longer carry those keywords.
+- **A project, workspace or FCS file from someone else is treated with more suspicion.**
+  - Colours, font names and sizes in a `.flowstate` project are checked when it is opened. They are written into figures as they are, so a crafted project could put its own markup, script included, into the page when a chart or layout was shown, or make the app fetch an address when the population tree was drawn. Anything that is not a colour or a number is reset, and the repair is reported.
+  - The app's page now carries a content security policy, in the browser and in the desktop app: script runs only from FlowState's own files, and nothing can be fetched from or sent to another server (the update check on the About page and the local Claude bridge excepted).
+  - Table, QC, analysis and FCS-to-CSV exports write text that a spreadsheet would run as a formula (a cell starting with `=`, `+`, `-` or `@`, such as a keyword holding `=HYPERLINK(...)`) with a leading apostrophe, so it stays text. Numbers, negative ones included, are unchanged; Excel workbooks were never affected.
+  - Files that could stop or freeze the engine are refused or read quickly: a FlowJo biexponential scale or a spillover matrix with an absurd size (both ended the engine), a spillover keyword claiming 65,536 detectors, thousands of parameters or gates sharing one name, and a Gating-ML file listing a long chain of gates child-first (each of these took from half a minute to over a minute).
+- **"From controls…" no longer refuses a control because of one bad event.** A single event without a number (NaN or infinity) in a single-stain control made the split fail with "too few events (or no separation)"; such events are now left out, like saturated ones.
+- A spillover matrix that names one detector twice is refused with a message saying so; it used to be accepted and left the second column uncompensated.
+- An FCS file that keeps keywords in a supplemental TEXT segment now says that the segment is not read, so a missing spillover matrix is explained.
+- With Claude set to **Read only**, `export_file` can no longer replace a file that exists.
+- The Windows start script of the browser version serves only this computer also when it falls back to `python` (it listened on the local network in that case).
+- **Renaming a gate is one undo step.** Pressing Enter in the name box committed the name twice, so the first Ctrl+Z appeared to do nothing. The step is now called "Rename gate" in the undo message.
+- **QC says when a check could not run.** On a sample without a Time channel or without FSC-H, the Flow rate, Signal drift and Doublets tiles read "0 · 0.0%", as if the sample had passed; they now read "not checked", and the reason is given once.
+- The command palette finds screens and themes by everyday words ("umap", "flowsom", "statistics", "pdf", "dark", "light").
+- Smaller things: the analysis form says what to do when the chosen samples share no channels; a Gating-ML file opened before any FCS file says to import the files first; a parameter's range in the Workspace inspector is rounded (it could read 4.5450434684753); the "Welcome back" sentence reads as a sentence.
+- The About page has a link for reporting problems and the reference to cite; the repository has a citation file, contribution notes and a security policy.
+- The update check on the About page says what went wrong when GitHub does not answer, instead of calling the repository private.
+
 ## 1.0.0
 
 The first public release.

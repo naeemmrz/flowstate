@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use FlowState in published work, please cite it as below, with the version you used."
+type: software
+title: "FlowState: flow and mass cytometry analysis"
+abstract: "FlowState reads FCS files and covers compensation, transforms, gating, clustering, statistics and figure layout for fluorescence and mass cytometry data. It runs as a desktop app or in a web browser on one Rust engine."
+authors:
+  - given-names: Naeem
+    family-names: Abdul Ghafoor
+    affiliation: "TRIG lab, University of Oxford"
+version: 1.1.0
+date-released: "2026-12-23"
+license: GPL-3.0-only
+repository-code: "https://github.com/naeemmrz/flowstate"
+url: "https://github.com/naeemmrz/flowstate"
+keywords:
+  - flow cytometry
+  - mass cytometry
+  - gating
+  - compensation
+  - FCS

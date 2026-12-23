@@ -2,6 +2,7 @@ import type { PointShape } from '@flowstate/plot-engine'
 import type { ColorMapName } from '@flowstate/state'
 import { useAtom, useSetAtom } from 'jotai'
 import type { ReactNode } from 'react'
+import { ClaudeSettings } from '../claude/ClaudeSettings'
 import { THEMES } from '../design-system/themes'
 import { COLOR_MAP_LABELS, normalizeColorMap } from '../export/colormaps'
 import { DOT_SIZE_RANGE, dotSizeAtom, maxPointsAtom, pointShapeAtom } from '../views/gating/atoms'
@@ -347,6 +348,8 @@ export function SettingsView() {
           </label>
         </Row>
       </section>
+
+      <ClaudeSettings />
 
       <div className="fs-set-footer">
         <button

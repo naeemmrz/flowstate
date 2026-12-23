@@ -24,8 +24,8 @@ export function AboutView() {
       <p>
         Fast, lightweight cytometry analysis. Go from FCS files to figures in one window:
         compensate, transform, gate, cluster and compare groups, from conventional fluorescence to
-        mass cytometry. Every step is undoable and reproducible. Runs as a desktop app on Windows,
-        macOS and Linux, and in the browser.
+        mass cytometry. Every step is undoable and reproducible. Runs as a desktop app on Windows
+        and macOS, and in the browser.
       </p>
       <h2>Intended use</h2>
       <p data-testid="about-ruo">
@@ -49,6 +49,20 @@ export function AboutView() {
         <a href={REPO_URL} target="_blank" rel="noreferrer">
           github.com/naeemmrz/flowstate
         </a>
+      </p>
+      <h2>Problems and ideas</h2>
+      <p>
+        Something not working, a file that does not open, or a number that differs from another
+        program?{' '}
+        <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer" data-testid="about-issues">
+          Report it on GitHub
+        </a>
+        , with the version above. Leave out anything that could identify a patient or donor.
+      </p>
+      <h2>Citing</h2>
+      <p data-testid="about-cite">
+        Abdul Ghafoor, N. <em>FlowState: flow and mass cytometry analysis</em> (version{' '}
+        {APP_VERSION}). University of Oxford. {REPO_URL.replace('https://', '')}
       </p>
       <h2>Updates</h2>
       <div className="fs-about-update">

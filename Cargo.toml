@@ -6,7 +6,7 @@ members = ["crates/*", "apps/desktop/src-tauri"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -26,6 +26,7 @@ flowstate-algos-cluster = { path = "crates/algos-cluster" }
 flowstate-knn = { path = "crates/knn" }
 flowstate-algos-dr = { path = "crates/algos-dr" }
 flowstate-wsp = { path = "crates/wsp" }
+flowstate-mcp = { path = "crates/mcp" }
 flowstate-qc = { path = "crates/qc" }
 flowstate-cytof = { path = "crates/cytof" }
 # external

@@ -11,6 +11,7 @@ import {
   type SampleDoc,
   type WorkspaceDoc,
 } from '@flowstate/state'
+import { plainCell } from '../export/svgText'
 import type { ImportedSample, ImportedWorkspace } from './types'
 
 /** A workspace sample paired with the document sample that holds its events. */
@@ -725,7 +726,7 @@ export function compareCounts(
 
 export function verificationCsv(rows: VerifyRow[]): string {
   const esc = (v: string | number | null) => {
-    const s = v === null ? '' : String(v)
+    const s = v === null ? '' : plainCell(String(v))
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const head = [

@@ -26,17 +26,19 @@ export type UpdateCheck =
   | { state: 'unavailable'; reason: string }
 
 /**
- * Ask GitHub for the latest release. While the repository is private the unauthenticated API
- * answers 404, which is reported as "unavailable" rather than as "up to date".
+ * Ask GitHub for the latest release. Anything but a clear answer is reported as "unavailable",
+ * never as "up to date".
  */
 export async function checkForUpdates(current: string = APP_VERSION): Promise<UpdateCheck> {
   try {
     const res = await fetch(LATEST_API, { headers: { Accept: 'application/vnd.github+json' } })
-    if (res.status === 404 || res.status === 401 || res.status === 403)
+    // GitHub allows a limited number of questions per hour from one address
+    if (res.status === 403 || res.status === 429)
       return {
         state: 'unavailable',
-        reason: 'The repository is private, so releases cannot be checked from the app.',
+        reason: 'GitHub is limiting requests from this network. Try again later.',
       }
+    if (res.status === 404) return { state: 'unavailable', reason: 'No release found.' }
     if (!res.ok) return { state: 'unavailable', reason: `GitHub answered ${res.status}.` }
     const body = (await res.json()) as { tag_name?: string; html_url?: string }
     const latest = (body.tag_name ?? '').replace(/^v/i, '')

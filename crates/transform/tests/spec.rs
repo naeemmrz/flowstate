@@ -287,3 +287,14 @@ fn logicle_lut_agrees_with_exact_solve() {
         assert!(worst < 1e-10, "T={t} W={w}: worst {worst}");
     }
 }
+
+#[test]
+fn a_biexponential_with_an_absurd_length_is_refused() {
+    // the length comes from a workspace or project file and sizes two tables; 300 million of it
+    // ended the engine with "capacity overflow"
+    use flowstate_transform::Biex;
+    assert!(Biex::new(4096, 4.5, 0.0, -10.0, 262_144.0).is_some());
+    assert!(Biex::new(65_536, 4.5, 0.0, -10.0, 262_144.0).is_some());
+    assert!(Biex::new(65_537, 4.5, 0.0, -10.0, 262_144.0).is_none());
+    assert!(Biex::new(300_000_000, 4.5, 0.0, -10.0, 262_144.0).is_none());
+}

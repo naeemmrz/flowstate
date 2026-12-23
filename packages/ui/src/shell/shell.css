@@ -720,6 +720,20 @@ body:has(dialog[open]) .fs-toast {
   width: 16px;
   height: 16px;
 }
+.fs-set-hint a {
+  color: var(--fs-accent);
+}
+.fs-set-codefield {
+  width: 270px;
+  font-family: var(--fs-font-mono, monospace);
+}
+.fs-status-claude {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+  white-space: nowrap;
+}
 .fs-set-footer {
   margin-top: 20px;
 }

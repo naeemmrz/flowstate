@@ -649,20 +649,81 @@ pub fn import_gatingml(xml: &str) -> Result<WspImport, WspError> {
     let mut emitted: HashSet<String> = HashSet::new();
     let mut ordered: Vec<Gate<TransformSpec>> = Vec::new();
     let mut remaining: Vec<Pending> = pending;
-    loop {
-        let before = remaining.len();
-        let mut next = Vec::new();
-        for p in remaining {
-            if p.deps.iter().all(|d| emitted.contains(d)) {
-                emitted.insert(p.gate.id.clone());
-                ordered.push(p.gate);
-            } else {
-                next.push(p);
+    if all_ids.len() == remaining.len() {
+        // The order sweeps of the list would give (each sweep emits every gate whose dependencies
+        // are out, those emitted earlier in the same sweep included), found in one walk: a gate
+        // goes one sweep after a dependency listed below it, the same sweep as one listed above.
+        // A file that lists a long chain child-first then costs its length, not its square.
+        let index: HashMap<&str, usize> = remaining
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.gate.id.as_str(), i))
+            .collect();
+        let deps: Vec<Option<Vec<usize>>> = remaining
+            .iter()
+            .map(|p| {
+                p.deps
+                    .iter()
+                    .map(|d| index.get(d.as_str()).copied())
+                    .collect()
+            })
+            .collect();
+        // None: not visited; Some(None): on the stack, or cannot be emitted; Some(Some(sweep))
+        let mut sweep: Vec<Option<Option<usize>>> = vec![None; remaining.len()];
+        for start in 0..remaining.len() {
+            if sweep[start].is_some() {
+                continue;
+            }
+            let mut stack = vec![(start, 0usize)];
+            sweep[start] = Some(None);
+            while let Some(&(i, at)) = stack.last() {
+                let Some(ds) = &deps[i] else {
+                    stack.pop();
+                    continue;
+                };
+                if let Some(&d) = ds.get(at) {
+                    stack.last_mut().expect("just read").1 += 1;
+                    if sweep[d].is_none() {
+                        sweep[d] = Some(None);
+                        stack.push((d, 0));
+                    }
+                    continue;
+                }
+                // a dependency still without a sweep here is on the stack (a cycle) or failed
+                sweep[i] = Some(ds.iter().try_fold(0usize, |m, &d| {
+                    sweep[d].flatten().map(|s| m.max(s + usize::from(d > i)))
+                }));
+                stack.pop();
             }
         }
-        remaining = next;
-        if remaining.is_empty() || remaining.len() == before {
-            break;
+        let mut order: Vec<(usize, usize)> = (0..remaining.len())
+            .filter_map(|i| sweep[i].flatten().map(|s| (s, i)))
+            .collect();
+        order.sort_unstable();
+        let mut slots: Vec<Option<Pending>> = remaining.into_iter().map(Some).collect();
+        for (_, i) in order {
+            let p = slots[i].take().expect("each index once");
+            emitted.insert(p.gate.id.clone());
+            ordered.push(p.gate);
+        }
+        remaining = slots.into_iter().flatten().collect();
+    } else {
+        // gates that share an id: sweep the list until nothing more can be emitted
+        loop {
+            let before = remaining.len();
+            let mut next = Vec::new();
+            for p in remaining {
+                if p.deps.iter().all(|d| emitted.contains(d)) {
+                    emitted.insert(p.gate.id.clone());
+                    ordered.push(p.gate);
+                } else {
+                    next.push(p);
+                }
+            }
+            remaining = next;
+            if remaining.is_empty() || remaining.len() == before {
+                break;
+            }
         }
     }
     for p in &remaining {

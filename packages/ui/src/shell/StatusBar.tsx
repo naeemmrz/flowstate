@@ -2,6 +2,7 @@ import { useWorkspace } from '@flowstate/state'
 import { useAtom, useAtomValue } from 'jotai'
 import { ChevronUp } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ClaudeChip } from '../claude/ClaudeChip'
 import { commands, formatShortcut } from '../commands/registry'
 import { useMenu } from '../design-system/components'
 import { saveProject } from '../project/commands'
@@ -172,6 +173,7 @@ export function StatusBar() {
         {`${nEvents.toLocaleString()} event${nEvents === 1 ? '' : 's'}`}
       </span>
       <span className="fs-status-spacer" />
+      <ClaudeChip />
       <ResourceMeter />
       <AutosaveStatus />
       <span

@@ -44,7 +44,7 @@ export function CommandPalette() {
                 <Command.Item
                   key={c.id}
                   value={c.id}
-                  keywords={[c.title]}
+                  keywords={[c.keywords ? `${c.title} ${c.keywords}` : c.title]}
                   disabled={disabled}
                   onSelect={() => {
                     setOpen(false)
