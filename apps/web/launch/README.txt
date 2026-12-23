@@ -4,7 +4,8 @@ The app runs in Chrome or Edge, but it has to be served over http: a browser wil
 opened as a file (double-clicking index.html shows a blank page).
 
 Windows:  double-click  start.bat
-macOS:    double-click  start.command  (the first time: right-click > Open)
+macOS:    double-click  start.command  (if macOS blocks it the first time: System Settings >
+          Privacy & Security > Open Anyway)
 Linux:    run           ./start.sh
 
 Each starts a small local web server (Python 3 is needed, which macOS and most Linux systems
