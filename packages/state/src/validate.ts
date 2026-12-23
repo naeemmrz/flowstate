@@ -63,7 +63,67 @@ const TRANSFORMS: Record<string, string[]> = {
   asinh: ['cofactor'],
 }
 const isTransform = (t: unknown): boolean =>
-  isObj(t) && isStr(t.type) && (TRANSFORMS[t.type]?.every((k) => isNum(t[k])) ?? false)
+  isObj(t) &&
+  isStr(t.type) &&
+  (TRANSFORMS[t.type]?.every((k) => isNum(t[k])) ?? false) &&
+  // the engine builds two tables of this length; FlowJo writes 256 or 4096
+  (t.type !== 'biex' || t.length === undefined || (isNum(t.length) && t.length <= 65_536))
+
+/**
+ * What a colour may look like: #hex, a colour name, rgb()/hsl(), or one of the app's own CSS
+ * variables. Colours are written into figures and style attributes as they are, so anything else
+ * (markup, a `url(...)` that would fetch from a server) must not come in with a project file.
+ */
+export const isSafeColor = (c: unknown): c is string =>
+  isStr(c) &&
+  c.length <= 64 &&
+  /^(#[0-9a-f]{3,8}|[a-z]{3,24}|(rgb|hsl)a?\(\s*[\d.%\s,/-]+\)|var\(--[\w-]+\))$/i.test(c.trim())
+const COLOR_KEY = /(colou?r|^fill|^stroke|^ink|^paper)$/i
+/** Keys that hold a number wherever they appear (sizes in figures); a string there is dropped. */
+const NUMBER_KEY = /(Font|fontSize|dotSize|pointSize|Width|Opacity|rotation)$/
+/** Maps keyed by the user's own words (a tag called "Colour" is text, not a colour). */
+const FREE_MAPS = new Set(['keywords', 'tags', 'paramMap'])
+const FALLBACK_COLOR = '#555555'
+
+/**
+ * Everything in a project that ends up inside figure markup without being text: colours, font
+ * names, sizes. Checked wherever they occur, so a field added later is covered too.
+ */
+function cleanStyles(v: unknown, notes: Notes, depth = 0): void {
+  if (depth > 40 || typeof v !== 'object' || v === null) return
+  if (Array.isArray(v)) {
+    for (const x of v) cleanStyles(x, notes, depth + 1)
+    return
+  }
+  const o = v as Obj
+  for (const [k, x] of Object.entries(o)) {
+    if (FREE_MAPS.has(k)) continue
+    if (k === 'palette' && Array.isArray(x)) {
+      const ok = x.filter(isSafeColor)
+      if (ok.length !== x.length) {
+        o[k] = ok
+        notes.add(
+          'style',
+          (n) => `Reset ${plural(n, 'colour or size', 'colours or sizes')} that could not be read`,
+          '',
+        )
+      }
+    } else if (
+      isStr(x) &&
+      ((COLOR_KEY.test(k) && !isSafeColor(x)) ||
+        (k === 'fontFamily' && !/^[\w\s,'-]{1,200}$/.test(x)) ||
+        NUMBER_KEY.test(k))
+    ) {
+      if (COLOR_KEY.test(k)) o[k] = FALLBACK_COLOR
+      else delete o[k]
+      notes.add(
+        'style',
+        (n) => `Reset ${plural(n, 'colour or size', 'colours or sizes')} that could not be read`,
+        '',
+      )
+    } else cleanStyles(x, notes, depth + 1)
+  }
+}
 const isDim = (d: unknown): boolean => isObj(d) && isStr(d.param) && isTransform(d.transform)
 const isBound = (v: unknown) => v === null || isNum(v)
 const isPair = (v: unknown, el: (x: unknown) => boolean) =>
@@ -324,8 +384,10 @@ const MISPLACED = ['gates', 'gateOrder', 'views', 'tailored']
  * repairable damage is repaired and reported, and a document that cannot be trusted (newer schema,
  * no schema, unreadable collections) is refused with a `ProjectError`.
  */
-export function checkDoc(raw: unknown): CheckedDoc {
-  if (!isObj(raw)) throw damaged('it holds no project')
+export function checkDoc(input: unknown): CheckedDoc {
+  if (!isObj(input)) throw damaged('it holds no project')
+  // a copy: the caller's object is left as it was read
+  const raw = structuredClone(input) as Obj
   const v = raw.schemaVersion
   if (v === undefined || v === null) throw damaged('it has no schema version')
   if (!isNum(v)) throw damaged(`its schema version (${String(v).slice(0, 20)}) is not a number`)
@@ -340,6 +402,7 @@ export function checkDoc(raw: unknown): CheckedDoc {
       'damaged',
     )
   const notes = new Notes()
+  cleanStyles(raw, notes)
   const fresh = newWorkspace()
   const rawSamples = record(raw, 'samples', 'samples')
   if (raw.samples === undefined || raw.samples === null)

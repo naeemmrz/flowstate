@@ -29,7 +29,7 @@ import {
 } from '@flowstate/plot-engine'
 import type { Shape, Tick } from '@flowstate/schemas'
 import type { HistNorm, LayoutStyle } from '@flowstate/state'
-import { esc, labelTspans, n2 } from './svgText'
+import { esc, labelTspans, n2, safeColor } from './svgText'
 
 export const INK = '#111111'
 const INK_SOFT = '#333333'
@@ -281,7 +281,7 @@ const text = (
   const rot = opts.rotate ? ` transform="rotate(${opts.rotate} ${n2(x)} ${n2(y)})"` : ''
   return `<text x="${n2(x)}" y="${n2(y)}" font-size="${n2(size)}" text-anchor="${opts.anchor ?? 'start'}"${
     opts.bold ? ' font-weight="bold"' : ''
-  } fill="${opts.fill ?? INK}"${rot}>${labelTspans(s, size)}</text>`
+  } fill="${safeColor(opts.fill, INK)}"${rot}>${labelTspans(s, size)}</text>`
 }
 
 /** Axes, tick labels, axis titles and the frame around the plotting box. */

@@ -18,6 +18,8 @@ pub enum CompError {
     Singular(f64),
     #[error("spillover contains a non-finite value")]
     NonFinite,
+    #[error("detector {0:?} is named twice in the spillover matrix")]
+    DuplicateDetector(String),
     #[error("detector {0:?} is not a column of the frame")]
     MissingDetector(String),
     #[error(
@@ -59,12 +61,18 @@ impl CompSpec {
 
     pub fn validate(&self) -> Result<(), CompError> {
         let n = self.n();
-        if self.values.len() != n * n {
+        // checked: n × n wraps in a 32-bit engine, and a wrapped 0 would pass as "0 values"
+        if n.checked_mul(n) != Some(self.values.len()) {
             return Err(CompError::BadShape {
                 n,
                 len: self.values.len(),
-                need: n * n,
+                need: n.saturating_mul(n),
             });
+        }
+        for (i, d) in self.detectors.iter().enumerate() {
+            if self.detectors[..i].contains(d) {
+                return Err(CompError::DuplicateDetector(d.clone()));
+            }
         }
         if self.values.iter().any(|v| !v.is_finite()) {
             return Err(CompError::NonFinite);
@@ -81,11 +89,11 @@ impl CompSpec {
 
 /// Invert a row-major `n*n` matrix (Gauss-Jordan with partial pivoting).
 pub fn invert_matrix(m: &[f64], n: usize) -> Result<Vec<f64>, CompError> {
-    if m.len() != n * n {
+    if n.checked_mul(n) != Some(m.len()) {
         return Err(CompError::BadShape {
             n,
             len: m.len(),
-            need: n * n,
+            need: n.saturating_mul(n),
         });
     }
     let scale = m.iter().fold(0.0f64, |a, v| a.max(v.abs()));
@@ -241,6 +249,13 @@ fn unsaturated(frame: &EventFrame, detectors: &[String]) -> (Vec<usize>, usize) 
         let Some(col) = frame.column_by_name(d) else {
             continue;
         };
+        // an event with no number in a detector (NaN, infinity) cannot be ranked or averaged:
+        // left in, one such event turns the split threshold into NaN and the control is refused
+        for (s, &v) in sat.iter_mut().zip(&col.data) {
+            if !v.is_finite() {
+                *s = true;
+            }
+        }
         let Some(r) = col.meta.range.filter(|r| r.is_finite() && *r > 0.0) else {
             continue;
         };
@@ -526,6 +541,51 @@ mod tests {
             median(&mut v)
         };
         assert!(pos_med(&out[1].1).abs() < 60.0);
+    }
+
+    #[test]
+    fn auto_comp_leaves_out_events_without_a_number() {
+        // one NaN in a control used to turn the split threshold into NaN and refuse the control
+        let dets = names(2);
+        let mut rng = ChaCha8Rng::seed_from_u64(11);
+        let n = 2000;
+        let truth = [[1.0, 0.2], [0.1, 1.0]];
+        let mut controls = Vec::new();
+        for row in &truth {
+            let mut cols = vec![vec![0.0f32; n]; 2];
+            for e in 0..n {
+                let signal = if e % 2 == 0 { 5000.0 } else { 0.0 };
+                for (j, col) in cols.iter_mut().enumerate() {
+                    col[e] = (50.0 + 10.0 * gauss(&mut rng) + signal * row[j]) as f32;
+                }
+            }
+            cols[0][17] = f32::NAN;
+            cols[1][40] = f32::INFINITY;
+            controls.push(frame_from(&cols, &dets));
+        }
+        let ctl: Vec<Control> = controls
+            .iter()
+            .enumerate()
+            .map(|(i, f)| Control {
+                detector: &dets[i],
+                frame: f,
+            })
+            .collect();
+        let est = auto_comp(&ctl, None).unwrap();
+        assert!((est.get(0, 1) - 0.2).abs() < 1e-2, "{}", est.get(0, 1));
+        assert!((est.get(1, 0) - 0.1).abs() < 1e-2, "{}", est.get(1, 0));
+    }
+
+    #[test]
+    fn a_detector_named_twice_is_refused() {
+        let spec = CompSpec {
+            detectors: vec!["A".into(), "A".into()],
+            values: vec![1.0, 0.2, 0.1, 1.0],
+        };
+        assert!(matches!(
+            spec.validate(),
+            Err(CompError::DuplicateDetector(d)) if d == "A"
+        ));
     }
 
     #[test]

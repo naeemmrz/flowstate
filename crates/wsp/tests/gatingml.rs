@@ -458,3 +458,40 @@ fn flowstate_timestep_puts_seconds_back_into_ticks_for_flin_time_gates() {
     assert!(!import_gatingml(&doc("")).unwrap().time_in_ticks);
     assert!(!gml("8_color_ICS.xml").time_in_ticks);
 }
+
+#[test]
+fn a_long_chain_listed_child_first_is_ordered_parent_first() {
+    // Every gate is the child of the next one in the file. Sweeping the list once per gate made
+    // this quadratic (20,000 gates took half a minute); the order must still be parent first.
+    let n = 6000;
+    let mut xml = String::from(
+        r#"<gating:Gating-ML xmlns:gating="http://www.isac-net.org/std/Gating-ML/v2.0/gating" xmlns:data-type="http://www.isac-net.org/std/Gating-ML/v2.0/datatypes">"#,
+    );
+    let gate = |id: String, parent: Option<String>| {
+        let parent = parent.map_or(String::new(), |p| format!(r#" gating:parent_id="{p}""#));
+        format!(
+            r#"<gating:RectangleGate gating:id="{id}"{parent}><gating:dimension gating:min="1"><data-type:fcs-dimension data-type:name="X"/></gating:dimension></gating:RectangleGate>"#
+        )
+    };
+    for i in 0..n {
+        xml += &gate(format!("g{i}"), (i + 1 < n).then(|| format!("g{}", i + 1)));
+    }
+    // two gates that are each other's parent, and one below them: none can be made
+    xml += &gate("c1".into(), Some("c2".into()));
+    xml += &gate("c2".into(), Some("c1".into()));
+    xml += &gate("c3".into(), Some("c1".into()));
+    xml += "</gating:Gating-ML>";
+    let started = std::time::Instant::now();
+    let i = import_gatingml(&xml).unwrap();
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let ids: Vec<&str> = gates(&i).iter().map(|g| g.gate.id.as_str()).collect();
+    assert_eq!(ids.len(), n);
+    assert_eq!(ids[0], format!("g{}", n - 1));
+    assert_eq!(ids[n - 1], "g0");
+    assert_eq!(
+        i.warnings.iter().filter(|w| w.contains("cycle")).count(),
+        3,
+        "{:?}",
+        &i.warnings[..i.warnings.len().min(5)]
+    );
+}

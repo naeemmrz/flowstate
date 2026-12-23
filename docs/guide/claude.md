@@ -72,7 +72,7 @@ it.
 | Undo | `undo` |
 
 **Read only** allows the first two rows and `export_file`, which writes a new file but leaves the
-project as it is. **Read and edit** allows all of them.
+project as it is; it never replaces a file that exists (that needs Read and edit). **Read and edit** allows all of them.
 
 Gate positions are given and returned in data units, as on the axis labels. Editing a spillover
 matrix, tilting quadrants and arranging a layout by hand stay with you.

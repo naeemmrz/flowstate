@@ -1,3 +1,4 @@
+import { plainCell } from '../export/svgText'
 import { quadSplit } from '@flowstate/plot-engine'
 import type { Gate, Shape, TransformSpec } from '@flowstate/schemas'
 import {
@@ -725,7 +726,7 @@ export function compareCounts(
 
 export function verificationCsv(rows: VerifyRow[]): string {
   const esc = (v: string | number | null) => {
-    const s = v === null ? '' : String(v)
+    const s = v === null ? '' : plainCell(String(v))
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const head = [

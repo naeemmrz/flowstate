@@ -6,6 +6,7 @@ import {
   seriesAnalysis,
   seriesLabel,
 } from '../../export/charts'
+import { safeColor } from '../../export/svgText'
 import { categoricalColor } from '../analysis/lib'
 import {
   columnTitle,
@@ -324,10 +325,11 @@ export const groupColor = (
   key: string,
   index: number,
 ) =>
-  chart.groupStyle?.[key]?.color ??
-  (chart.palette?.length
-    ? (chart.palette[index % chart.palette.length] as string)
-    : categoricalColor(Math.max(0, index)))
+  safeColor(
+    chart.groupStyle?.[key]?.color ??
+      (chart.palette?.length ? chart.palette[index % chart.palette.length] : undefined),
+    categoricalColor(Math.max(0, index)),
+  )
 
 /** Axis title and the unit text of a column: "CD25+ (% of parent)", "Median FI of CD69 in CD4+". */
 function axisTexts(

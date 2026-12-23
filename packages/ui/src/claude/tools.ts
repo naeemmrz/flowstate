@@ -1411,7 +1411,8 @@ const exportTool: Handler = async (a, ctx) => {
       file_name: baseName(path),
     })
   }
-  const saved = await ctx.write(path, data, a.overwrite === true)
+  // replacing a file changes what is on disk: only with Read and edit
+  const saved = await ctx.write(path, data, a.overwrite === true && settings().claude === 'edit')
   return [`Saved ${saved}`, ...notes.map(problemText)].join('\n')
 }
 

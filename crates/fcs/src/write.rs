@@ -39,7 +39,7 @@ fn param_key(up: &str) -> Option<(usize, String)> {
 }
 
 /// Serialise `frame` as FCS 3.1. Keywords in `keywords` are kept verbatim except the structural
-/// ones (offsets, `$PAR`, `$TOT`, `$DATATYPE`, `$BYTEORD`, `$MODE`, `$PnN/B/E/G`), which are regenerated.
+/// ones (offsets, `$PAR`, `$TOT`, `$DATATYPE`, `$BYTEORD`, `$MODE`, `$PnN/B/E/G`, `$PnDATATYPE`), which are regenerated or dropped.
 /// `params[i]` describes column `i`; missing entries fall back to the frame's column metadata.
 pub fn write_fcs(frame: &EventFrame, params: &[ParamMeta], keywords: &Keywords) -> Vec<u8> {
     let n_par = frame.n_columns();
@@ -57,7 +57,7 @@ pub fn write_fcs(frame: &EventFrame, params: &[ParamMeta], keywords: &Keywords) 
                 continue;
             }
             match suffix.as_str() {
-                "N" | "B" | "E" | "G" => continue,
+                "N" | "B" | "E" | "G" | "DATATYPE" => continue,
                 "R" => have_range[n] = true,
                 _ => {}
             }
@@ -222,10 +222,16 @@ pub fn write_csv_with(frame: &EventFrame, time: Option<(&str, f64)>) -> String {
                 Some((t, _)) if t == c.meta.name => format!("{} (s)", c.meta.name),
                 _ => c.meta.name.clone(),
             };
+            // a name a spreadsheet would run as a formula is written as plain text
+            let n = if n.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                format!("'{n}")
+            } else {
+                n.clone()
+            };
             if n.contains([',', '"', '\n']) {
                 format!("\"{}\"", n.replace('"', "\"\""))
             } else {
-                n.clone()
+                n
             }
         })
         .collect();

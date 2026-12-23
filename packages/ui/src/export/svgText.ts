@@ -1,5 +1,13 @@
+import { isSafeColor } from '@flowstate/state'
+
 export const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/**
+ * A colour from the document, for an attribute: colours are written into the markup as they
+ * are, so one that is not a colour (it could close the attribute and add markup) gives `fallback`.
+ */
+export const safeColor = (c: unknown, fallback: string): string => (isSafeColor(c) ? c : fallback)
 
 const SUP: Record<string, string> = {
   '⁰': '0',
@@ -95,3 +103,12 @@ export const n2 = (v: number): string => {
   const r = Math.round(v * 100) / 100
   return Object.is(r, -0) ? '0' : String(r)
 }
+
+/**
+ * A cell of a CSV or TSV file that a spreadsheet will not run as a formula. Excel and others
+ * evaluate a cell that starts with = + - or @ (a keyword value of `=HYPERLINK(...)` becomes a live
+ * link that can send the neighbouring cells away), so such text gets a leading apostrophe, which
+ * spreadsheets show as plain text. Numbers, negative ones included, are left as they are.
+ */
+export const plainCell = (s: string): string =>
+  /^[=+\-@\t\r]/.test(s) && !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?%?$/i.test(s) ? `'${s}` : s

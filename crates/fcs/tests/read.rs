@@ -235,6 +235,167 @@ fn double_big_endian() {
 }
 
 #[test]
+fn fcs32_per_parameter_datatype() {
+    // FCS 3.2: $PnDATATYPE overrides $DATATYPE for one parameter, so a row mixes widths and types.
+    // Here: float signal, 32-bit integer Time, double signal; no $MODE (optional since 3.2).
+    let mut data = Vec::new();
+    for (a, t, d) in [(1.5f32, 7u32, -2.25f64), (300.0, 70_000, 1e5)] {
+        data.extend_from_slice(&a.to_le_bytes());
+        data.extend_from_slice(&t.to_le_bytes());
+        data.extend_from_slice(&d.to_le_bytes());
+    }
+    let f = build(
+        "FCS3.2",
+        &[
+            ("$PAR", "3"),
+            ("$TOT", "2"),
+            ("$DATATYPE", "F"),
+            ("$BYTEORD", "1,2,3,4"),
+            ("$P1N", "FSC-A"),
+            ("$P1B", "32"),
+            ("$P1R", "262144"),
+            ("$P2N", "Time"),
+            ("$P2B", "32"),
+            ("$P2R", "4294967296"),
+            ("$P2DATATYPE", "I"),
+            ("$P3N", "BL1-A"),
+            ("$P3B", "64"),
+            ("$P3R", "262144"),
+            ("$P3DATATYPE", "D"),
+        ],
+        &data,
+        true,
+    );
+    let ds = read(&f).unwrap();
+    assert_eq!(ds.frame.n_events(), 2);
+    assert_eq!(col(&ds, 0), &[1.5, 300.0]);
+    assert_eq!(col(&ds, 1), &[7.0, 70_000.0]);
+    assert_eq!(col(&ds, 2), &[-2.25, 1e5]);
+    assert!(ds.warnings.is_empty(), "{:?}", ds.warnings);
+
+    // exported as float throughout: the per-parameter types must not travel with the keywords
+    let again = read(&write_fcs(&ds.frame, &ds.params, &ds.keywords)).unwrap();
+    assert!(again.keywords.get("$P2DATATYPE").is_none());
+    for i in 0..3 {
+        assert_eq!(col(&again, i), col(&ds, i));
+    }
+
+    // a type the reader does not know is refused, not read as the file's default
+    let mut bad = f.clone();
+    let at = bad
+        .windows(15)
+        .position(|w| w == b"$P2DATATYPE/I/$")
+        .unwrap();
+    bad[at + 12] = b'A';
+    assert!(matches!(read(&bad), Err(FcsError::UnsupportedDatatype(_))));
+}
+
+fn one_float(extra: &[(&str, &str)], in_text: bool) -> Vec<u8> {
+    let mut kws = vec![
+        ("$PAR", "1"),
+        ("$DATATYPE", "F"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$MODE", "L"),
+        ("$P1N", "FSC-A"),
+        ("$P1B", "32"),
+        ("$P1R", "1024"),
+    ];
+    kws.extend_from_slice(extra);
+    build("FCS3.1", &kws, &1.0f32.to_le_bytes(), in_text)
+}
+
+#[test]
+fn a_spillover_with_an_absurd_size_is_malformed_not_empty() {
+    // 65536 detectors: n × n is 0 in a 32-bit engine, so "no values" used to pass the shape
+    // check there and the empty matrix was then inverted
+    let names = vec!["X"; 65_536].join(",");
+    let f = one_float(
+        &[("$TOT", "1"), ("$SPILLOVER", &format!("65536,{names}"))],
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert!(ds.spillover.is_none());
+    assert!(
+        ds.warnings.iter().any(|w| w.contains("malformed")),
+        "{:?}",
+        ds.warnings
+    );
+}
+
+#[test]
+fn thousands_of_parameters_with_one_name_are_renamed_quickly() {
+    let n = 4096;
+    let owned: Vec<(String, String)> = (1..=n)
+        .flat_map(|i| {
+            [
+                (format!("$P{i}N"), "X".to_string()),
+                (format!("$P{i}B"), "32".to_string()),
+                (format!("$P{i}R"), "1024".to_string()),
+            ]
+        })
+        .collect();
+    let mut kws = vec![
+        ("$PAR", "4096"),
+        ("$TOT", "1"),
+        ("$DATATYPE", "F"),
+        ("$BYTEORD", "1,2,3,4"),
+        ("$MODE", "L"),
+    ];
+    kws.extend(owned.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let f = build("FCS3.1", &kws, &vec![0u8; 4 * n], false);
+    let started = std::time::Instant::now();
+    let ds = read(&f).unwrap();
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    assert_eq!(ds.params[0].name, "X");
+    assert_eq!(ds.params[1].name, "X_2");
+    assert_eq!(ds.params[n - 1].name, format!("X_{n}"));
+}
+
+#[test]
+fn a_data_end_beyond_the_file_without_tot_is_an_error() {
+    // header data offsets 0, $BEGINDATA 0 and an $ENDDATA at the top of the 32-bit range, no
+    // $TOT: the count used to overflow (a panic in a checked build, 0 events without a word else)
+    let file = |end: Option<usize>| {
+        let mk = |b: usize| {
+            let (b, e) = (b.to_string(), end.unwrap_or(b + 3).to_string());
+            one_float(&[("$BEGINDATA", &b), ("$ENDDATA", &e)], false)
+        };
+        let at =
+            |f: &[u8]| -> usize { String::from_utf8_lossy(&f[26..34]).trim().parse().unwrap() };
+        let begin = at(&mk(at(&mk(100))));
+        let mut f = mk(begin);
+        assert_eq!(at(&f), begin);
+        f[26..42].fill(b' ');
+        f
+    };
+    assert_eq!(read(&file(None)).unwrap().frame.n_events(), 1);
+    assert!(read(&file(Some(usize::MAX))).is_err());
+}
+
+#[test]
+fn a_supplemental_text_segment_is_reported() {
+    let f = one_float(
+        &[
+            ("$TOT", "1"),
+            ("$BEGINSTEXT", "5000"),
+            ("$ENDSTEXT", "5999"),
+        ],
+        false,
+    );
+    let ds = read(&f).unwrap();
+    assert!(
+        ds.warnings.iter().any(|w| w.contains("supplemental TEXT")),
+        "{:?}",
+        ds.warnings
+    );
+    let plain = one_float(
+        &[("$TOT", "1"), ("$BEGINSTEXT", "0"), ("$ENDSTEXT", "0")],
+        false,
+    );
+    assert!(read(&plain).unwrap().warnings.is_empty());
+}
+
+#[test]
 fn zero_header_offsets_use_text_keywords() {
     let data: Vec<u8> = [1.0f32, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     let mut f = build(

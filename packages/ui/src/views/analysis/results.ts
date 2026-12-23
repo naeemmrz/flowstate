@@ -1,6 +1,7 @@
 import type { AnalysisResult } from '@flowstate/engine'
 import type { ParamInfo } from '@flowstate/schemas'
 import type { GateDoc } from '@flowstate/state'
+import { plainCell } from '../../export/svgText'
 import { paramLabel } from '../gating/lib'
 
 /** `BUV395-A · CD3` for every parameter of the given samples (first sample wins). */
@@ -71,7 +72,7 @@ export function sharedInputPopulation(request: unknown): string | null | undefin
 }
 
 const csvCell = (v: string | number): string => {
-  const s = String(v)
+  const s = plainCell(String(v))
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

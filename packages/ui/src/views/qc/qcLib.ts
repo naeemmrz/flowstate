@@ -1,5 +1,6 @@
 import type { QcReport } from '@flowstate/engine'
 import type { StepDoc, WorkspaceDoc } from '@flowstate/state'
+import { plainCell } from '../../export/svgText'
 import type { StepResult } from '../../runtime'
 import type { BeadForm, DebarcodeForm, GaussForm } from './state'
 
@@ -215,7 +216,7 @@ export const paramLabel = (p: { name: string; stain?: string | null }): string =
   p.stain && p.stain !== p.name ? `${p.name} · ${p.stain}` : p.name
 
 const csvCell = (v: string | number): string => {
-  const s = String(v)
+  const s = plainCell(String(v))
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
